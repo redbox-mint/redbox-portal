@@ -10,6 +10,7 @@ import { isRecord } from '../../../src/api-routes/helpers.js';
 import { coreRouteName } from '../../../src/http/fastify/routes.js';
 import { referenceReadDeclarations } from '../../../src/http/referenceRoutes.js';
 import { recordTypeApiRoutes } from '../../../src/api-routes/groups/recordtypes.js';
+import { recordTypeListExpectation } from './productionContracts.js';
 import { sourcePath } from '../../support/source-paths.js';
 import { referenceProductionFixture, referenceOrigin } from './referenceProductionFixture.js';
 
@@ -159,11 +160,7 @@ function includeRecordTypeFields(responses: Record<string, unknown>) {
   const valid = responses.valid;
   assert(isRecord(valid) && typeof valid.body === 'string');
   const original = valid.body;
-  const record = original
-    .replace('"dashboard":null,', '"dashboard":null,"definitionSettings":null,"deleteRoles":null,')
-    .replace('"hooks":null,', '"hooks":null,"integrationStatus":null,"packageName":null,')
-    .replace('"recordValidation":null,', '"recordValidation":null,"refreshManaged":null,')
-    .replace('"transferResponsibility":null,', '"transferResponsibility":null,"workflowGuards":null,');
+  const record = recordTypeListExpectation(original);
   const extraBytes = Buffer.byteLength(record) - Buffer.byteLength(original);
   for (const [label, response] of Object.entries(responses)) {
     assert(isRecord(response) && typeof response.body === 'string' && isRecord(response.headers));

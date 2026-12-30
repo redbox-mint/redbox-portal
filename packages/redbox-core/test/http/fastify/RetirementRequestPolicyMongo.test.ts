@@ -42,6 +42,7 @@ import {
   type Wire,
 } from './mutationDifferentialSupport.js';
 import { assertGolden, golden, goldenControls } from './goldenContracts.js';
+import { withRefreshManaged } from './productionContracts.js';
 import { observeNoSideEffects, withoutSideEffects } from './noSideEffects.js';
 import { actorClearsAfterAdmission } from './authorizationActionHook.js';
 
@@ -288,10 +289,11 @@ describe('Target and input allowlists on the production host', function () {
         assert.equal(foreign.status, 200, foreign.text);
         sinon.assert.calledOnce(discovery);
         assert.doesNotMatch(foreign.text, /foreign-record|"validationOperations":\[\{/);
-        assertGolden(family, `foreign-form/${version}`, {
-          wire: [local, foreign].map(stable),
-          state: { discoveryCalls: discovery.callCount },
-        });
+        const retained = golden(family, `foreign-form/${version}`) as { wire: Wire[]; state: unknown };
+        assert.deepEqual(
+          { wire: [local, foreign].map(stable), state: { discoveryCalls: discovery.callCount } },
+          { ...retained, wire: retained.wire.map(response => withRefreshManaged(response, 'form')) }
+        );
       } finally {
         discovery.restore();
       }

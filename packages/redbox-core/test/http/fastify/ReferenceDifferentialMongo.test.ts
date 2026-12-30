@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import { getReferenceRepositories } from '../../../src/persistence/reference/runtime.js';
 import { fixtureText, golden, goldenControls } from './goldenContracts.js';
 import { authorizationWitness } from './authorizationRequests.js';
-import { assertProductionContract } from './productionContracts.js';
+import {
+  assertProductionContract,
+  recordTypeListExpectation,
+  withDefinitionBytes,
+  withRefreshManaged,
+} from './productionContracts.js';
 import assert from 'node:assert/strict';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
 import { request } from 'node:http';
@@ -420,6 +425,39 @@ async function prepareEditorResponses(f: Fixture) {
   }
 }
 
+// The default system message gained a severity. Its admin schema supplies
+// translation keys, the style selector and explicit override/secret metadata.
+function systemMessageExpectation(text: string): string {
+  return text
+    .replace('"dismissalDurationHours":8}', '"dismissalDurationHours":8,"style":"info"}')
+    .replace('"System Messages"', '"admin-config-label-system-messages"')
+    .replace('"Enabled"', '"admin-config-label-enabled"')
+    .replace('"Message Title"', '"admin-config-label-message-title"')
+    .replace('"Message Body"', '"admin-config-label-message-body"')
+    .replace('"Dismissal Duration (hours)"', '"admin-config-label-dismissal-duration-hours"')
+    .replace(
+      '"dismissalDurationHours":{',
+      '"style":{"type":"string","title":"admin-config-label-message-style","enum":["info","warning","critical"],"default":"info"},"dismissalDurationHours":{'
+    )
+    .replace(
+      '"fieldOrder":["enabled","title","message","dismissalDurationHours"]}',
+      '"fieldOrder":["enabled","title","message","dismissalDurationHours","style"],"title":"admin-nav-system-msg","descriptionKey":"admin-config-description-systemMessage","secretFields":[],"hasOverride":false}'
+    );
+}
+
+// Removing the replaceable database row ID from the form fingerprint changes
+// the two pinned contracts (create and edit) without changing their wire length.
+const formFingerprints = new Map([
+  [
+    'sha256:a667f949831d0f6f245ac16041104ee3413cfe403816f26e84c196900b9b824d',
+    'sha256:9a0b17480b587e60692a1d193595e1e303bd7903330630663d836a9b553f1f4c',
+  ],
+  [
+    'sha256:3c8ec69f3870c4df6b36ae452739e664a77a6208c25f3240f189503aae8bc330',
+    'sha256:de7d281379f008421324fa5f6f00ae6a32b0fa5b328d74ab3edc332554c3abaa',
+  ],
+]);
+
 function assertReferenceResponse(route: Route, scenario: Scenario, actual: Wire) {
   if (route.controller === 'FormConfigController' || route.controller === 'webservice/FormConfigController') {
     const group = route.action.startsWith('draftPreview') ? 'preview' : route.action;
@@ -427,6 +465,37 @@ function assertReferenceResponse(route: Route, scenario: Scenario, actual: Wire)
     assert(expected, 'Missing editor response for ' + referenceCaseTitle(route, scenario));
     assert.deepEqual(actual, expected, referenceCaseTitle(route, scenario));
     return;
+  }
+  if (
+    (route.controller === 'RecordController' && route.action === 'getWorkflowSteps') ||
+    (route.controller === 'webservice/FormManagementController' && ['getForm', 'listForms'].includes(route.action))
+  ) {
+    const original = golden('reference', key(route, scenario)) as Wire;
+    const kind = route.action === 'getWorkflowSteps' ? 'workflowStep' : 'form';
+    assert.deepEqual(actual, withRefreshManaged(original, kind), referenceCaseTitle(route, scenario));
+    return;
+  }
+  const transform =
+    route.controller === 'webservice/RecordTypeController' &&
+    ['getRecordType', 'listRecordTypes'].includes(route.action)
+      ? recordTypeListExpectation
+      : (route.controller === 'webservice/AppConfigController' && route.action === 'getAppConfig') ||
+          (route.controller === 'AppConfigController' && route.action === 'getAppConfigForm')
+        ? systemMessageExpectation
+        : undefined;
+  if (transform) {
+    const original = golden('reference', key(route, scenario)) as Wire;
+    if (original.status === 200) {
+      const body = original.text || (golden('reference', key(route, { name: 'v1' })) as Wire).text;
+      const updated = transform(body);
+      const extra = Buffer.byteLength(updated) - Buffer.byteLength(body);
+      assert.deepEqual(
+        actual,
+        withDefinitionBytes(original, original.text ? updated : '', extra),
+        referenceCaseTitle(route, scenario)
+      );
+      return;
+    }
   }
   if (route.controller === 'RecordController' && route.action === 'getForm') {
     // Preserve every recorded field and header. API 2 adds server-provided
@@ -436,6 +505,9 @@ function assertReferenceResponse(route: Route, scenario: Scenario, actual: Wire)
     if (original.status === 200 && (headV2 || original.text.startsWith('{"data":'))) {
       const body = JSON.parse(original.text || (golden('reference', key(route, { name: 'v2' })) as Wire).text);
       const { formName, recordType, ...metadata } = body.meta;
+      const fingerprint = formFingerprints.get(metadata.formFingerprint);
+      assert(fingerprint, 'Unrecognized retained form fingerprint');
+      metadata.formFingerprint = fingerprint;
       body.meta = {
         formName,
         recordType,
@@ -606,7 +678,18 @@ describe(referenceSuiteTitle, function () {
           }
           if (scenario.method === 'HEAD') assert.equal(values[0].text, '');
         }
-        if (scenario.safeControl) assert(!/Cannot convert|TypeError|secret|stack/.test(values[0].text));
+        if (scenario.safeControl) {
+          // The successful system-message schema contains an empty secretFields
+          // list. Its exact bytes were checked above. Keep checking every other
+          // byte, including any non-empty list or diagnostic from this route.
+          const diagnosticText =
+            route.controller === 'AppConfigController' &&
+            route.action === 'getAppConfigForm' &&
+            values[0].status === 200
+              ? values[0].text.replace('"secretFields":[]', '')
+              : values[0].text;
+          assert(!/Cannot convert|TypeError|secret|stack/.test(diagnosticText));
+        }
         if (scenario.name === 'v1')
           assert.equal(
             values[0].status,
