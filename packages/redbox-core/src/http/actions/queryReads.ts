@@ -240,11 +240,17 @@ export async function downloadCSV(
   request: ReferenceRequest,
   valid: ValidatedApiRouteRequest
 ): Promise<ReferenceResult> {
-  const { body: _body, scalar, parameters, brand } = prepare(request, valid, false, false);
-  let _result: unknown;
-
+  const { scalar, parameters, brand, portal } = prepare(request, valid, false, false);
   request.observe?.({ reportName: scalar('name') });
-  const csv = await input.reports.getCSVResult(brand, scalar('name'), parameters);
+  // The route policies have already resolved the brand and portal. CSV links
+  // must use that context even if a query parameter has the same name.
+  const csv = await input.reports.getCSVResult(brand, scalar('name'), {
+    param(name) {
+      if (name === 'branding') return brand.name;
+      if (name === 'portal') return portal;
+      return parameters.param(name);
+    },
+  });
   return {
     kind: 'text',
     status: 200,

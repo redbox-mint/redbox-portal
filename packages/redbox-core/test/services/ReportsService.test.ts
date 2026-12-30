@@ -1,3 +1,5 @@
+import { downloadCSV } from '../../src/http/actions/queryReads.js';
+import type { ReportParameters } from '../../src/queries/Reports.js';
 import { Readable } from 'node:stream';
 import csvParser = require('csv-parser');
 import { createRequire } from 'node:module';
@@ -85,8 +87,8 @@ describe('ReportsService', function () {
       },
       config: fixture.config,
       log: fixture.log,
-      portalUrl: (parameters: Record<string, unknown>) =>
-        collaborators.BrandingService.getFullPath(parameters.branding, parameters.portal),
+      portalUrl: (parameters: ReportParameters) =>
+        collaborators.BrandingService.getFullPath(parameters.param('branding'), parameters.param('portal')),
     });
   });
 
@@ -518,6 +520,53 @@ describe('ReportsService', function () {
   });
 
   describe('getCSVResult', function () {
+    for (const [root, branding, portal] of [
+      ['/portal-root', 'second-brand', 'second-portal'],
+      ['', 'default', 'rdmp'],
+    ]) {
+      it(`uses the resolved portal for CSV links under ${root || '/'} and retains date filters`, async () => {
+        collaborators.BrandingService.getFullPath.callsFake((name: string, slug: string) =>
+          [root, name, slug].join('/')
+        );
+        mockReport.findOne.returns(
+          createQueryObject({
+            reportSource: 'database',
+            databaseQuery: { queryName: 'testQuery' },
+            filter: [
+              { type: 'date-range', paramName: 'modified', database: { fromProperty: 'since', toProperty: 'until' } },
+            ],
+            columns: [
+              {
+                label: 'URL',
+                property: 'id',
+                exportTemplate: '{{optTemplateData.brandingAndPortalUrl}}/record/{{id}}',
+              },
+            ],
+          })
+        );
+        const query = { name: 'records', branding: 'other', portal: 'wrong', modified_fromDate: '2026-01-01' };
+        const request = {
+          params: {},
+          query,
+          context: { brand: { id: 'brand-1', name: branding }, portal, actor: { roles: [] } },
+        } as unknown as Parameters<typeof downloadCSV>[1];
+        const result = await downloadCSV({ reports: ReportsService }, request, {
+          query,
+          params: {},
+          body: undefined,
+          files: {},
+        });
+        expect(result.status).to.equal(200);
+        expect(result.headers['Content-Disposition']).to.contain('records.csv');
+        expect(result.headers['Content-Type']).to.equal('text/csv; charset=utf-8');
+        expect(result.body).to.equal(`URL\n${root}/${branding}/${portal}/record/1\n`);
+        expect(collaborators.NamedQueryService.performNamedQueryFromConfig.firstCall.args[1]).to.deep.equal({
+          since: '2026-01-01',
+          until: undefined,
+        });
+      });
+    }
+
     it('round-trips templated text through CSV while retaining formula protection and HTML escaping', async function () {
       const special = 'A "quoted", café & <study>\nsecond line';
       const template = '{{title}}';

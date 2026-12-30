@@ -222,6 +222,11 @@ for migration in packages/redbox-prisma-postgres/migrations/*.sql; do
 done
 ```
 
+On an existing PostgreSQL deployment, apply migration 017 before using date
+filters in record named queries. It adds the SQL function that compares ISO
+timestamps by instant and treats dates without a time zone as UTC. It leaves
+stored records unchanged.
+
 For an existing deployment, copy its migration history before selecting the
 `migration` group. The selected ledger controls which migrations the portal
 runs. The `record` group selects active records, deleted records and their

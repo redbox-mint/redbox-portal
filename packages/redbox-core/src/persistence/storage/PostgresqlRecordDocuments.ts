@@ -1,3 +1,4 @@
+import { dateOperators, type RecordDateFilter } from './recordDateFilters.js';
 import { ObjectId } from 'mongodb';
 import {
   postgresqlAffectedRows,
@@ -75,6 +76,7 @@ function count(value: number | undefined) {
 }
 
 export interface PostgresqlRecordListOptions {
+  dates?: readonly RecordDateFilter[];
   sort?: Record<string, unknown>;
   skip?: number;
   limit?: number;
@@ -109,9 +111,33 @@ export function postgresqlRecordDocuments(client: PostgresqlPrismaClient, name: 
       invalid('Invalid value for a PostgreSQL record field.');
     return value;
   };
+  const readWhere = (query: PostgresqlPredicates, criteria: Document, dates: readonly RecordDateFilter[] = []) => {
+    const terms = [query.where(criteria, column)];
+    for (const { field, operator, instant } of dates) {
+      if (!Object.hasOwn(dateOperators, operator)) invalid('Unknown date comparison.');
+      const [root, ...path] = postgresqlDocumentPath(field);
+      const { expression, type } = column(root);
+      if (path.length && type !== 'json') invalid('Expected a JSON record field.');
+      if (instant === null) {
+        terms.push('FALSE');
+        continue;
+      }
+      const raw = path.length ? expression + ' #>> ' + query.bind(path) + '::text[]' : expression;
+      terms.push(
+        'redbox.record_date_instant((' +
+          raw +
+          ')::text) ' +
+          dateOperators[operator] +
+          ' ' +
+          query.bind(instant) +
+          '::timestamptz'
+      );
+    }
+    return terms.join(' AND ');
+  };
   const list = async <T = Document>(criteria: Document, options: PostgresqlRecordListOptions = {}): Promise<T[]> => {
     const query = new PostgresqlPredicates();
-    const where = query.where(criteria, column);
+    const where = readWhere(query, criteria, options.dates);
     const sort = Object.entries(options.sort ?? {})
       .map(([field, direction]) => {
         const [root, ...path] = postgresqlDocumentPath(field);
@@ -314,9 +340,9 @@ export function postgresqlRecordDocuments(client: PostgresqlPrismaClient, name: 
       return { modifiedCount: result.rowCount ?? 0 };
     },
     deleteOne: remove,
-    async count(criteria: Document) {
+    async count(criteria: Document, dates?: readonly RecordDateFilter[]) {
       const query = new PostgresqlPredicates();
-      const where = query.where(criteria, column);
+      const where = readWhere(query, criteria, dates);
       const rows = await postgresqlRows<{ total: number }>(
         client,
         'SELECT count(*) AS total FROM ' + table + ' AS r WHERE ' + where,

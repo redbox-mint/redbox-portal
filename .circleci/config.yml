@@ -636,6 +636,7 @@ jobs:
     resource_class: large
     environment:
       FIGSHARE_TEST_MONGO_URI: mongodb://127.0.0.1:27028
+      NAMED_QUERY_TEST_MONGO_URL: mongodb://127.0.0.1:27028
       SIEM_TEST_MONGO_URL: mongodb://127.0.0.1:27028
       HTTP_PILOT_TEST_MONGO_URL: mongodb://127.0.0.1:27028/sr_p4_http
       HTTP_READ_SOLR_PORT: '28983'

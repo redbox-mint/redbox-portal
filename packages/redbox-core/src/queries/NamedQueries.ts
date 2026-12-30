@@ -454,8 +454,12 @@ export namespace Services {
         return this.performUserNamedQuery(resultObjectMapping, mongoQuery, brand, start, rows, sort);
       }
 
+      const datePaths = Object.values(queryParams)
+        .filter(param => param.type === DataType.Date)
+        .map(param => param.path);
       const { total: totalItems, records: results } = await this.input.execute({
         target: collectionName,
+        ...(collectionName === 'record' && datePaths.length ? { datePaths } : {}),
         tenant: String(brand.id),
         expression: mongoQuery,
         start,

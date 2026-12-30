@@ -12,6 +12,8 @@ export interface NamedQueryRequest {
   target: string;
   tenant: string;
   expression: DefinitionValues;
+  /** Record fields declared as dates by the stored query definition. */
+  datePaths?: readonly string[];
   start: number;
   rows?: number;
   sort?: Array<Record<string, 'ASC' | 'DESC'>>;

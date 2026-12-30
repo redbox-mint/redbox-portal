@@ -11,10 +11,13 @@ import { prismaModelFilter } from '../prisma/modelFilter.js';
 import { PersistenceError } from '../errors.js';
 import {
   MongoProjectStage,
+  MongoAndExpr,
+  MongoExprFilter,
   MongoAggFieldRef as Ref,
   MongoAggLiteral as Lit,
   MongoAggOperator as Op,
 } from '@prisma/orm-mongo/query-ast';
+import { extractRecordDates } from './recordDateFilters.js';
 import { recordFields } from '../prisma/storage-contract.js';
 import { postgresqlRepositoryUrl } from '../prisma/postgresqlSelection.js';
 
@@ -125,10 +128,11 @@ export async function executeStorageQuery(
           'named-query-compatibility',
           'Declare record extension fields before querying them.'
         );
+    const dates = extractRecordDates(where, request.datePaths ?? []);
     if (postgresqlRepositoryUrl(app, 'record')) {
       const sql = await (await import('./postgresqlRecords.js')).postgresqlRecords(app);
       return persistenceOperation(app, async () => {
-        const total = count ? await sql!.active.count(where) : 0;
+        const total = count ? await sql!.active.count(where, dates) : 0;
         const rows =
           count && !total
             ? []
@@ -137,6 +141,7 @@ export async function executeStorageQuery(
                 skip: request.start,
                 limit: request.rows,
                 snapshot: true,
+                dates,
               });
         return { total, records: rows.map(row => projectPostgresqlRecord(row, request.select ?? fields)) };
       });
@@ -144,7 +149,27 @@ export async function executeStorageQuery(
     const client = await prismaDatabase(app, 'redboxStorage');
     return persistenceOperation(app, async () => {
       const runtime = await client.runtime();
-      const filtered = client.query.from('record').match(prismaModelFilter(where, ['_id']));
+      const filters = [prismaModelFilter(where, ['_id'])];
+      for (const { field, operator, instant } of dates) {
+        const stored = Op.of('$convert', {
+          input: Ref.of(field),
+          to: Lit.of('date'),
+          onNull: Lit.of(null),
+          onError: Lit.of(null),
+        });
+        // Failed conversions never match, including upper bounds and inequality.
+        filters.push(
+          MongoExprFilter.of(
+            instant === null
+              ? Lit.of(false)
+              : Op.of('$and', [
+                  Op.of('$ne', [stored, Lit.of(null)]),
+                  Op.of(operator, [stored, Op.of('$toDate', Lit.of(instant))]),
+                ])
+          )
+        );
+      }
+      const filtered = client.query.from('record').match(filters.length === 1 ? filters[0] : MongoAndExpr.of(filters));
       const total = count ? Number((await runtime.query(filtered.count('total').build()).toArray())[0]?.total ?? 0) : 0;
       const sorted = Object.keys(sort).length ? filtered.sort(sort) : filtered;
       const skipped = request.start ? sorted.skip(request.start) : sorted;
