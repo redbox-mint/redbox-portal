@@ -1,6 +1,8 @@
 import { referenceErrors } from '../actions/reference.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { createReadStream } from 'node:fs';
+import { compose } from 'node:stream';
+import { responseEncoding, staticAssetEncoder } from './responseCompression.js';
 import { stat } from 'node:fs/promises';
 import type { PageArtifacts } from '../../pages/Artifacts.js';
 import { applyPageHeaders, type PageHeaderInput } from '../../pages/headers.js';
@@ -87,7 +89,7 @@ function sendAssetFailure(request: FastifyRequest, reply: FastifyReply) {
   });
 }
 /** Declared artifact only. No directory indexes, redirects or plugin file roots. */
-export async function sendAssetFile(request: FastifyRequest, reply: FastifyReply, file: string) {
+export async function sendAssetFile(request: FastifyRequest, reply: FastifyReply, file: string, compress = false) {
   const metadata = await stat(file);
   preserveAssetFailureHeaders(reply);
   // sendFile supplies defaults only for truthy-header misses; installed hooks
@@ -98,6 +100,7 @@ export async function sendAssetFile(request: FastifyRequest, reply: FastifyReply
     reply.type(mime.contentType(mime.lookup(file) || 'application/octet-stream') || 'application/octet-stream');
   // The production Express host disables generated ETags, including sendFile.
   if (assetPreconditionFailed(request, reply)) return sendAssetFailure(request, reply);
+  const encoding = compress ? responseEncoding(request, reply, metadata.size, true) : undefined;
   if (
     sendFreshResponse(request, reply, reply.statusCode, () => {
       // send.removeContentHeaderFields adds these to the shared 304 cleanup.
@@ -127,8 +130,13 @@ export async function sendAssetFile(request: FastifyRequest, reply: FastifyReply
       reply.code(206).header('Content-Range', `bytes ${start}-${end}/${metadata.size}`);
     }
   }
-  reply.header('Content-Length', Math.max(0, end - start + 1));
-  await sendReadStream(reply, createReadStream(file, end >= 0 ? { start, end } : {}));
+  const source = createReadStream(file, end >= 0 ? { start, end } : {});
+  if (encoding) {
+    await sendReadStream(reply, compose(source, staticAssetEncoder(reply, encoding)));
+  } else {
+    reply.header('Content-Length', Math.max(0, end - start + 1));
+    await sendReadStream(reply, source);
+  }
 }
 export async function serveStaticAsset(
   request: FastifyRequest,
@@ -136,7 +144,8 @@ export async function serveStaticAsset(
   artifacts: PageArtifacts,
   rootContext: string,
   headers: PageHeaderInput,
-  beforeSend: () => Promise<unknown>
+  beforeSend: () => Promise<unknown>,
+  compress = false
 ) {
   if (!['GET', 'HEAD'].includes(request.method)) return;
   const relative = relativeAssetPath(request.raw.url ?? request.url, rootContext);
@@ -171,7 +180,7 @@ export async function serveStaticAsset(
   }
   reply.header('X-Content-Type-Options', 'nosniff');
   try {
-    await sendAssetFile(request, reply, file);
+    await sendAssetFile(request, reply, file, compress);
   } catch (error) {
     return pagePreparationFailure(request, reply, error);
   }

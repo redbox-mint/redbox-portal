@@ -54,6 +54,14 @@ configuration and existing-volume index preparation.
 
 For detailed testing instructions, see [support/wiki/ReDBox-Automated-Tests.md](support/wiki/ReDBox-Automated-Tests.md).
 
+## Response compression
+
+Fastify leaves response compression off by default in every environment. If
+your reverse proxy does not compress responses, set
+`REDBOX_HTTP_COMPRESSION_ENABLED=true` and restart the portal. See the
+[configuration guide](support/wiki/Configuration-Guide.md#response-compression)
+for eligible responses and migration from Sails.
+
 ## Support
 
 For more information, visit the [Redbox Portal Wiki](https://github.com/redbox-mint/redbox-portal/wiki).

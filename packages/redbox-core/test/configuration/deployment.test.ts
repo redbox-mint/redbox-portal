@@ -10,6 +10,33 @@ import {
 } from '../../src/configuration/index.js';
 
 describe('deployment conversion', () => {
+  it('keeps compression opt-in and converts explicit deployment choices without accepting truthy strings', async () => {
+    for (const environment of ['production', 'development', 'docker', 'test']) {
+      const config = await loadDeploymentConfiguration({ environment, env: {} });
+      assert.equal(config.server.compression?.enabled, false);
+    }
+    for (const enabled of [true, false, 'true', 'false']) {
+      const config = resolveStartupConfiguration({
+        schema: deploymentSchema,
+        core: deploymentDefaults('production'),
+        application: convertLegacyDeployment({ http: { compression: { enabled } } }),
+      });
+      assert.equal(config.server.compression?.enabled, String(enabled) === 'true');
+    }
+    const legacy = { sails_http__compression__enabled: 'true' };
+    const enabled = await loadDeploymentConfiguration({
+      environment: 'production',
+      env: convertLegacyEnvironment(legacy),
+    });
+    assert.equal(enabled.server.compression?.enabled, true);
+    const disabled = await loadDeploymentConfiguration({
+      environment: 'development',
+      env: convertLegacyEnvironment({ ...legacy, REDBOX_HTTP_COMPRESSION_ENABLED: 'false' }),
+    });
+    assert.equal(disabled.server.compression?.enabled, false);
+    await assert.rejects(loadDeploymentConfiguration({ env: { REDBOX_HTTP_COMPRESSION_ENABLED: '1' } }));
+  });
+
   it('retains distinct datastores, session/auth and storage and converts host/proxy/root paths', () => {
     const legacy = {
       port: 1600,

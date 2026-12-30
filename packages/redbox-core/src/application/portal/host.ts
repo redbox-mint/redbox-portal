@@ -1,6 +1,7 @@
 import { portalCompanion } from './rawHttp.js';
 import { datastreamReadGuard } from '../../http/fastify/datastreamReads.js';
 import { datastreamReadRoutes } from '../../http/datastreamRoutes.js';
+import { compressPublicResponse } from '../../http/fastify/responseCompression.js';
 import { relativeAssetPath, serveStaticAsset } from '../../http/fastify/assets.js';
 import { sendPageError } from '../../http/fastify/pages.js';
 import { httpReplySubmitted } from '../../http/fastify/errorBoundary.js';
@@ -106,6 +107,7 @@ export async function createPortalFastifyHost(
   } satisfies ProductionCsrfInput);
   if (resolved.pages) resolved.pages.csrfToken = csrf.generateToken;
   const trustProxy = settings.host.trustProxy;
+  const compress = portal.config.server.compression?.enabled === true;
   const hostOptions = {
     owner,
     hostname: settings.host.hostname,
@@ -146,7 +148,8 @@ export async function createPortalFastifyHost(
               sessionMaxAgeMs: portal.config.redboxSession.cookie?.maxAge,
               noCache: resolved.pages!.noCache,
             },
-            beforeSend
+            beforeSend,
+            compress
           )
       : undefined,
     pageNotFound: resolved.pages
@@ -350,6 +353,7 @@ export async function createPortalFastifyHost(
         }
         await input.prepare?.();
         const sessions = await prepareNativeSessions(app, owner, settings.session);
+        if (compress) app.addHook('onSend', compressPublicResponse);
         resolved.raw?.bindAuthentication(async credential => {
           const identity = input.authentication().identity;
           if (credential.authorization !== undefined) {

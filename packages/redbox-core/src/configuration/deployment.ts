@@ -193,6 +193,7 @@ export const deploymentSchema = z
         publicUrl: z.url().regex(/^https?:\/\//),
         rootContext: z.string().refine(value => value === '' || /^\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+$/.test(value)),
         trustProxy: z.union([z.boolean(), z.number().int().nonnegative(), z.array(z.string().min(1))]),
+        compression: z.object({ enabled: z.boolean() }).strict().optional(),
         stopDeadlineMs: positive.max(2_147_483_647),
       })
       .strict(),
@@ -250,6 +251,7 @@ export function deploymentDefaults(environment = 'development'): ConfigurationLa
         publicUrl: 'http://localhost:1500',
         rootContext: '',
         trustProxy: false,
+        compression: { enabled: false },
         stopDeadlineMs: 30_000,
       },
       datastores,
@@ -286,6 +288,7 @@ export const deploymentEnvironmentInputs: Readonly<Record<string, ConfigurationI
   REDBOX_PUBLIC_URL: text(['server', 'publicUrl']),
   REDBOX_ROOT_CONTEXT: text(['server', 'rootContext']),
   REDBOX_TRUST_PROXY: json(['server', 'trustProxy']),
+  REDBOX_HTTP_COMPRESSION_ENABLED: json(['server', 'compression', 'enabled']),
   REDBOX_STOP_DEADLINE_MS: number(['server', 'stopDeadlineMs']),
   REDBOX_MONGODB_URL: text(['datastores', 'mongodb', 'url']),
   REDBOX_STORAGE_MONGODB_URL: text(['datastores', 'redboxStorage', 'url']),
@@ -331,7 +334,13 @@ export function convertLegacyDeployment(
     } else if (key === 'http' && isConfigurationObject(value)) {
       for (const [setting, entry] of Object.entries(value)) {
         if (setting === 'rootContext' || setting === 'trustProxy') server[setting] = entry;
-        else
+        else if (setting === 'compression' && isConfigurationObject(entry)) {
+          const enabled = entry.enabled;
+          server.compression = {
+            ...entry,
+            enabled: enabled === 'true' || enabled === 'false' ? enabled === 'true' : enabled,
+          };
+        } else
           throw new ConfigurationError(
             source,
             'http.' + setting,
@@ -359,6 +368,7 @@ export function convertLegacyEnvironment(
     sails_appUrl: 'REDBOX_PUBLIC_URL',
     sails_http__rootContext: 'REDBOX_ROOT_CONTEXT',
     sails_http__trustProxy: 'REDBOX_TRUST_PROXY',
+    sails_http__compression__enabled: 'REDBOX_HTTP_COMPRESSION_ENABLED',
     sails_datastores__mongodb__url: 'REDBOX_MONGODB_URL',
     sails_datastores__redboxStorage__url: 'REDBOX_STORAGE_MONGODB_URL',
     sails__redboxSession_secret: 'REDBOX_SESSION_SECRET',

@@ -107,6 +107,7 @@ operational mapping; do not drop them merely to make the converter succeed.
 | `port`, `host`, `appUrl` | `server.port`, `server.hostname`, `server.publicUrl`. |
 | `http.rootContext`, `http.trustProxy` | `server.rootContext`, `server.trustProxy`; URL root must be empty or an absolute path without a trailing slash. |
 | `agendaQueue` options/jobs | Retained, jobs merged by name; declaration does not enable processing. |
+| `http.compression.enabled` | `server.compression.enabled` controls compression of eligible public responses. Defaults to false in every environment. |
 | `http.middleware`, `hooks`, `globals`, `blueprints`, bootstrap callbacks | Unsupported; port the actual capability to named extension/host lifecycle operations. |
 | `_delete`, `_dontMerge`, service/controller injection and config-time writes | Unsupported in startup data; explicitly replace arrays, declare selected factories and await named bootstrap work. |
 
@@ -121,7 +122,7 @@ declared types.
 
 Canonical inputs: `REDBOX_PORT`, `REDBOX_HOSTNAME`, `REDBOX_PUBLIC_URL`,
 `REDBOX_ROOT_CONTEXT`, `REDBOX_TRUST_PROXY` (JSON boolean, hop count or trusted
-address list), `REDBOX_STOP_DEADLINE_MS`, `REDBOX_MONGODB_URL`,
+address list), `REDBOX_HTTP_COMPRESSION_ENABLED` (boolean), `REDBOX_STOP_DEADLINE_MS`, `REDBOX_MONGODB_URL`,
 `REDBOX_STORAGE_MONGODB_URL`, `REDBOX_SESSION_SECRET`,
 `REDBOX_SESSION_MONGODB_URL`, `REDBOX_AGENDA_BACKEND`,
 `REDBOX_AGENDA_MONGODB_URL`, `REDBOX_AGENDA_COLLECTION`,
@@ -140,7 +141,7 @@ PDF and provider callbacks receive this canonical application URL. Browser clien
 provided separately and appended once.
 
 `convertLegacyEnvironment` is an explicit preparation helper. It converts
-`sails_port/host/appUrl`, `sails_http__rootContext/trustProxy`,
+`sails_port/host/appUrl`, `sails_http__rootContext/trustProxy`, `sails_http__compression__enabled`,
 `sails_datastores__mongodb__url/redboxStorage__url`,
 `sails_redboxSession__secret/mongoUrl` and `sails__redboxSession_secret/mongoUrl`.
 Both characterized Agenda spellings, `sails__agendaQueue_options_<key>` and

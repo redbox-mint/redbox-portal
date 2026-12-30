@@ -6,6 +6,25 @@ Much like in ReDBox 1.8+, it is recommended that you keep your configuration cha
 
 See the sample customisation repository for an example.
 
+## Response compression
+
+Fastify sends uncompressed responses by default, including in development and
+Docker. To enable app compression, set `server.compression.enabled` to `true`
+in deployment configuration or set `REDBOX_HTTP_COMPRESSION_ENABLED=true` and
+restart. Leave it off if a reverse proxy handles compression. Use `false` to
+disable it explicitly.
+
+The portal negotiates Brotli, gzip or deflate for successful GET responses of
+1 KiB through 8 MiB. Eligible content includes registered static JavaScript, CSS
+and SVG assets, and buffered text, XML or JSON explicitly marked public.
+Private and no-store responses, HTML pages, application streams, file downloads,
+ranges, responses with validators such as ETags or content digests, and responses
+that set cookies retain their original bytes. The server respects existing
+encodings, `Cache-Control: no-transform` and `X-Accel-Buffering: no`.
+
+The explicit migration helpers convert `http.compression.enabled` and
+`sails_http__compression__enabled`. Use the native names above in v6 deployments.
+
 ## Explicit v6 startup configuration
 
 The Fastify executable, `app.mjs`, awaits explicitly selected CommonJS/ESM data
