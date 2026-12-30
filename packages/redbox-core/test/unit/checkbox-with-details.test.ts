@@ -9,6 +9,8 @@ import {
   formValidatorsSharedDefinitions,
   handlebarsCompile,
 } from '@researchdatabox/sails-ng-common';
+import { FormProjection } from '../../src/forms/FormProjection.js';
+import { editableFormRowPaths } from '../../src/utilities/FormSaveMetadata.js';
 import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor.js';
 import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor.js';
 import { ContextVariablesFormConfigVisitor } from '../../src/visitor/context-variables.visitor.js';
@@ -139,7 +141,10 @@ describe('Checkbox with details form', () => {
       translate: key => (key === '@volume-default' ? '10 GB' : key),
     });
     const edit = await new ClientFormConfigVisitor(consoleLogger).start({ form, formMode: 'edit' });
-    const [top, repeated] = edit!.componentDefinitions;
+    assert(edit);
+    const schema = await new FormProjection(consoleLogger).buildEditSaveSchema(edit);
+    assert.deepEqual(editableFormRowPaths(schema), ['["formats"]', '["projects"]', '["projects",null,"formats"]']);
+    const [top, repeated] = edit.componentDefinitions;
     assert.deepEqual(top.model?.config?.value, formats);
     assert.deepEqual(repeated.model?.config?.value, [{ formats }]);
     const repeatedField = (
@@ -154,6 +159,19 @@ describe('Checkbox with details form', () => {
         ['10 GB', null]
       );
       assert.equal(config.detailFieldsByValue![other][0].model?.config?.value, 'Format notes');
+    }
+  });
+
+  it('rejects authored runtime values in shared and option-specific detail fields', async () => {
+    for (const shared of [true, false]) {
+      const field = definition();
+      const config = field.component.config!;
+      const detail = shared ? config.detailFields![0] : config.detailFieldsByValue![other][0];
+      detail.model!.config!.value = 'Unexpected authored value';
+      await assert.rejects(
+        new ConstructFormConfigVisitor(consoleLogger).start({ data: frame(field), formMode: 'edit' }),
+        /Use 'model.config.defaultValue' in form config instead of 'model.config.value'/
+      );
     }
   });
 

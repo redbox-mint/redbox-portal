@@ -313,18 +313,18 @@ export class FormProjection {
         return;
       }
 
-      const nestedArrays = ['componentDefinitions', 'tabs', 'panels', 'headerActions'];
-      nestedArrays.forEach(key => {
-        const nested = componentConfig[key];
-        if (Array.isArray(nested)) {
-          nested.forEach(item => stripComponent(item as Record<string, unknown>));
-        }
-      });
+      const stripFields = (fields: unknown) => {
+        if (Array.isArray(fields)) fields.forEach(stripComponent);
+      };
+      for (const key of ['componentDefinitions', 'tabs', 'panels', 'headerActions', 'detailFields']) {
+        stripFields(componentConfig[key]);
+      }
+      const byValue = componentConfig.detailFieldsByValue;
+      if (byValue && typeof byValue === 'object') Object.values(byValue).forEach(stripFields);
 
       const elementTemplate = componentConfig.elementTemplate;
-      if (_.isPlainObject(elementTemplate)) {
-        stripComponent(elementTemplate as Record<string, unknown>);
-      }
+      // A constructed repeatable template can be a component instance.
+      if (isPermittedChangesSchemaObject(elementTemplate)) stripComponent(elementTemplate);
     };
 
     const componentDefinitions = result.componentDefinitions;
