@@ -23,7 +23,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'288293cf532600e92a920f40273071d01f262aa1945e233fa6de00162f456c63'>;
+  StorageHashBase<'a8e12b4d702026ef4b7cb0bbef5db89033b4199bb158ba65c4728b5c2b339826'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
@@ -783,6 +783,7 @@ export namespace Models {
     dateCreated: FieldOutputTypes['redbox']['Record']['dateCreated'];
     figshareSyncIntent: FieldOutputTypes['redbox']['Record']['figshareSyncIntent'];
     harvestId: FieldOutputTypes['redbox']['Record']['harvestId'];
+    harvestSource: FieldOutputTypes['redbox']['Record']['harvestSource'];
     id: FieldOutputTypes['redbox']['Record']['id'];
     incarnationId: FieldOutputTypes['redbox']['Record']['incarnationId'];
     lastSaveDate: FieldOutputTypes['redbox']['Record']['lastSaveDate'];
@@ -3891,6 +3892,12 @@ type ContractBase = Omit<
                 readonly harvestId: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly harvestSource: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -8224,6 +8231,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly harvestSource: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -8363,6 +8374,7 @@ type ContractBase = Omit<
                 readonly dateCreated: { readonly column: 'dateCreated' };
                 readonly figshareSyncIntent: { readonly column: 'figshareSyncIntent' };
                 readonly harvestId: { readonly column: 'harvestId' };
+                readonly harvestSource: { readonly column: 'harvestSource' };
                 readonly id: { readonly column: '_id' };
                 readonly incarnationId: { readonly column: 'incarnationId' };
                 readonly lastSaveDate: { readonly column: 'lastSaveDate' };

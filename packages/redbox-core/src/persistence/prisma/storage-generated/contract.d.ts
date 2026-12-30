@@ -22,7 +22,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'71a91406db5dafbba548fd5de9947ef7153268fa6fb13db0440ff8790265f395'>;
+  StorageHashBase<'e12bf22d82bd54bc9ec249383410ae5accd580783b8e59c8982f812533ccbccc'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -115,6 +115,7 @@ export namespace Models {
     dateCreated: FieldOutputTypes['__unbound__']['Record']['dateCreated'];
     figshareSyncIntent: FieldOutputTypes['__unbound__']['Record']['figshareSyncIntent'];
     harvestId: FieldOutputTypes['__unbound__']['Record']['harvestId'];
+    harvestSource: FieldOutputTypes['__unbound__']['Record']['harvestSource'];
     incarnationId: FieldOutputTypes['__unbound__']['Record']['incarnationId'];
     lastSaveDate: FieldOutputTypes['__unbound__']['Record']['lastSaveDate'];
     lifecycleOperationId: FieldOutputTypes['__unbound__']['Record']['lifecycleOperationId'];
@@ -470,6 +471,18 @@ type ContractBase = Omit<
                       ];
                     };
                     readonly harvestId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly harvestSource: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly incarnationId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly lastSaveDate: { readonly bsonType: readonly ['null', 'string'] };
                     readonly lifecycleOperationId: {
@@ -1051,6 +1064,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly harvestSource: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
               readonly incarnationId: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -1116,6 +1133,7 @@ type ContractBase = Omit<
                 readonly dateCreated: { readonly field: 'dateCreated' };
                 readonly figshareSyncIntent: { readonly field: 'figshareSyncIntent' };
                 readonly harvestId: { readonly field: 'harvestId' };
+                readonly harvestSource: { readonly field: 'harvestSource' };
                 readonly incarnationId: { readonly field: 'incarnationId' };
                 readonly lastSaveDate: { readonly field: 'lastSaveDate' };
                 readonly lifecycleOperationId: { readonly field: 'lifecycleOperationId' };

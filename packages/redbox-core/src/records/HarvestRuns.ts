@@ -1,3 +1,4 @@
+import { serializeRedboxCanonicalJsonV1 } from '../record-contract/canonical-json.js';
 import { HarvestHistory } from '../queries/HarvestHistory.js';
 import { toRunModel, toChunkModel } from '../queries/harvestModels.js';
 import _ = require('lodash');
@@ -45,6 +46,12 @@ import type {
 import type { StorageService } from '../StorageService.js';
 
 type AnyRecord = Record<string, unknown>;
+type LegacyHarvestSource = {
+  algorithm: 'redbox-legacy-harvest-source-v2';
+  metadataHash: string;
+  actorHash: string;
+  mode: 'merge' | 'replace';
+};
 type RecordTypeWithName = RecordTypeModel & { name?: string };
 type HarvestRecordEventCreateInput = Omit<HarvestRecordEventRow, 'id'>;
 type TrackedOperation = HarvestOperation | 'invalid';
@@ -258,6 +265,32 @@ export namespace Services {
       return _.isEqual(meta1, meta2);
     }
 
+    private legacyHarvestSource(
+      metadata: AnyRecord,
+      merge: boolean,
+      brand: BrandingModel,
+      user: UserModel
+    ): LegacyHarvestSource | undefined {
+      try {
+        // A feed must be re-evaluated if its actor gains or loses a role in this brand.
+        const ids = new Set((user?.roles ?? []).map(role => role.id).filter(Boolean));
+        const names = new Set((brand.roles ?? []).map(role => role.name));
+        const roles = [...names].filter(name => ids.has(brand.roles.find(role => role.name === name)?.id ?? '')).sort();
+        const actor = { id: user?.id ?? '', username: user?.username ?? '', roles };
+        const hash = (data: unknown) =>
+          createHash('sha256').update(serializeRedboxCanonicalJsonV1(data), 'utf8').digest('hex');
+        return {
+          algorithm: 'redbox-legacy-harvest-source-v2',
+          metadataHash: hash(metadata),
+          actorHash: hash(actor),
+          mode: merge ? 'merge' : 'replace',
+        };
+      } catch {
+        // Non-JSON internal requests still use the exact stored metadata comparison.
+        return undefined;
+      }
+    }
+
     private harvestStorage(): Pick<StorageService, 'findHarvestRecords'> {
       const storage = this.input.storage;
       if (!storage || typeof storage.findHarvestRecords !== 'function')
@@ -320,11 +353,12 @@ export namespace Services {
       oid: string,
       harvestId: string,
       user: UserModel,
-      context: RecordSaveContext | undefined
+      context: RecordSaveContext | undefined,
+      harvestSource?: LegacyHarvestSource
     ): Promise<APIHarvestResponse> {
       const shouldMerge = updateMode === 'merge';
       try {
-        const record: RecordModel = await this.input.records.getMeta(oid);
+        const record: RecordModel = _.cloneDeep(await this.input.records.getMeta(oid));
         if (_.isEmpty(record)) {
           return new APIHarvestResponse(
             harvestId,
@@ -339,6 +373,9 @@ export namespace Services {
           (record['metaMetadata'] as unknown as AnyRecord)['sourceMetadata'] = `${sourceMetadata}`;
         }
 
+        // Only commit the signature with its record. Invalidate it when another
+        // ingestion path changes the metadata, retaining the original for rollback.
+        record['harvestSource'] = harvestSource ?? null;
         const response = await this.input.records.updateMetaInternal({
           actor: { kind: 'service', id: 'HarvestRunService.legacyUpdateHarvestRecord' },
           authorization: {
@@ -381,11 +418,13 @@ export namespace Services {
       harvestId: string,
       updateMode: string,
       user: UserModel,
-      context: RecordSaveContext | undefined
+      context: RecordSaveContext | undefined,
+      harvestSource?: LegacyHarvestSource
     ): Promise<APIHarvestResponse> {
       const metadata = body?.['metadata'];
       const workflowStage = body?.['workflowStage'];
       const request: AnyRecord = {};
+      if (harvestSource) request['harvestSource'] = harvestSource;
       if (updateMode !== 'create') {
         request['harvestId'] = harvestId;
       }
@@ -507,7 +546,7 @@ export namespace Services {
       committedRevision?: number;
     }> {
       try {
-        const record: RecordModel = await this.input.records.getMeta(oid);
+        const record: RecordModel = _.cloneDeep(await this.input.records.getMeta(oid));
         if (_.isEmpty(record)) {
           return {
             success: false,
@@ -517,6 +556,7 @@ export namespace Services {
         }
 
         const previousRecord = _.cloneDeep(record);
+        record['harvestSource'] = null;
 
         const sourceMetadata = metadata['sourceMetadata'];
         if (!_.isEmpty(sourceMetadata)) {
@@ -1374,6 +1414,8 @@ export namespace Services {
 
         const metadata = (_.isPlainObject(record['metadata']) ? record['metadata'] : undefined) as
           AnyRecord | undefined;
+        const newMetadata = (metadata?.data ?? {}) as AnyRecord;
+        const harvestSource = this.legacyHarvestSource(newMetadata, merge, brand, user);
         const existingRecord = await this.findExistingHarvestRecord(harvestId, recordType, this.resolveBrandId(brand));
         if (existingRecord[0] && !this.canUseExistingRecord(brand, user, existingRecord[0], saveContext)) {
           responses.push(new APIHarvestResponse(harvestId, '', false, 'Access Denied'));
@@ -1384,11 +1426,12 @@ export namespace Services {
             await this.legacyCreateHarvestRecord(
               brand,
               recordTypeModel,
-              (metadata?.data ?? {}) as AnyRecord,
+              newMetadata,
               harvestId,
               'update',
               user,
-              saveContext
+              saveContext,
+              harvestSource
             )
           );
           continue;
@@ -1397,8 +1440,10 @@ export namespace Services {
         const updateMode = merge ? 'merge' : 'update';
         const oid = String(existingRecord[0]?.redboxOid ?? '');
         const oldMetadata = (existingRecord[0]?.metadata ?? {}) as AnyRecord;
-        const newMetadata = (metadata?.data ?? {}) as AnyRecord;
-        if (this.isMetadataEqual(newMetadata, oldMetadata)) {
+        if (
+          this.isMetadataEqual(newMetadata, oldMetadata) ||
+          (harvestSource && _.isEqual(existingRecord[0].harvestSource, harvestSource))
+        ) {
           responses.push(
             new APIHarvestResponse(
               harvestId,
@@ -1419,7 +1464,8 @@ export namespace Services {
             oid,
             harvestId,
             user,
-            saveContext
+            saveContext,
+            harvestSource
           )
         );
       }

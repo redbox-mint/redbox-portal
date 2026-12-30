@@ -82,6 +82,7 @@ export const contract = defineContract({ namespaces: ['redbox'] }, ({ field, mod
           previousWorkflow: field.json().optional(),
           notification: field.json().optional(),
           figshareSyncIntent: field.json().optional(),
+          harvestSource: field.json().optional(),
           recordVersion: number().optional(),
           dateCreated: text().optional(),
           lastSaveDate: text().optional(),

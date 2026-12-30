@@ -59,6 +59,30 @@ describeMongo('Record pagination with MongoDB', function () {
     }
   });
 
+  it('reads the committed source signature when looking up a harvested record', async () => {
+    const harvestId = randomUUID();
+    const harvestSource = {
+      algorithm: 'redbox-legacy-harvest-source-v2',
+      mode: 'replace',
+      metadataHash: 'source',
+      actorHash: 'actor',
+    };
+    const collection = client.db(databaseName).collection('record');
+    const { insertedId } = await collection.insertOne({
+      redboxOid: randomUUID(),
+      harvestId,
+      harvestSource,
+      metaMetadata: { brandId: brand.id, type: 'rdmp' },
+    });
+    try {
+      const records = await service.findHarvestRecords([harvestId], 'rdmp', brand.id);
+      expect(records).to.have.length(1);
+      expect(records[0].harvestSource).to.deep.equal(harvestSource);
+    } finally {
+      await collection.deleteOne({ _id: insertedId });
+    }
+  });
+
   describe('deleted title filtering', function () {
     const filterPackage = 'deleted-title-filter-test';
     const titleFixtures = [

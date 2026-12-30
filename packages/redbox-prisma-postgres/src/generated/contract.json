@@ -4778,6 +4778,13 @@
                   "kind": "scalar"
                 }
               },
+              "harvestSource": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/jsonb@1",
+                  "kind": "scalar"
+                }
+              },
               "id": {
                 "nullable": false,
                 "type": {
@@ -5023,6 +5030,9 @@
                 },
                 "harvestId": {
                   "column": "harvestId"
+                },
+                "harvestSource": {
+                  "column": "harvestSource"
                 },
                 "id": {
                   "column": "_id"
@@ -10027,6 +10037,11 @@
                   "dataType": "pg/text",
                   "nullable": true
                 },
+                "harvestSource": {
+                  "codecId": "pg/jsonb@1",
+                  "dataType": "pg/jsonb",
+                  "nullable": true
+                },
                 "incarnationId": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -11602,7 +11617,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "288293cf532600e92a920f40273071d01f262aa1945e233fa6de00162f456c63"
+    "storageHash": "a8e12b4d702026ef4b7cb0bbef5db89033b4199bb158ba65c4728b5c2b339826"
   },
   "capabilities": {
     "postgres": {

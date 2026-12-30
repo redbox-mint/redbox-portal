@@ -35,6 +35,7 @@ const recordTables = {
       'previousWorkflow',
       'notification',
       'figshareSyncIntent',
+      'harvestSource',
     ],
   },
   deletedrecord: {

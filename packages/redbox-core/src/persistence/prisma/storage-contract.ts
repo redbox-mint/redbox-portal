@@ -5,6 +5,7 @@ export const recordFields = {
   _id: field.objectId(),
   redboxOid: field.string().optional(),
   harvestId: field.string().optional(),
+  harvestSource: field.json().optional(),
   revision: field.double().optional(),
   incarnationId: field.string().optional(),
   lifecycleOperationId: field.string().optional(),

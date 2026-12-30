@@ -160,8 +160,15 @@ describe('Prisma PostgreSQL persistence', function () {
       }
       await identity.insertOne({ redboxOid: oid, incarnationId: 'incarnation' });
       await assert.rejects(identity.insertOne({ redboxOid: oid }), { code: 'duplicate-record' });
+      const harvestSource = {
+        algorithm: 'redbox-legacy-harvest-source-v2',
+        mode: 'replace',
+        metadataHash: 'source',
+        actorHash: 'actor',
+      };
       await records.insertOne({
         redboxOid: oid,
+        harvestSource,
         revision: 0,
         recordVersion: 0,
         incarnationId: 'incarnation',
@@ -175,6 +182,7 @@ describe('Prisma PostgreSQL persistence', function () {
         workflow: { stage: 'draft', stageLabel: null },
       });
       const physical = await db.orm.redbox.Record.where({ redboxOid: oid }).first();
+      assert.deepEqual((await records.findOne(scope))?.harvestSource, harvestSource);
       assert.deepEqual(physical?.auth_view, ['reader']);
       assert.deepEqual(physical?.auth_edit, []);
       assert.deepEqual(physical?.auth_edit_pending, ['pending-editor']);
