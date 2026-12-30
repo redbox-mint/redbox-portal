@@ -9,12 +9,13 @@ import type { IdentityRepositories } from '../persistence/identity/IdentityRepos
 import type { StorageRepositories } from '../persistence/storage/StorageRepositories.js';
 import type { RecordsService } from '../RecordsService.js';
 import { safeIdentityValue } from '../persistence/identity/safety.js';
-import type { UserAttributes } from '../persistence/rows/index.js';
+import type { UserAttributes, UserLinkAttributes } from '../persistence/rows/index.js';
 import type { BrandingModel } from '../model/storage/BrandingModel.js';
 import type { RoleModel } from '../model/storage/RoleModel.js';
 import type { UserModel } from '../model/storage/UserModel.js';
 import { recordServiceChronicle } from '../utilities/serviceChronicle.js';
 export class UserAccountLinkError extends Error {}
+export class RoleMembershipError extends Error {}
 
 export interface UserAdministrationInput {
   readonly repository: IdentityRepositories;
@@ -349,50 +350,61 @@ export namespace Services {
       return this.authenticationAccounts().resolveEffectiveDisabledState(user);
     }
 
+    /** A sign-in filter can omit the primary account. Reuse loaded rows and only fetch missing IDs. */
+    private async primaryUsers(users: UserAttributes[]) {
+      const byId = new Map<string, UserAttributes>();
+      for (const user of users) {
+        if (user.id) byId.set(String(user.id), user);
+      }
+      const missing = new Set<string>();
+      for (const user of users) {
+        const primaryId = String(user.linkedPrimaryUserId ?? '');
+        if (primaryId && !byId.has(primaryId)) missing.add(primaryId);
+      }
+      for (const id of _.chunk([...missing], 5000)) {
+        const rows = await this.input.repository.list('user', { id });
+        for (const row of rows) byId.set(String(row.id), row);
+      }
+      return byId;
+    }
+
+    private applyLinkMetadata(
+      users: UserAttributes[],
+      links: UserLinkAttributes[],
+      primaryUsers: ReadonlyMap<string, UserAttributes>
+    ) {
+      const counts = new Map<string, number>();
+      for (const link of links) {
+        const id = String(link.primaryUserId ?? '');
+        if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      for (const user of users) {
+        user.accountLinkState ||= 'active';
+        user.linkedAccountCount = counts.get(String(user.id)) ?? 0;
+        const id = String(user.linkedPrimaryUserId ?? '');
+        user.effectivePrimaryUsername = (counts.has(id) && primaryUsers.get(id)?.username) || user.username;
+      }
+      return users;
+    }
+
     public async enrichUsersWithLinkMetadata(users: UserAttributes[], brandId?: string): Promise<UserAttributes[]> {
       const links = await this.input.repository.list(
         'userlink',
-        _.isEmpty(brandId) ? { status: 'active' } : { brandId: brandId, status: 'active' }
+        _.isEmpty(brandId) ? { status: 'active' } : { brandId, status: 'active' }
       );
-      const linkCountByPrimary = _.countBy(links as Record<string, unknown>[], (link: Record<string, unknown>) =>
-        String(link.primaryUserId ?? '')
-      );
-      const primaryIds = _.uniq(
-        _.map(links as Record<string, unknown>[], (link: Record<string, unknown>) => String(link.primaryUserId ?? ''))
-      );
-      const primaryUsers = _.isEmpty(primaryIds) ? [] : await this.input.repository.list('user', { id: primaryIds });
-      const primaryUsernamesById = _.reduce(
-        primaryUsers as Record<string, unknown>[],
-        (acc, user) => {
-          acc[String(user.id ?? '')] = String(user.username ?? '');
-          return acc;
-        },
-        {} as Record<string, string>
-      );
-
-      return _.map(users, (user: UserAttributes) => {
-        const enrichedUser = user as UserAttributes & Record<string, unknown>;
-        enrichedUser.accountLinkState = enrichedUser.accountLinkState || 'active';
-        enrichedUser.linkedAccountCount = linkCountByPrimary[String(enrichedUser.id ?? '')] || 0;
-        enrichedUser.effectivePrimaryUsername = _.isEmpty(enrichedUser.linkedPrimaryUserId)
-          ? enrichedUser.username
-          : primaryUsernamesById[String(enrichedUser.linkedPrimaryUserId ?? '')] || enrichedUser.username;
-        return enrichedUser;
-      });
+      return this.applyLinkMetadata(users, links, await this.primaryUsers(users));
     }
 
-    public async enrichUsersWithEffectiveDisabledState<T extends UserAttributes>(users: T[]): Promise<T[]> {
-      const primaryIds = _.uniq(
-        _.compact(_.map(users, (u: T) => (!_.isEmpty(u.linkedPrimaryUserId) ? String(u.linkedPrimaryUserId) : null)))
-      );
-      const primaryUsers = _.isEmpty(primaryIds) ? [] : await this.input.repository.list('user', { id: primaryIds });
-      const primaryUsersById = _.keyBy(primaryUsers as AnyRecord[], (u: AnyRecord) => String(u.id ?? ''));
-
+    public async enrichUsersWithEffectiveDisabledState<T extends UserAttributes>(
+      users: T[],
+      knownPrimaries?: ReadonlyMap<string, UserAttributes>
+    ): Promise<T[]> {
+      const primaryUsersById = knownPrimaries ?? (await this.primaryUsers(users));
       return _.map(users, (user: T) => {
         if (user.loginDisabled === true) {
           user.effectiveLoginDisabled = true;
         } else if (!_.isEmpty(user.linkedPrimaryUserId)) {
-          const primary = primaryUsersById[String(user.linkedPrimaryUserId)];
+          const primary = primaryUsersById.get(String(user.linkedPrimaryUserId));
           if (primary != null && primary.loginDisabled === true) {
             user.effectiveLoginDisabled = true;
             user.disabledByPrimaryUserId = String(primary.id ?? '');
@@ -870,28 +882,26 @@ export namespace Services {
      * Retrieve all users that hold at least one role for the supplied brand.
      * @param brand The brand or brand id to scope the search to.
      */
-    public getUsersForBrand = (brand: BrandingModel | string): Observable<UserModel[]> => {
+    public getUsersForBrand = (
+      brand: BrandingModel | string,
+      signIn?: string,
+      options?: { includeAccountState: boolean }
+    ): Observable<UserModel[]> => {
       const brandId = typeof brand === 'string' ? brand : _.get(brand, 'id');
       if (_.isEmpty(brandId)) {
         return of([]);
       }
 
-      return this.getObservable<UserModel[]>(() =>
-        this.input.repository.list('user', {}, { populate: ['roles'] })
-      ).pipe(
-        flatMap(async (users: UserModel[]) => {
-          const activeLinks = await this.input.repository.list('userlink', {
-            brandId: brandId,
-            status: 'active',
-          });
-          const linkedSecondaryIds = new Set(
-            _.map(activeLinks as AnyRecord[], (link: unknown) => String((link as AnyRecord).secondaryUserId ?? ''))
-          );
-          return _.filter(users, (user: UserModel) => {
-            return this.hasRoleInBrand(user, String(brandId)) || linkedSecondaryIds.has(String(user.id ?? ''));
-          });
-        })
-      );
+      return this.getObservable<UserModel[]>(async () => {
+        const activeLinks = await this.input.repository.list('userlink', { brandId, status: 'active' });
+        const secondaryIds = new Set(activeLinks.map(link => String(link.secondaryUserId)));
+        const users = await this.input.repository.listBrandUsers(brandId, [...secondaryIds], signIn);
+        const members = users.filter(user => this.hasRoleInBrand(user, brandId) || secondaryIds.has(user.id));
+        if (!options?.includeAccountState) return members;
+        const primaryUsers = await this.primaryUsers(members);
+        this.applyLinkMetadata(members, activeLinks, primaryUsers);
+        return this.enrichUsersWithEffectiveDisabledState(members, primaryUsers);
+      });
     };
 
     public getEffectiveUser = (userOrId: unknown): Observable<UserModel | null> => {
@@ -1244,6 +1254,56 @@ export namespace Services {
       );
     };
 
+    private async assertAdminRetained(user: UserModel, retainedIds: (string | number)[], brandId?: string) {
+      const retained = new Set(retainedIds.map(String));
+      for (const role of user.roles ?? []) {
+        if (role.name !== 'Admin' || retained.has(String(role.id))) continue;
+        const branding = typeof role.branding === 'object' ? role.branding.id : String(role.branding);
+        if (brandId !== undefined && branding !== brandId) continue;
+        const members = await firstValueFrom(this.getUsersForBrand(branding));
+        const enriched = await this.enrichUsersWithEffectiveDisabledState(members);
+        if (
+          !enriched.some(
+            member =>
+              member.id !== user.id &&
+              !member.effectiveLoginDisabled &&
+              member.accountLinkState !== 'linked-alias' &&
+              member.roles.some(item => item.id === role.id)
+          )
+        ) {
+          throw new RoleMembershipError('The last active Admin cannot be removed');
+        }
+      }
+    }
+
+    public async removeRoleForBrand(brand: BrandingModel, userId: string, roleId: string, defaultRole?: RoleModel) {
+      const user = await firstValueFrom(this.getUserWithId(userId));
+      const current = this.getRolesForBrand(user, brand.id);
+      if (!user || user.accountLinkState === 'linked-alias' || !current.some(role => role.id === roleId))
+        throw new RoleMembershipError('User membership not found in this brand');
+      const remaining = brand.roles.filter(role => role.id !== roleId && current.some(item => item.id === role.id));
+      if (current.length === 1) {
+        if (!defaultRole || defaultRole.id === roleId || !brand.roles.some(role => role.id === defaultRole.id))
+          throw new RoleMembershipError(
+            'Assign another role first. The only role is the default or the default is unavailable'
+          );
+        remaining.push(defaultRole);
+      }
+      if (!remaining.length) throw new RoleMembershipError('Membership changed. Reload before retrying');
+      await this.assertAdminRetained(
+        user,
+        remaining.map(role => role.id),
+        brand.id
+      );
+      const changed = await this.input.repository.removeRoleMembership(
+        userId,
+        roleId,
+        current.length === 1 ? remaining[0].id : undefined
+      );
+      if (!changed) throw new RoleMembershipError('Membership changed. Reload before retrying');
+      return remaining.map(({ id, name }) => ({ id, name }));
+    }
+
     /** When brandId is supplied, writes only that brand's membership edges. */
     public updateUserRoles = (
       userid: string | number,
@@ -1257,6 +1317,7 @@ export namespace Services {
               return throwError(new Error('Please assign at least one role'));
             }
             const q = async () => {
+              await this.assertAdminRetained(user, newRoleIds, brandId);
               if (brandId === undefined) return this.input.repository.replaceMemberships('user', user.id, newRoleIds);
               const brandRoles = await this.input.repository.list('role', { branding: brandId });
               const brandRoleIds = brandRoles.map(role => role.id);

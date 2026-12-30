@@ -145,6 +145,14 @@ describe('RecordSaveResponse', function () {
       expect(saveTracker.result.oid).to.equal('oid-1');
     });
 
+    it('retains the browser commit revision when the response reflects a later save', function () {
+      const saveTracker = tracker();
+      saveTracker.confirmPrimaryPersistence('oid-1');
+      saveTracker.setConcurrencyMetadata({ savedRevision: 0, revision: 1, currentRevision: 1 });
+      const result = JSON.parse(JSON.stringify(saveTracker.toResponse()));
+      expect(result.concurrency).to.deep.equal({ savedRevision: 0, revision: 1, currentRevision: 1 });
+    });
+
     it('retains only bounded concurrency metadata in detached results', function () {
       const saveTracker = tracker();
       saveTracker.setConcurrencyMetadata({

@@ -230,6 +230,8 @@ describe('record-save issue response schema', function () {
         submittedCandidate: { secret: 'must-not-enter-the-envelope' },
       }).success
     ).to.equal(false);
+    expect(recordConcurrencyMetadataSchema.safeParse({ revision: 1, savedRevision: 0 }).success).to.equal(true);
+    expect(recordConcurrencyMetadataSchema.safeParse({ savedRevision: -1 }).success).to.equal(false);
     expect(recordConcurrencyMetadataSchema.safeParse({ revision: -1 }).success).to.equal(false);
     expect(recordConcurrencyMetadataSchema.safeParse({ resolution: 'server-trust-me' }).success).to.equal(false);
   });

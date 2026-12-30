@@ -96,6 +96,9 @@ describe('FormsService', function () {
     };
 
     installRepositoryFixtures();
+    collaborators.WorkflowStepsService = {
+      getAllForRecordType: sinon.stub().returns(of([{ name: 'draft', starting: true }])),
+    };
     collaborators.BrandingService = {
       getDefault: sinon.stub().returns({ id: 'default-brand' }),
       getBrand: sinon.stub().returns({ id: 'default-brand' }),
@@ -775,6 +778,979 @@ describe('FormsService', function () {
   });
 
   describe('buildClientFormConfig', async function () {
+    for (const mode of ['edit', 'view'] as const) {
+      for (const suppressResolution of [false, true]) {
+        it(`tracks only surviving related sources in ${mode} mode (suppressed=${suppressResolution})`, async function () {
+          const relation = (id: string) => ({
+            id,
+            recordType: 'activity',
+            localField: `metadata.${id}`,
+            foreignField: 'redboxOid',
+            resolution: { metadataFields: ['/title'] },
+          });
+          collaborators.RecordTypesService = {
+            get: sinon.stub().returns(of({ relatedTo: [relation('activity'), relation('private'), relation('mode')] })),
+          };
+          const source = (name: string, relationId: string, required = false): any => ({
+            name,
+            component: { class: 'RelatedObjectDataComponent', config: { relationId, required } },
+          });
+          const item: FormConfigFrame = {
+            name: 'filtered-sources',
+            type: 'plan',
+            componentDefinitions: [
+              { name: 'notes', component: { class: 'SimpleInputComponent' } },
+              source('allowed', 'activity'),
+              { ...source('denied', 'activity', true), constraints: { authorization: { allowRoles: ['Admin'] } } },
+              {
+                name: 'private',
+                constraints: { authorization: { allowRoles: ['Admin'] } },
+                component: {
+                  class: 'GroupComponent',
+                  config: { componentDefinitions: [source('source', 'private', true)] },
+                },
+              },
+              {
+                ...source('wrongMode', 'mode', true),
+                constraints: { allowModes: [mode === 'edit' ? 'view' : 'edit'] },
+              },
+            ],
+          };
+          const resolver = sinon.stub().resolves({ activity: { status: 'empty', records: [], issues: [] } });
+          collaborators.RecordsService = { resolveRelatedMetadata: resolver };
+          const snapshot = JSON.stringify(item);
+          const result = await FormsService.buildClientFormConfig(
+            item,
+            mode,
+            ['Researcher'],
+            {},
+            {},
+            'default',
+            {},
+            { user: { roles: [] }, brand: { id: 'brand-1' }, record: { redboxOid: 'plan' } },
+            false,
+            { suppressRelatedResolution: suppressResolution }
+          );
+          expect(result.relatedRecords.sources.map((source: any) => source.componentPointer)).to.deep.equal([
+            '/allowed',
+          ]);
+          expect(result.relatedRecords.sources[0].required).to.equal(false);
+          expect(resolver.callCount).to.equal(suppressResolution ? 0 : 1);
+          if (!suppressResolution)
+            expect(resolver.firstCall.args[2]).to.deep.equal({
+              relations: [{ relationId: 'activity', required: false }],
+            });
+          expect(JSON.stringify(item)).to.equal(snapshot);
+        });
+      }
+    }
+
+    it('removes readiness sources flattened into view content after hydration', async function () {
+      collaborators.RecordTypesService = {
+        get: sinon
+          .stub()
+          .returns(
+            of({
+              relatedTo: [
+                {
+                  id: 'activity',
+                  recordType: 'activity',
+                  localField: 'metadata.details.reference',
+                  foreignField: 'redboxOid',
+                  resolution: { metadataFields: ['/title'] },
+                },
+              ],
+            })
+          ),
+      };
+      const item: FormConfigFrame = {
+        name: 'flattened-source',
+        type: 'plan',
+        componentDefinitions: [
+          {
+            name: 'details',
+            model: { class: 'GroupModel' },
+            component: {
+              class: 'GroupComponent',
+              config: {
+                componentDefinitions: [
+                  { name: 'reference', component: { class: 'SimpleInputComponent' } },
+                  {
+                    name: 'source',
+                    component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      };
+      const resolver = sinon.stub().resolves({ activity: { status: 'empty', records: [], issues: [] } });
+      collaborators.RecordsService = { resolveRelatedMetadata: resolver };
+      const result = await FormsService.buildClientFormConfig(
+        item,
+        'view',
+        ['Researcher'],
+        { details: { reference: '' } },
+        {},
+        'default',
+        {},
+        { user: { roles: [] }, brand: { id: 'brand-1' }, record: { redboxOid: 'plan' } }
+      );
+      expect(resolver.callCount).to.equal(1);
+      expect(result.componentDefinitions[0].component.class).to.equal('ContentComponent');
+      expect(result.relatedRecords.sources).to.deep.equal([]);
+    });
+
+    it('suppresses inline source reads only for explicit projection builds', async function () {
+      const visitor =
+        require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
+      const resolve = sinon.stub(visitor.prototype, 'resolve').resolves();
+      try {
+        const item = {
+          name: 'projection',
+          componentDefinitions: [{ name: 'title', component: { class: 'SimpleInputComponent' } }],
+        };
+        const access = { user: { roles: [] }, brand: { id: 'brand-1' } };
+        await FormsService.buildClientFormConfig(item, 'edit', [], {}, {}, 'default', {}, access, false, {
+          suppressRelatedResolution: true,
+        });
+        expect(resolve.callCount).to.equal(0);
+        await FormsService.buildClientFormConfig(item, 'edit', [], {}, {}, 'default', {}, access);
+        expect(resolve.callCount).to.equal(1);
+      } finally {
+        resolve.restore();
+      }
+    });
+
+    it('keeps canonical display targets while removing readiness sources excluded by role pruning', async function () {
+      collaborators.RecordTypesService = {
+        get: sinon
+          .stub()
+          .returns(
+            of({
+              relatedTo: [
+                {
+                  id: 'activities',
+                  recordType: 'activity',
+                  localField: 'metadata.activities',
+                  foreignField: 'redboxOid',
+                  resolution: { metadataFields: ['/title'] },
+                },
+              ],
+            })
+          ),
+      };
+      const item: FormConfigFrame = {
+        name: 'plan',
+        type: 'plan',
+        componentDefinitions: [
+          { name: 'notes', component: { class: 'SimpleInputComponent' } },
+          {
+            name: 'title',
+            relatedDisplay: { relationId: 'activities' },
+            component: { class: 'SimpleInputComponent' },
+            constraints: { authorization: { allowRoles: ['editor'] } },
+          },
+          {
+            name: 'source',
+            component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activities', required: true } },
+            constraints: { authorization: { allowRoles: ['editor'] } },
+          },
+        ],
+      };
+      const result = await FormsService.buildClientFormConfig(
+        item,
+        'edit',
+        ['reader'],
+        {},
+        {},
+        'default',
+        {},
+        { user: { roles: [] }, brand: { id: 'brand-1' } }
+      );
+      expect(result.componentDefinitions.map((field: any) => field.name)).to.deep.equal(['notes']);
+      expect(result.relatedRecords.displayTargets).to.deep.equal([
+        { metadataPointer: '/title', relationId: 'activities' },
+      ]);
+      expect(result.relatedRecords.sources).to.deep.equal([]);
+      expect(item).not.to.have.property('relatedRecords');
+    });
+
+    it('prunes denied group and repeatable snapshots from related view forms', async function () {
+      const input = (name: string, denied = false): any => ({
+        name,
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel' },
+        ...(denied ? { constraints: { authorization: { allowRoles: ['Admin'] } } } : {}),
+      });
+      const group = (name: string): any => ({
+        name,
+        model: { class: 'GroupModel' },
+        component: {
+          class: 'GroupComponent',
+          config: {
+            componentDefinitions: [
+              input('reference'),
+              input('secret', true),
+              { ...input('editOnly'), constraints: { allowModes: ['edit'] } },
+            ],
+          },
+        },
+      });
+      const item: any = {
+        name: 'secure-view',
+        type: 'plan',
+        componentDefinitions: [
+          group('group'),
+          {
+            name: 'rows',
+            relatedDisplay: { relationId: 'activity' },
+            model: { class: 'RepeatableModel' },
+            component: { class: 'RepeatableComponent', config: { allowZeroRows: true, elementTemplate: group('') } },
+          },
+          { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } } },
+        ],
+      };
+      collaborators.RecordTypesService = {
+        get: sinon
+          .stub()
+          .returns(
+            of({
+              relatedTo: [
+                {
+                  id: 'activity',
+                  recordType: 'activity',
+                  localField: 'metadata.group.reference',
+                  foreignField: 'redboxOid',
+                  resolution: { metadataFields: ['/title'] },
+                },
+              ],
+            })
+          ),
+      };
+      const visitor =
+        require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
+      const resolve = sinon.stub(visitor.prototype, 'resolve').resolves();
+      try {
+        const result = await FormsService.buildClientFormConfig(
+          item,
+          'view',
+          ['Librarians'],
+          {
+            group: { reference: 'A', secret: 'SECRET', editOnly: 'EDIT_ONLY' },
+            rows: [{ reference: 'B', secret: 'ROW_SECRET', editOnly: 'ROW_EDIT_ONLY' }],
+          },
+          {},
+          'default',
+          {},
+          { user: { username: 'librarian' }, brand: { id: 'brand-1' } }
+        );
+        const serialized = JSON.stringify(result);
+        // Sweep all client carriers, not only the surviving child component list.
+        for (const removed of ['secret', 'SECRET', 'editOnly', 'EDIT_ONLY', 'ROW_SECRET', 'ROW_EDIT_ONLY']) {
+          expect(serialized, removed).not.to.contain(removed);
+        }
+        const container: any = result.componentDefinitions.find((field: {name?:string}) => field.name === 'group');
+        expect(container.component.class).to.equal('ContentComponent');
+        expect(container.model).not.to.exist;
+        expect(container.component.config.content).to.deep.equal({ reference: 'A' });
+        const rows: any = result.componentDefinitions.find((field: {name?:string}) => field.name === 'rows');
+        expect(rows.component.class).to.equal('ContentComponent');
+        expect(rows.component.config.content).to.deep.equal([]);
+      } finally {
+        resolve.restore();
+      }
+    });
+
+    it('filters nested related view carriers using exact literal model keys for both roles', async function () {
+      const input = (name: string, denied = false): any => ({
+        name,
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel' },
+        ...(denied ? { constraints: { authorization: { allowRoles: ['Admin'] } } } : {}),
+      });
+      const snapshot = {
+        reference: 'A',
+        secret: 'DENIED_VALUE',
+        secretPublic: 'PUBLIC',
+        'literal/key~name': 'LITERAL',
+        'literal/key~nameDenied': 'DENIED_LITERAL',
+      };
+      const group = (name: string): any => ({
+        name,
+        model: { class: 'GroupModel', config: name ? { defaultValue: snapshot } : { newEntryValue: snapshot } },
+        component: {
+          class: 'GroupComponent',
+          config: {
+            componentDefinitions: [
+              input('reference'),
+              input('secret', true),
+              input('secretPublic'),
+              input('literal/key~name'),
+              input('literal/key~nameDenied', true),
+            ],
+          },
+        },
+      });
+      const item: any = {
+        name: 'nested-secure-view',
+        type: 'plan',
+        componentDefinitions: [
+          {
+            name: 'outer',
+            model: { class: 'GroupModel' },
+            component: {
+              class: 'GroupComponent',
+              config: {
+                componentDefinitions: [
+                  group('nested'),
+                  {
+                    name: 'rows',
+                    relatedDisplay: { relationId: 'activity' },
+                    model: { class: 'RepeatableModel', config: { defaultValue: [snapshot] } },
+                    component: {
+                      class: 'RepeatableComponent',
+                      config: { allowZeroRows: true, elementTemplate: group('') },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } } },
+        ],
+      };
+      collaborators.RecordTypesService = {
+        get: sinon
+          .stub()
+          .returns(
+            of({
+              relatedTo: [
+                {
+                  id: 'activity',
+                  recordType: 'activity',
+                  localField: 'metadata.outer.nested.reference',
+                  foreignField: 'redboxOid',
+                  resolution: { metadataFields: ['/title'] },
+                },
+              ],
+            })
+          ),
+      };
+      const visitor =
+        require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
+      const resolve = sinon.stub(visitor.prototype, 'resolve').resolves();
+      try {
+        for (const role of ['Librarians', 'Admin']) {
+          const result = await FormsService.buildClientFormConfig(
+            item,
+            'view',
+            [role],
+            {
+              outer: { nested: snapshot, rows: [snapshot] },
+            },
+            {},
+            'default',
+            {},
+            { user: { username: role }, brand: { id: 'brand-1' } },
+            true
+          );
+          const serialized = JSON.stringify(result);
+          if (role === 'Librarians') {
+            for (const denied of ['DENIED_VALUE', 'DENIED_LITERAL', '"secret"', 'literal/key~nameDenied']) {
+              expect(serialized, denied).not.to.contain(denied);
+            }
+          }
+          const outer: any = result.componentDefinitions.find((field: {name?:string}) => field.name === 'outer');
+          const expected =
+            role === 'Admin' ? snapshot : { reference: 'A', secretPublic: 'PUBLIC', 'literal/key~name': 'LITERAL' };
+          expect(outer.component.class).to.equal('ContentComponent');
+          expect(outer.model).not.to.exist;
+          expect(outer.component.config.content).to.deep.equal({ nested: expected });
+        }
+      } finally {
+        resolve.restore();
+      }
+    });
+
+    it('preserves allowed nested content siblings and prunes their denied descendants under a retained ancestor', async function () {
+      const input = (name: string, denied = false): any => ({
+        name,
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel' },
+        ...(denied ? { constraints: { authorization: { allowRoles: ['Admin'] } } } : {}),
+      });
+      const group = (name: string): any => ({
+        name,
+        model: { class: 'GroupModel' },
+        component: {
+          class: 'GroupComponent',
+          config: { componentDefinitions: [input('public'), input('secret', true)] },
+        },
+      });
+      const item: any = {
+        name: 'nested-content-siblings',
+        type: 'plan',
+        componentDefinitions: [
+          {
+            name: 'outer',
+            model: { class: 'GroupModel' },
+            component: {
+              class: 'GroupComponent',
+              config: {
+                componentDefinitions: [
+                  input('reference'),
+                  group('unrelated'),
+                  {
+                    name: 'deniedOnly',
+                    model: { class: 'GroupModel' },
+                    component: { class: 'GroupComponent', config: { componentDefinitions: [input('secret', true)] } },
+                  },
+                  {
+                    name: 'deniedRows',
+                    model: { class: 'RepeatableModel' },
+                    component: {
+                      class: 'RepeatableComponent',
+                      config: {
+                        elementTemplate: {
+                          name: '',
+                          model: { class: 'GroupModel' },
+                          component: {
+                            class: 'GroupComponent',
+                            config: { componentDefinitions: [input('secret', true)] },
+                          },
+                        },
+                      },
+                    },
+                  },
+                  {
+                    name: 'rows',
+                    model: { class: 'RepeatableModel' },
+                    component: { class: 'RepeatableComponent', config: { elementTemplate: group('') } },
+                  },
+                ],
+              },
+            },
+          },
+          { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } } },
+        ],
+      };
+      collaborators.RecordTypesService = {
+        get: sinon
+          .stub()
+          .returns(
+            of({
+              relatedTo: [
+                {
+                  id: 'activity',
+                  recordType: 'activity',
+                  localField: 'metadata.outer.reference',
+                  foreignField: 'redboxOid',
+                  resolution: { metadataFields: ['/title'] },
+                },
+              ],
+            })
+          ),
+      };
+      const visitor =
+        require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
+      const resolve = sinon.stub(visitor.prototype, 'resolve').resolves();
+      try {
+        const metadata = {
+          outer: {
+            reference: 'A',
+            unrelated: { public: 'PUBLIC_GROUP', secret: 'DENIED_GROUP' },
+            rows: [{ public: 'PUBLIC_ROW', secret: 'DENIED_ROW' }],
+            deniedOnly: { secret: 'DENIED_ONLY_GROUP' },
+            deniedRows: [{ secret: 'DENIED_ONLY_ROW' }],
+          },
+        };
+        const result = await FormsService.buildClientFormConfig(
+          item,
+          'view',
+          ['Librarians'],
+          metadata,
+          {},
+          'default',
+          {},
+          { user: { username: 'reader' }, brand: { id: 'brand-1' } }
+        );
+        const outer = result.componentDefinitions.find((field: any) => field.name === 'outer');
+        expect(outer.component.class).to.equal('ContentComponent');
+        expect(outer.component.config.content).to.deep.equal({
+          reference: 'A',
+          unrelated: { public: 'PUBLIC_GROUP' },
+          rows: [{ public: 'PUBLIC_ROW' }],
+        });
+        const serialized = JSON.stringify(result);
+        expect(serialized).to.contain('PUBLIC_GROUP').and.to.contain('PUBLIC_ROW');
+        expect(serialized).not.to.contain('DENIED_');
+      } finally {
+        resolve.restore();
+      }
+    });
+
+    it('keeps authored hidden title carriers and PDF widgets while hydrating inline vocabulary displays', async function () {
+      const binding = (name: string): any => ({
+        name: 'populate',
+        config: {
+          conditionKind: 'jsonpointer',
+          condition: '/source::field.value.changed',
+          target: 'model.value',
+          template: `event.value.status = "resolved" ? event.value.records[0].metadata.${name} : ""`,
+        },
+      });
+      const item: any = {
+        name: 'custom-related-view',
+        type: 'plan',
+        componentDefinitions: [
+          {
+            name: 'heading',
+            component: {
+              class: 'ContentComponent',
+              config: {
+                template: '<h1>{{get formData content ""}}</h1>',
+                content: 'title',
+              },
+            },
+          },
+          {
+            name: 'title',
+            relatedDisplay: { relationId: 'activity' },
+            constraints: { allowModes: ['view'] },
+            overrides: { formModeClasses: { view: { component: 'SimpleInputComponent' } } },
+            component: { class: 'SimpleInputComponent', config: { type: 'hidden', visible: false } },
+            layout: { class: 'DefaultLayout', config: { visible: false } },
+            model: { class: 'SimpleInputModel' },
+          },
+          {
+            name: 'toolbar',
+            overrides: { formModeClasses: { view: { component: 'GroupComponent' } } },
+            component: {
+              class: 'GroupComponent',
+              config: {
+                componentDefinitions: [
+                  {
+                    name: 'pdf',
+                    overrides: { formModeClasses: { view: { component: 'PDFListComponent' } } },
+                    component: {
+                      class: 'PDFListComponent',
+                      config: { downloadBtnLabel: 'Download a PDF of this plan' },
+                    },
+                    model: { class: 'PDFListModel' },
+                  },
+                ],
+              },
+            },
+          },
+          { name: 'reference', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' } },
+          {
+            name: '',
+            overrides: { formModeClasses: { view: { component: 'GroupComponent' } } },
+            component: {
+              class: 'GroupComponent',
+              config: {
+                componentDefinitions: [
+                  {
+                    name: 'title',
+                    relatedDisplay: { relationId: 'activity' },
+                    component: { class: 'SimpleInputComponent' },
+                    model: { class: 'SimpleInputModel' },
+                    expressions: [binding('title')],
+                  },
+                  {
+                    name: 'option',
+                    relatedDisplay: { relationId: 'activity' },
+                    component: {
+                      class: 'DropdownInputComponent',
+                      config: { inlineVocab: true, vocabRef: 'activity-type' },
+                    },
+                    model: { class: 'DropdownInputModel' },
+                    expressions: [binding('option')],
+                  },
+                ],
+              },
+            },
+          },
+          { name: 'source', component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity' } } },
+        ],
+      };
+      collaborators.RecordTypesService = {
+        get: sinon
+          .stub()
+          .returns(
+            of({
+              relatedTo: [
+                {
+                  id: 'activity',
+                  recordType: 'activity',
+                  localField: 'metadata.reference',
+                  foreignField: 'redboxOid',
+                  resolution: { metadataFields: ['/title', '/option'] },
+                },
+              ],
+            })
+          ),
+      };
+      const savedVocabulary = collaborators.VocabularyService;
+      collaborators.VocabularyService = {
+        getEntries: sinon.stub().resolves({
+          entries: [
+            { value: 'Applied research', label: 'Applied research label' },
+            { value: 'Strategic research', label: 'Strategic research label' },
+          ],
+        }),
+      };
+      collaborators.RecordsService = {
+        resolveRelatedMetadata: sinon.stub().resolves({
+          activity: {
+            status: 'resolved',
+            records: [{ redboxOid: 'A', metadata: { title: 'Current linked title', option: 'Applied research' } }],
+            issues: [],
+          },
+        }),
+      };
+      const metadata = { reference: 'A', title: 'STALE_TITLE', option: 'Strategic research' };
+      const snapshot = JSON.stringify(metadata);
+      try {
+        const result = await FormsService.buildClientFormConfig(
+          item,
+          'view',
+          ['Librarians'],
+          metadata,
+          {},
+          'default',
+          {},
+          {
+            user: { username: 'reader' },
+            brand: { id: 'brand-1' },
+            record: { redboxOid: 'plan', workflow: { stage: 'submitted' } },
+          }
+        );
+        const title = result.componentDefinitions.find((field: any) => field.name === 'title');
+        expect(title.component.class).to.equal('SimpleInputComponent');
+        expect(title.component.config.visible).to.equal(false);
+        expect(title.model.config.value).to.equal('Current linked title');
+        const pdf = findComponentDefinitionByName(result.componentDefinitions, 'pdf');
+        expect(pdf.component.class).to.equal('PDFListComponent');
+        expect(pdf.component.config.downloadBtnLabel).to.equal('Download a PDF of this plan');
+        const details = result.componentDefinitions.find((field: any) => field.name === '').component.config
+          .componentDefinitions;
+        expect(details.find((field: any) => field.name === 'title').component.config.content).to.equal(
+          'Current linked title'
+        );
+        expect(details.find((field: any) => field.name === 'option').component.config.content).to.deep.equal({
+          value: 'Applied research',
+          label: 'Applied research label',
+        });
+        expect(details.every((field: any) => field.component.class === 'ContentComponent' && !field.model)).to.equal(
+          true
+        );
+        // Compiled assets must use the hydrated selection too. An unresolved
+        // linked dropdown chooses the empty-value template (<span></span>).
+        const compiled = await FormsService.extractRawTemplates(
+          item,
+          'view',
+          ['Librarians'],
+          metadata,
+          {},
+          {
+            user: { username: 'reader' },
+            brand: { id: 'brand-1' },
+            record: { redboxOid: 'plan', workflow: { stage: 'submitted' } },
+          }
+        );
+        const expected = await new TemplateFormConfigVisitor(fixture.log).start({ form: result });
+        expect(compiled).to.deep.equal(expected);
+        expect(JSON.stringify(result)).not.to.contain('STALE_TITLE');
+        expect(JSON.stringify(result)).not.to.contain('__relatedViewOriginal');
+        expect(JSON.stringify(metadata)).to.equal(snapshot);
+      } finally {
+        collaborators.VocabularyService = savedVocabulary;
+      }
+    });
+
+    it('hydrates authorized current scalar, option, date, group and repeatable content before view conversion', async function () {
+      const input = (name: string, denied = false): any => ({
+        name,
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel' },
+        ...(denied ? { constraints: { authorization: { allowRoles: ['Admin'] } } } : {}),
+      });
+      const target = (name: string, component: any, template: string): any => ({
+        name,
+        relatedDisplay: { relationId: 'activity' },
+        component,
+        expressions: [
+          {
+            name: 'populate',
+            config: {
+              conditionKind: 'jsonpointer',
+              condition: '/source::field.value.changed',
+              target: 'model.value',
+              template,
+            },
+          },
+        ],
+      });
+      const item: any = {
+        name: 'current-view',
+        type: 'plan',
+        componentDefinitions: [
+          input('reference'),
+          target(
+            'title',
+            { class: 'SimpleInputComponent' },
+            'event.value.status = "resolved" ? event.value.records[0].metadata.title : ""'
+          ),
+          target(
+            'option',
+            {
+              class: 'DropdownInputComponent',
+              config: {
+                options: [
+                  { value: 'selected', label: 'Selected label' },
+                  { value: 'other', label: 'Unselected label' },
+                ],
+              },
+            },
+            'event.value.records[0].metadata.option'
+          ),
+          target('end', { class: 'DateInputComponent' }, 'event.value.records[0].metadata.end'),
+          {
+            ...target(
+              'person',
+              { class: 'GroupComponent', config: { componentDefinitions: [input('name'), input('secret', true)] } },
+              'event.value.records[0].metadata.person'
+            ),
+            model: { class: 'GroupModel' },
+          },
+          {
+            ...target(
+              'rows',
+              {
+                class: 'RepeatableComponent',
+                config: {
+                  allowZeroRows: true,
+                  elementTemplate: {
+                    name: '',
+                    model: { class: 'GroupModel' },
+                    component: {
+                      class: 'GroupComponent',
+                      config: {
+                        componentDefinitions: [input('name'), input('secret', true)],
+                      },
+                    },
+                  },
+                },
+              },
+              'event.value.records[0].metadata.rows'
+            ),
+            model: { class: 'RepeatableModel' },
+          },
+          {
+            name: 'source',
+            component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activity', required: true } },
+          },
+        ],
+      };
+      collaborators.RecordTypesService = {
+        get: sinon
+          .stub()
+          .returns(
+            of({
+              relatedTo: [
+                {
+                  id: 'activity',
+                  recordType: 'activity',
+                  localField: 'metadata.reference',
+                  foreignField: 'redboxOid',
+                  resolution: { metadataFields: ['/title', '/option', '/end', '/person', '/rows'] },
+                },
+              ],
+            })
+          ),
+      };
+      const resultEntry = {
+        status: 'resolved',
+        records: [
+          {
+            redboxOid: 'A',
+            metadata: {
+              title: 'Current title',
+              option: 'selected',
+              end: '2028-12-31',
+              person: { name: 'Current person', secret: 'DENIED_PERSON' },
+              rows: [{ name: 'Current row', secret: 'DENIED_ROW' }],
+            },
+          },
+        ],
+        issues: [],
+      };
+      const resolver = sinon.stub().resolves({ activity: resultEntry });
+      collaborators.RecordsService = { resolveRelatedMetadata: resolver };
+      const metadata = {
+        reference: 'A',
+        title: 'STALE_TITLE',
+        person: { name: 'STALE_PERSON' },
+        rows: [{ name: 'STALE_ROW' }],
+      };
+      const snapshot = JSON.stringify(metadata);
+      const access = {
+        user: { username: 'reader', roles: [{ name: 'Librarians' }] },
+        brand: { id: 'brand-1' },
+        record: { redboxOid: 'plan', workflow: { stage: 'draft' } },
+      };
+      const result = await FormsService.buildClientFormConfig(
+        item,
+        'view',
+        ['Librarians'],
+        metadata,
+        {},
+        'default',
+        {},
+        access
+      );
+      const field = (name: string): any => result.componentDefinitions.find((entry: any) => entry.name === name);
+      for (const name of ['reference', 'title', 'option', 'end', 'person', 'rows']) {
+        expect(field(name).component.class, name).to.equal('ContentComponent');
+        expect(field(name).model, name).not.to.exist;
+      }
+      expect(field('title').component.config.content).to.equal('Current title');
+      expect(field('option').component.config.content).to.deep.equal({ value: 'selected', label: 'Selected label' });
+      expect(field('end').component.config.content).to.equal('2028-12-31');
+      expect(field('person').component.config.content).to.deep.equal({ name: 'Current person' });
+      expect(field('rows').component.config.content).to.deep.equal([{ name: 'Current row' }]);
+      expect(JSON.stringify(result.componentDefinitions)).not.to.contain('DENIED_');
+      expect(JSON.stringify(result.componentDefinitions)).not.to.contain('STALE_');
+      expect(JSON.stringify(metadata)).to.equal(snapshot);
+      expect(resolver.callCount).to.equal(1);
+      const expected = await new TemplateFormConfigVisitor(fixture.log).start({ form: result });
+      const rebuilt = await FormsService.buildClientFormConfig(
+        item,
+        'view',
+        ['Librarians'],
+        metadata,
+        {},
+        'default',
+        {},
+        access
+      );
+      expect(await new TemplateFormConfigVisitor(fixture.log).start({ form: rebuilt })).to.deep.equal(expected);
+      resolver.resolves({ activity: { status: 'unavailable', records: [], issues: [] } });
+      const unavailable = await FormsService.buildClientFormConfig(
+        item,
+        'view',
+        ['Librarians'],
+        metadata,
+        {},
+        'default',
+        {},
+        access
+      );
+      expect(
+        unavailable.componentDefinitions.find((entry: any) => entry.name === 'title').component.config.content
+      ).to.equal('');
+      expect(JSON.stringify(unavailable.componentDefinitions)).not.to.contain('STALE_');
+      expect(unavailable.relatedRecords.sources[0].initialResult.status).to.equal('unavailable');
+    });
+
+    it('delivers safe initial results for a visually hidden source and skips them for projection builds', async function () {
+      collaborators.RecordTypesService = {
+        get: sinon
+          .stub()
+          .returns(
+            of({
+              relatedTo: [
+                {
+                  id: 'activities',
+                  recordType: 'activity',
+                  localField: 'metadata.activities',
+                  foreignField: 'redboxOid',
+                  resolution: { metadataFields: ['/title'] },
+                },
+              ],
+            })
+          ),
+      };
+      const entry = {
+        status: 'resolved',
+        records: [
+          {
+            redboxOid: 'activity',
+            metaMetadata: { type: 'activity', brandId: 'brand-1' },
+            metadata: { title: 'Current' },
+          },
+        ],
+        issues: [],
+      };
+      const resolve = sinon.stub().resolves({ activities: entry });
+      collaborators.RecordsService = { resolveRelatedMetadata: resolve };
+      const item: FormConfigFrame = {
+        name: 'plan',
+        type: 'plan',
+        componentDefinitions: [
+          {
+            name: 'source',
+            component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activities' } },
+            layout: { class: 'DefaultLayout', config: { visible: false } },
+          },
+        ],
+      };
+      const metadata = { activities: 'activity', answer: 'local' };
+      const access = {
+        user: { username: 'reader', roles: [] },
+        brand: { id: 'brand-1' },
+        record: { redboxOid: 'root', metaMetadata: { type: 'plan', brandId: 'brand-1' }, metadata },
+      };
+      const result = await FormsService.buildClientFormConfig(item, 'edit', [], metadata, {}, 'default', {}, access);
+      expect(resolve.callCount).to.equal(1);
+      expect(resolve.firstCall.args[0].redboxOid).to.equal('root');
+      expect(resolve.firstCall.args[1].audience).to.equal('browser');
+      expect(result.relatedRecords.sources[0].initialResult).to.deep.equal(entry);
+      expect(result.relatedRecords.sources[0].referenceFingerprint).to.equal(
+        JSON.stringify({ values: ['activity'], invalidIndices: [], referenceIndices: [[0]] })
+      );
+      expect(metadata).to.deep.equal({ activities: 'activity', answer: 'local' });
+      expect(item).not.to.have.property('relatedRecords');
+      const projection = await FormsService.buildClientFormConfig(
+        item,
+        'edit',
+        [],
+        metadata,
+        {},
+        'default',
+        {},
+        access,
+        false,
+        { suppressRelatedResolution: true }
+      );
+      expect(resolve.callCount).to.equal(1);
+      expect(projection.relatedRecords.sources[0]).not.to.have.property('initialResult');
+      const unsaved = await FormsService.buildClientFormConfig(
+        item,
+        'edit',
+        [],
+        null,
+        {},
+        'default',
+        {},
+        { user: access.user, brand: access.brand }
+      );
+      expect(resolve.callCount).to.equal(2);
+      expect(resolve.lastCall.args[0].metadata).to.deep.equal({});
+      expect(unsaved.relatedRecords.sources[0].initialResult).to.deep.equal(entry);
+    });
+
+    it('leaves the legacy bootstrap payload without a descriptor carrier', async function () {
+      const result = await FormsService.buildClientFormConfig(
+        { name: 'legacy', componentDefinitions: [{ name: 'notes', component: { class: 'SimpleInputComponent' } }] },
+        'edit'
+      );
+      expect(result).not.to.have.property('relatedRecords');
+    });
+
     it('should build the client form config for a basic form', async function () {
       const item: FormConfigFrame = formConfigExample1;
       const formMode: FormModesConfig = 'edit';
@@ -1011,7 +1987,11 @@ describe('FormsService', function () {
       expect(delegatedReusableDefinitions).to.deep.equal(context.resolution.reusableFormDefinitions);
       expect(branding).to.equal('brand-1');
       expect(contextVariables).to.deep.equal({ '@user_name': 'Alice' });
-      expect(delegatedAccessContext).to.equal(recordAccessContext);
+      expect(delegatedAccessContext).to.deep.equal({
+        ...recordAccessContext,
+        record: context.resolution.existingRecord,
+      });
+      expect(delegatedAccessContext.record).to.equal(context.resolution.existingRecord);
       expect(buildClientFormConfig.firstCall.args[8]).to.equal(true);
     });
 

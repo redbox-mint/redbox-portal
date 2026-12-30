@@ -1,3 +1,4 @@
+import { savedRevisionExpectation } from './savedRevisionExpectations.js';
 import { sourceDirectory } from '../../support/source-paths.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -24,6 +25,28 @@ beforeEach(function () {
   for (const store of tables.values()) store.decoded.clear();
 });
 
+// #5498 changed the portal's two main menu focus defaults. Keep the captured
+// files intact and pin both resulting theme hashes (default and custom font).
+// Every other byte, including the record-specific variables, is still compared.
+function focusColourExpectation(value: string): string {
+  const binary = value.startsWith('OnJvb3R7LS1yYi1zaXRlLW');
+  const source = binary ? Buffer.from(value, 'base64').toString('utf8') : value;
+  const expected = source
+    .replaceAll('--rb-main-menu-selected-item-color: #000000;', '--rb-main-menu-selected-item-color: #ffffff;')
+    .replaceAll(
+      '--rb-main-menu-selected-item-background-color: #500005;',
+      '--rb-main-menu-selected-item-background-color: #b1101a;'
+    )
+    .replaceAll('--rb-main-menu-selected-item-color:#000000;', '--rb-main-menu-selected-item-color:#ffffff;')
+    .replaceAll(
+      '--rb-main-menu-selected-item-background-color:#500005;',
+      '--rb-main-menu-selected-item-background-color:#b1101a;'
+    )
+    .replaceAll('549810aa3d024a09851e0e1ba8920977', '91db3a49da35b6426018993116cf644b')
+    .replaceAll('1ed78d53d8b4afa4b981908269eccd95', '371ce85059ffb52a4729a9afb5490b39');
+  return binary ? Buffer.from(expected).toString('base64') : expected;
+}
+
 /** Full JSON expectations, with lossless references for repeated database/HTTP
  * values. References save space; assertions compare decoded values, never hashes.
  * Ordinary tests have no capture/update mode.
@@ -34,8 +57,16 @@ function goldenTable(kind: string) {
     // Mocha executes suites serially. Retain only the current family so the
     // large route corpus cannot pin every subsequent family's decoded values.
     tables.clear();
+    const source = readFileSync(
+      path.join(sourceDirectory(import.meta.dirname), 'fixtures/golden', kind + '.json'),
+      'utf8'
+    );
+    const theme = kind.startsWith('asset-') || ['integration', 'prepared', 'securityInventory'].includes(kind);
     const table = JSON.parse(
-      readFileSync(path.join(sourceDirectory(import.meta.dirname), 'fixtures/golden', kind + '.json'), 'utf8')
+      source,
+      theme
+        ? (_key: string, value: unknown) => (typeof value === 'string' ? focusColourExpectation(value) : value)
+        : undefined
     ) as Table;
     assert.equal(table.format, 'redbox-golden-v1');
     assert.equal(table.revision, 'd776f9581bec488b211454791794e79eeaee034d');
@@ -79,7 +110,7 @@ export function golden(kind: string, key: string): unknown {
     }
     return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, decode(item)]));
   }
-  if (Object.hasOwn(table.cases, key)) return decode(table.cases[key]);
+  if (Object.hasOwn(table.cases, key)) return savedRevisionExpectation(kind, key, decode(table.cases[key]));
   const sequence = /^(.*) #(\d+)$/.exec(key);
   let values = sequence && table.sequences?.[sequence[1]];
   const external = sequence && table.sequenceFiles?.[sequence[1]];
@@ -93,7 +124,7 @@ export function golden(kind: string, key: string): unknown {
     values = store.sequences![sequence![1]];
   }
   assert(values && Number(sequence![2]) < values.length, 'Missing golden observation: ' + kind + ' ' + key);
-  return decode(values[Number(sequence![2])]);
+  return savedRevisionExpectation(kind, key, decode(values[Number(sequence![2])]));
 }
 export function assertGolden(kind: string, key: string, actual: unknown): void {
   // Keep diagnostics bounded for large, shared record/flow snapshots. The native

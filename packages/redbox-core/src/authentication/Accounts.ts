@@ -97,12 +97,27 @@ export class AuthenticationAccounts {
       user.accountLinkState = 'active';
     }
   }
+  private readonly signInIdentities = new WeakMap<object, string>();
+
+  public async recordSuccessfulLogin(user: AnyRecord) {
+    const id = this.signInIdentities.get(user) ?? user.id;
+    if (typeof id !== 'string' || !id) throw new Error('Missing sign-in identity');
+    const lastLogin = new Date().toISOString();
+    const updated = await this.input.repository.update('user', { id }, { lastLogin });
+    if (!updated.length) throw new Error('Sign-in identity is unavailable');
+    return { id, lastLogin };
+  }
+
   public async resolveLinkedUserCandidate(user: unknown): Promise<AnyRecord | null> {
     if (_.isEmpty(user)) {
       return null;
     }
     const resolved = await firstValueFrom(this.getEffectiveUser(user));
-    return (resolved as AnyRecord | null) ?? (user as AnyRecord);
+    const candidate = (resolved as AnyRecord | null) ?? (user as AnyRecord);
+    // The session belongs to the primary account. The login timestamp belongs to the identity used.
+    const signInId = (user as AnyRecord).id;
+    if (typeof signInId === 'string' && candidate.id !== signInId) this.signInIdentities.set(candidate, signInId);
+    return candidate;
   }
   public async resolveEffectiveDisabledState(user: UserAttributes): Promise<{
     effectiveLoginDisabled: boolean;
@@ -331,14 +346,8 @@ export class AuthenticationAccounts {
     }
     if (candidate.id !== authenticatedId || candidate.username !== authenticatedUsername)
       throw new AuthenticationRejected('Authentication hook changed the account identity');
-    await this.input.repository.update(
-      'user',
-      { id: authenticatedId },
-      {
-        ...identityProfilePatch(candidate, original),
-        lastLogin: new Date(),
-      }
-    );
+    const patch = identityProfilePatch(candidate, original);
+    if (Object.keys(patch).length) await this.input.repository.update('user', { id: authenticatedId }, patch);
     await this.runLoginPostSaveTriggers(candidate, config as AnyRecord, 'onUpdate');
     return this.resolveLinkedUserCandidate(candidate);
   }
@@ -414,7 +423,6 @@ export class AuthenticationAccounts {
     const profile: AnyRecord = {
       username,
       type: 'oidc',
-      lastLogin: new Date(),
       roles: this.input.nestedRoles(role?.name ?? 'Researcher', brand.roles).map(item => item.id),
       additionalAttributes: this.mapAdditionalAttributes(
         info,
@@ -448,7 +456,6 @@ export class AuthenticationAccounts {
     const profile: AnyRecord = {
       username: Buffer.from(username).toString('base64'),
       type: 'aaf',
-      lastLogin: new Date(),
       email: String(attrs.mail ?? '').toLowerCase(),
     };
     for (const field of [

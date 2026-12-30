@@ -1,3 +1,5 @@
+import { graphqlFailure } from '../../record-graphql/response.js';
+import { sendRecordGraphql } from './recordGraphqlResponse.js';
 import type { FastifyReply, FastifyRequest, preHandlerAsyncHookHandler } from 'fastify';
 // Loads the Session field augmentation for programs that do not reach authentication.ts.
 import type {} from './authentication.js';
@@ -17,7 +19,7 @@ import {
   clearRequestActor,
   type AuthenticatedActor,
 } from '../context.js';
-import type { RouteComposition, RouteGuards } from './routes.js';
+import type { RouteBinding, RouteComposition, RouteGuards } from './routes.js';
 import type { createNativeCsrf } from './csrf.js';
 import { requestPathname } from './router.js';
 import { sendLoginRedirect } from './responses.js';
@@ -36,6 +38,7 @@ export interface NativePolicyInput {
     event: 'authorization.failure',
     source: 'AuthorizationPolicy'
   ): Promise<void>;
+  figshareAdministrationEnabled?(brand: string): boolean;
   readonly loginPath?: string;
   readonly rootContext?: string;
 }
@@ -48,6 +51,7 @@ export const nativePolicyNames = Object.freeze([
   'brandactor',
   'checkauth',
   'checkrecordschemaauth',
+  'checkrecordgraphqlauth',
 ] as const);
 export type NativePreHandler = OmitThisParameter<preHandlerAsyncHookHandler>;
 export type NativePreHandlers = Readonly<Record<(typeof nativePolicyNames)[number], NativePreHandler>>;
@@ -56,6 +60,16 @@ export function createNativePolicies(input: NativePolicyInput): NativePreHandler
   const branded = new WeakSet<FastifyRequest>();
   const path = (request: FastifyRequest) =>
     (requestPathname(request.raw.url ?? '/') ?? '/').slice((input.rootContext ?? '').length) || '/';
+  const graphql = (request: FastifyRequest) =>
+    (request.routeOptions.config as { redboxRoute?: RouteBinding })?.redboxRoute?.route.declaration.controller ===
+    'webservice/RecordGraphqlController';
+  const graphqlDenial = (reply: FastifyReply, status: 401 | 403) =>
+    sendRecordGraphql(
+      reply,
+      status === 401
+        ? graphqlFailure(401, 'UNAUTHENTICATED', 'Authentication is required.')
+        : graphqlFailure(403, 'FORBIDDEN', 'GraphQL route access is denied.')
+    );
   const schema = (request: FastifyRequest) => request.routeOptions.url?.includes('/api/records/schemas/') === true;
   const problem = (reply: FastifyReply) =>
     reply
@@ -129,6 +143,13 @@ export function createNativePolicies(input: NativePolicyInput): NativePreHandler
         return missing();
       const brand = await input.branding.getBrand({ name: branding }, true);
       if (!brand?.id) return missing();
+      const route = (request.routeOptions.config as {redboxRoute?:import('./routes.js').RouteBinding})?.redboxRoute?.route.declaration;
+      if (route?.path === '/:branding/:portal/admin/integrations/figshare/sync' ||
+          route?.controller === 'webservice/FigshareAdminController') {
+        if (!input.figshareAdministrationEnabled?.(branding)) return missing();
+        if (!request.session?.get('passport')?.user || request.headers.authorization !== undefined)
+          return reply.code(401).send();
+      }
       // Explicit API policies precede the configured mapping, so a core policy
       // can legitimately occur in both chains. Keep the first immutable context;
       // a repeated policy must never select a different tenant or portal.
@@ -159,6 +180,7 @@ export function createNativePolicies(input: NativePolicyInput): NativePreHandler
         return;
       }
       reply.header('WWW-Authenticate', 'Bearer');
+      if (graphql(request)) return graphqlDenial(reply, 401);
       if (schema(request))
         return problem(reply)
           .code(401)
@@ -168,6 +190,7 @@ export function createNativePolicies(input: NativePolicyInput): NativePreHandler
     brandactor: async (request, reply) => {
       const { actor, brand } = requestContext(request);
       if (actor?.roles.some(role => role.brandId === brand.id)) return;
+      if (graphql(request)) return graphqlDenial(reply, 403);
       return schema(request)
         ? problem(reply)
             .code(403)
@@ -176,6 +199,18 @@ export function createNativePolicies(input: NativePolicyInput): NativePreHandler
     },
     checkauth: checkAuth(false),
     checkrecordschemaauth: checkAuth(true),
+    checkrecordgraphqlauth: async (request, reply) => {
+      const { actor, brand } = requestContext(request);
+      if (!actor?.username || !actor.roles.every(role => typeof role.id === 'string')) return graphqlDenial(reply, 401);
+      const rules = input.pathRules.getRulesFromPath(path(request), brand);
+      if (rules?.length && input.pathRules.canRead(rules, actor.roles, brand.name ?? '')) return;
+      try {
+        await input.emitRequestFailure(request, 'authorization.failure', 'AuthorizationPolicy');
+      } catch {
+        /* observation only */
+      }
+      return graphqlDenial(reply, 403);
+    },
   });
 }
 

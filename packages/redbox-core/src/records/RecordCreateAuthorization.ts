@@ -1,3 +1,5 @@
+import { workflowRoleGrants, workflowTransitionRule, type RecordRoleLookup } from './access.js';
+import { hasBrandRole } from '../BrandRoleAuthorization.js';
 import { RECORD_VALIDATION_DIAGNOSTIC_CODES } from '../forms/RecordValidation.js';
 import { RECORD_VALIDATION_REFERENCE_PATTERN } from '@researchdatabox/sails-ng-common';
 import _ from 'lodash';
@@ -15,6 +17,7 @@ type WorkflowStepLike = Partial<WorkflowStepModel>;
 export interface RecordCreateAuthorizationInput {
   readonly recordTypes: Pick<RecordTypes, 'get'>;
   readonly workflows: Pick<Workflow.WorkflowSteps, 'get' | 'getFirst'>;
+  getRole?: RecordRoleLookup;
   hasEditAccess: typeof hasEditAccess;
   hasTransitionRoleAuthorization: typeof hasTransitionRoleAuthorization;
 }
@@ -57,10 +60,17 @@ export class RecordCreateAuthorization {
   ): AnyRecord {
     const projection = { authorization: {} } as AnyRecord;
     const authorization = projection.authorization as AnyRecord;
-    for (const workflowStep of workflowSteps) {
+    for (const [index, workflowStep] of workflowSteps.entries()) {
       const configured = this.recordObject(_.get(workflowStep, 'config.authorization'));
-      authorization.viewRoles = authorization.viewRoles ?? _.cloneDeep(configured.viewRoles);
-      authorization.editRoles = authorization.editRoles ?? _.cloneDeep(configured.editRoles);
+      Object.assign(
+        authorization,
+        workflowRoleGrants(
+          authorization,
+          configured,
+          recordType?.workflowGuards?.managedRoles,
+          index === 0 ? 'initial' : 'transition'
+        )
+      );
     }
     if (recordType && user && this.hasConfiguredRecordCreatorEditPermission(recordType)) {
       const username = String(user.username ?? '').trim();
@@ -85,15 +95,20 @@ export class RecordCreateAuthorization {
       this.input.recordTypes.get(brandObj, normalizedRecordType)
     )) as RecordTypeLike | null;
     if (!recordType) return false;
+    const guards = recordType.workflowGuards;
+    if (guards?.initialStages && !guards.initialStages.includes(normalizedWorkflowStep)) return false;
     const startingStep = (await firstValueFrom(this.input.workflows.getFirst(recordType))) as WorkflowStepLike | null;
     if (!startingStep) return false;
     const workflowSteps: WorkflowStepLike[] = [startingStep];
-    if (normalizedWorkflowStep !== String(startingStep.name ?? '').trim()) {
+    const start = String(startingStep.name ?? _.get(startingStep, 'config.workflow.stage') ?? '').trim();
+    if (normalizedWorkflowStep !== start) {
       const targetStep = (await firstValueFrom(
         this.input.workflows.get(recordType, normalizedWorkflowStep)
       )) as WorkflowStepLike | null;
       if (resolvedWorkflowTargetDiagnostic(targetStep, normalizedWorkflowStep)) return false;
-      if (!this.input.hasTransitionRoleAuthorization(targetStep, user)) return false;
+      if (!this.input.hasTransitionRoleAuthorization(targetStep, user, brandObj)) return false;
+      const rule = workflowTransitionRule(guards, start, normalizedWorkflowStep);
+      if (!rule || (rule !== true && !hasBrandRole(brandObj, user, rule.roles, this.input.getRole))) return false;
       workflowSteps.push(targetStep as WorkflowStepLike);
     }
     return this.input.hasEditAccess(

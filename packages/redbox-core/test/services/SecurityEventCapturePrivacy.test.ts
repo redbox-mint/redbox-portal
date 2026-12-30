@@ -1,3 +1,4 @@
+import { rejects } from 'node:assert/strict';
 const collaborators: any = {};
 import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
 import { installIdentityRepositoryMock } from '../helpers/identityMock.js';
@@ -121,6 +122,14 @@ describe('SIEM capture and privacy regression boundaries', () => {
     } as any);
     const persist = sinon.stub().resolves({ isSuccessful: () => true });
     Reflect.set(records, 'storageService', { createRecordAudit: persist });
+    for (const attrs of [undefined, null, [], 'invalid']) {
+      await rejects(records.storeRecordAudit({ attrs }), /Invalid legacy record audit job/);
+    }
+    for (const data of [false, [], 'invalid']) {
+      await rejects(records.storeRecordAudit({ attrs: { data } }), /Invalid legacy record audit payload/);
+    }
+    sinon.assert.notCalled(persist);
+    expect(queued).to.be.empty;
     await records.storeRecordAudit({
       attrs: { data: { redboxOid: 'record-1', action: 'updated', record: { metaMetadata: { brandId: 'other-id' } } } },
     });
@@ -129,7 +138,7 @@ describe('SIEM capture and privacy regression boundaries', () => {
     expect(queued).to.have.length(1);
     expect(queued[0].event.brandId).to.equal('other-id');
     persist.resolves({ isSuccessful: () => false });
-    await records.storeRecordAudit({ attrs: { data: { action: 'updated' } } });
+    await rejects(records.storeRecordAudit({ attrs: { data: { action: 'updated' } } }), /unsuccessful record audit/);
     expect(queued).to.have.length(1);
   });
 

@@ -10,6 +10,9 @@ import { requestText } from '../requestValues.js';
 import type { FastifyPreparation } from './preparation.js';
 import { HttpFailure } from './errorBoundary.js';
 
+import type { RouteBinding } from './routes.js';
+import { translationAdminControllerName } from '../../api-routes/groups/admin-translation.js';
+import { emailTemplateControllerName } from '../emailRoutes.js';
 const limit = 1024 * 1024;
 // Header values must never select inherited Object.prototype properties.
 const decoders = new Map<string, () => Transform>([
@@ -55,6 +58,18 @@ export async function nativeBodyParserPlugin(app: Pick<FastifyInstance, 'addHook
       return;
     }
     const json = type.essence === 'application/json';
+    const route = (request.routeOptions?.config as { redboxRoute?: RouteBinding } | undefined)?.redboxRoute;
+    const target = route?.route.declaration;
+    // Allow JSON escaping around the 2 MiB UTF-8 translation document.
+    const translationImport =
+      target?.controller === translationAdminControllerName &&
+      (target.action === 'previewImport' || target.action === 'applyImport');
+    const maxBytes =
+      json && target?.controller === emailTemplateControllerName
+        ? 8 * limit
+        : json && translationImport
+          ? 5 * limit
+          : limit;
     if (!json && type.essence !== 'application/x-www-form-urlencoded') {
       return;
     }
@@ -83,7 +98,7 @@ export async function nativeBodyParserPlugin(app: Pick<FastifyInstance, 'addHook
       // error, detach the decoder and drain the remaining incoming bytes.
       for await (const chunk of stream.iterator({ destroyOnReturn: false })) {
         length += chunk.length;
-        if (length > limit) throw new NativeParserError(413);
+        if (length > maxBytes) throw new NativeParserError(413);
         chunks.push(Buffer.from(chunk));
       }
       const bytes = Buffer.concat(chunks, length);

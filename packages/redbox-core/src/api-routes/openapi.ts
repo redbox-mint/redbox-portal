@@ -26,6 +26,7 @@ export interface OpenApiDocument {
   components: {
     securitySchemes: {
       bearerAuth: { type: 'http'; scheme: 'bearer'; bearerFormat?: string };
+      sessionAuth?: { type: 'apiKey'; in: 'cookie'; name: string };
     };
     schemas?: Record<string, unknown>;
   };
@@ -34,6 +35,7 @@ export interface OpenApiDocument {
 export interface OpenApiBuildOptions {
   branding?: string;
   portal?: string;
+  sessionCookieName?: string;
 }
 
 function getWildcardPathParameterNames(path: string): Set<string> {
@@ -382,6 +384,12 @@ export function buildOpenApiDocument(
     {} as Record<string, Record<string, unknown>>
   );
 
+  const securitySchemes: OpenApiDocument['components']['securitySchemes'] = {
+    bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+  };
+  if (routes.some(route => route.security?.some(entry => Object.hasOwn(entry, 'sessionAuth')))) {
+    securitySchemes.sessionAuth = { type: 'apiKey', in: 'cookie', name: options.sessionCookieName ?? 'redbox.sid' };
+  }
   const componentSchemas = getComponentSchemas();
 
   return sanitizeOpenApiValue(
@@ -391,9 +399,7 @@ export function buildOpenApiDocument(
         info,
         paths,
         components: {
-          securitySchemes: {
-            bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-          },
+          securitySchemes,
           ...(componentSchemas ? { schemas: componentSchemas } : {}),
         },
       },

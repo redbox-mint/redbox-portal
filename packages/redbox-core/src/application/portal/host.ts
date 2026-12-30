@@ -7,6 +7,8 @@ import { httpReplySubmitted } from '../../http/fastify/errorBoundary.js';
 import { requestContext } from '../../http/context.js';
 import { applyPageHeaders, staticNamespace } from '../../pages/headers.js';
 import { requestPathname } from '../../http/fastify/router.js';
+import { emailTemplateControllerName } from '../../http/emailRoutes.js';
+import { EMAIL_PREVIEW_CSP } from '../../utilities/EmailPreviewFrame.js';
 import { integrationDeclarations } from '../../http/integrationRoutes.js';
 import { integrationGuard } from '../../http/fastify/integrations.js';
 import { mutationGuard } from '../../http/fastify/mutations.js';
@@ -89,6 +91,7 @@ export async function createPortalFastifyHost(
   let authentication: NativeAuthentication | undefined;
   const policies = createNativePolicies({
     ...input.policies,
+    figshareAdministrationEnabled: input.policies.figshareAdministrationEnabled ?? (() => false),
     rootContext,
     portals: settings.portals,
     loginPath: settings.loginPath,
@@ -117,6 +120,7 @@ export async function createPortalFastifyHost(
     composition: resolved,
     ownership: resolved.ownership,
     rawUploadRoutes: resolved.httpOwners.uploads,
+    generationUploadRoutes: resolved.httpOwners.generationUploads,
     brandingUploadRoutes: resolved.httpOwners.brandingUploads,
     brandingUploadInput: resolved.httpOwners.brandingUploads.length ? () => resolved.brandingUploadInput : undefined,
     rawUploadInput: resolved.httpOwners.uploads.length ? () => resolved.raw!.uploadInput() : undefined,
@@ -217,6 +221,21 @@ export async function createPortalFastifyHost(
         flatFormPrefixes: portalCompanion(resolved.raw) ? [rootContext + portal.config.companion.route] : [],
       },
       prepare: async (app: FastifyPreparation) => {
+        app.addHook('onSend', async (request, reply, payload) => {
+          const route = (request.routeOptions.config as { redboxRoute?: RouteBinding }).redboxRoute?.route.declaration;
+          if (route?.controller === emailTemplateControllerName) {
+            reply.header('Cache-Control', 'no-store');
+            if (route.action === 'previewFrame') {
+              reply.removeHeader('Content-Security-Policy-Report-Only');
+              reply.headers({
+                'Content-Security-Policy': EMAIL_PREVIEW_CSP,
+                'X-Content-Type-Options': 'nosniff',
+                'Referrer-Policy': 'no-referrer',
+              });
+            }
+          }
+          return payload;
+        });
         if (resolved.pages)
           app.addHook('onRequest', async (request, reply) => {
             const raw = requestPathname(request.raw.url ?? '/');

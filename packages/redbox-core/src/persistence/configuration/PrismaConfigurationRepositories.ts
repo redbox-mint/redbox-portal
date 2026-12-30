@@ -85,6 +85,24 @@ export function configurationRepositories(
     key: string,
     patch: Record<string, unknown>
   ): Promise<T | null> => decode<T>(name, await documents.update(name, { _id: id(key) }, patch), true);
+  function patchBundle(
+    branding: string,
+    locale: string,
+    namespace: string,
+    values: { enabled: boolean } | { displayName: string }
+  ) {
+    return operation(async () =>
+      decode<TranslationBundle>(
+        'i18nbundle',
+        await documents.update(
+          'i18nbundle',
+          { branding: id(branding), ...persistenceQueryFields({ locale, namespace }) },
+          encode('i18nbundle', values, true)
+        ),
+        true
+      )
+    );
+  }
   return {
     appConfigs: {
       listForBrand: (branding, configKey) =>
@@ -155,19 +173,9 @@ export function configurationRepositories(
       createBundle: values => operation(() => insert<TranslationBundle>('i18nbundle', values)),
       reviseBundle: (key, values) =>
         operation(() => revise<TranslationBundle>('i18nbundle', key, encode('i18nbundle', values, true))),
-      setEnabled: (branding, locale, namespace, enabled) =>
-        operation(async () => {
-          const patch = encode('i18nbundle', { enabled }, true);
-          return decode<TranslationBundle>(
-            'i18nbundle',
-            await documents.update(
-              'i18nbundle',
-              { branding: id(branding), ...persistenceQueryFields({ locale, namespace }) },
-              patch
-            ),
-            true
-          );
-        }),
+      setEnabled: (branding, locale, namespace, enabled) => patchBundle(branding, locale, namespace, { enabled }),
+      setDisplayName: (branding, locale, namespace, displayName) =>
+        patchBundle(branding, locale, namespace, { displayName }),
     },
     translations: {
       findByUid: uid =>

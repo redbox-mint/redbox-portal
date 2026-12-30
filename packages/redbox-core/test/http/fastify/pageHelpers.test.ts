@@ -1,3 +1,5 @@
+import { sourcePath } from '../../support/source-paths.js';
+import { PageArtifacts } from '../../../src/pages/Artifacts.js';
 import { rawRecordAuditUrl } from '../../../src/http/actions/queryReads.js';
 import assert from 'node:assert/strict';
 import type { FastifyRequest, FastifyReply } from 'fastify';
@@ -85,6 +87,40 @@ describe('Raw record audit links', () => {
         prefix + '/test-brand_2/data_portal-2/api/records/audit/ark%3A%2F123%2Fa%20b%3Fquery%23fragment%252F%2F%C3%A9'
       );
       assert.equal(decodeURIComponent(url.slice(url.lastIndexOf('/') + 1)), oid);
+    });
+  }
+});
+
+describe('Enabled administration workspaces', function () {
+  const artifacts = PageArtifacts.installed(sourcePath(import.meta.dirname, '../../../../..'));
+  before(() => artifacts.initialize());
+  after(() => artifacts.close());
+  for (const name of ['ai-models', 'ai-profiles', 'mcp-connect']) {
+    it('loads the ' + name + ' application with a scoped URL and nonce', () => {
+      const base = '/portal/default/rdmp';
+      const page = {
+        root: '/portal',
+        base,
+        brand: { name: 'default' },
+        portal: 'rdmp',
+        t: (key: string) => key,
+        bundleHash: () => '-TEST',
+      };
+      const file = artifacts.view('admin/' + name, 'default', 'rdmp');
+      assert(file);
+      const html = artifacts.render(file, {
+        page,
+        req: { path: base + '/admin/' + (name === 'mcp-connect' ? 'mcp' : name) },
+        contentSecurityPolicyNonce: 'example',
+        generationEnabled: true,
+      });
+      const app = name === 'mcp-connect' ? name : 'admin-' + name;
+      assert(html.includes('<' + app + ' '));
+      assert(html.includes('ngCspNonce="example"'));
+      assert(html.includes('src="/portal/angular/' + app + '/browser/main-TEST.js"'));
+      assert(html.includes('href="/portal/angular/' + app + '/browser/styles-TEST.css"'));
+      if (name === 'mcp-connect') assert(html.includes('data-header='));
+      else assert(html.includes('data-base-url="' + base + '/app/' + name + '"'));
     });
   }
 });

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
-import { hasForeignBrandRoles, type Services as Users } from '../../identity/Users.js';
+import { hasForeignBrandRoles, RoleMembershipError, type Services as Users } from '../../identity/Users.js';
 import type { Services as Roles } from '../../identity/Roles.js';
 import { BrandingModel } from '../../model/storage/BrandingModel.js';
 import type { RoleModel } from '../../model/storage/RoleModel.js';
 import type { AuthenticatedActor } from '../context.js';
 import { administratorRefusal } from '../actors.js';
+import { roleDescriptionBody, userRolesBody } from '../../api-routes/groups/admin-users.js';
 import { validateApiRouteRequest } from '../../api-routes/validation.js';
 import type { ApiRouteDefinition } from '../../api-routes/types.js';
 import {
@@ -25,12 +26,16 @@ export interface IdentityAdministrationInput {
     | 'addLocalUser'
     | 'updateUserDetails'
     | 'updateUserRoles'
+    | 'removeRoleForBrand'
     | 'disableUser'
     | 'enableUser'
     | 'setUserKey'
     | 'addUserAuditEvent'
   >;
-  readonly roles: Pick<Roles.Roles, 'getRolesWithBrand' | 'createRoleWithBrand'>;
+  readonly roles: Pick<
+    Roles.Roles,
+    'getRolesWithBrand' | 'createRoleWithBrand' | 'adminRoleSummary' | 'getDefUnathenticatedRole' | 'updateDescription'
+  >;
   readonly hiddenRoles?: readonly string[];
   readonly log: ILogger;
 }
@@ -79,6 +84,7 @@ export function identityAdministrationFailure(
 ): ReferenceResult {
   request.recordFailure?.();
   if (profile) request.observe?.({ userDetailsUpdateSuccess: false });
+  if (error instanceof RoleMembershipError) return referenceErrors(request, 400, [{ detail: error.message }]);
   input.log.error('User administration failed');
   return referenceErrors(request, error instanceof IdentityAdministrationError ? error.status : 500, [
     { detail: error instanceof IdentityAdministrationError ? error.message : 'User administration failed.' },
@@ -118,7 +124,7 @@ async function administer(
     brand,
     body,
     query: valid.query,
-    roles: await referenceValue(input.roles.getRolesWithBrand(brand)),
+    roles: await referenceValue(input.roles.getRolesWithBrand(brand, !browser)),
     browser,
     self,
   });
@@ -153,7 +159,9 @@ export function listSystemRoles(
     const visible = browser ? context.roles.filter(role => !input.hiddenRoles?.includes(role.name)) : context.roles;
     return referenceData(
       request,
-      browser ? visible : { summary: { numFound: visible.length, page: 1, start: 0 }, records: visible }
+      browser
+        ? input.roles.adminRoleSummary(context.brand, visible)
+        : { summary: { numFound: visible.length, page: 1, start: 0 }, records: visible }
     );
   });
 }
@@ -292,11 +300,60 @@ export const updateUser = (
   browser = false,
   self = false
 ) => administer(input, request, contract, browser, self, context => saveUser(context, false));
+export function updateRoleDescription(
+  input: IdentityAdministrationInput,
+  request: ReferenceRequest,
+  contract: Contract
+) {
+  return administer(input, request, contract, true, false, async ({ brand, roles, actor }) => {
+    // Contract extraction projects known keys. Check the original body for unexpected fields too.
+    const parsed = roleDescriptionBody.safeParse(object(request.body));
+    if (!parsed.success) throw new IdentityAdministrationError(400, 'Invalid role description');
+    const roleId = text(request.params.id);
+    if (
+      !roles.some(role => role.id === roleId) ||
+      !(await input.roles.updateDescription(brand.id, roleId, parsed.data.description))
+    )
+      throw new IdentityAdministrationError(400, 'Role not found in this brand');
+    await input.users.addUserAuditEvent(actor, 'update-role-description', { brandId: brand.id, roleId });
+    return referenceData(request, { status: true, message: 'Save OK.' });
+  });
+}
+export function removeRoleMember(input: IdentityAdministrationInput, request: ReferenceRequest, contract: Contract) {
+  return administer(input, request, contract, true, false, async ({ brand, roles, actor }) => {
+    const roleId = text(request.params.id);
+    const userId = text(request.params.userId);
+    if (!roles.some(role => role.id === roleId) || !/^[a-f0-9]{24}$/i.test(userId))
+      throw new IdentityAdministrationError(400, 'User membership not found in this brand');
+    const current = { ...brand, roles };
+    const remaining = await input.users.removeRoleForBrand(
+      current,
+      userId,
+      roleId,
+      input.roles.getDefUnathenticatedRole(current)
+    );
+    await input.users.addUserAuditEvent(actor, 'remove-role-member', { brandId: brand.id, roleId, userId });
+    return referenceData(request, { status: true, roles: remaining });
+  });
+}
 export function updateUserRoles(input: IdentityAdministrationInput, request: ReferenceRequest, contract: Contract) {
   return administer(input, request, contract, true, false, async context => {
-    const { id } = await target(context, false);
-    const selected = roleIds(context, context.body.roles);
-    await referenceValue(input.users.updateUserRoles(id, selected, context.brand.id));
+    if (!userRolesBody.safeParse(object(request.body)).success)
+      throw new IdentityAdministrationError(400, 'Invalid user roles');
+    const { id, user } = await target(context, false);
+    if (
+      user?.accountLinkState === 'linked-alias' ||
+      !user?.roles?.some(role => context.roles.some(item => item.id === (role as RoleModel).id))
+    )
+      return referenceData(request, { status: false, message: 'User not found in this brand or is a linked account' });
+    try {
+      const selected = roleIds(context, context.body.roles);
+      await referenceValue(input.users.updateUserRoles(id, selected, context.brand.id));
+    } catch (error) {
+      if (error instanceof RoleMembershipError || error instanceof IdentityAdministrationError)
+        return referenceData(request, { status: false, message: error.message });
+      throw error;
+    }
     await input.users.addUserAuditEvent(context.actor, 'update-user-roles', { brandId: context.brand.id, userId: id });
     return referenceData(request, { status: true, message: 'Save OK.' });
   });

@@ -1,3 +1,4 @@
+import { portalMcpEnabled } from './mcp.js';
 import { portalRouteFormInputs } from './routeForms.js';
 import { sendAssetFile } from '../../http/fastify/assets.js';
 import { BrandingDelivery } from '../../pages/brandingDelivery.js';
@@ -24,6 +25,8 @@ export function portalPageRenderingInput(portal: PortalApplicationContext, artif
   const ref = data.reference;
   const origin = new URL(config.server.publicUrl).origin;
   return {
+    generationEnabled: config.generation.enabled,
+    mcpEnabled: brand => portalMcpEnabled(portal, brand),
     get routeForms() {
       return portalRouteFormInputs(portal);
     },
@@ -54,6 +57,18 @@ export function portalPageRenderingInput(portal: PortalApplicationContext, artif
         )
       );
     },
+    canWrite: ({ brand, actor, portal }, path) => {
+      if (!actor?.username) return false;
+      const rules = ref.pathRules.getRulesFromPath(`/${brand.name}/${portal}${path}`, brand);
+      return !!rules?.length && ref.pathRules.canWrite(rules, actor.roles, brand.name ?? '');
+    },
+    canRead: ({ brand, actor, portal }, path) => {
+      if (!actor) return false;
+      const rules = ref.pathRules.getRulesFromPath(`/${brand.name}/${portal}${path}`, brand);
+      return !rules || ref.pathRules.canRead(rules, actor.roles, brand.name ?? '');
+    },
+    dashboardRecordType: async (brand, mode) =>
+      (await ref.dashboardConfig.get().getDashboardContext(brand, mode)).recordTypeFilterBy,
     configModel: async key => {
       const model = portal.models.getModelInfo(key);
       return model ? { title: model.title ?? model.modelName } : undefined;

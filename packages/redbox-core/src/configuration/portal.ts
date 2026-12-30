@@ -1,3 +1,9 @@
+import {
+  generation,
+  generationSchema,
+  validateGenerationConfig,
+  generationEnvironmentInputs,
+} from '../config/generation.config.js';
 import zod = require('zod');
 import z = zod.z;
 import ajv = require('ajv');
@@ -9,10 +15,13 @@ import { appmode } from '../config/appmode.config.js';
 import { api } from '../config/api.config.js';
 import { record } from '../config/record.config.js';
 import { recordValidation } from '../config/recordValidation.config.js';
+import { reporting, reportingLimitsSchema } from '../config/reporting.config.js';
+import { recordGraphql } from '../config/recordGraphql.config.js';
 import { recordSchema } from '../config/recordSchema.config.js';
 import { recordtype } from '../config/recordtype.config.js';
 import { workflow } from '../config/workflow.config.js';
 import { dashboardtype } from '../config/dashboardtype.config.js';
+import { adminDashboard } from '../config/adminDashboard.config.js';
 import { dashboardview } from '../config/dashboardview.config.js';
 import { workspacetype } from '../config/workspacetype.config.js';
 import { i18n } from '../config/i18n.config.js';
@@ -40,7 +49,7 @@ import { orcid } from '../config/orcid.config.js';
 import { mint } from '../config/mint.config.js';
 import { peopleSearch } from '../config/peopleSearch.config.js';
 import { figshareDev } from '../config/figshareDev.config.js';
-import { agendaQueueDefaultJobs } from '../config/agendaQueueJobs.js';
+import { agendaQueueDefaultJobs, generationQueueJobs } from '../config/agendaQueueJobs.js';
 import {
   deploymentDefaults,
   deploymentSchema,
@@ -98,6 +107,7 @@ const sanitizer = z
   .strict();
 const pipeline = z
   .object({
+    calendarTimeZone: z.string().trim().min(1).optional(),
     auditing: z
       .object({
         enabled: z.boolean(),
@@ -243,6 +253,9 @@ export const portalSchema = deploymentSchema
     appmode: z
       .object({
         bootstrapAlways: z.boolean(),
+        refreshConfiguredDefinitions: z.union([z.boolean(), z.string().transform(value =>
+          ['true', '1', 'yes'].includes(value.trim().toLowerCase())
+        )]).optional(),
         hidePlaceholderPages: z.boolean(),
         features: data.optional(),
         flags: data.optional(),
@@ -255,6 +268,20 @@ export const portalSchema = deploymentSchema
         timeoutMs: positive,
         operations: z.record(z.string(), z.object({ mode: validationMode.optional() }).strict()).optional(),
         allowedRequestParameters: strings.optional(),
+      })
+      .strict(),
+    mcp: z.strictObject({ enabled: z.boolean() }),
+    reporting: z.strictObject({ enabled: z.boolean(), limits: reportingLimitsSchema }),
+    recordGraphql: z
+      .object({
+        enabled: z.boolean(),
+        cacheEntries: positive.max(64),
+        maxVariants: positive.max(100),
+        cursorSecret: z.string().min(32).max(4096).optional(),
+        reportExport: z
+          .object({ maxRows: positive, maxPages: positive, timeoutMs: positive, maxBytes: positive })
+          .strict()
+          .optional(),
       })
       .strict(),
     recordSchema: z
@@ -298,6 +325,7 @@ export const portalSchema = deploymentSchema
     workflow: definitions,
     dashboardtype: definitions,
     dashboardview: definitions,
+    adminDashboard: definitions,
     dashboardMigrationResolutions: z
       .object({
         captureFingerprints: z.record(z.string(), z.string().min(1)).optional(),
@@ -316,7 +344,37 @@ export const portalSchema = deploymentSchema
     jsonld: z
       .object({ addJsonLdContext: z.boolean(), contexts: z.record(z.string(), z.record(z.string(), z.string())) })
       .strict(),
-    emailnotification: data,
+    generation: generationSchema,
+    emailnotification: z
+      .object({
+        settings: z
+          .object({
+            exposedConfigPaths: strings.optional(),
+            additionalContextRoots: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).optional(),
+            maxSubjectBytes: positive.optional(),
+            maxBodyBytes: positive.optional(),
+            maxTemplateNesting: positive.optional(),
+            maxTemplateExpressions: positive.optional(),
+            historyMaxVersions: positive.optional(),
+            maxPreviewContextBytes: positive.optional(),
+          })
+          .catchall(z.json()),
+        templates: z.record(
+          z.string(),
+          z
+            .object({
+              description: z.string().optional(),
+              format: z.enum(['html', 'text']).optional(),
+              subject: z.string().optional(),
+              template: z
+                .string()
+                .regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)
+                .optional(),
+            })
+            .catchall(z.json())
+        ),
+      })
+      .catchall(z.json()),
     appConfigSecrets: z
       .object({
         provider: z.enum(['database', 'aws-secrets-manager']),
@@ -365,6 +423,7 @@ export const portalSchema = deploymentSchema
         pdfPrefix: z.string(),
         readinessStrategy: z.enum(['networkIdle', 'selector', 'jsFlag', 'networkIdle+selector']),
         readinessTimeout: nonnegative,
+        waitForRelatedData: z.boolean().optional(),
         networkIdleTime: nonnegative,
         waitForSelector: z.string(),
         waitForFunction: z.string(),
@@ -495,10 +554,14 @@ export function portalDefaults(environment = 'development'): ConfigurationLayer 
       record,
       recordValidation,
       recordSchema,
+      mcp: { enabled: false },
+      reporting,
+      recordGraphql,
       recordtype,
       workflow,
       dashboardtype,
       dashboardview,
+      adminDashboard,
       workspacetype,
       i18n,
       vocab,
@@ -507,6 +570,7 @@ export function portalDefaults(environment = 'development'): ConfigurationLayer 
       namedQuery,
       action,
       jsonld,
+      generation,
       emailnotification,
       appConfigSecrets,
       branding,
@@ -534,11 +598,25 @@ export function portalDefaults(environment = 'development'): ConfigurationLayer 
 const text = (path: string[]): ConfigurationInput => ({ path, parse: value => value });
 export const portalEnvironmentInputs: Readonly<Record<string, ConfigurationInput>> = {
   ...deploymentEnvironmentInputs,
+  ...generationEnvironmentInputs,
   REDBOX_ADMIN_USER: text(['brandingConfigurationDefaults', 'auth', 'local', 'default', 'adminUser']),
   REDBOX_ADMIN_PASSWORD: text(['brandingConfigurationDefaults', 'auth', 'local', 'default', 'adminPw']),
   REDBOX_ADMIN_EMAIL: text(['brandingConfigurationDefaults', 'auth', 'local', 'default', 'email']),
   REDBOX_ADMIN_TOKEN: text(['brandingConfigurationDefaults', 'auth', 'local', 'default', 'token']),
   REDBOX_LOG_LEVEL: text(['logging', 'level']),
+  REDBOX_MCP_ENABLED: {
+    path: ['mcp', 'enabled'],
+    parse: value => value.trim().toLowerCase() === 'true',
+  },
+  REDBOX_REPORTING_ENABLED: {
+    path: ['reporting', 'enabled'],
+    parse: value => (value === 'true' ? true : value === 'false' ? false : value),
+  },
+  REDBOX_RECORD_GRAPHQL_ENABLED: {
+    path: ['recordGraphql', 'enabled'],
+    parse: value => (value === 'true' ? true : value === 'false' ? false : value),
+  },
+  REDBOX_RECORD_GRAPHQL_CURSOR_SECRET: text(['recordGraphql', 'cursorSecret']),
   REDBOX_BOOTSTRAP_DATA_PATH: text(['bootstrap', 'bootstrapDataPath']),
   REDBOX_SOLR_HOST: text(['solr', 'cores', 'default', 'options', 'host']),
   REDBOX_SOLR_CORE: text(['solr', 'cores', 'default', 'options', 'core']),
@@ -559,7 +637,8 @@ export async function loadPortalConfiguration(
     core: portalDefaults(options.environment),
     extensions: options.extensions,
     files: options.files,
-    env: options.env,
+    // The deployment must opt in even if an extension or configuration file enables MCP.
+    env: { ...options.env, REDBOX_MCP_ENABLED: options.env?.REDBOX_MCP_ENABLED ?? 'false' },
     argv: options.argv,
     environmentInputs: portalEnvironmentInputs,
     commandLineInputs: deploymentCommandLineInputs,
@@ -570,8 +649,25 @@ export async function loadPortalConfiguration(
   const configuration = resolveStartupConfiguration({
     schema: completePortalSchema,
     core: { source: 'final portal configuration', values: snapshot },
+    ...(snapshot.generation.enabled
+      ? {
+          application: {
+            source: 'generation queue jobs',
+            values: { agendaQueue: { jobs: generationQueueJobs(snapshot.generation.queue) } },
+          },
+        }
+      : {}),
     executablePaths,
   });
+  try {
+    validateGenerationConfig(configuration.generation);
+  } catch (error) {
+    throw new ConfigurationError(
+      'final portal generation configuration',
+      '/generation',
+      error instanceof Error ? error.message : 'invalid generation data'
+    );
+  }
   if (!validateDomains(configuration)) {
     const error = validateDomains.errors?.[0];
     throw new ConfigurationError(

@@ -210,6 +210,8 @@ export { FormConfigExports } from './form-config/index.js';
 
 // Config types and default values
 export * from './config/index.js';
+export * from './reporting/index.js';
+export * as ReportingService from './services/ReportingService.js';
 export * from './action-execution/index.js';
 export { Config } from './config/index.js';
 
@@ -235,6 +237,7 @@ export * from './visitor/visitor-helpers.js';
 export * from './api-routes/index.js';
 
 export * from './RecordWriteOptions.js';
+export * from './record-rendition-job.js';
 export * from './model/storage/FigshareSyncModel.js';
 
 export type { PersistenceId, LogicalDatastore, PersistenceGroup, PersistenceResource } from './persistence/types.js';
@@ -336,6 +339,8 @@ export {
   ensureSiemPersistenceIndexes,
 } from './persistence/runtime.js';
 
+export type { GenerationRepository } from './persistence/generation/GenerationRepository.js';
+export { initializeGenerationPersistence, getGenerationRepository } from './persistence/generation/runtime.js';
 export type { FigshareSyncRepository } from './persistence/figshare/FigshareSyncRepository.js';
 export {
   initializeFigsharePersistence,
@@ -410,3 +415,5 @@ export {
 export type { IdentityRepositories, IdentityRows, IdentityRead } from './persistence/identity/IdentityRepositories.js';
 
 export { prismaModelRow } from './persistence/prisma/modelRow.js';
+
+export type { McpAdapterInput, McpAdapter, CreateMcpAdapter } from './application/portal/mcpAdapter.js';

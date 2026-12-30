@@ -41,6 +41,13 @@ type DashboardTypeCreateInput = DashboardTypeInput & { name: string };
 
 type DashboardTypeUpdateInput = DashboardTypeInput;
 
+import {
+  adminDashboard,
+  adminDashboardImportComponents,
+  type AdminDashboardConfig,
+  type RecordTypeDashboardOptions,
+} from '../config/adminDashboard.config.js';
+
 export interface DashboardTypesInput {
   readonly references: Pick<ReferenceRepositories, 'dashboardTypes'>;
   readonly configuration: Pick<
@@ -50,6 +57,7 @@ export interface DashboardTypesInput {
   readonly config: {
     appmode: { bootstrapAlways?: boolean };
     dashboardtype: import('../config/dashboardtype.config.js').DashboardTypeConfig;
+    adminDashboard?: AdminDashboardConfig;
     dashboardview?: import('../config/dashboardview.config.js').DashboardViewConfig;
     recordtype: unknown;
     workflow: unknown;
@@ -71,9 +79,7 @@ export namespace Services {
 
   export type DashboardTableConfig = WorkflowDashboardTableConfig;
 
-  export interface RecordTypeDashboardConfig {
-    showAdminSideBar?: boolean;
-  }
+  export type RecordTypeDashboardConfig = RecordTypeDashboardOptions;
 
   export interface DashboardRule {
     renderItemTemplate?: string;
@@ -440,7 +446,18 @@ export namespace Services {
           return null;
         }
 
-        const dashboardConfig = _.get(recType, 'dashboard', {}) as RecordTypeDashboardConfig;
+        const dashboardConfig: RecordTypeDashboardConfig = _.mergeWith(
+          {},
+          adminDashboard[recordType],
+          this.input.config.adminDashboard?.[recordType],
+          _.get(recType, 'dashboard', {}),
+          (_current: unknown, value: unknown) => (Array.isArray(value) ? value : undefined)
+        );
+        const importAction = dashboardConfig.importAction;
+        if (importAction && !adminDashboardImportComponents[importAction.component]?.includes(recordType)) {
+          this.input.log.warn(`Import component is not supported for dashboard ${recordType}; hiding the action.`);
+          delete dashboardConfig.importAction;
+        }
         return dashboardConfig;
       } catch (_error) {
         this.input.log.error(`Error getting record type dashboard config for ${recordType}:`);

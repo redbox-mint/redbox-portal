@@ -102,4 +102,6 @@ export interface DeletedRecordModel {
   lifecycleOperation?: DeletedRecordLifecycleOperation;
   deletedRecordMetadata: RecordModel;
   dateDeleted: string;
+  /** Original deletion caller, absent on legacy and unattributed tombstones. */
+  deletedBy?: { brandId: string; id?: string; username?: string };
 }

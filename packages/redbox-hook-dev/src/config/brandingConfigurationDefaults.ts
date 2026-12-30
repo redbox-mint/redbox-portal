@@ -6,6 +6,7 @@
  * into the framework baseline via _.merge().
  */
 
+import { relatedPlanDoiProfile } from './related-record-examples.js';
 import type {
   BrandingMenuConfig,
   BrandingHomePanelsConfig,
@@ -271,5 +272,8 @@ const demoDoiPublishingConfig: Partial<DoiPublishingConfigData> = {
 export const brandingConfigurationDefaults: Partial<BrandingConfigurationDefaultsConfig> = {
   menu: demoMenuConfig,
   homePanels: demoHomePanelsConfig,
-  doiPublishing: demoDoiPublishingConfig as DoiPublishingConfigData,
+  doiPublishing: {
+    ...demoDoiPublishingConfig,
+    profiles: { ...demoDoiPublishingConfig.profiles, 'related-plan': relatedPlanDoiProfile },
+  } as DoiPublishingConfigData,
 };

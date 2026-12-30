@@ -4,6 +4,7 @@ import type { CustomCacheConfig } from '../config/custom_cache.config.js';
 import type { RecordTypeConfig } from '../config/recordtype.config.js';
 import type { WorkflowConfig } from '../config/workflow.config.js';
 import type { DashboardTypeConfig } from '../config/dashboardtype.config.js';
+import type { AdminDashboardConfig } from '../config/adminDashboard.config.js';
 import type { DashboardViewConfig } from '../config/dashboardview.config.js';
 import type { WorkspaceTypeConfig } from '../config/workspacetype.config.js';
 import type { I18nConfig } from '../config/i18n.config.js';
@@ -27,6 +28,7 @@ export interface PortalDomainConfiguration {
   workflow: WorkflowConfig;
   dashboardtype: DashboardTypeConfig;
   dashboardview: DashboardViewConfig;
+  adminDashboard: AdminDashboardConfig;
   workspacetype: WorkspaceTypeConfig;
   i18n: I18nConfig;
   vocab: VocabConfig;

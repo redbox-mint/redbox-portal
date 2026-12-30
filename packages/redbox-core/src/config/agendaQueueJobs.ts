@@ -3,6 +3,7 @@ import type { AgendaJobsConfig } from './agendaQueue.config.js';
 export const HARVEST_HISTORY_RETENTION_JOB_NAME = 'HarvestRunService-PruneHistory';
 export const EXPORT_GENERATE_JOB_NAME = 'ExportService-GenerateCsv';
 export const EXPORT_MAINTENANCE_JOB_NAME = 'ExportService-Maintenance';
+export const SAVED_REVISION_HOOK_DISPATCH_JOB = 'RecordsService-DispatchSavedRevisionHooks';
 export const RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME = 'RecordsService-ReconcilePostCommitSave';
 
 /** Daily orphan reconciliation for content-addressed brand typeface assets (design.md section 12). */
@@ -55,6 +56,12 @@ export const agendaQueueDefaultJobs: AgendaJobsConfig = {
       concurrency: 1,
     },
   },
+  [SAVED_REVISION_HOOK_DISPATCH_JOB]: {
+    fnName: 'recordsservice.dispatchSavedRevisionHooks',
+    backend: 'mongodb',
+    schedule: { method: 'every', intervalOrSchedule: '15 seconds' },
+    options: { concurrency: 1, lockLimit: 1, lockLifetime: 120000 },
+  },
   [RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME]: {
     fnName: 'recordsservice.reconcilePostCommitSave',
     options: {
@@ -97,6 +104,12 @@ export const agendaQueueDefaultJobs: AgendaJobsConfig = {
       method: 'every',
       intervalOrSchedule: '5 minutes',
     },
+  },
+  'Figshare-Vocabulary-Schedules': {
+    fnName: 'figsharevocabularyservice.scheduledSyncJob',
+    backend: 'mongodb',
+    schedule: { method: 'every', intervalOrSchedule: '5 minutes', opts: { skipImmediate: true } },
+    options: { concurrency: 1, lockLimit: 1, lockLifetime: 30 * 60 * 1000 },
   },
   'Figshare-SyncRecord': {
     fnName: 'figshareservice.syncRecordJob',
@@ -141,3 +154,19 @@ export const agendaQueueDefaultJobs: AgendaJobsConfig = {
     },
   },
 };
+
+export function generationQueueJobs(
+  queue: import('./generation.config.js').GenerationConfig['queue']
+): AgendaJobsConfig {
+  return {
+    [queue.executeJobName]: {
+      fnName: 'generationworkerservice.executeQueuedRun',
+      options: { lockLifetime: queue.lockLifetimeMs, lockLimit: queue.concurrency, concurrency: queue.concurrency },
+    },
+    [queue.cleanupJobName]: {
+      fnName: 'generationrunservice.expireAbandonedRuns',
+      options: { lockLifetime: 60000, lockLimit: 1, concurrency: 1 },
+      schedule: { method: 'every', intervalOrSchedule: '15 minutes', opts: { skipImmediate: true } },
+    },
+  };
+}

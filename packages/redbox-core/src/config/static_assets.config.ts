@@ -11,8 +11,8 @@ export interface StaticAssetsConfig {
 }
 
 export const static_assets: StaticAssetsConfig = {
-  logoName: 'logo.png',
-  imageType: 'image/png',
+  logoName: 'logo.svg',
+  imageType: 'image/svg+xml',
   faviconName: 'favicon-32x32.png',
   faviconType: 'image/png',
 };

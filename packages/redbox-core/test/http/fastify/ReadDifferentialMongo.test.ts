@@ -1,3 +1,6 @@
+import { reportingApiRoutes } from '../../../src/api-routes/groups/reporting.js';
+import { recordGraphqlApiRoutes } from '../../../src/api-routes/groups/record-graphql.js';
+import { relatedRecordsApiRoutes } from '../../../src/api-routes/groups/related-records.js';
 import { authorizationWitness } from './authorizationRequests.js';
 import { exportJobRoutes } from '../../../src/api-routes/groups/export.js';
 import { golden, goldenControls } from './goldenContracts.js';
@@ -10,7 +13,7 @@ import { Readable } from 'node:stream';
 import { ObjectId } from 'mongodb';
 import { stringify } from 'qs';
 import { of, throwError } from 'rxjs';
-import { recordQueryReadDeclarations, queryReadRoutes, recordSchemaReadRoutes } from '../../../src/http/readRoutes.js';
+import { editorReadRoutes, pdfStatusRoute, recordQueryReadDeclarations, queryReadRoutes, recordSchemaReadRoutes } from '../../../src/http/readRoutes.js';
 import { listHarvestRunsRoute, listHarvestRunEventsRoute } from '../../../src/api-routes/groups/harvest-runs.js';
 import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies.js';
 import { persistenceStatus } from '../../../src/persistence/runtime.js';
@@ -297,6 +300,8 @@ describe(actorRefusalSuite, function () {
           });
 });
 function forRoute(route: Route): Scenario[] {
+  // These routes postdate the captured host and have dedicated native HTTP suites.
+  if ([pdfStatusRoute, ...reportingApiRoutes, ...editorReadRoutes, ...recordGraphqlApiRoutes, ...relatedRecordsApiRoutes].some(item => item === route)) return [];
   // Background job mutations and stored downloads have their own Fastify suite.
   if (exportJobRoutes.some(job => job === route)) return [];
   const read = route.method === 'get' || route.method === 'all';
@@ -830,7 +835,7 @@ function withViewerMetadata(route: Route, scenario: Scenario, expected: Wire): W
     return { ...query, usedBy: title ? [{ type: 'report', name: title, path: '/admin/report/' + name }] : [] };
   }
   const updated = route.action === 'listQueries' ? data.map(usage) : route.action === 'getQuery' ? usage(data) : {
-    title: data.title, name: data.name, reportSource: 'database', databaseQuery: { queryName: 'records' },
+    title: data.title, name: data.name, reportSource: 'database', querySource: 'database', databaseQuery: { queryName: 'records' },
     filter: data.filter, columns: data.columns.map((column: object) => ({ ...column, sortable: true })),
   };
   const text = JSON.stringify(envelope.data ? { ...envelope, data: updated } : updated);

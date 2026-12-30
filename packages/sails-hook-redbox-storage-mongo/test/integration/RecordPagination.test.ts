@@ -59,6 +59,49 @@ describeMongo('Record pagination with MongoDB', function () {
     }
   });
 
+  it('applies literal dashboard OR filters inside brand, workflow and access constraints', async function () {
+    const prefix = randomUUID();
+    const collection = client.db(databaseName).collection('record');
+    const rows = ['visible', 'hidden', 'foreign', 'archived'].map(kind => ({
+      redboxOid: prefix + kind,
+      metaMetadata: { brandId: kind === 'foreign' ? 'other' : brand.id, type: 'party' },
+      workflow: { stage: kind === 'archived' ? 'archived' : 'draft' },
+      authorization: { view: [kind === 'hidden' ? 'other' : username] },
+      metadata: { fullName: prefix + ' Name', email: prefix + '@example.test' },
+    }));
+    await collection.insertMany(rows);
+    try {
+      const search = (text: string, mode?: string) =>
+        service.getRecords(
+          'draft',
+          'party',
+          0,
+          25,
+          username,
+          [],
+          brand,
+          undefined,
+          undefined,
+          undefined,
+          ['metadata.fullName', 'metadata.email'],
+          text,
+          mode
+        );
+      for (const mode of [undefined, 'all', 'regex', 'equal']) {
+        expect((await search(prefix + ' Name', mode)).totalItems).to.equal(0);
+      }
+      expect((await search(prefix, 'all')).totalItems).to.equal(1);
+      expect((await search(prefix + '.*', 'any')).totalItems).to.equal(0);
+      for (const text of [prefix + ' name', prefix + '@example.test']) {
+        const result = await search(text, 'any');
+        expect(result.totalItems).to.equal(1);
+        expect(result.items[0].redboxOid).to.equal(prefix + 'visible');
+      }
+    } finally {
+      await collection.deleteMany({ redboxOid: { $in: rows.map(row => row.redboxOid) } });
+    }
+  });
+
   it('reads the committed source signature when looking up a harvested record', async () => {
     const harvestId = randomUUID();
     const harvestSource = {
@@ -148,7 +191,7 @@ describeMongo('Record pagination with MongoDB', function () {
             [filterPackage],
             undefined,
             [field],
-            'Title.[x]',
+            mode === 'regex' ? 'tITLE.[X]' : 'Title.[x]',
             mode
           );
           expect(result.totalItems).to.equal(1);

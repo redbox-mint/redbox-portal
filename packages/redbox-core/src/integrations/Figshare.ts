@@ -220,7 +220,7 @@ export namespace Services {
           this.input.queue,
           oid,
           fresh.metaMetadata.brandId,
-          `in ${Math.min(config.processing.coalesceMs, 900000)} milliseconds`
+          new Date(Date.now() + Math.min(config.processing.coalesceMs, 900000))
         );
       }
       return record;

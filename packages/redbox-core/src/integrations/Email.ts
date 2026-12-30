@@ -17,7 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { type Observable, from, firstValueFrom, lastValueFrom } from 'rxjs';
+import { type Observable, defer, from, firstValueFrom, lastValueFrom } from 'rxjs';
 import { settleLegacyHookResult } from '../action-execution/legacy-result.js';
 import _ from 'lodash';
 import type { EmailNotificationConfig } from '../config/emailnotification.config.js';
@@ -26,10 +26,264 @@ import { metTriggerCondition } from '../utilities/metTriggerCondition.js';
 import { recordServiceChronicle } from '../utilities/serviceChronicle.js';
 // removed deprecated rxjs/add/operator imports; use firstValueFrom instead
 import type { TemplateDelegate as HandlebarsTemplateDelegate } from 'handlebars';
-import fs from 'graceful-fs';
+
 import nodemailer = require('nodemailer');
 import { handlebarsCompile } from '@researchdatabox/sails-ng-common';
 
+import {
+  EmailTemplateError,
+  readEmailTemplateDefault,
+  safeEmailTemplateError,
+  validateEmailTemplate,
+  emailTemplateContextRoots,
+  validateEmailLength,
+  hardenEmailSubject,
+} from './EmailTemplatePolicy.js';
+import addressparser from 'nodemailer/lib/addressparser/index.js';
+import { compileEmailTemplatePreview } from '../utilities/EmailTemplatePreview.js';
+import { emailSyntaxSourcePosition } from '../utilities/EmailTemplateSyntax.js';
+import { emailAdminSetting, emailTemplateComplexityLimits, type ResolvedEmailTemplate } from './EmailTemplatePolicy.js';
+import { Services as Sanitizer } from '../forms/DomSanitizer.js';
+import { dompurify } from '../config/dompurify.config.js';
+import type { RelatedMetadataRequest } from '@researchdatabox/sails-ng-common';
+export interface EmailRenderContext {
+  brandId?: string;
+  /** Explicit caller overrides take precedence over the resolved template. */
+  subject?: string;
+  /** Runtime default for integration notifications; DB subjects still take priority. */
+  defaultSubject?: string;
+  format?: string;
+}
+
+export function emailRecordUrl(brandUrl: unknown, oid: unknown, action: 'view' | 'edit'): string | undefined {
+  return typeof brandUrl === 'string' && brandUrl && typeof oid === 'string' && oid
+    ? `${brandUrl}/record/${action}/${encodeURIComponent(oid)}`
+    : undefined;
+}
+
+/**
+ * Normalise a rendered recipient list: drop blank entries and keep the first
+ * entry for each mailbox address (case-insensitive), so one person receives one copy.
+ *
+ * Accepts the forms nodemailer accepts for `to`: a comma-separated string, a
+ * `{ name, address }` object, or an array of either. Address groups are
+ * flattened to their member mailboxes, so the group name is not kept.
+ */
+export function normalizeRecipientAddresses(addresses: unknown): string {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  const add = (name: string | undefined, address: string | undefined) => {
+    const mailbox = typeof address === 'string' ? address.trim() : '';
+    if (!mailbox || seen.has(mailbox.toLowerCase())) return;
+    seen.add(mailbox.toLowerCase());
+    const displayName = typeof name === 'string' ? name.trim() : '';
+    unique.push(displayName ? `"${displayName.replace(/(["\\])/g, '\\$1')}" <${mailbox}>` : mailbox);
+  };
+  const visit = (entry: unknown) => {
+    if (Array.isArray(entry)) {
+      entry.forEach(visit);
+    } else if (typeof entry === 'string') {
+      for (const { name, address } of addressparser(entry, { flatten: true })) add(name, address);
+    } else if (entry && typeof entry === 'object' && typeof (entry as { address?: unknown }).address === 'string') {
+      const { name, address } = entry as { name?: string; address: string };
+      // A plain address string may itself hold a display name or several mailboxes.
+      if (typeof name === 'string' && name.trim()) add(name, address);
+      else visit(address);
+    }
+  };
+  visit(addresses);
+  return unique.join(',');
+}
+
+export function curateEmailRecordData(data: Record<string, unknown>): Record<string, unknown> {
+  const prepared = { ...data };
+  const raw = data.record as Record<string, unknown> | undefined;
+  if (raw && typeof raw === 'object') {
+    // Explicitly construct display data: no authorization, storage, version or form internals.
+    const meta = (raw.metaMetadata ?? {}) as Record<string, unknown>;
+    const workflow = (raw.workflow ?? {}) as Record<string, unknown>;
+    prepared['record'] = {
+      oid: data.oid ?? raw.oid ?? raw.redboxOid ?? '',
+      metadata: _.cloneDeep(raw.metadata ?? {}),
+      lastSaveDate: raw.lastSaveDate,
+      dateCreated: raw.dateCreated,
+      workflow: _.pick(workflow, ['stage', 'stageLabel']),
+      metaMetadata: _.pick(meta, ['type', 'brandId', 'createdBy', 'createdOn', 'lastSaveDate']),
+    };
+    const record = prepared['record'] as Record<string, unknown>;
+    // Present only when a notification opted in to related resolution; already access-filtered.
+    if (raw.relatedMetadata != null) record.relatedMetadata = _.cloneDeep(raw.relatedMetadata);
+    record.redboxOid = record.oid;
+    prepared['oid'] = record.oid;
+    // Conventional display values are defaults, not aliases: caller edits always win.
+    const title = _.get(prepared, 'record.metadata.title');
+    if (!Object.hasOwn(data, 'title') && typeof title === 'string') prepared['title'] = title;
+    const brandUrl = _.get(data, 'portal.brandUrl');
+    const oid = prepared['oid'];
+    for (const [key, action] of [
+      ['viewUrl', 'view'],
+      ['editUrl', 'edit'],
+    ] as const) {
+      if (typeof raw[key] === 'string') record[key] = raw[key];
+      else {
+        const url = emailRecordUrl(brandUrl, oid, action);
+        if (url !== undefined) record[key] = url;
+      }
+    }
+  }
+  // Retain the legacy alias without leaving a second copy of the full record reachable.
+  if (data.imports) prepared['imports'] = { record: prepared['record'], oid: prepared['oid'] };
+  return prepared;
+}
+
+// Content/context overrides exist only for response objects created by this internal
+// admin helper. No data/context property, send argument or notification input can select them.
+interface EmailAdminPreviewRequest {
+  content: { subject: string; body: string; format: 'html' | 'text' };
+  data: Record<string, unknown>;
+  suppliedDefault?: boolean;
+  failure?: Pick<EmailTemplateError, 'code' | 'message' | 'diagnostic'>;
+  // Content-free markers of which field, and where in it, rendering failed.
+  failedField?: 'subject' | 'body';
+  failedLine?: number;
+  failedColumn?: number;
+}
+
+const adminPreviewRequests = new WeakMap<Record<string, unknown>, EmailAdminPreviewRequest>();
+const adminPreviewBuildRequests = new WeakMap<Record<string, unknown>, EmailAdminPreviewRequest>();
+/** Internal service-to-service preview seam, deliberately absent from EmailService.exports(). */
+export async function renderEmailAdminPreview(
+  email: Pick<Services.Email, 'buildFromTemplateAsync' | 'buildFromTemplate'>,
+  templateId: string,
+  content: { subject: string; body: string; format: 'html' | 'text' },
+  data: Record<string, unknown>,
+  integration?: { context: EmailRenderContext; suppliedDefault: boolean }
+) {
+  const response: Record<string, unknown> = {};
+  // Preserve the filtered null-prototype context and use preview-local helpers.
+  const request: EmailAdminPreviewRequest = {
+    content: { ...content },
+    data,
+    suppliedDefault: integration?.suppliedDefault,
+  };
+  if (integration) adminPreviewBuildRequests.set(data, request);
+  else adminPreviewRequests.set(response, request);
+  try {
+    // Hooks still run, including post-render processing. Their pre-render additions
+    // cannot replace edited display values or widen the filtered submitted context.
+    const result = integration
+      ? await firstValueFrom(email.buildFromTemplate(templateId, data, integration.context))
+      : await email.buildFromTemplateAsync(templateId, structuredClone(data), response);
+    if (result['status'] !== 200 || typeof result['subject'] !== 'string' || typeof result['body'] !== 'string') {
+      // Recreate safe typed failures locally: the hook's core module can have a
+      // distinct EmailTemplateError constructor. Only our private registry can
+      // supply this marker, never caller-controlled data or an arbitrary error.
+      const failure = request.failure
+        ? new EmailTemplateError(request.failure.code, request.failure.message, undefined, request.failure.diagnostic)
+        : result['ex'] instanceof EmailTemplateError
+          ? result['ex']
+          : new EmailTemplateError('RENDER_FAILED', 'Unable to render email preview.');
+      if (failure.code === 'RENDER_FAILED' && request.failedField) {
+        throw new EmailTemplateError('RENDER_FAILED', failure.message, undefined, {
+          field: request.failedField,
+          reason: 'INVALID_SYNTAX',
+          line: request.failedLine ?? 1,
+          column: request.failedColumn ?? 1,
+        });
+      }
+      throw failure;
+    }
+    return result;
+  } finally {
+    adminPreviewRequests.delete(response);
+    adminPreviewBuildRequests.delete(data);
+  }
+}
+
+export function projectEmailConfig(
+  source: Record<string, unknown>,
+  config: EmailNotificationConfig,
+  warn: (path: string) => void
+) {
+  const configuredPaths = config?.settings?.exposedConfigPaths;
+  const paths = configuredPaths === undefined ? ['appUrl'] : configuredPaths;
+  const unsafeSegment = (segment: string) => ['__proto__', 'constructor', 'prototype'].includes(segment);
+  if (!Array.isArray(paths)) {
+    throw new Error('emailnotification.settings.exposedConfigPaths must be an array of dotted paths.');
+  }
+  paths.forEach((path: unknown, index: number) => {
+    if (
+      typeof path !== 'string' ||
+      path.split('.').some(segment => !segment.trim() || segment !== segment.trim() || unsafeSegment(segment))
+    ) {
+      throw new Error(
+        `emailnotification.settings.exposedConfigPaths entry ${index} (${JSON.stringify(path)}) ` +
+          'must be a non-empty dotted path without prototype segments.'
+      );
+    }
+  });
+
+  // Only plain, acyclic data may cross this boundary. Do not retain functions,
+  // accessors, class instances or references to any live configuration object.
+  const clone = (value: unknown, ancestors = new Set<object>()): unknown => {
+    if (value === null || ['string', 'number', 'boolean', 'undefined'].includes(typeof value)) return value;
+    if ((!Array.isArray(value) && !_.isPlainObject(value)) || ancestors.has(value as object)) {
+      throw new Error('Email exposed config values must be plain, acyclic data.');
+    }
+    const nextAncestors = new Set(ancestors).add(value as object);
+    const copy: Record<string, unknown> | unknown[] = Array.isArray(value) ? Array.from({ length: value.length }) : {};
+    for (const key of Object.keys(value as object)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
+      if (unsafeSegment(key) || !Object.hasOwn(descriptor, 'value')) {
+        throw new Error('Email exposed config values must not contain prototype keys or accessors.');
+      }
+      Object.defineProperty(copy, key, {
+        value: clone(descriptor.value, nextAncestors),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return copy;
+  };
+
+  const appUrl = typeof source.appUrl === 'string' ? source.appUrl : '';
+  const sailsConfig: Record<string, unknown> = { appUrl };
+  for (const path of paths) {
+    // appUrl is always present as a string, even on installations without a configured URL.
+    if (path === 'appUrl') continue;
+    try {
+      const segments = path.split('.');
+      let value: unknown = source;
+      for (const segment of segments) {
+        const descriptor = value != null ? Object.getOwnPropertyDescriptor(value, segment) : undefined;
+        if (descriptor && !Object.hasOwn(descriptor, 'value')) {
+          throw new Error('Email exposed config paths must not reference accessors.');
+        }
+        value = descriptor?.value;
+      }
+      if (value === undefined) {
+        warn(path);
+        continue;
+      }
+      let target = sailsConfig;
+      for (const segment of segments.slice(0, -1)) {
+        if (!Object.hasOwn(target, segment)) target[segment] = {};
+        if (!_.isPlainObject(target[segment]) && !Array.isArray(target[segment])) {
+          throw new Error('Conflicting email exposed config paths.');
+        }
+        target = target[segment] as Record<string, unknown>;
+      }
+      target[segments[segments.length - 1]] = clone(value);
+    } catch (error) {
+      throw new Error(`emailnotification.settings.exposedConfigPaths entry '${path}': ${(error as Error).message}`, {
+        cause: error,
+      });
+    }
+  }
+
+  return sailsConfig;
+}
 export namespace Services {
   /**
    *
@@ -44,6 +298,17 @@ export namespace Services {
         log: ILogger;
         disabled?: boolean;
         templateContext: Record<string, unknown>;
+        defaultPortal?: string;
+        rootContext?: string;
+        brandName?(id: string): string | undefined;
+        resolveTemplate?(name: string, brandId: string): Promise<ResolvedEmailTemplate>;
+        sanitizeEmail?: Sanitizer.DomSanitizer['sanitizeEmail'];
+        enrichRecord?(
+          record: Record<string, unknown>,
+          user: Record<string, unknown>,
+          request: RelatedMetadataRequest
+        ): Promise<Record<string, unknown>>;
+
         resolveHook(
           name: string
         ): (
@@ -56,7 +321,9 @@ export namespace Services {
         retainFollowup(work: Promise<unknown>): void;
         runAcceptedWork?<T>(operation: () => Promise<T>): Promise<T>;
       }
-    ) {}
+    ) {
+      this.validateExposedConfig();
+    }
     protected metTriggerCondition(...args: Parameters<typeof metTriggerCondition>): string {
       return metTriggerCondition(...args);
     }
@@ -68,21 +335,67 @@ export namespace Services {
       recordServiceChronicle(this.input.log, info, errors, level);
     }
 
-    private compiledTemplates: Map<string, HandlebarsTemplateDelegate> = new Map();
+    // Keep the three-argument async hook seam intact. Hooks (including SCU) pass
+    // the response object to super after adding display values to data.
+    private readonly suppliedTemplates = new Map<string, { source: string; render: HandlebarsTemplateDelegate }>();
+    private compileSupplied(name: string, source: string) {
+      const cached = this.suppliedTemplates.get(name);
+      if (cached?.source === source) return cached.render;
+      const render = handlebarsCompile(source, { strict: true });
+      this.suppliedTemplates.set(name, { source, render });
+      return render;
+    }
+    private previewContextRequests = new WeakMap<Record<string, unknown>, EmailRenderContext>();
+
+    private renderContexts = new WeakMap<Record<string, unknown>, EmailRenderContext>();
+
+    // Preserve trusted brand display context during address/string rendering,
+    // without reading tenant identifiers from caller-controlled display fields.
+    private renderDataContexts = new WeakMap<Record<string, unknown>, EmailRenderContext>();
 
     /**
-     * Compile (and cache) a Handlebars template from its source string.
-     * @param templateName The Handlebars template source.
-     * @return The compiled template delegate.
-     * @private
+     * Validate emailnotification.settings.exposedConfigPaths eagerly (called at
+     * bootstrap), so a bad allowlist fails startup instead of every send.
      */
-    private getCompiledTemplate(templateName: string): HandlebarsTemplateDelegate {
-      if (!this.compiledTemplates.has(templateName)) {
-        const filePath = this.input.config.settings.templateDir + templateName + '.hbs';
-        const source = fs.readFileSync(filePath, 'utf-8') || '';
-        this.compiledTemplates.set(templateName, handlebarsCompile(source, { strict: true }));
-      }
-      return this.compiledTemplates.get(templateName)!;
+    public validateExposedConfig(): void {
+      emailTemplateContextRoots(this.input.config);
+      validateEmailLength(this.input.config, '', 'subject');
+      validateEmailLength(this.input.config, '', 'body');
+      emailTemplateComplexityLimits(this.input.config);
+      emailAdminSetting(this.input.config, 'historyMaxVersions');
+      emailAdminSetting(this.input.config, 'maxPreviewContextBytes');
+      this.createRenderData({});
+    }
+
+    /** Construct reserved display values; never merge caller data into these objects. */
+    private createRenderData(
+      data: Record<string, unknown>,
+      context = this.renderDataContexts.get(data) ?? {},
+      curateRecord = true
+    ): Record<string, unknown> {
+      const sailsConfig = projectEmailConfig(this.input.templateContext, this.input.config, () => {});
+      const appUrl = String(sailsConfig.appUrl ?? '');
+      const brandName = context.brandId ? (this.input.brandName?.(context.brandId) ?? '') : '';
+      const portalName = this.input.defaultPortal ?? '';
+      const rootContext = this.input.rootContext;
+      // Same shape as BrandingService.getFullPath: appUrl[/rootContext]/brand/portal.
+      const brandPath = [
+        typeof rootContext === 'string' ? rootContext.replace(/^\/+|\/+$/g, '') : '',
+        brandName,
+        portalName,
+      ]
+        .filter(Boolean)
+        .join('/');
+      const portal = {
+        appUrl,
+        brandName,
+        brandUrl: appUrl && brandName && portalName ? `${appUrl.replace(/\/+$/, '')}/${brandPath}` : '',
+        portalName,
+      };
+      const prepared: Record<string, unknown> = { ...data, sailsConfig, portal };
+      if (curateRecord) Object.assign(prepared, curateEmailRecordData({ ...data, sailsConfig, portal }));
+      this.renderDataContexts.set(prepared, { ...context });
+      return prepared;
     }
 
     /**
@@ -155,6 +468,33 @@ export namespace Services {
       }
       this.updateChronicle({ emailSendOutcome: 'processing' });
 
+      // This also covers callers supplying already-rendered strings to sendMessage.
+      try {
+        msgSubject = hardenEmailSubject(this.input.config, msgSubject);
+        validateEmailLength(this.input.config, msgBody, 'body');
+        if (!['html', 'text'].includes(msgFormat))
+          throw new EmailTemplateError('INVALID_TEMPLATE', 'Invalid email format.');
+        if (msgFormat === 'html') {
+          try {
+            const result = this.input.sanitizeEmail
+              ? this.input.sanitizeEmail(msgBody)
+              : await this.sanitizeStandalone(msgBody);
+            msgBody = result.sanitized;
+            if (result.removed) this.updateChronicle({ emailSanitisationRemovedMarkup: true });
+          } catch {
+            // Do not retain sanitizer exceptions: they can embed the email content.
+            throw new EmailTemplateError('SANITISATION_FAILED', 'Unable to sanitise email HTML.');
+          }
+          validateEmailLength(this.input.config, msgBody, 'body');
+        }
+      } catch (error) {
+        this.updateChronicle({
+          emailSendOutcome: 'validation-failed',
+          emailErrorCode: error instanceof EmailTemplateError ? error.code : 'RENDER_FAILED',
+        });
+        throw error;
+      }
+
       let transport;
       try {
         transport = nodemailer.createTransport(this.input.config.settings.serverOptions);
@@ -174,6 +514,8 @@ export namespace Services {
         bcc: bcc,
       });
 
+      delete message.html;
+      delete message.text;
       message[msgFormat] = msgBody;
       const response = {
         success: false,
@@ -193,7 +535,15 @@ export namespace Services {
 
       return response;
     }
-
+    // Standalone extension instances have no application owner to close the DOM window.
+    private async sanitizeStandalone(body: string) {
+      const sanitizer = new Sanitizer.DomSanitizer({ config: { dompurify }, log: this.input.log });
+      try {
+        return sanitizer.sanitizeEmail(body);
+      } finally {
+        await sanitizer.close();
+      }
+    }
     /**
      * Build Email Body from a Handlebars Template.
      * Templates are defined in the selected email configuration.
@@ -209,16 +559,83 @@ export namespace Services {
       res: Record<string, unknown> = {}
     ) {
       try {
-        const renderedTemplate = this.getCompiledTemplate(templateName)(data);
+        const preview = adminPreviewRequests.get(res);
+        const capture = this.previewContextRequests.get(res);
+        const context = capture ?? this.renderContexts.get(res);
+        data = preview ? preview.data : this.createRenderData(data, context);
+        if (capture) {
+          // This branch runs AFTER hook overrides inject display values, before any compile or send.
+          res['context'] = data;
+          res['status'] = 200;
+          return res;
+        }
+        const template = preview
+          ? {
+              ...preview.content,
+              source: preview.suppliedDefault ? ('default' as const) : ('override' as const),
+              fileName: undefined,
+              revision: undefined,
+            }
+          : context?.brandId !== undefined && this.input.resolveTemplate
+            ? await this.input.resolveTemplate(templateName, context.brandId)
+            : readEmailTemplateDefault(this.input.config, templateName);
+        const selected = {
+          ...template,
+          subject:
+            context?.subject ??
+            (template.source === 'default' ? context?.defaultSubject : undefined) ??
+            template.subject,
+          format: context?.format ?? template.format,
+        };
+        validateEmailTemplate(this.input.config, selected as Parameters<typeof validateEmailTemplate>[1], false);
+        // DB compilation is deliberately uncached. Every send queries storage;
+        // revision updates and delete/recreate cycles are visible on all workers.
+        if (preview) preview.failedField = 'body';
+        const body = preview
+          ? compileEmailTemplatePreview(template.body)(data)
+          : template.source === 'override'
+            ? handlebarsCompile(template.body, { strict: true })(data)
+            : this.compileSupplied(templateName, template.body)(data);
 
+        validateEmailLength(this.input.config, body, 'body');
         res['status'] = 200;
-        res['body'] = renderedTemplate;
+        res['body'] = body;
+        // Direct legacy body-only calls need not supply subject display values.
+        if (preview) preview.failedField = 'subject';
+        if (context || preview)
+          res['subject'] = hardenEmailSubject(
+            this.input.config,
+            preview ? compileEmailTemplatePreview(selected.subject)(data) : this.runTemplate(selected.subject, data)
+          );
+        if (preview) preview.failedField = undefined;
+        res['format'] = selected.format;
+        res['source'] = template.source;
+        res['revision'] = template.revision;
         return res;
       } catch (err) {
-        this.updateChronicle({ emailTemplate: templateName, emailTemplateOutcome: 'failed' }, [err]);
+        const preview = adminPreviewRequests.get(res);
+        if (preview?.failedField) {
+          const at = (err ?? {}) as { lineNumber?: unknown; column?: unknown };
+          const position = emailSyntaxSourcePosition(preview.content[preview.failedField], {
+            line: Number.isSafeInteger(at.lineNumber) && Number(at.lineNumber) >= 1 ? Number(at.lineNumber) : 1,
+            column: Number.isSafeInteger(at.column) && Number(at.column) >= 0 ? Number(at.column) + 1 : 1,
+          });
+          preview.failedLine = position.line;
+          preview.failedColumn = position.column;
+        }
+        // Record and propagate one safe typed instance; render errors may quote template text.
+        const failure =
+          err instanceof EmailTemplateError
+            ? err
+            : safeEmailTemplateError('RENDER_FAILED', `Unable to render email template '${templateName}'.`, err);
+        if (preview) preview.failure = { code: failure.code, message: failure.message, diagnostic: failure.diagnostic };
+        this.updateChronicle(
+          { emailTemplate: templateName, emailTemplateOutcome: 'failed', emailErrorCode: failure.code },
+          [failure]
+        );
         res['status'] = 500;
         res['body'] = 'Templating error.';
-        res['ex'] = err;
+        res['ex'] = failure;
         return res;
       }
     }
@@ -231,11 +648,56 @@ export namespace Services {
      * @param data The variables to use when rendering the template.
      * @return A promise that evaluates to the response object with 'status', 'body', and maybe 'ex' set.
      */
+    public async buildPreviewContext(
+      templateName: string,
+      data: Record<string, unknown>,
+      brandId: string,
+      user?: Record<string, unknown>
+    ): Promise<Record<string, unknown>> {
+      if (user && data.record) {
+        const record = await this.prepareNotificationRecord(
+          data.record as Record<string, unknown>,
+          { template: templateName },
+          user
+        );
+        data = { ...data, record, imports: { record, oid: data.oid } };
+      }
+      const response: Record<string, unknown> = {};
+      this.previewContextRequests.set(response, { brandId });
+      // Same virtual method dispatch and pre-curation as buildFromTemplate; SCU's override runs here.
+      const result = await this.buildFromTemplateAsync(
+        templateName,
+        this.createRenderData(data, { brandId }),
+        response
+      );
+      if (result['status'] !== 200)
+        throw result['ex'] ?? new EmailTemplateError('RENDER_FAILED', 'Unable to prepare preview context.');
+      return result['context'] as Record<string, unknown>;
+    }
+
     public buildFromTemplate(
       template: string,
-      data: Record<string, unknown> = {}
+      data: Record<string, unknown> = {},
+      context?: EmailRenderContext
     ): Observable<Record<string, unknown>> {
-      return from(this.buildFromTemplateAsync(template, data));
+      // Deferred so render-data errors surface through the Observable, not
+      // synchronously. Each subscription renders into its own response object.
+      return defer(() => {
+        const response: Record<string, unknown> = {};
+        // Legacy two-argument callers get body-only rendering (defaults only), as
+        // before; supplying a context opts into coherent subject/body/format output.
+        if (context !== undefined) this.renderContexts.set(response, { ...context });
+        const prepared = this.createRenderData(data, context);
+        const preview = adminPreviewBuildRequests.get(data);
+        if (preview) {
+          preview.data = prepared;
+          adminPreviewRequests.set(response, preview);
+        }
+        // Hooks may mutate their input in place. Keep the submitted preview snapshot independent.
+        return this.buildFromTemplateAsync(template, preview ? structuredClone(prepared) : prepared, response).finally(
+          () => adminPreviewRequests.delete(response)
+        );
+      });
     }
 
     /**
@@ -256,12 +718,18 @@ export namespace Services {
      */
     public sendTemplate(
       to: string,
-      subject: string,
+      subject: string | undefined,
       template: string,
-      data: Record<string, unknown>
+      data: Record<string, unknown>,
+      context: EmailRenderContext = {}
     ): Promise<{ success: boolean; msg: string }> {
+      this.updateChronicle({ emailTemplate: template });
       const delivery = (async () => {
-        const buildResult = await lastValueFrom(this.buildFromTemplate(template, data));
+        const buildResult = await lastValueFrom(
+          subject !== undefined && !subject.includes('{{') && !Object.keys(context).length
+            ? this.buildFromTemplate(template, data)
+            : this.buildFromTemplate(template, data, { ...context, subject: subject ?? context.subject })
+        );
         if (buildResult['status'] !== 200) {
           throw (
             buildResult['ex'] ??
@@ -269,7 +737,21 @@ export namespace Services {
           );
         }
 
-        const sendResult = await lastValueFrom(this.sendMessage(to, buildResult['body'] as string, subject));
+        const sendResult = await lastValueFrom(
+          buildResult['format'] && buildResult['format'] !== this.input.config.defaults.format
+            ? this.sendMessage(
+                to,
+                buildResult['body'] as string,
+                (buildResult['subject'] as string | undefined) ?? subject,
+                undefined,
+                buildResult['format'] as string
+              )
+            : this.sendMessage(
+                to,
+                buildResult['body'] as string,
+                (buildResult['subject'] as string | undefined) ?? subject
+              )
+        );
         if (!sendResult.success) {
           throw new Error(sendResult.msg);
         }
@@ -293,21 +775,41 @@ export namespace Services {
     public runTemplate(template: string, variables: Record<string, unknown>) {
       if (template && template.indexOf('{{') !== -1) {
         const compiled = handlebarsCompile(template, { strict: true });
-        return compiled(variables);
+        return compiled(this.createRenderData(variables));
       }
       return template;
     }
 
-    /**
-     * Send an email build from the given record data.
-     *
-     * @param oid The record identifier.
-     * @param record The record data.
-     * @param options The email options.
-     * @param user The optional user.
-     * @param response The optional response to return.
-     * @return The response if provided or the record data.
-     */
+    private runAddressTemplate(template: string, variables: Record<string, unknown>) {
+      // Only strings are templates; address objects and arrays pass through to the normaliser.
+      return typeof template === 'string' && template.includes('{{')
+        ? handlebarsCompile(template, { strict: true })(this.createRenderData(variables, undefined, false))
+        : template;
+    }
+
+    /** Read-time display view. Post-send hooks always receive the authoritative input record. */
+    protected async prepareNotificationRecord(
+      record: Record<string, unknown>,
+      options: Record<string, unknown>,
+      user: Record<string, unknown>
+    ): Promise<Record<string, unknown>> {
+      const templates = this.input.config?.templates ?? {};
+      const template =
+        typeof options.template === 'string' && Object.hasOwn(templates, options.template)
+          ? templates[options.template]
+          : undefined;
+      // Admin previews know the selected template, not a particular trigger's
+      // options. Share its server-configured projection with delivery; explicit
+      // per-notification requests (including null opt-out) still take precedence.
+      const relatedMetadata =
+        options.relatedMetadata === undefined ? template?.relatedMetadata : options.relatedMetadata;
+      // Resolve from the supplied candidate so unsaved reference changes are respected.
+      // Keep this rendering view separate from the original mutable hook record.
+      if (relatedMetadata == null) return record;
+      if (!this.input.enrichRecord)
+        throw new EmailTemplateError('INVALID_TEMPLATE', 'Related record resolution is unavailable.');
+      return this.input.enrichRecord(record, user, relatedMetadata as RelatedMetadataRequest);
+    }
     public async sendRecordNotification(
       oid: string,
       record: Record<string, unknown>,
@@ -324,20 +826,25 @@ export namespace Services {
           return response;
         }
         return record;
-      } else if (this.metTriggerCondition(oid, record, options, user) == 'true') {
+      }
+      const evaluationRecord = await this.prepareNotificationRecord(record, options, user);
+      if (this.metTriggerCondition(oid, evaluationRecord, options, user) == 'true') {
         const variables = {
           imports: {
-            record: record,
+            record: evaluationRecord,
             oid: oid,
           },
-          record: record,
+          record: evaluationRecord,
           oid: oid,
         };
         this.updateChronicle({ emailNotificationOutcome: 'processing' });
         // send record notification
-        const optionsEvaluated = this.evaluateProperties(options, {}, variables);
+        const optionsEvaluated = this.evaluateProperties(options, {}, variables, {
+          brandId: _.get(record, 'metaMetadata.brandId') as string | undefined,
+        });
 
-        if (!optionsEvaluated.toRendered) {
+        const toRendered = normalizeRecipientAddresses(optionsEvaluated.toRendered);
+        if (!toRendered) {
           const error = new Error('Invalid email address.');
           this.updateChronicle({ emailNotificationOutcome: 'invalid-recipient' }, [error]);
           throw error;
@@ -348,17 +855,21 @@ export namespace Services {
         const buildResult: Record<string, unknown> = await firstValueFrom(templateRendered);
 
         if (buildResult['status'] != 200) {
-          const error = new Error('Invalid email body.');
-          this.updateChronicle({ emailNotificationOutcome: 'invalid-body' }, [error]);
+          const error =
+            (buildResult['ex'] as Error | undefined) ?? new EmailTemplateError('RENDER_FAILED', 'Invalid email body.');
+          this.updateChronicle({
+            emailNotificationOutcome: 'invalid-body',
+            emailErrorCode: error instanceof EmailTemplateError ? error.code : 'RENDER_FAILED',
+          });
           throw error;
         }
         const sendResult = await firstValueFrom(
           this.sendMessage(
-            optionsEvaluated.toRendered,
+            toRendered,
             buildResult['body'] as string,
-            optionsEvaluated.subjectRendered,
+            (buildResult['subject'] as string | undefined) ?? optionsEvaluated.subjectRendered,
             optionsEvaluated.fromRendered,
-            optionsEvaluated.formatRendered,
+            (buildResult['format'] as string | undefined) ?? optionsEvaluated.formatRendered,
             optionsEvaluated.ccRendered,
             optionsEvaluated.bccRendered,
             _.get(options, 'otherSendOptions', {}) as Record<string, unknown>
@@ -427,7 +938,8 @@ export namespace Services {
     public evaluateProperties(
       options: Record<string, unknown>,
       config: Record<string, unknown> = {},
-      templateData: Record<string, unknown> = {}
+      templateData: Record<string, unknown> = {},
+      context: EmailRenderContext = {}
     ): {
       format: string;
       formatRendered: string;
@@ -471,42 +983,48 @@ export namespace Services {
           format: {
             names: ['msgFormat', 'format'],
             defaultKey: 'format',
+            templatesKey: 'format',
           },
           from: {
             names: ['msgFrom', 'from'],
             defaultKey: 'from',
-            templateFunc: this.runTemplate,
+            templateFunc: this.runAddressTemplate,
           },
           to: {
             names: ['msgTo', 'to'],
-            templateFunc: this.runTemplate,
+            templateFunc: this.runAddressTemplate,
           },
           cc: {
             names: ['cc'],
             defaultKey: 'cc',
-            templateFunc: this.runTemplate,
+            templateFunc: this.runAddressTemplate,
           },
           bcc: {
             names: ['bcc'],
             defaultKey: 'bcc',
-            templateFunc: this.runTemplate,
+            templateFunc: this.runAddressTemplate,
           },
           subject: {
             names: ['subject'],
             defaultKey: 'subject',
             templatesKey: 'subject',
-            templateFunc: this.runTemplate,
+            templateFunc: (value: string, data: Record<string, unknown>) =>
+              hardenEmailSubject(this.input.config, this.runTemplate(value, data)),
           },
           template: {
             names: ['template'],
-            templateFunc: this.buildFromTemplate,
+            templateFunc: (name: string, data: Record<string, unknown>) =>
+              this.buildFromTemplate(name, data, {
+                ...context,
+                subject: options.subject as string | undefined,
+                format: (options.msgFormat ?? options.format) as string | undefined,
+              }),
           },
         },
         config
       ) as Record<string, Record<string, unknown>>;
 
-      // Add the sails config to the template data.
-      templateData['sailsConfig'] = this.input.templateContext;
+      templateData = this.createRenderData(templateData, context, false);
 
       // Get the template name first, so it is available for the other properties.
       let templateName = null;
@@ -515,7 +1033,10 @@ export namespace Services {
 
       // Evaluate each property.
       for (const prop in mergedConfig) {
-        const propConfig = mergedConfig[prop] as Record<string, unknown>;
+        const propConfig = { ...mergedConfig[prop] } as Record<string, unknown>;
+        // A default subject may require data absent from an override. Render the
+        // selected subject inside the async hook seam, after source resolution.
+        if (prop === 'subject' && context.brandId !== undefined) delete propConfig.templateFunc;
 
         result = _.merge(result, this.evaluateProperty(options, prop, propConfig, templateData, templateName));
       }

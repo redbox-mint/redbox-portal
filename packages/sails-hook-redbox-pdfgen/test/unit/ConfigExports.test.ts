@@ -34,7 +34,11 @@ describe('Config exports', () => {
     };
     const mergedJobs = mergeAgendaQueueJobs(existingJobs, agendaQueue.jobs);
 
-    expect(Object.keys(mergedJobs)).to.deep.equal(['SolrSearchService-CreateOrUpdateIndex', 'PDFService-CreatePDF']);
+    expect(Object.keys(mergedJobs)).to.deep.equal([
+      'SolrSearchService-CreateOrUpdateIndex',
+      'PDFService-ProcessSavedRenditions',
+      'PDFService-CreatePDF',
+    ]);
   });
 
   it('merges duplicate agenda jobs without discarding application-only settings', () => {
@@ -121,6 +125,7 @@ describe('Config exports', () => {
     expect(extension.apiVersion).to.equal(2);
     expect(Object.keys(mergeAgendaQueueJobs(existingJobs, extension.jobs))).to.deep.equal([
       'SolrSearchService-CreateOrUpdateIndex',
+      'PDFService-ProcessSavedRenditions',
       'PDFService-CreatePDF',
     ]);
     expect(extension.modules[0].name).to.equal('pdf');

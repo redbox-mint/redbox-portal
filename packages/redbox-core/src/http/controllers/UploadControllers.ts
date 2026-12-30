@@ -60,10 +60,10 @@ export class BrandingAppUploadController extends BrandingAppController {
     return brandingUploadAction(this.uploadInput.uploads, 'uploadFace', request, reply);
   }
   logo(request: FastifyRequest, reply: FastifyReply) {
-    return brandingUploadAction(this.uploadInput.uploads, 'logo', request, reply);
+    return brandingUploadAction(this.uploadInput.uploads, 'logo', request, reply, true);
   }
   favicon(request: FastifyRequest, reply: FastifyReply) {
-    return brandingUploadAction(this.uploadInput.uploads, 'favicon', request, reply);
+    return brandingUploadAction(this.uploadInput.uploads, 'favicon', request, reply, true);
   }
 }
 export const brandingAppUploadController = defineController({

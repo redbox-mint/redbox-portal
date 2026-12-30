@@ -587,6 +587,46 @@ describe('UsersService', function () {
       expect(result).to.have.length(1);
     });
 
+    it('uses one active-link read and reuses primary rows already in the admin list', async function () {
+      configureModelMethod(mockUser.find, [
+        { id: 'primary', username: 'owner', loginDisabled: true, roles: [{ branding: 'brand-1' }] },
+        { id: 'alias', username: 'alias', linkedPrimaryUserId: 'primary', roles: [] },
+      ]);
+      configureModelMethod(mockUserLink.find, [
+        { primaryUserId: 'primary', secondaryUserId: 'alias', brandId: 'brand-1', status: 'active' },
+      ]);
+      const users = await UsersService.getUsersForBrand('brand-1', undefined, { includeAccountState: true }).toPromise();
+      sinon.assert.calledOnce(mockUserLink.find);
+      sinon.assert.calledOnce(mockUser.find);
+      expect(users[0].linkedAccountCount).to.equal(1);
+      expect(users[1]).to.deep.include({
+        effectivePrimaryUsername: 'owner',
+        effectiveLoginDisabled: true,
+        disabledByPrimaryUsername: 'owner',
+      });
+    });
+
+    it('loads missing primaries once in bounded batches when filtering the admin list by sign-in method', async function () {
+      const ids = Array.from({ length: 5001 }, (_, index) => String(index + 1));
+      const users = ids.map(id => ({ id: 'alias-' + id, username: 'alias-' + id, linkedPrimaryUserId: id, roles: [] }));
+      users.push({ ...users[0], id: 'second-alias' });
+      configureModelMethod(mockUserLink.find, users.map(user => ({
+        brandId: 'brand-1', status: 'active', primaryUserId: user.linkedPrimaryUserId, secondaryUserId: user.id,
+      })));
+      mockUser.find.onFirstCall().returns(createQueryObject(users));
+      mockUser.find.onSecondCall().returns(createQueryObject([{ id: '1', username: 'owner', loginDisabled: true }]));
+      mockUser.find.onThirdCall().returns(createQueryObject([{ id: '5001', username: 'end' }]));
+      const result = await UsersService.getUsersForBrand('brand-1', 'aaf', { includeAccountState: true }).toPromise();
+      sinon.assert.calledOnce(mockUserLink.find);
+      sinon.assert.calledThrice(mockUser.find);
+      expect(mockUser.find.firstCall.args[0]).to.deep.equal({ type: 'aaf' });
+      expect(mockUser.find.secondCall.args[0]).to.deep.equal({ id: ids.slice(0, 5000) });
+      expect(mockUser.find.thirdCall.args[0]).to.deep.equal({ id: ['5001'] });
+      expect(result[5000].effectivePrimaryUsername).to.equal('end');
+      expect(result[5001].effectiveLoginDisabled).to.equal(true);
+      expect(result[5001].effectivePrimaryUsername).to.equal('owner');
+    });
+
     it('should include linked alias users for the brand even when they no longer have brand roles', async function () {
       configureModelMethod(mockUser.find, [
         { id: 'primary-1', username: 'primary', roles: [{ branding: 'brand-1' }] },

@@ -20,6 +20,40 @@ export const figshareIndexes: readonly PersistenceIndex[] = [
   {
     datastore: 'mongodb',
     collection: 'figsharesync',
+    name: 'namespaceKey_1_articleKey_1',
+    keys: { namespaceKey: 1, articleKey: 1 },
+    unique: true,
+    partialFilter: { namespaceKey: { $type: 'string' }, articleKey: { $type: 'string' } },
+  },
+  { datastore: 'mongodb', collection: 'figsharesync', name: 'brandId_1_oid_1', keys: { brandId: 1, oid: 1 } },
+  {
+    datastore: 'mongodb',
+    collection: 'figshareadminpreview',
+    name: 'expiresAt_1',
+    keys: { expiresAt: 1 },
+    expireAfterSeconds: 0,
+    partialFilter: { state: 'ready' },
+  },
+  {
+    datastore: 'mongodb',
+    collection: 'figshareadminpreview',
+    name: 'claimedAt_1',
+    keys: { claimedAt: 1 },
+    expireAfterSeconds: 86400,
+    partialFilter: { state: 'applying' },
+  },
+  {
+    datastore: 'mongodb',
+    collection: 'figshareadminpreview',
+    name: 'retainUntil_1',
+    keys: { retainUntil: 1 },
+    expireAfterSeconds: 0,
+    partialFilter: { state: { $in: ['applied', 'rejected', 'cancelled', 'expired'] } },
+  },
+
+  {
+    datastore: 'mongodb',
+    collection: 'figsharesync',
     name: 'oid_1',
     keys: {
       oid: 1,
@@ -55,7 +89,7 @@ export const figshareIndexes: readonly PersistenceIndex[] = [
   },
 ];
 const preflight = persistenceIndexPreflight({
-  collections: { mongodb: ['figsharesync'] },
+  collections: { mongodb: ['figsharesync', 'figshareadminpreview'] },
   indexes: figshareIndexes,
   audit: async (app, reports) => {
     // The qualified binding protocol stores scalar strings. Mongo partial
@@ -110,11 +144,19 @@ async function inspect(app: PersistenceOwner, mode: 'inspect' | 'ensure') {
   const reports = await inspectPostgresqlModelIndexes(
     app,
     url,
-    ['figsharesync'].map(collection => ({ collection })),
+    ['figsharesync', 'figshareadminpreview'].map(collection => ({ collection })),
     figshareIndexes.filter(index => index.unique)
   );
   if (mode === 'ensure') reports.forEach(requirePersistenceIndex);
   return reports;
 }
 export const inspectFigsharePersistence = (app: PersistenceOwner) => inspect(app, 'inspect');
-export const ensureFigsharePersistenceIndexes = (app: PersistenceOwner) => inspect(app, 'ensure');
+export async function ensureFigsharePersistenceIndexes(app: PersistenceOwner) {
+  const reports = await inspect(app, 'ensure');
+  // Canonicalise only in the explicit stopped-writer upgrade. Startup and inspect remain read-only.
+  const { figsharePersistenceAdapter } = await import('./runtime.js');
+  const repository = await figsharePersistenceAdapter(app);
+  await repository.indexBindings();
+  await repository.assertReady();
+  return reports;
+}

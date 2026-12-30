@@ -34,10 +34,13 @@ export interface DashboardDefinition extends BrandedDefinition {
   system: boolean;
 }
 export interface NamedQueryDefinitionRow extends BrandedDefinition {
-  mongoQuery: string;
-  queryParams: string;
-  collectionName: string;
-  resultObjectMapping: string;
+  source?: 'database' | 'graphql' | null;
+  description?: string | null;
+  graphql?: string | null;
+  mongoQuery?: string | null;
+  queryParams?: string | null;
+  collectionName?: string | null;
+  resultObjectMapping?: string | null;
   brandIdFieldPath?: string;
   sort?: string;
   expandRelations?: boolean;
@@ -58,6 +61,7 @@ export interface ThemeRepository {
   reviseDefinition(id: string, values: DefinitionValues): Promise<Definition | null>;
 }
 export interface FormRepository {
+  consolidate(kept: string, removed: readonly string[]): Promise<void>;
   list(branding?: string): Promise<FormDefinition[]>;
   listByName(name: string | null, branding: string): Promise<FormDefinition[]>;
   findByName(name: string | null, branding?: string): Promise<FormDefinition | null>;
@@ -71,6 +75,7 @@ export interface FormRepository {
   removeByName(name: string, branding: string): Promise<void>;
 }
 export interface RecordTypeRepository {
+  consolidate(kept: string, removed: readonly string[]): Promise<void>;
   listForBrand(branding: string, fields?: readonly string[] | null): Promise<BrandedDefinition[]>;
   findByName(branding: string, name: string, fields?: readonly string[] | null): Promise<BrandedDefinition | null>;
   findByKey(key: string): Promise<BrandedDefinition | null>;
@@ -79,12 +84,14 @@ export interface RecordTypeRepository {
   removeForBrand(branding: string): Promise<void>;
 }
 export interface WorkflowRepository {
+  consolidate(kept: string, removed: readonly string[]): Promise<void>;
+  reviseDefinition(id: string, values: DefinitionValues): Promise<WorkflowDefinition | null>;
   listAll(): Promise<WorkflowDefinition[]>;
   listForRecordType(recordType: string, includeHidden?: boolean): Promise<WorkflowDefinition[]>;
   findByName(recordType: string, name: string): Promise<WorkflowDefinition | null>;
   findStarting(recordType: string): Promise<WorkflowDefinition | null>;
   createDefinition(values: DefinitionValues): Promise<WorkflowDefinition>;
-  attachForm(id: string, form: string): Promise<WorkflowDefinition[]>;
+  attachForm(id: string, form: string, config?: Record<string, unknown>): Promise<WorkflowDefinition[]>;
   removeAllForBootstrap(): Promise<void>;
 }
 export interface DashboardTypeRepository {
@@ -105,7 +112,7 @@ export interface NamedQueryRepository {
   listForBrand(branding: string): Promise<NamedQueryDefinitionRow[]>;
   findByKey(key: string): Promise<NamedQueryDefinitionRow | null>;
   createDefinition(values: DefinitionValues): Promise<NamedQueryDefinitionRow>;
-  reviseDefinition(key: string, values: DefinitionValues): Promise<NamedQueryDefinitionRow | null>;
+  reviseDefinition(key: string, values: DefinitionValues, reviewed?: NamedQueryDefinitionRow): Promise<NamedQueryDefinitionRow | null>;
   removeByKey(key: string): Promise<NamedQueryDefinitionRow | null>;
 }
 export interface WorkspaceTypeRepository {
@@ -115,7 +122,35 @@ export interface WorkspaceTypeRepository {
   setLogo(id: string, logo: string): Promise<void>;
   removeForBrand(branding: string): Promise<void>;
 }
+export interface SavedGridScope {
+  brandId: string;
+  portal: string;
+}
+export interface SavedGridRow extends SavedGridScope, DefinitionValues {
+  id: string;
+  definition: unknown;
+  revision: number;
+  updatedAt?: string;
+  updatedBy?: import('@researchdatabox/sails-ng-common').ExplorerQueryAuthor;
+}
+export interface SavedGridRepository {
+  list(
+    scope: SavedGridScope,
+    after?: string,
+    options?: { q?: string; mode?: 'visual' | 'graphql' }
+  ): Promise<SavedGridRow[]>;
+  findByIds(scope: SavedGridScope, ids: readonly string[]): Promise<SavedGridRow[]>;
+  create(scope: SavedGridScope, values: Pick<SavedGridRow, 'definition' | 'updatedBy'>): Promise<SavedGridRow>;
+  update(
+    scope: SavedGridScope,
+    id: string,
+    revision: number,
+    values: Pick<SavedGridRow, 'definition' | 'updatedBy'>
+  ): Promise<SavedGridRow | null>;
+  remove(scope: SavedGridScope, id: string, revision: number): Promise<boolean>;
+}
 export interface ReferenceRepositories {
+  savedGrids: SavedGridRepository;
   themes: ThemeRepository;
   forms: FormRepository;
   recordTypes: RecordTypeRepository;

@@ -1,4 +1,11 @@
 import type { FigshareSyncModel, FigshareIntentKind } from '../../model/storage/FigshareSyncModel.js';
+import { FigshareRepairRequired } from './execution.js';
+export class FigshareBindingConflict extends FigshareRepairRequired {
+  constructor() {
+    super('Figshare duplicate key for the API and article. Reconcile the conflicting bindings.');
+  }
+}
+
 export class FigshareLeaseLost extends Error {
   constructor() {
     super('Figshare worker lease was lost');

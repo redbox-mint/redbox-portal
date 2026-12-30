@@ -1,4 +1,13 @@
-import { currentFormValidatorExpression, FormConfigVisitor, type FormValidatorConfig } from '@researchdatabox/sails-ng-common';
+import {
+  type CheckboxWithDetailsFormComponentDefinitionOutline,
+  type CheckboxWithDetailsFieldComponentDefinitionOutline,
+  type CheckboxWithDetailsFieldModelDefinitionOutline,
+} from '@researchdatabox/sails-ng-common';
+import {
+  currentFormValidatorExpression,
+  FormConfigVisitor,
+  type FormValidatorConfig,
+} from '@researchdatabox/sails-ng-common';
 import type { FormConfigOutline } from '@researchdatabox/sails-ng-common';
 import type { TemplateCompileInput } from '@researchdatabox/sails-ng-common';
 import type {
@@ -201,7 +210,10 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
    * @param options Configure the visitor.
    * @param options.form The constructed form.
    */
-  async start(options: { form: FormConfigOutline; captureRuleLocations?: boolean }): Promise<RuleTemplateCompileInput[]> {
+  async start(options: {
+    form: FormConfigOutline;
+    captureRuleLocations?: boolean;
+  }): Promise<RuleTemplateCompileInput[]> {
     this.captureRuleLocations = options.captureRuleLocations === true;
     this.formPathHelper.reset();
     this.templates = [];
@@ -557,6 +569,33 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
     await this.acceptFormComponentDefinition(item);
   }
 
+  override async visitCheckboxWithDetailsFieldComponentDefinition(
+    item: CheckboxWithDetailsFieldComponentDefinitionOutline
+  ): Promise<void> {
+    for (const [index, child] of (item.config?.detailFields ?? []).entries()) {
+      await this.formPathHelper.acceptFormPath(child, { formConfig: ['config', 'detailFields', index] });
+    }
+    for (const [value, fields] of Object.entries(item.config?.detailFieldsByValue ?? {})) {
+      for (const [index, child] of fields.entries()) {
+        await this.formPathHelper.acceptFormPath(child, {
+          formConfig: ['config', 'detailFieldsByValue', value, index],
+        });
+      }
+    }
+  }
+
+  override async visitCheckboxWithDetailsFieldModelDefinition(
+    item: CheckboxWithDetailsFieldModelDefinitionOutline
+  ): Promise<void> {
+    await this.extractValidators(item.config?.validators);
+  }
+
+  override async visitCheckboxWithDetailsFormComponentDefinition(
+    item: CheckboxWithDetailsFormComponentDefinitionOutline
+  ): Promise<void> {
+    await this.acceptFormComponentDefinition(item);
+  }
+
   /* Checkbox Tree */
 
   override async visitCheckboxTreeFieldComponentDefinition(
@@ -823,26 +862,39 @@ export class TemplateFormConfigVisitor extends FormConfigVisitor {
     await this.formPathHelper.acceptFormComponentDefinition(item);
   }
 
-  protected async extractExpressions(expressions?: FormExpressionsConfigFrame[], item?: FormComponentDefinitionOutline): Promise<void> {
+  protected async extractExpressions(
+    expressions?: FormExpressionsConfigFrame[],
+    item?: FormComponentDefinitionOutline
+  ): Promise<void> {
     (expressions ?? []).forEach((expression, index) => {
       for (const property of ['template', 'condition'] as const) {
         const config = expression.config as
           { template?: string; condition?: string; conditionKind?: string } | undefined;
         const value = config?.[property];
-        if (property === 'condition' && config?.conditionKind !== ExpressionsConditionKind.JSONata &&
-            config?.conditionKind !== ExpressionsConditionKind.JSONataQuery) continue;
+        if (
+          property === 'condition' &&
+          config?.conditionKind !== ExpressionsConditionKind.JSONata &&
+          config?.conditionKind !== ExpressionsConditionKind.JSONataQuery
+        )
+          continue;
         if (value == null || (!this.captureRuleLocations && !value)) continue;
         const owner = item?.previewDefinition?.pointer ?? '';
         const key = [...this.formPathHelper.formPath.formConfig, 'expressions', String(index), 'config', property];
         this.templates.push({
-          key, value, kind: 'jsonata',
-          ...(this.captureRuleLocations ? { rule: {
-            owner,
-            pointer: owner + '/expressions/' + index + '/config/' + property,
-            field: item?.name || 'Form',
-            name: expression.name,
-            property,
-          } } : {}),
+          key,
+          value,
+          kind: 'jsonata',
+          ...(this.captureRuleLocations
+            ? {
+                rule: {
+                  owner,
+                  pointer: owner + '/expressions/' + index + '/config/' + property,
+                  field: item?.name || 'Form',
+                  name: expression.name,
+                  property,
+                },
+              }
+            : {}),
         });
       }
     });

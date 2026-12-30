@@ -150,7 +150,9 @@ export class FormProjection {
       const isPermittedChangeType =
         isKeyInPermittedChange && !!permittedChangesValueObj && 'type' in permittedChangesValueObj;
       const isPermittedChangeEmpty =
-        isKeyInPermittedChange && !!permittedChangesValueObj && Object.keys(permittedChangesValueObj).length === 0;
+        isKeyInPermittedChange &&
+        !!permittedChangesValueObj &&
+        Object.keys(permittedChangesValueObj).every(key => key === 'metadata');
       const originalValueForMerge = isKeyInOriginal
         ? originalValue
         : isPermittedChangeArray
@@ -276,13 +278,17 @@ export class FormProjection {
   public async buildSchemaForFormConfig(
     item: FormConfigFrame,
     formMode: FormModesConfig,
-    reusableFormDefs?: ReusableFormDefinitions
+    reusableFormDefs?: ReusableFormDefinitions,
+    forFormSave = false
   ): Promise<Record<string, unknown>> {
     const constructor = new ConstructFormConfigVisitor(this.logger);
     const constructed = await constructor.start({ data: item, formMode, reusableFormDefs });
 
     const visitor = new JsonTypeDefSchemaFormConfigVisitor(this.logger);
-    return await visitor.start({ form: constructed });
+    return await visitor.start({ form: constructed, forFormSave });
+  }
+  public buildEditSaveSchema(item: FormConfigFrame, reusableFormDefs?: ReusableFormDefinitions) {
+    return this.buildSchemaForFormConfig(this.stripModelValuesFromFormConfig(item), 'edit', reusableFormDefs, true);
   }
   public compareRecords(
     original: unknown,
@@ -307,7 +313,7 @@ export class FormProjection {
         return;
       }
 
-      const nestedArrays = ['componentDefinitions', 'tabs', 'panels'];
+      const nestedArrays = ['componentDefinitions', 'tabs', 'panels', 'headerActions'];
       nestedArrays.forEach(key => {
         const nested = componentConfig[key];
         if (Array.isArray(nested)) {

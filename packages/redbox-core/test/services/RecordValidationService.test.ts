@@ -40,6 +40,8 @@ function createValidation(dependencies: any) {
         return environment.config;
       },
       readers: dependencies,
+      sanitizerState: () => environment.sanitizerState?.() ?? sanitizer.state(),
+      get vocabulary(){return environment.vocabulary},
       html: {
         sanitizeWithProfile: (value, profile) => sanitizer.sanitizeWithProfile(value, profile),
         htmlSanitizationMode: () => environment.config.record?.form?.htmlSanitizationMode ?? 'sanitize',
@@ -94,6 +96,10 @@ function resolutionEvents(): Record<string, unknown>[] {
     }));
 }
 
+function performanceEvents(): Record<string, unknown>[] {
+ const verbose=environment.log.verbose as sinon.SinonStub<unknown[], void>;
+ return verbose.args.flatMap(([,payload])=>{ const event=payload as Record<string,unknown> | undefined;return event?.event==='record_validation_performance'?[event]:[]; });
+}
 function latestResolutionEvent(): Record<string, unknown> {
   return resolutionEvents().at(-1) ?? {};
 }
@@ -166,6 +172,292 @@ describe('RecordValidationService', function () {
     };
     sanitizer = new DomSanitizerServices.DomSanitizer(environment);
     configure();
+  });
+
+  it('logs one value-free performance event for a resolved validation', async function () {
+    environment.log.level = 'verbose';
+    environment.config.recordValidation.timeoutMs = 0;
+    const form = validationForm({
+      validationGroups: {
+        ...validationForm().validationGroups,
+        advisory: { description: 'advisory', initialMembership: 'none' },
+      },
+      componentDefinitions: [suggestedSummary(['advisory']) as never],
+    });
+    const fixture = createRecordValidationFixture({
+      form,
+      candidate: { metadata: { title: 'private-record-content' } },
+    });
+    fixture.dependencies.executeValidators = async (_form, groups) =>
+      validatorExecution(groups.includes('submit')
+        ? [validatorSummary({ id: 'private-field-name', message: 'private-validator-message' })]
+        : []);
+    const result = requireResolved(await createValidation(fixture.dependencies).resolve({
+      ...fixture.request,
+      validationOperation: 'submit',
+      phase: 'post-save',
+      requestParameters: { locale: 'private-request-parameter' },
+      runtimeContext: { token: 'private-runtime-context' },
+    }));
+    expect(result.blockingErrors).to.have.length(1);
+    expect(result.blockingErrors[0].field).to.equal('private-field-name');
+    expect(performanceEvents()).to.have.length(1);
+    expect(resolutionEvents()).to.have.length(1);
+    const [event] = performanceEvents();
+    expect(event).to.include({
+      request_id: 'request-1',
+      record_type: 'dataset',
+      form: 'dataset-2.4-draft',
+      validation_operation: 'submit',
+      write_kind: 'update',
+      mode: 'shadow',
+      blocking_error_count: 1,
+      validation_budget_ms: 5_000,
+      deadline_overrun_ms: 0,
+    });
+    expect(event).to.have.all.keys(
+      'event', 'request_id', 'record_type', 'form', 'validation_operation', 'write_kind', 'mode',
+      'blocking_error_count', 'advisory_error_count', 'duration_ms', 'step_durations_ms',
+      'validation_budget_ms', 'deadline_overrun_ms'
+    );
+    expect(event.duration_ms).to.be.a('number').and.at.least(0);
+    const durations = event.step_durations_ms as Record<string, unknown>;
+    for (const step of [
+      'authoritative_context',
+      'form_definition_clone',
+      'form_construction',
+      'transformation_form_clone',
+      'transformation_collection',
+      'transformation_application',
+      'group_resolution',
+      'blocking_validators',
+      'advisory_validators',
+    ]) {
+      expect(durations[step], step).to.be.a('number').and.at.least(0);
+    }
+    expect(event).not.to.have.property('sanitizer_state_at_start');
+    expect(JSON.stringify(event)).not.to.include('private-');
+    expect(JSON.stringify(event)).not.to.include('raw-value');
+  });
+
+  it('captures a shadow timeout before transformations make the candidate safe', async function () {
+    environment.log.level = 'verbose';
+    environment.config.recordValidation.timeoutMs = 30;
+    let sanitizerState: 'cold' | 'warm' = 'cold';
+    const sanitizerSnapshot = sinon.spy(() => sanitizerState);
+    environment.sanitizerState=sanitizerSnapshot;
+    let now = 100;
+    const clock = sinon.stub(performance, 'now').callsFake(() => now);
+    const timers = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let markCollectionStarted: () => void;
+    const collectionStarted = new Promise<void>(resolve => { markCollectionStarted = resolve; });
+    let releaseCollection: (() => void) | undefined;
+    const fixture = createRecordValidationFixture();
+    fixture.dependencies.collectTransformations = async () => {
+      sanitizerState = 'warm';
+      markCollectionStarted();
+      await new Promise<void>(resolve => { releaseCollection = resolve; });
+      return [];
+    };
+    try {
+      const validation = createValidation(fixture.dependencies).resolve(fixture.request);
+      await collectionStarted;
+      now += 30;
+      await timers.tickAsync(30);
+      const result = await validation;
+      expect(result).to.deep.include({ status: 'unresolved', shouldBlock: true });
+      expect(result.transformedCandidate).to.equal(undefined);
+      expect(codes(result)).to.include(RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout);
+      expect(performanceEvents()).to.have.length(1);
+      const [event] = performanceEvents();
+      expect(event).to.include({
+        validation_budget_ms: 30,
+        last_completed_step: 'transformation_form_clone',
+        safe_persistence_candidate: false,
+        sanitizer_state_at_start: 'cold',
+      });
+      expect(sanitizerSnapshot.callCount).to.equal(1);
+      expect(sanitizerState).to.equal('warm');
+      expect(event.event_loop_delay_estimate_ms).to.be.a('number').and.at.least(0);
+      expect(event.deadline_overrun_ms).to.be.a('number').and.at.least(0);
+      expect(event.step_durations_ms).to.have.property('transformation_collection');
+      expect(event.step_durations_ms).not.to.have.property('transformation_application');
+
+      releaseCollection?.();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(event.step_durations_ms).not.to.have.property('transformation_application');
+      expect(performanceEvents()).to.have.length(1);
+    } finally {
+      releaseCollection?.();
+      timers.restore();
+      clock.restore();
+    }
+  });
+
+  for (const stallDuring of ['transformation_collection', 'blocking_validators'] as const) {
+    it(`reports a shadow timeout and measures timer drift after ${stallDuring} overruns`, async function () {
+      environment.log.level = 'verbose';
+      environment.config.recordValidation.timeoutMs = 50;
+      const dirtyHtml = '<p>private-html-content</p><script>alert(1)</script>';
+      const cleanHtml = sanitizer.sanitizeWithProfile(dirtyHtml, 'html');
+      const fixture = createRecordValidationFixture({ candidate: { metadata: { description: dirtyHtml } } });
+      let now = 100;
+      const afterTransformations = stallDuring === 'blocking_validators';
+      fixture.dependencies.collectTransformations = async (_form, checkDeadline) => {
+        if (!afterTransformations) now += 70;
+        checkDeadline?.();
+        return [richHtmlTransformation(dirtyHtml, cleanHtml)];
+      };
+      fixture.dependencies.executeValidators = async () => {
+        if (afterTransformations) now += 70;
+        return validatorExecution();
+      };
+      const clock = sinon.stub(performance, 'now').callsFake(() => now);
+      const timers = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const result = await createValidation(fixture.dependencies).resolve(fixture.request);
+
+        expect(result).to.deep.include({ status: 'unresolved', shouldBlock: !afterTransformations });
+        expect(result.transformedCandidate?.metadata.description).to.equal(afterTransformations ? cleanHtml : undefined);
+        expect(codes(result)).to.include(RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout);
+        expect(resolutionEvents()).to.have.length(1);
+        expect(performanceEvents()).to.have.length(0);
+
+        now += 5;
+        await timers.tickAsync(50);
+        expect(performanceEvents()).to.have.length(1);
+        const [event] = performanceEvents();
+        expect(event).to.include({
+          validation_budget_ms: 50,
+          last_completed_step: afterTransformations ? 'group_resolution' : 'transformation_form_clone',
+          safe_persistence_candidate: afterTransformations,
+          sanitizer_state_at_start: 'warm',
+          deadline_overrun_ms: 20,
+          event_loop_delay_estimate_ms: 25,
+        });
+        expect(event.step_durations_ms).to.have.property(stallDuring, 70);
+        expect(JSON.stringify(event)).not.to.include('private-html-content');
+        expect(JSON.stringify(event)).not.to.include('<script>');
+      } finally {
+        timers.restore();
+        clock.restore();
+      }
+    });
+  }
+
+  it('keeps an unnecessary checkbox lookup outside the blocking deadline', async function () {
+    configure('enforce');
+    environment.config.recordValidation.timeoutMs = 120;
+    environment.config.validators = { definitions: formValidatorsSharedDefinitions };
+    const base = validationForm();
+    const form = validationForm({
+      validationGroups: {
+        ...base.validationGroups,
+        draft: { description: 'draft', initialMembership: 'none' },
+        active: { description: 'active', initialMembership: 'none' },
+      },
+      validationOperations: {
+        draft: { enabledValidationGroups: ['draft'] },
+        activate: { enabledValidationGroups: ['active'] },
+      },
+      componentDefinitions: [
+        {
+          name: 'title', component: { class: 'SimpleInputComponent' },
+          model: { class: 'SimpleInputModel', config: { validators: [{ class: 'required', groups: { include: ['draft'] } }] } },
+        },
+        {
+          name: 'formats', component: { class: 'CheckboxWithDetailsComponent', config: {
+            vocabRef: 'formats', detailFields: [{
+              name: 'volume', component: { class: 'SimpleInputComponent' },
+              model: { class: 'SimpleInputModel', config: { validators: [{ class: 'required', groups: { include: ['active'] } }] } },
+            }],
+          } },
+          model: { class: 'CheckboxWithDetailsModel', config: { validators: [{ class: 'required', groups: { include: ['active'] } }] } },
+        },
+      ],
+    });
+    const fixture = createRecordValidationFixture({ form });
+    const { constructForm: _construct, executeValidators: _execute, ...productionDependencies } = fixture.dependencies;
+    const service = createValidation(productionDependencies);
+    const resolve = (
+      metadata: Record<string, unknown>,
+      previousMetadata?: Record<string, unknown>,
+      validationOperation = 'draft'
+    ) => service.resolve({
+      ...fixture.request,
+      candidate: { ...fixture.request.candidate, metadata },
+      previousMetadata,
+      validationOperation,
+      writeKind: previousMetadata ? 'update' : 'create',
+    });
+    const formats = [{ value: 'image', details: {} }];
+    let lookups = 0;
+    let available = false;
+    {
+      environment.vocabulary = { defaultBrand:()=> 'default',
+        getEntries: () => {
+          lookups++;
+          return available
+            ? Promise.resolve({ meta:{total:1}, entries: [{ value: 'image', label: 'Images' }] })
+            : new Promise(() => undefined);
+        },
+      };
+      for (const [metadata, previous] of [
+        [{ title: 'Omitted' }, undefined],
+        [{ title: 'Empty', formats: [] }, undefined],
+        [{ title: 'Preserved', formats }, { formats }],
+        [{ title: 'Removed', formats: [] }, { formats }],
+      ] as const) {
+        const result = requireResolved(await resolve(metadata, previous));
+        expect(result.shouldBlock).to.equal(false);
+        expect(result.diagnostics).to.deep.include({
+          code: RECORD_VALIDATION_DIAGNOSTIC_CODES.checkboxVocabularyUnavailable,
+          severity: 'warning',
+          message: 'The checkbox vocabulary could not be read. Retained answers must match the stored record.',
+        });
+      }
+      const otherField = requireResolved(await resolve({ title: '' }));
+      expect(otherField.blockingErrors.map(issue => issue.field)).to.deep.equal(['title']);
+      expect(otherField.shouldBlock).to.equal(true);
+      for (const result of [
+        await resolve({ title: 'New selection', formats }),
+        await resolve({ title: 'Changed details', formats: [{ value: 'image', details: { volume: '2 TB' } }] }, { formats }),
+        await resolve({ title: 'Active group', formats }, { formats }, 'activate'),
+      ]) {
+        expect(result.shouldBlock).to.equal(true);
+        expect(codes(result)).to.include(RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout);
+      }
+      expect(lookups).to.equal(8);
+      available = true;
+      const missingDetail = requireResolved(await resolve({ title: 'Active group', formats }, { formats }, 'activate'));
+      expect(missingDetail.shouldBlock).to.equal(true);
+      expect(missingDetail.blockingErrors.map(issue => issue.field)).to.deep.equal(['volume']);
+      const completed = requireResolved(await resolve({
+        title: 'Active group', formats: [{ value: 'image', details: { volume: '2 TB' } }],
+      }, { formats }, 'activate'));
+      expect(completed.shouldBlock).to.equal(false);
+    }
+  });
+
+  it('warms the sanitizer once per domain, resets after close and supports lazy recovery',async()=>{
+    expect(sanitizer.state()).to.equal('cold');
+    const use=sinon.stub(sanitizer,'getPurifier');
+    use.onFirstCall().throws(new Error('DOM unavailable'));
+    use.callThrough();
+    environment.log.warn.throws(new Error('logger unavailable'));
+    sanitizer.warm();
+    sanitizer.warm();
+    expect(sanitizer.state()).to.equal('cold');
+    expect(use.calledOnce).to.equal(true);
+    expect(sanitizer.sanitizeWithProfile('<p>Title</p><script>unsafe()</script>','html')).to.equal('<p>Title</p>');
+    expect(sanitizer.state()).to.equal('warm');
+    await sanitizer.close();
+    expect(sanitizer.state()).to.equal('cold');
+    sanitizer.warm();
+    sanitizer.warm();
+    expect(use.callCount).to.equal(3);
+    expect(sanitizer.state()).to.equal('warm');
+    await sanitizer.close();
   });
 
   it('exports a plain domain with authoritative resolution methods', function () {

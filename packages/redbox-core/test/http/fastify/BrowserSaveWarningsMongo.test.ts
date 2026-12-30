@@ -83,6 +83,7 @@ describe('Committed browser record save warnings', function () {
           const { data, meta } = JSON.parse(response.text);
           assert.equal(meta.outcome, 'saved-with-warnings');
           assert.equal(meta.oid, commit.oid);
+          assert.equal(meta.concurrency.savedRevision, saved.revision);
           assert.equal(meta.metadata, null);
           assert.deepEqual(
             meta.problems.map((problem: { issues: { code: string }[] }) => problem.issues.map(issue => issue.code)),

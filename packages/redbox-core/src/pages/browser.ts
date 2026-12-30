@@ -18,12 +18,16 @@ import { HttpFailure } from '../http/fastify/errorBoundary.js';
 import type { pageRoutes } from '../http/pageRoutes.js';
 
 export interface BrowserPageInput extends PageRenderingInput {
+  readonly generationEnabled?: boolean;
   readonly routeForms?: RouteFormInputs;
   forms: Pick<Forms, 'getFormByStartingWorkflowStep' | 'getFormByName'>;
   dashboards: Pick<Dashboards.DashboardTypes, 'getDashboardView' | 'getRecordTypeDashboardConfig'>;
   reports: Pick<Reports.Reports, 'findAllReportsForBrand'>;
   loadRecord(oid: string): Promise<RecordModel | null>;
   canCreate(context: PageRenderingFacts['context'], recordType: string): Promise<boolean>;
+  canWrite?(context: PageRenderingFacts['context'], path: string): boolean;
+  canRead?(context: PageRenderingFacts['context'], path: string): boolean;
+  dashboardRecordType?(brand: BrandingModel, mode: string): Promise<string | undefined>;
   configModel(key: string): Promise<{ title: string } | undefined>;
 }
 type Page = Awaited<ReturnType<typeof preparePageRendering>>;
@@ -60,7 +64,7 @@ export const editPage: BrowserPageOperation = async (state): ReturnType<BrowserP
         !session ||
         !actor?.username ||
         !policy ||
-        !(await routeFormAllowed(policy, record, formName, step => hasTransitionRoleAuthorization(step, { ...actor })))
+        !(await routeFormAllowed(policy, record, formName, step => hasTransitionRoleAuthorization(step, { ...actor }, Object.assign(new BrandingModel(), brand))))
       ) {
         const code = 'form-definition-changed';
         return {
@@ -128,20 +132,37 @@ export const dashboardViewPage: BrowserPageOperation = async ({
     showAdminSideBar: definition.showAdminSideBar === true,
   });
 };
-export const dashboardPage: BrowserPageOperation = async ({ input, request, page }) => {
-  const config = await input.dashboards.getRecordTypeDashboardConfig(
-    Object.assign(new BrandingModel(), request.context.brand),
-    page.locals.recordType
-  );
+export const dashboardPage: BrowserPageOperation = async ({ input, request, page, route }) => {
+  const brand = Object.assign(new BrandingModel(), request.context.brand);
+  const recordType = route.path === '/:branding/:portal/admin/parties' ? 'party' : page.locals.recordType;
+  const config = await input.dashboards.getRecordTypeDashboardConfig(brand, recordType);
+  const dashboardType =
+    recordType === 'workspace' ? 'workspace' : String(request.queryValues.dashboardType || 'standard');
+  const requestedPackage = request.queryValues.packageType;
+  let adminDashboard = false;
+  if (
+    config?.adminDashboard &&
+    page.locals.isAdmin &&
+    dashboardType === 'standard' &&
+    (!requestedPackage || requestedPackage === recordType)
+  ) {
+    const filter = await input.dashboardRecordType?.(brand, dashboardType);
+    adminDashboard = !filter || filter === recordType;
+  }
+  const titleKey = String(request.queryValues.titleLabel || config?.titleKey || recordType + '-name-plural');
   Object.assign(page.locals, {
-    packageType: request.queryValues.packageType ?? (page.locals.recordType === 'workspace' ? 'workspace' : ''),
-    dashboardType:
-      page.locals.recordType === 'workspace' ? 'workspace' : (request.queryValues.dashboardType ?? 'standard'),
+    recordType,
+    adminDashboard,
+    adminDashboardOptions: config ?? {},
+    adminDashboardTitleKey: titleKey,
+    packageType: requestedPackage || (adminDashboard || recordType === 'workspace' ? recordType : ''),
+    dashboardType,
     dashboardView: '',
-    showAdminSideBar: config?.showAdminSideBar === true,
-    titleLabel: request.queryValues.titleLabel
-      ? page.t(String(request.queryValues.titleLabel))
-      : page.t('edit-dashboard') + ' ' + page.t(page.locals.recordType + '-title-label'),
+    showAdminSideBar: adminDashboard || config?.showAdminSideBar === true,
+    titleLabel:
+      adminDashboard || request.queryValues.titleLabel
+        ? page.t(titleKey)
+        : page.t('edit-dashboard') + ' ' + page.t(recordType + '-title-label'),
   });
 };
 export const appConfigPage: BrowserPageOperation = async ({
@@ -154,6 +175,8 @@ export const appConfigPage: BrowserPageOperation = async ({
   Object.assign(page.locals, { configKey: request.routeParameters.appConfigId, formTitle: model.title });
 };
 export const reportsPage: BrowserPageOperation = async ({ input, request, page }) => {
+  page.locals.canManageReports = input.canRead?.(request.context, '/api/report-config') ?? false;
+  page.locals.canManageNamedQueries = input.canRead?.(request.context, '/admin/named-query') ?? false;
   page.locals.reports = await singleHttpResult(
     input.reports.findAllReportsForBrand(Object.assign(new BrandingModel(), request.context.brand))
   );
@@ -178,9 +201,26 @@ export async function browserPage(
   // Reduced policies must never turn a missing actor into a caught TypeError/500.
   if (oid && !actor) return { status: 403, headers: {} };
   const page = await preparePageRendering(request, input, applyHeaders);
-  page.locals.useAdminFonts = /^\/:branding\/:portal\/admin(?:\/|$)/.test(route.path);
+  if (route.view === 'admin/ai-models' || route.view === 'admin/ai-profiles') {
+    if (!page.locals.isAdmin) return page.error(403);
+    page.locals.generationEnabled = input.generationEnabled === true;
+  }
+  if (route.view === 'admin/mcp-connect') {
+    if (!page.locals.mcpEnabled) return page.error(404);
+    if (!page.locals.isAdmin && !page.locals.page.hasRole('Librarians')) return page.error(403);
+  }
+  if (
+    (route.view === 'admin/email-templates' ||
+      route.view === 'admin/data-grids' ||
+      route.view === 'admin/integrations/figshare/sync' ||
+      route.path === '/:branding/:portal/admin/parties') &&
+    !page.locals.isAdmin
+  )
+    return page.error(403);
   if (mode === 'edit') page.locals.oid = oid ?? '';
   try {
+    if (route.view === 'admin/data-grids')
+      page.locals.canCreateNamedQuery = input.canWrite?.(request.context, '/api/named-query') ?? false;
     if (mode === 'legacy')
       return { status: 302, headers: { Location: page.locals.page.base + '/dashboard-view/consolidated' } };
     const state: State = { request, input, page, route, oid, title: route.title ? page.t(route.title) : '' };
@@ -217,7 +257,7 @@ export async function browserPage(
       page,
       view,
       mode === 'dashboard' ? String(page.locals.titleLabel) : state.title,
-      route.view === 'admin/api-docs' || isFormPreview
+      route.view === 'admin/api-docs-reference' || isFormPreview
     );
   } catch (failure) {
     if (failure instanceof HttpFailure) throw failure;

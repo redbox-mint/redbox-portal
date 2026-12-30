@@ -235,6 +235,36 @@ export class AdminIdentityController {
       true
     );
   }
+  removeRoleMember(request: FastifyRequest, reply: FastifyReply) {
+    const contract = resolvedRequestContract(request);
+    return readAction(
+      request,
+      reply,
+      facts => users.removeRoleMember(this.input, facts, contract),
+      (facts, error) => users.identityAdministrationFailure(this.input, facts, error),
+      true
+    );
+  }
+  updateRoleDescription(request: FastifyRequest, reply: FastifyReply) {
+    const contract = resolvedRequestContract(request);
+    return readAction(
+      request,
+      reply,
+      facts => users.updateRoleDescription(this.input, facts, contract),
+      (facts, error) => users.identityAdministrationFailure(this.input, facts, error),
+      true
+    );
+  }
+  getUserOptions(request: FastifyRequest, reply: FastifyReply) {
+    const contract = resolvedRequestContract(request);
+    return readAction(
+      request,
+      reply,
+      facts => links.getUserOptions(this.input, facts, contract),
+      (facts, error) => links.identityLinkFailure(this.input, facts, error),
+      true
+    );
+  }
   getBrandRoles(request: FastifyRequest, reply: FastifyReply) {
     const contract = resolvedRequestContract(request);
     return readAction(
@@ -315,6 +345,9 @@ export const adminIdentityController = defineController({
     'revokeUserKey',
     'addLocalUser',
     'updateUserDetails',
+    'getUserOptions',
+    'updateRoleDescription',
+    'removeRoleMember',
     'getBrandRoles',
     'updateUserRoles',
     'getUsers',

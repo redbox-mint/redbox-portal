@@ -16,6 +16,7 @@ describe('standalone maintenance configuration selection', () => {
     const postgresUrl = 'postgresql://localhost/redbox';
     const jobs = {
       'Figshare-Dispatch': { backend: 'postgresql' },
+      'Figshare-Vocabulary-Schedules': { backend: 'postgresql' },
       'BrandingTypefaceService-ReconcileAssets': { backend: 'postgresql' },
       'HarvestRunService-PruneHistory': { backend: 'postgresql' },
       'ExportService-Maintenance': { backend: 'postgresql' },

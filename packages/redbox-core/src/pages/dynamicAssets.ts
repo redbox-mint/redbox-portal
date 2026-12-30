@@ -1,3 +1,4 @@
+import { brandRoleNames } from '../BrandRoleAuthorization.js';
 import type { TemplateCompileInput } from '@researchdatabox/sails-ng-common';
 import { buildKeyString } from '@researchdatabox/sails-ng-common';
 import { referenceValue as singleHttpResult } from '../http/actions/reference.js';
@@ -11,6 +12,7 @@ import type { Services as Dashboards } from '../dashboards/DashboardTypes.js';
 import type { Services as Reports } from '../queries/Reports.js';
 import type { BrowserPageInput } from './browser.js';
 import type { FastifyRequest, FastifyReply } from 'fastify';
+import { userFromActor } from '../http/actors.js';
 import { requestContext } from '../http/context.js';
 import { sendAssetBytes, assetMediaType } from '../http/fastify/assets.js';
 export interface DynamicPageAssetsInput extends Pick<BrowserPageInput, 'loadRecord' | 'canCreate'> {
@@ -98,9 +100,10 @@ export async function deliverDynamicAsset(
     entries = await input.forms.extractRawTemplates(
       form.configuration,
       edit ? 'edit' : 'view',
-      roles.map(role => role.name).filter((name): name is string => !!name),
+      brandRoleNames(brand, { roles }),
       record?.metadata ?? null,
-      input.config.reusableFormDefinitions
+      input.config.reusableFormDefinitions,
+      {brand:modelBrand,user:userFromActor(actor!),record:record ?? undefined}
     );
   } else if (action === 'getAdminReportTemplates') {
     entries = await input.reports.extractReportTemplates(modelBrand, p('reportName'));

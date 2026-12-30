@@ -18,6 +18,7 @@ export enum ReportFilterType {
 }
 
 export class ReportDatabaseQueryConfig {
+  queryVersion?: string;
   queryName: string = '';
 }
 
@@ -39,6 +40,8 @@ class ReportFilterConfig {
 }
 
 class ReportColumnConfig {
+  format?: 'text' | 'date' | 'datetime';
+  valueLabels?: { value: string; label: string }[];
   label: string = '';
   property: string = '';
   hide: boolean = false;
@@ -47,7 +50,7 @@ class ReportColumnConfig {
 }
 
 export class ReportResult {
-  total: number = 0;
+  total: number | null = 0;
   pageNum: number = 0;
   recordsPerPage: number = 0;
   records: Record<string, unknown>[] = [];

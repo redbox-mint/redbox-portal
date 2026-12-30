@@ -1,3 +1,4 @@
+import { deletedRecordListQuery } from './deleted-records.js';
 import { apiRoute } from '../route-factory.js';
 import { recordSchemaResolverOpenApiExtension } from '../record-schema-openapi.js';
 import {
@@ -310,7 +311,7 @@ export const listDeletedRecordsRoute = apiRoute(
   'webservice/RecordController',
   'listDeletedRecords',
   {
-    query: recordListQuery,
+    query: deletedRecordListQuery,
     legacyParamFallbacks: recordListLegacyFallbacks,
   },
   {

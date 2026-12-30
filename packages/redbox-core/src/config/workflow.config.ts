@@ -10,6 +10,7 @@ import type { ValidationOperationPolicyOverride } from '@researchdatabox/sails-n
 export interface WorkflowStageAuthorization {
   viewRoles: string[];
   editRoles: string[];
+  transitionRoles?: string[];
 }
 
 export interface DashboardRowConfig {
@@ -83,6 +84,7 @@ export interface WorkflowStageValidationConfig {
 export interface WorkflowStageDefinition {
   config: WorkflowStageConfig;
   starting?: boolean;
+  hidden?: boolean;
 }
 
 export interface WorkflowRecordType {
@@ -101,3 +103,13 @@ export interface WorkflowConfig {
  * installed. Core ships pristine.
  */
 export const workflow: WorkflowConfig = {};
+
+export interface WorkflowTransitionRule {
+  /** Optional brand-scoped role names allowed to perform this transition. */
+  roles?: string[];
+  /** Lodash template receiving { record, metadata, user, today }. Return 'true' or a validation translation key. */
+  condition?: string;
+  /** Optional error or translation code reported when the condition fails. */
+  errorCode?: string;
+  pointer?: string;
+}

@@ -1,3 +1,4 @@
+import { referenceErrors } from '../actions/reference.js';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { defineController } from '../controllers.js';
 import { readAction } from '../fastify/readActions.js';
@@ -341,6 +342,26 @@ export class BrandingAppController {
       true
     );
   }
+  draftImage(request: FastifyRequest, reply: FastifyReply) {
+    const contract = resolvedRequestContract(request);
+    return readAction(
+      request,
+      reply,
+      facts => b.draftImage(this.input, facts, contract),
+      (facts, error) => b.brandingOperationFailure(this.input, facts, error),
+      true
+    );
+  }
+  resetDraft(request: FastifyRequest, reply: FastifyReply) {
+    const contract = resolvedRequestContract(request);
+    return readAction(
+      request,
+      reply,
+      facts => b.resetDraft(this.input, facts, contract),
+      (facts, error) => b.brandingOperationFailure(this.input, facts, error),
+      true
+    );
+  }
   draft(request: FastifyRequest, reply: FastifyReply) {
     const contract = resolvedRequestContract(request);
     return readAction(
@@ -445,6 +466,8 @@ export class BrandingAppController {
 export const brandingAppController = defineController({
   name: 'BrandingAppController',
   actions: [
+    'draftImage',
+    'resetDraft',
     'config',
     'draft',
     'deleteFace',
@@ -610,6 +633,21 @@ export class ApiFigshareVocabularyController {
       true
     );
   }
+  updateSource(request: FastifyRequest, reply: FastifyReply) {
+    const contract = resolvedRequestContract(request);
+    return readAction(
+      request,
+      reply,
+      async facts => {
+        const passport = request.session?.get('passport');
+        if (request.headers.authorization !== undefined || !passport || passport.user !== facts.context.actor?.id)
+          return referenceErrors(facts, 403, [{ detail: 'Administrator session required' }]);
+        return f.updateSource(this.input, facts, contract);
+      },
+      (facts, error) => f.figshareAdministrationFailure(this.input, facts, error),
+      true
+    );
+  }
   listSourceCategories(request: FastifyRequest, reply: FastifyReply) {
     const contract = resolvedRequestContract(request);
     return readAction(
@@ -687,6 +725,7 @@ export const apiFigshareVocabularyController = defineController({
     'listCatalogues',
     'listSources',
     'getSource',
+    'updateSource',
     'listSourceCategories',
     'createSourcePreview',
     'cloneSource',

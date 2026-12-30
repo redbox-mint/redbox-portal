@@ -1,4 +1,6 @@
 import _ from 'lodash';
+import type { DeletionFilters, StorageService } from '../StorageService.js';
+import { deletedRecordSummary } from './DeletedRecordSummary.js';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { RecordsService } from '../RecordsService.js';
 import type { StorageServiceResponse } from '../StorageServiceResponse.js';
@@ -26,8 +28,9 @@ export interface RecordListQuery {
 export class RecordLists {
   public constructor(
     private readonly input: {
-      records: Pick<RecordsService, 'getRecords' | 'getDeletedRecords' | 'hasEditAccess'>;
+      records: Pick<RecordsService, 'getRecords' | 'hasEditAccess'> & Pick<StorageService, 'getDeletedRecords'>;
       log: ILogger;
+      translate?: (key: string) => string;
     }
   ) {}
   public async browser(
@@ -117,7 +120,8 @@ export class RecordLists {
     sort: unknown = undefined,
     filterFields: unknown = undefined,
     filterString: unknown = undefined,
-    filterMode: unknown = undefined
+    filterMode: unknown = undefined,
+    deletionFilters?: DeletionFilters
   ) {
     const username = user['username'] as string;
     if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
@@ -139,7 +143,9 @@ export class RecordLists {
       sort,
       filterFields,
       filterString,
-      filterMode
+      filterMode,
+      undefined,
+      deletionFilters
     );
     if (!results.isSuccessful()) {
       this.input.log.verbose(`Failed to retrieve deleted records!`);
@@ -181,6 +187,7 @@ export class RecordLists {
       item['dateCreated'] = delRecordMeta['dateCreated'];
       item['dateModified'] = delRecordMeta['lastSaveDate'];
       item['dateDeleted'] = doc['dateDeleted'];
+      Object.assign(item, deletedRecordSummary(doc, brand.id, this.input.translate));
       items.push(item);
     }
 
@@ -321,12 +328,14 @@ export class RecordLists {
     rows: unknown,
     user: globalThis.Record<string, unknown>,
     roles: globalThis.Record<string, unknown>[],
-    brand: unknown,
+    brand: BrandingModel,
     editAccessOnly: unknown = undefined,
     packageType: unknown = undefined,
     sort: unknown = undefined,
     fieldNames: unknown = undefined,
-    filterString: unknown = undefined
+    filterString: unknown = undefined,
+    filterMode: unknown = undefined,
+    deletionFilters?: DeletionFilters
   ) {
     const username = (user as globalThis.Record<string, unknown>).username;
     if (!_.isUndefined(recordType) && !_.isEmpty(recordType)) {
@@ -353,7 +362,10 @@ export class RecordLists {
       packageType,
       sort,
       fieldNames,
-      filterString
+      filterString,
+      filterMode,
+      undefined,
+      deletionFilters
     );
     const apiReponse: ListAPIResponse<unknown> = new ListAPIResponse();
     const totalItems = results.totalItems;
@@ -391,6 +403,7 @@ export class RecordLists {
       item['dateCreated'] = doc['dateCreated'];
       item['dateModified'] = doc['lastSaveDate'];
       item['dateDeleted'] = doc['dateDeleted'];
+      Object.assign(item, deletedRecordSummary(doc, brand.id, this.input.translate));
       items.push(item);
     }
     apiReponse.records = items;

@@ -1,3 +1,4 @@
+import { verifyRecordRenditions } from '../helpers/recordRenditions.js';
 import { createRequire } from 'node:module';
 import type { PersistenceOwner } from '../../src/persistence/owner.js';
 import assert from 'node:assert/strict';
@@ -432,6 +433,14 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
       assert.equal(miss.total, 0);
     }
   });
+  it('claims and publishes each saved record rendition once', async () => {
+    await ensurePersistenceIndex(app, {
+      datastore: 'redboxStorage', collection: 'recordrenditionjob',
+      name: 'brandId_1_oid_1_rendition_1_revision_1', keys: { brandId: 1, oid: 1, rendition: 1, revision: 1 }, unique: true,
+    });
+    await verifyRecordRenditions(persistence.getStorageRepositories(app).renditions);
+  });
+
   it('allocates every Counter value exactly once under concurrent first use', async () => {
     const counter = persistence.getStorageRepositories(app).counters;
     const values = await Promise.all(Array.from({ length: 40 }, () => counter.incrementGlobal('global', brand)));

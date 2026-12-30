@@ -1,3 +1,5 @@
+import { hasBrandRole } from '../BrandRoleAuthorization.js';
+import type { RecordTypeWorkflowGuards } from '../config/recordtype.config.js';
 import _ from 'lodash';
 import type { BrandingModel } from '../model/storage/BrandingModel.js';
 type AnyRecord = Record<string, unknown>;
@@ -77,19 +79,50 @@ export function hasEditAccess(
   return !_.isUndefined(isInRoleEdit);
 }
 
-export function hasTransitionRoleAuthorization(step: unknown, user: AnyRecord | null | undefined): boolean {
+export function hasTransitionRoleAuthorization(
+  step: unknown,
+  user: AnyRecord | null | undefined,
+  brand: BrandingModel,
+  lookup?: RecordRoleLookup
+): boolean {
   const configured = _.get(step, 'config.authorization.transitionRoles') as unknown;
-  if (!Array.isArray(configured) || configured.length === 0) return true;
-  const actorRoles = Array.isArray(user?.roles) ? user.roles : [];
-  // Compatibility: historically a configured string matched either a
-  // string actor role or an actor role object's name. Configured role
-  // objects only matched by identity; matching two objects by `.name`
-  // would silently broaden transition authorization.
-  return configured.some(configuredRole =>
-    actorRoles.some(
-      actorRole =>
-        configuredRole === actorRole ||
-        (!!actorRole && typeof actorRole === 'object' && configuredRole === (actorRole as AnyRecord).name)
+  // An empty transition list historically means unrestricted. A role name
+  // alone on the actor cannot establish membership in the active brand.
+  if (configured == null || (Array.isArray(configured) && configured.length === 0)) return true;
+  return (
+    Array.isArray(configured) &&
+    hasBrandRole(
+      brand,
+      user,
+      configured.filter(role => typeof role === 'string'),
+      lookup
     )
   );
+}
+
+export function workflowRoleGrants(
+  current: AnyRecord,
+  configured: AnyRecord,
+  managedRoles: readonly string[] | undefined,
+  phase: 'initial' | 'transition'
+) {
+  const grants = (key: 'viewRoles' | 'editRoles') => {
+    const existing = current[key];
+    const roles = configured[key];
+    // Preserve the legacy precedence of explicit record grants on unconfigured types.
+    if (!managedRoles) return existing ?? _.cloneDeep(roles);
+    if (phase === 'initial') return _.cloneDeep(roles);
+    if (!Array.isArray(roles)) return existing;
+    return _.union(
+      roles.filter(role => managedRoles.includes(role)),
+      Array.isArray(existing) ? existing.filter(role => !managedRoles.includes(role)) : []
+    );
+  };
+  return { viewRoles: grants('viewRoles'), editRoles: grants('editRoles') };
+}
+
+export function workflowTransitionRule(guards: RecordTypeWorkflowGuards | undefined, source?: string, target?: string) {
+  if (!guards?.transitions) return true;
+  const rules = source && Object.hasOwn(guards.transitions, source) ? guards.transitions[source] : undefined;
+  return rules && target && Object.hasOwn(rules, target) ? rules[target] : undefined;
 }

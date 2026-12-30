@@ -11,7 +11,17 @@ import {
 } from '../../fixtures/nested-view-metadata.fixtures.js';
 
 type Fixture = ReturnType<typeof nestedViewFixture>;
-async function view({ data, metadata }: Fixture, roles = ['Researcher']) {
+async function view(
+  { data, metadata }: Fixture,
+  roles = ['Researcher'],
+  admin?: {
+    enabled?: boolean;
+    authorization?: string;
+    session?: string;
+    edit?: boolean;
+    scope?: { roles?: string[]; action?: string };
+  }
+) {
   const form = { name: data.name, configuration: data };
   const record = {
     redboxOid: 'sample',
@@ -21,11 +31,12 @@ async function view({ data, metadata }: Fixture, roles = ['Researcher']) {
   };
   const request = {
     context: {
-      actor: { username: 'reader', roles: roles.map(name => ({ name, brandId: 'brand' })) },
+      actor: { id: 'reader', username: 'reader', roles: roles.map(name => ({ name, brandId: 'brand' })) },
       brand: { id: 'brand', name: 'default' },
     },
     params: { name: 'dataset', oid: record.redboxOid },
-    headers: {},
+    headers: { authorization: admin?.authorization },
+    session: { passport: { user: admin?.session } },
     query: { apiVersion: '2.0' },
   } as unknown as ReferenceRequest;
   const forms = {
@@ -42,10 +53,11 @@ async function view({ data, metadata }: Fixture, roles = ['Researcher']) {
   const contextVariables = { evaluateContextVariables: () => ({}) };
   const delivery = {
     forms,
-    recordTypes: { get: () => of({ name: 'dataset' }) },
+    recordTypes: { get: () => of({ name: 'dataset', integrationStatus: admin?.scope }) },
+    figshareAdministrationEnabled: () => admin?.enabled === true,
     prehydrate: { build: async () => undefined },
     loadRecord: async () => record,
-    canEdit: async () => false,
+    canEdit: async () => admin?.edit === true,
     canView: async () => true,
     fingerprint: async () => 'fingerprint',
   };
@@ -67,10 +79,31 @@ async function view({ data, metadata }: Fixture, roles = ['Researcher']) {
   const body = delivered.body as { meta: { runtimeContext: { record: { metadata: Record<string, unknown> } } } };
   const projected = body.meta.runtimeContext.record.metadata;
   assert.deepEqual((read.body as { data: unknown }).data, projected);
-  return { projected, serialized: JSON.stringify([delivered.body, read.body]) };
+  return {
+    figshare: Reflect.get(body.meta, 'figshareAdministration'),
+    projected,
+    serialized: JSON.stringify([delivered.body, read.body]),
+  };
 }
 
 describe('Browser metadata for view forms', () => {
+  it('only offers Figshare administration to an eligible session administrator with record edit access', async () => {
+    const fixture = nestedViewFixture(true);
+    const eligible = { session: 'reader', edit: true, enabled: true };
+    assert.equal((await view(fixture, ['Admin'], eligible)).figshare, true);
+    assert.equal((await view(fixture, ['Researcher'], eligible)).figshare, undefined);
+    for (const override of [
+      { session: 'other' },
+      { authorization: 'Bearer sample' },
+      { edit: false },
+      { enabled: false },
+      { scope: { roles: ['Publisher'] } },
+      { scope: { action: 'triggerService' } },
+    ]) {
+      assert.equal((await view(fixture, ['Admin'], { ...eligible, ...override })).figshare, undefined);
+    }
+  });
+
   for (const retain of [true, false]) {
     for (const roles of [['Researcher'], ['Admin']]) {
       it(`returns the same permitted values for ${roles} in the view context and metadata response, retain=${retain}`, async () => {

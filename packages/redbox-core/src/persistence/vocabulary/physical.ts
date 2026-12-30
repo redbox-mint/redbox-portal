@@ -164,6 +164,7 @@ export function vocabularyCriteria(collection: VocabularyCollection, criteria: o
               if (operator === 'contains') return ['$regex', String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')];
               if (operator === 'in' && Array.isArray(v)) return ['$in', v.map(scalar)];
               if (operator === '<') return ['$lt', scalar(v)];
+              if (operator === '<=') return ['$lte', scalar(v)];
               throw new PersistenceError('scalar-validation', 'Unsupported vocabulary selection.');
             })
           );

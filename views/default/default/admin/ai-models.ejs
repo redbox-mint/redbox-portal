@@ -1,0 +1,33 @@
+<% let appName = 'admin-ai-models'; %>
+<%- include('layout/start.ejs') %>
+<% if (!generationEnabled) { %>
+  <%- include('layout/page-header.ejs', {
+    breadcrumbs: [
+      { labelKey: 'menu-admin', href: page.base + '/admin' },
+      { labelKey: 'admin-nav-integrations' },
+      { labelKey: 'admin-nav-ai-models' }
+    ], titleKey: 'ai-models-title'
+  }) %>
+  <div class="rb-admin-empty">
+    <h2><%= page.t('ai-models-disabled-title') %></h2>
+    <p><%= page.t('ai-models-disabled-description-updated') %></p>
+  </div>
+<% } else { %>
+  <admin-ai-models data-base-url="<%= page.base %>/app/ai-models" data-brand="<%= page.brand.name %>" data-portal="<%= page.portal %>" <% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %>ngCspNonce="<%= contentSecurityPolicyNonce %>"<% } %>>
+    <div class="rb-admin-stable-heading">
+    <%- include('layout/page-header.ejs', {
+      breadcrumbs: [
+        { labelKey: 'menu-admin', href: page.base + '/admin' },
+        { labelKey: 'admin-nav-integrations' },
+        { labelKey: 'admin-nav-ai-models' }
+      ], titleKey: 'ai-models-title', descriptionKey: 'ai-models-description-updated'
+    }) %>
+    </div>
+    <p role="status"><%= page.t('ai-models-loading') %></p>
+  </admin-ai-models>
+<% } %>
+<%- include('layout/end.ejs') %>
+<% if (generationEnabled) { %>
+<script src="<%= page.root %>/angular/<%= appName %>/browser/main<%= page.bundleHash(appName, 'main', '-') %>.js" type="module" <% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %>nonce="<%= contentSecurityPolicyNonce %>"<% } %>></script>
+<link rel="stylesheet" href="<%= page.root %>/angular/<%= appName %>/browser/styles<%= page.bundleHash(appName, 'styles', '-') %>.css">
+<% } %>

@@ -22,7 +22,7 @@ import type {
 } from '@prisma/orm-mongo/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'fb1bff32937171f3c7ecdbd8fb538ab4d9a6a6261edf7d0156d21eaa615ccd1b'>;
+  StorageHashBase<'22ee0bf2f2a8f86fd2260d1b39174afc7cbe150a598680f69e00b121586bf8a2'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'251b3ce23f6c9f561892e7c1af9d2cc941a13d64ba1aa7226b90036b09568cc3'>;
@@ -132,10 +132,12 @@ export namespace Models {
     _id: FieldOutputTypes['__unbound__']['BrandingConfig']['_id'];
     createdAt: FieldOutputTypes['__unbound__']['BrandingConfig']['createdAt'];
     css: FieldOutputTypes['__unbound__']['BrandingConfig']['css'];
+    draftImages: FieldOutputTypes['__unbound__']['BrandingConfig']['draftImages'];
     draftRevision: FieldOutputTypes['__unbound__']['BrandingConfig']['draftRevision'];
     draftTypeface: FieldOutputTypes['__unbound__']['BrandingConfig']['draftTypeface'];
     favicon: FieldOutputTypes['__unbound__']['BrandingConfig']['favicon'];
     hash: FieldOutputTypes['__unbound__']['BrandingConfig']['hash'];
+    imageCleanup: FieldOutputTypes['__unbound__']['BrandingConfig']['imageCleanup'];
     logo: FieldOutputTypes['__unbound__']['BrandingConfig']['logo'];
     name: FieldOutputTypes['__unbound__']['BrandingConfig']['name'];
     typeface: FieldOutputTypes['__unbound__']['BrandingConfig']['typeface'];
@@ -186,6 +188,84 @@ export namespace Models {
     updatedAt: FieldOutputTypes['__unbound__']['DashboardType']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
+  export type unbound_EmailTemplate = {
+    _id: FieldOutputTypes['__unbound__']['EmailTemplate']['_id'];
+    body: FieldOutputTypes['__unbound__']['EmailTemplate']['body'];
+    brandId: FieldOutputTypes['__unbound__']['EmailTemplate']['brandId'];
+    createdAt: FieldOutputTypes['__unbound__']['EmailTemplate']['createdAt'];
+    defaultHash: FieldOutputTypes['__unbound__']['EmailTemplate']['defaultHash'];
+    format: FieldOutputTypes['__unbound__']['EmailTemplate']['format'];
+    revision: FieldOutputTypes['__unbound__']['EmailTemplate']['revision'];
+    subject: FieldOutputTypes['__unbound__']['EmailTemplate']['subject'];
+    templateId: FieldOutputTypes['__unbound__']['EmailTemplate']['templateId'];
+    uid: FieldOutputTypes['__unbound__']['EmailTemplate']['uid'];
+    updatedAt: FieldOutputTypes['__unbound__']['EmailTemplate']['updatedAt'];
+    updatedBy: FieldOutputTypes['__unbound__']['EmailTemplate']['updatedBy'];
+    updatedByName: FieldOutputTypes['__unbound__']['EmailTemplate']['updatedByName'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateDraft = {
+    _id: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['_id'];
+    baseVersion: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['baseVersion'];
+    body: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['body'];
+    brandId: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['brandId'];
+    createdAt: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['createdAt'];
+    draftRevision: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['draftRevision'];
+    format: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['format'];
+    restoredFromVersion: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['restoredFromVersion'];
+    subject: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['subject'];
+    templateId: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['templateId'];
+    uid: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['uid'];
+    updatedAt: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['updatedAt'];
+    updatedBy: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['updatedBy'];
+    updatedByName: FieldOutputTypes['__unbound__']['EmailTemplateDraft']['updatedByName'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateDraftRevision = {
+    _id: FieldOutputTypes['__unbound__']['EmailTemplateDraftRevision']['_id'];
+    revision: FieldOutputTypes['__unbound__']['EmailTemplateDraftRevision']['revision'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateHistory = {
+    _id: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['_id'];
+    actorDisplayName: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['actorDisplayName'];
+    actorId: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['actorId'];
+    body: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['body'];
+    brandId: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['brandId'];
+    createdAt: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['createdAt'];
+    defaultHash: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['defaultHash'];
+    draftRevision: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['draftRevision'];
+    event: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['event'];
+    format: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['format'];
+    liveId: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['liveId'];
+    previousLiveToken: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['previousLiveToken'];
+    restoredFromVersion: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['restoredFromVersion'];
+    subject: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['subject'];
+    templateId: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['templateId'];
+    version: FieldOutputTypes['__unbound__']['EmailTemplateHistory']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateLifecycleHead = {
+    _id: FieldOutputTypes['__unbound__']['EmailTemplateLifecycleHead']['_id'];
+    brandId: FieldOutputTypes['__unbound__']['EmailTemplateLifecycleHead']['brandId'];
+    committedVersion: FieldOutputTypes['__unbound__']['EmailTemplateLifecycleHead']['committedVersion'];
+    liveToken: FieldOutputTypes['__unbound__']['EmailTemplateLifecycleHead']['liveToken'];
+    reservation: FieldOutputTypes['__unbound__']['EmailTemplateLifecycleHead']['reservation'];
+    templateId: FieldOutputTypes['__unbound__']['EmailTemplateLifecycleHead']['templateId'];
+    version: FieldOutputTypes['__unbound__']['EmailTemplateLifecycleHead']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_EmailTemplateReconciliation = {
+    _id: FieldOutputTypes['__unbound__']['EmailTemplateReconciliation']['_id'];
+    actorDisplayName: FieldOutputTypes['__unbound__']['EmailTemplateReconciliation']['actorDisplayName'];
+    actorId: FieldOutputTypes['__unbound__']['EmailTemplateReconciliation']['actorId'];
+    brandId: FieldOutputTypes['__unbound__']['EmailTemplateReconciliation']['brandId'];
+    createdAt: FieldOutputTypes['__unbound__']['EmailTemplateReconciliation']['createdAt'];
+    outcome: FieldOutputTypes['__unbound__']['EmailTemplateReconciliation']['outcome'];
+    templateId: FieldOutputTypes['__unbound__']['EmailTemplateReconciliation']['templateId'];
+    version: FieldOutputTypes['__unbound__']['EmailTemplateReconciliation']['version'];
+    readonly [RelationKeys]?: never;
+  };
   export type unbound_ExportJob = {
     _id: FieldOutputTypes['__unbound__']['ExportJob']['_id'];
     attemptId: FieldOutputTypes['__unbound__']['ExportJob']['attemptId'];
@@ -216,13 +296,30 @@ export namespace Models {
     status: FieldOutputTypes['__unbound__']['ExportJob']['status'];
     readonly [RelationKeys]?: never;
   };
+  export type unbound_FigshareAdminPreview = {
+    _id: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['_id'];
+    action: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['action'];
+    brandId: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['brandId'];
+    claimedAt: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['claimedAt'];
+    expiresAt: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['expiresAt'];
+    nonce: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['nonce'];
+    oid: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['oid'];
+    outcome: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['outcome'];
+    retainUntil: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['retainUntil'];
+    review: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['review'];
+    state: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['state'];
+    userId: FieldOutputTypes['__unbound__']['FigshareAdminPreview']['userId'];
+    readonly [RelationKeys]?: never;
+  };
   export type unbound_FigshareSync = {
     _id: FieldOutputTypes['__unbound__']['FigshareSync']['_id'];
     accessible: FieldOutputTypes['__unbound__']['FigshareSync']['accessible'];
     articleId: FieldOutputTypes['__unbound__']['FigshareSync']['articleId'];
+    articleKey: FieldOutputTypes['__unbound__']['FigshareSync']['articleKey'];
     audit: FieldOutputTypes['__unbound__']['FigshareSync']['audit'];
     auditClosed: FieldOutputTypes['__unbound__']['FigshareSync']['auditClosed'];
     binding: FieldOutputTypes['__unbound__']['FigshareSync']['binding'];
+    bindingConflict: FieldOutputTypes['__unbound__']['FigshareSync']['bindingConflict'];
     brandId: FieldOutputTypes['__unbound__']['FigshareSync']['brandId'];
     checkpoints: FieldOutputTypes['__unbound__']['FigshareSync']['checkpoints'];
     corrections: FieldOutputTypes['__unbound__']['FigshareSync']['corrections'];
@@ -237,9 +334,11 @@ export namespace Models {
     leaseOwner: FieldOutputTypes['__unbound__']['FigshareSync']['leaseOwner'];
     leaseUntil: FieldOutputTypes['__unbound__']['FigshareSync']['leaseUntil'];
     namespace: FieldOutputTypes['__unbound__']['FigshareSync']['namespace'];
+    namespaceKey: FieldOutputTypes['__unbound__']['FigshareSync']['namespaceKey'];
     nextActionAt: FieldOutputTypes['__unbound__']['FigshareSync']['nextActionAt'];
     observedAt: FieldOutputTypes['__unbound__']['FigshareSync']['observedAt'];
     oid: FieldOutputTypes['__unbound__']['FigshareSync']['oid'];
+    pendingMetadata: FieldOutputTypes['__unbound__']['FigshareSync']['pendingMetadata'];
     publication: FieldOutputTypes['__unbound__']['FigshareSync']['publication'];
     publicationAuditKey: FieldOutputTypes['__unbound__']['FigshareSync']['publicationAuditKey'];
     publish: FieldOutputTypes['__unbound__']['FigshareSync']['publish'];
@@ -308,10 +407,15 @@ export namespace Models {
     createdAt: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['createdAt'];
     createdBy: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['createdBy'];
     displayName: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['displayName'];
+    lastScheduleAttemptAt: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['lastScheduleAttemptAt'];
+    lastScheduleStatus: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['lastScheduleStatus'];
     lastSyncRun: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['lastSyncRun'];
     lastSyncedAt: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['lastSyncedAt'];
+    nextSyncAt: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['nextSyncAt'];
     remoteHash: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['remoteHash'];
     scope: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['scope'];
+    settingsRevision: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['settingsRevision'];
+    syncSchedule: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['syncSchedule'];
     taxonomyId: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['taxonomyId'];
     updatedAt: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['updatedAt'];
     updatedBy: FieldOutputTypes['__unbound__']['FigshareVocabularySource']['updatedBy'];
@@ -356,7 +460,197 @@ export namespace Models {
     configuration: FieldOutputTypes['__unbound__']['Form']['configuration'];
     createdAt: FieldOutputTypes['__unbound__']['Form']['createdAt'];
     name: FieldOutputTypes['__unbound__']['Form']['name'];
+    refreshManaged: FieldOutputTypes['__unbound__']['Form']['refreshManaged'];
     updatedAt: FieldOutputTypes['__unbound__']['Form']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_GenerationBinding = {
+    _id: FieldOutputTypes['__unbound__']['GenerationBinding']['_id'];
+    action: FieldOutputTypes['__unbound__']['GenerationBinding']['action'];
+    allowMultipleTargetsPerSource: FieldOutputTypes['__unbound__']['GenerationBinding']['allowMultipleTargetsPerSource'];
+    allowedRoles: FieldOutputTypes['__unbound__']['GenerationBinding']['allowedRoles'];
+    brandId: FieldOutputTypes['__unbound__']['GenerationBinding']['brandId'];
+    createdAt: FieldOutputTypes['__unbound__']['GenerationBinding']['createdAt'];
+    createdBy: FieldOutputTypes['__unbound__']['GenerationBinding']['createdBy'];
+    description: FieldOutputTypes['__unbound__']['GenerationBinding']['description'];
+    enabled: FieldOutputTypes['__unbound__']['GenerationBinding']['enabled'];
+    key: FieldOutputTypes['__unbound__']['GenerationBinding']['key'];
+    maxSuccessfulRunsPerIntent: FieldOutputTypes['__unbound__']['GenerationBinding']['maxSuccessfulRunsPerIntent'];
+    name: FieldOutputTypes['__unbound__']['GenerationBinding']['name'];
+    nameLower: FieldOutputTypes['__unbound__']['GenerationBinding']['nameLower'];
+    profileId: FieldOutputTypes['__unbound__']['GenerationBinding']['profileId'];
+    sourceModes: FieldOutputTypes['__unbound__']['GenerationBinding']['sourceModes'];
+    sourceRecordType: FieldOutputTypes['__unbound__']['GenerationBinding']['sourceRecordType'];
+    sourceRelationship: FieldOutputTypes['__unbound__']['GenerationBinding']['sourceRelationship'];
+    sourceValueMappings: FieldOutputTypes['__unbound__']['GenerationBinding']['sourceValueMappings'];
+    sourceWorkflowStages: FieldOutputTypes['__unbound__']['GenerationBinding']['sourceWorkflowStages'];
+    targetFormName: FieldOutputTypes['__unbound__']['GenerationBinding']['targetFormName'];
+    targetMode: FieldOutputTypes['__unbound__']['GenerationBinding']['targetMode'];
+    targetRecordType: FieldOutputTypes['__unbound__']['GenerationBinding']['targetRecordType'];
+    targetStartingWorkflowStage: FieldOutputTypes['__unbound__']['GenerationBinding']['targetStartingWorkflowStage'];
+    updatedAt: FieldOutputTypes['__unbound__']['GenerationBinding']['updatedAt'];
+    updatedBy: FieldOutputTypes['__unbound__']['GenerationBinding']['updatedBy'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_GenerationFieldProvenance = {
+    _id: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['_id'];
+    brandId: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['brandId'];
+    candidateDigest: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['candidateDigest'];
+    committedAt: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['committedAt'];
+    createdAt: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['createdAt'];
+    evidenceRefs: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['evidenceRefs'];
+    generatedAt: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['generatedAt'];
+    generatedValueHash: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['generatedValueHash'];
+    groundingState: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['groundingState'];
+    metadataPointer: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['metadataPointer'];
+    profileFieldId: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['profileFieldId'];
+    rationale: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['rationale'];
+    reviewReasonCode: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['reviewReasonCode'];
+    reviewRequired: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['reviewRequired'];
+    reviewedAt: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['reviewedAt'];
+    reviewedBy: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['reviewedBy'];
+    runId: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['runId'];
+    targetRecordOid: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['targetRecordOid'];
+    updatedAt: FieldOutputTypes['__unbound__']['GenerationFieldProvenance']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_GenerationModelConnection = {
+    _id: FieldOutputTypes['__unbound__']['GenerationModelConnection']['_id'];
+    adapterId: FieldOutputTypes['__unbound__']['GenerationModelConnection']['adapterId'];
+    authStrategy: FieldOutputTypes['__unbound__']['GenerationModelConnection']['authStrategy'];
+    brandId: FieldOutputTypes['__unbound__']['GenerationModelConnection']['brandId'];
+    createdAt: FieldOutputTypes['__unbound__']['GenerationModelConnection']['createdAt'];
+    createdBy: FieldOutputTypes['__unbound__']['GenerationModelConnection']['createdBy'];
+    dataPolicy: FieldOutputTypes['__unbound__']['GenerationModelConnection']['dataPolicy'];
+    deletionClaim: FieldOutputTypes['__unbound__']['GenerationModelConnection']['deletionClaim'];
+    enabled: FieldOutputTypes['__unbound__']['GenerationModelConnection']['enabled'];
+    endpoint: FieldOutputTypes['__unbound__']['GenerationModelConnection']['endpoint'];
+    key: FieldOutputTypes['__unbound__']['GenerationModelConnection']['key'];
+    lastHealthCheckedAt: FieldOutputTypes['__unbound__']['GenerationModelConnection']['lastHealthCheckedAt'];
+    lastHealthStatus: FieldOutputTypes['__unbound__']['GenerationModelConnection']['lastHealthStatus'];
+    name: FieldOutputTypes['__unbound__']['GenerationModelConnection']['name'];
+    nameLower: FieldOutputTypes['__unbound__']['GenerationModelConnection']['nameLower'];
+    nonSecretHeaders: FieldOutputTypes['__unbound__']['GenerationModelConnection']['nonSecretHeaders'];
+    secretRef: FieldOutputTypes['__unbound__']['GenerationModelConnection']['secretRef'];
+    timeoutMs: FieldOutputTypes['__unbound__']['GenerationModelConnection']['timeoutMs'];
+    updatedAt: FieldOutputTypes['__unbound__']['GenerationModelConnection']['updatedAt'];
+    updatedBy: FieldOutputTypes['__unbound__']['GenerationModelConnection']['updatedBy'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_GenerationModelDeployment = {
+    _id: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['_id'];
+    brandId: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['brandId'];
+    capabilitySnapshot: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['capabilitySnapshot'];
+    connectionId: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['connectionId'];
+    contentHash: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['contentHash'];
+    createdAt: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['createdAt'];
+    createdBy: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['createdBy'];
+    key: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['key'];
+    modelId: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['modelId'];
+    name: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['name'];
+    parameters: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['parameters'];
+    publishedAt: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['publishedAt'];
+    publishedBy: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['publishedBy'];
+    requiredCapabilities: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['requiredCapabilities'];
+    routingPolicy: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['routingPolicy'];
+    status: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['status'];
+    updatedAt: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['updatedAt'];
+    version: FieldOutputTypes['__unbound__']['GenerationModelDeployment']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_GenerationProfile = {
+    _id: FieldOutputTypes['__unbound__']['GenerationProfile']['_id'];
+    brandId: FieldOutputTypes['__unbound__']['GenerationProfile']['brandId'];
+    createdAt: FieldOutputTypes['__unbound__']['GenerationProfile']['createdAt'];
+    createdBy: FieldOutputTypes['__unbound__']['GenerationProfile']['createdBy'];
+    description: FieldOutputTypes['__unbound__']['GenerationProfile']['description'];
+    enabled: FieldOutputTypes['__unbound__']['GenerationProfile']['enabled'];
+    key: FieldOutputTypes['__unbound__']['GenerationProfile']['key'];
+    latestVersionId: FieldOutputTypes['__unbound__']['GenerationProfile']['latestVersionId'];
+    name: FieldOutputTypes['__unbound__']['GenerationProfile']['name'];
+    nameLower: FieldOutputTypes['__unbound__']['GenerationProfile']['nameLower'];
+    publishedVersionId: FieldOutputTypes['__unbound__']['GenerationProfile']['publishedVersionId'];
+    updatedAt: FieldOutputTypes['__unbound__']['GenerationProfile']['updatedAt'];
+    updatedBy: FieldOutputTypes['__unbound__']['GenerationProfile']['updatedBy'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_GenerationProfileVersion = {
+    _id: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['_id'];
+    brandId: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['brandId'];
+    contentHash: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['contentHash'];
+    createdAt: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['createdAt'];
+    createdBy: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['createdBy'];
+    definition: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['definition'];
+    profileId: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['profileId'];
+    publishedAt: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['publishedAt'];
+    publishedBy: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['publishedBy'];
+    retiredAt: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['retiredAt'];
+    retiredBy: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['retiredBy'];
+    schemaVersion: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['schemaVersion'];
+    status: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['status'];
+    updatedAt: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['updatedAt'];
+    version: FieldOutputTypes['__unbound__']['GenerationProfileVersion']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_GenerationRun = {
+    _id: FieldOutputTypes['__unbound__']['GenerationRun']['_id'];
+    actualModel: FieldOutputTypes['__unbound__']['GenerationRun']['actualModel'];
+    actualProvider: FieldOutputTypes['__unbound__']['GenerationRun']['actualProvider'];
+    admissionPending: FieldOutputTypes['__unbound__']['GenerationRun']['admissionPending'];
+    artifactExpiresAt: FieldOutputTypes['__unbound__']['GenerationRun']['artifactExpiresAt'];
+    attemptCount: FieldOutputTypes['__unbound__']['GenerationRun']['attemptCount'];
+    bindingId: FieldOutputTypes['__unbound__']['GenerationRun']['bindingId'];
+    brandId: FieldOutputTypes['__unbound__']['GenerationRun']['brandId'];
+    cancelRequestedAt: FieldOutputTypes['__unbound__']['GenerationRun']['cancelRequestedAt'];
+    candidateDigest: FieldOutputTypes['__unbound__']['GenerationRun']['candidateDigest'];
+    candidateSummary: FieldOutputTypes['__unbound__']['GenerationRun']['candidateSummary'];
+    commitAppliedFieldIds: FieldOutputTypes['__unbound__']['GenerationRun']['commitAppliedFieldIds'];
+    commitLeaseExpiresAt: FieldOutputTypes['__unbound__']['GenerationRun']['commitLeaseExpiresAt'];
+    commitReviewedFieldIds: FieldOutputTypes['__unbound__']['GenerationRun']['commitReviewedFieldIds'];
+    commitStartedAt: FieldOutputTypes['__unbound__']['GenerationRun']['commitStartedAt'];
+    commitToken: FieldOutputTypes['__unbound__']['GenerationRun']['commitToken'];
+    committedAt: FieldOutputTypes['__unbound__']['GenerationRun']['committedAt'];
+    completedAt: FieldOutputTypes['__unbound__']['GenerationRun']['completedAt'];
+    createdAt: FieldOutputTypes['__unbound__']['GenerationRun']['createdAt'];
+    diagnosticRetentionDays: FieldOutputTypes['__unbound__']['GenerationRun']['diagnosticRetentionDays'];
+    errorCode: FieldOutputTypes['__unbound__']['GenerationRun']['errorCode'];
+    errorSummary: FieldOutputTypes['__unbound__']['GenerationRun']['errorSummary'];
+    initiatedByUserId: FieldOutputTypes['__unbound__']['GenerationRun']['initiatedByUserId'];
+    initiatedByUsername: FieldOutputTypes['__unbound__']['GenerationRun']['initiatedByUsername'];
+    inputDigest: FieldOutputTypes['__unbound__']['GenerationRun']['inputDigest'];
+    knowledgeCollectionVersionIds: FieldOutputTypes['__unbound__']['GenerationRun']['knowledgeCollectionVersionIds'];
+    lastHeartbeatAt: FieldOutputTypes['__unbound__']['GenerationRun']['lastHeartbeatAt'];
+    modelDeploymentId: FieldOutputTypes['__unbound__']['GenerationRun']['modelDeploymentId'];
+    phase: FieldOutputTypes['__unbound__']['GenerationRun']['phase'];
+    profileVersionId: FieldOutputTypes['__unbound__']['GenerationRun']['profileVersionId'];
+    queueJobId: FieldOutputTypes['__unbound__']['GenerationRun']['queueJobId'];
+    queuedAt: FieldOutputTypes['__unbound__']['GenerationRun']['queuedAt'];
+    requestedModel: FieldOutputTypes['__unbound__']['GenerationRun']['requestedModel'];
+    requestedProvider: FieldOutputTypes['__unbound__']['GenerationRun']['requestedProvider'];
+    retryable: FieldOutputTypes['__unbound__']['GenerationRun']['retryable'];
+    routerMetadata: FieldOutputTypes['__unbound__']['GenerationRun']['routerMetadata'];
+    sourceRefs: FieldOutputTypes['__unbound__']['GenerationRun']['sourceRefs'];
+    startedAt: FieldOutputTypes['__unbound__']['GenerationRun']['startedAt'];
+    status: FieldOutputTypes['__unbound__']['GenerationRun']['status'];
+    targetDescriptor: FieldOutputTypes['__unbound__']['GenerationRun']['targetDescriptor'];
+    updatedAt: FieldOutputTypes['__unbound__']['GenerationRun']['updatedAt'];
+    usage: FieldOutputTypes['__unbound__']['GenerationRun']['usage'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_GenerationRunArtifact = {
+    _id: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['_id'];
+    authTag: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['authTag'];
+    brandId: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['brandId'];
+    ciphertext: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['ciphertext'];
+    contentKinds: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['contentKinds'];
+    createdAt: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['createdAt'];
+    encryptionKeyId: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['encryptionKeyId'];
+    expiresAt: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['expiresAt'];
+    expiresAtDate: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['expiresAtDate'];
+    iv: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['iv'];
+    payloadVersion: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['payloadVersion'];
+    runId: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['runId'];
+    updatedAt: FieldOutputTypes['__unbound__']['GenerationRunArtifact']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
   export type unbound_HarvestRecordEvent = {
@@ -463,6 +757,77 @@ export namespace Models {
     value: FieldOutputTypes['__unbound__']['I18nTranslation']['value'];
     readonly [RelationKeys]?: never;
   };
+  export type unbound_KnowledgeChunk = {
+    _id: FieldOutputTypes['__unbound__']['KnowledgeChunk']['_id'];
+    brandId: FieldOutputTypes['__unbound__']['KnowledgeChunk']['brandId'];
+    chunkKey: FieldOutputTypes['__unbound__']['KnowledgeChunk']['chunkKey'];
+    collectionVersionId: FieldOutputTypes['__unbound__']['KnowledgeChunk']['collectionVersionId'];
+    content: FieldOutputTypes['__unbound__']['KnowledgeChunk']['content'];
+    contentHash: FieldOutputTypes['__unbound__']['KnowledgeChunk']['contentHash'];
+    createdAt: FieldOutputTypes['__unbound__']['KnowledgeChunk']['createdAt'];
+    documentId: FieldOutputTypes['__unbound__']['KnowledgeChunk']['documentId'];
+    heading: FieldOutputTypes['__unbound__']['KnowledgeChunk']['heading'];
+    ordinal: FieldOutputTypes['__unbound__']['KnowledgeChunk']['ordinal'];
+    retrievalMetadata: FieldOutputTypes['__unbound__']['KnowledgeChunk']['retrievalMetadata'];
+    tags: FieldOutputTypes['__unbound__']['KnowledgeChunk']['tags'];
+    updatedAt: FieldOutputTypes['__unbound__']['KnowledgeChunk']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_KnowledgeCollection = {
+    _id: FieldOutputTypes['__unbound__']['KnowledgeCollection']['_id'];
+    brandId: FieldOutputTypes['__unbound__']['KnowledgeCollection']['brandId'];
+    createdAt: FieldOutputTypes['__unbound__']['KnowledgeCollection']['createdAt'];
+    createdBy: FieldOutputTypes['__unbound__']['KnowledgeCollection']['createdBy'];
+    description: FieldOutputTypes['__unbound__']['KnowledgeCollection']['description'];
+    enabled: FieldOutputTypes['__unbound__']['KnowledgeCollection']['enabled'];
+    key: FieldOutputTypes['__unbound__']['KnowledgeCollection']['key'];
+    latestVersionId: FieldOutputTypes['__unbound__']['KnowledgeCollection']['latestVersionId'];
+    name: FieldOutputTypes['__unbound__']['KnowledgeCollection']['name'];
+    nameLower: FieldOutputTypes['__unbound__']['KnowledgeCollection']['nameLower'];
+    publishedVersionId: FieldOutputTypes['__unbound__']['KnowledgeCollection']['publishedVersionId'];
+    updatedAt: FieldOutputTypes['__unbound__']['KnowledgeCollection']['updatedAt'];
+    updatedBy: FieldOutputTypes['__unbound__']['KnowledgeCollection']['updatedBy'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_KnowledgeCollectionVersion = {
+    _id: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['_id'];
+    brandId: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['brandId'];
+    collectionId: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['collectionId'];
+    contentHash: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['contentHash'];
+    createdAt: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['createdAt'];
+    createdBy: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['createdBy'];
+    manifest: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['manifest'];
+    publishedAt: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['publishedAt'];
+    publishedBy: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['publishedBy'];
+    retiredAt: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['retiredAt'];
+    retiredBy: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['retiredBy'];
+    retrievalStrategy: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['retrievalStrategy'];
+    status: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['status'];
+    updatedAt: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['updatedAt'];
+    version: FieldOutputTypes['__unbound__']['KnowledgeCollectionVersion']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_KnowledgeDocument = {
+    _id: FieldOutputTypes['__unbound__']['KnowledgeDocument']['_id'];
+    authority: FieldOutputTypes['__unbound__']['KnowledgeDocument']['authority'];
+    brandId: FieldOutputTypes['__unbound__']['KnowledgeDocument']['brandId'];
+    classification: FieldOutputTypes['__unbound__']['KnowledgeDocument']['classification'];
+    collectionVersionId: FieldOutputTypes['__unbound__']['KnowledgeDocument']['collectionVersionId'];
+    content: FieldOutputTypes['__unbound__']['KnowledgeDocument']['content'];
+    contentHash: FieldOutputTypes['__unbound__']['KnowledgeDocument']['contentHash'];
+    createdAt: FieldOutputTypes['__unbound__']['KnowledgeDocument']['createdAt'];
+    documentKey: FieldOutputTypes['__unbound__']['KnowledgeDocument']['documentKey'];
+    effectiveFrom: FieldOutputTypes['__unbound__']['KnowledgeDocument']['effectiveFrom'];
+    effectiveTo: FieldOutputTypes['__unbound__']['KnowledgeDocument']['effectiveTo'];
+    mediaType: FieldOutputTypes['__unbound__']['KnowledgeDocument']['mediaType'];
+    ordinal: FieldOutputTypes['__unbound__']['KnowledgeDocument']['ordinal'];
+    owner: FieldOutputTypes['__unbound__']['KnowledgeDocument']['owner'];
+    sourceUri: FieldOutputTypes['__unbound__']['KnowledgeDocument']['sourceUri'];
+    tags: FieldOutputTypes['__unbound__']['KnowledgeDocument']['tags'];
+    title: FieldOutputTypes['__unbound__']['KnowledgeDocument']['title'];
+    updatedAt: FieldOutputTypes['__unbound__']['KnowledgeDocument']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
   export type unbound_Migration = {
     _id: FieldOutputTypes['__unbound__']['Migration']['_id'];
     appVersion: FieldOutputTypes['__unbound__']['Migration']['appVersion'];
@@ -481,7 +846,9 @@ export namespace Models {
     branding: FieldOutputTypes['__unbound__']['NamedQuery']['branding'];
     collectionName: FieldOutputTypes['__unbound__']['NamedQuery']['collectionName'];
     createdAt: FieldOutputTypes['__unbound__']['NamedQuery']['createdAt'];
+    description: FieldOutputTypes['__unbound__']['NamedQuery']['description'];
     expandRelations: FieldOutputTypes['__unbound__']['NamedQuery']['expandRelations'];
+    graphql: FieldOutputTypes['__unbound__']['NamedQuery']['graphql'];
     key: FieldOutputTypes['__unbound__']['NamedQuery']['key'];
     mongoQuery: FieldOutputTypes['__unbound__']['NamedQuery']['mongoQuery'];
     name: FieldOutputTypes['__unbound__']['NamedQuery']['name'];
@@ -489,6 +856,7 @@ export namespace Models {
     relatedRecordFilters: FieldOutputTypes['__unbound__']['NamedQuery']['relatedRecordFilters'];
     resultObjectMapping: FieldOutputTypes['__unbound__']['NamedQuery']['resultObjectMapping'];
     sort: FieldOutputTypes['__unbound__']['NamedQuery']['sort'];
+    source: FieldOutputTypes['__unbound__']['NamedQuery']['source'];
     updatedAt: FieldOutputTypes['__unbound__']['NamedQuery']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
@@ -526,24 +894,31 @@ export namespace Models {
     concurrentModification: FieldOutputTypes['__unbound__']['RecordType']['concurrentModification'];
     createdAt: FieldOutputTypes['__unbound__']['RecordType']['createdAt'];
     dashboard: FieldOutputTypes['__unbound__']['RecordType']['dashboard'];
+    definitionSettings: FieldOutputTypes['__unbound__']['RecordType']['definitionSettings'];
+    deleteRoles: FieldOutputTypes['__unbound__']['RecordType']['deleteRoles'];
     hooks: FieldOutputTypes['__unbound__']['RecordType']['hooks'];
+    integrationStatus: FieldOutputTypes['__unbound__']['RecordType']['integrationStatus'];
     key: FieldOutputTypes['__unbound__']['RecordType']['key'];
     name: FieldOutputTypes['__unbound__']['RecordType']['name'];
+    packageName: FieldOutputTypes['__unbound__']['RecordType']['packageName'];
     packageType: FieldOutputTypes['__unbound__']['RecordType']['packageType'];
     recordSchema: FieldOutputTypes['__unbound__']['RecordType']['recordSchema'];
     recordValidation: FieldOutputTypes['__unbound__']['RecordType']['recordValidation'];
+    refreshManaged: FieldOutputTypes['__unbound__']['RecordType']['refreshManaged'];
     relatedTo: FieldOutputTypes['__unbound__']['RecordType']['relatedTo'];
     searchCore: FieldOutputTypes['__unbound__']['RecordType']['searchCore'];
     searchFilters: FieldOutputTypes['__unbound__']['RecordType']['searchFilters'];
     searchable: FieldOutputTypes['__unbound__']['RecordType']['searchable'];
     transferResponsibility: FieldOutputTypes['__unbound__']['RecordType']['transferResponsibility'];
     updatedAt: FieldOutputTypes['__unbound__']['RecordType']['updatedAt'];
+    workflowGuards: FieldOutputTypes['__unbound__']['RecordType']['workflowGuards'];
     readonly [RelationKeys]?: never;
   };
   export type unbound_Role = {
     _id: FieldOutputTypes['__unbound__']['Role']['_id'];
     branding: FieldOutputTypes['__unbound__']['Role']['branding'];
     createdAt: FieldOutputTypes['__unbound__']['Role']['createdAt'];
+    description: FieldOutputTypes['__unbound__']['Role']['description'];
     name: FieldOutputTypes['__unbound__']['Role']['name'];
     updatedAt: FieldOutputTypes['__unbound__']['Role']['updatedAt'];
     readonly [RelationKeys]?: never;
@@ -552,6 +927,17 @@ export namespace Models {
     _id: FieldOutputTypes['__unbound__']['RoleMembership']['_id'];
     role_users: FieldOutputTypes['__unbound__']['RoleMembership']['role_users'];
     user_roles: FieldOutputTypes['__unbound__']['RoleMembership']['user_roles'];
+    readonly [RelationKeys]?: never;
+  };
+  export type unbound_SavedGrid = {
+    _id: FieldOutputTypes['__unbound__']['SavedGrid']['_id'];
+    brandId: FieldOutputTypes['__unbound__']['SavedGrid']['brandId'];
+    createdAt: FieldOutputTypes['__unbound__']['SavedGrid']['createdAt'];
+    definition: FieldOutputTypes['__unbound__']['SavedGrid']['definition'];
+    portal: FieldOutputTypes['__unbound__']['SavedGrid']['portal'];
+    revision: FieldOutputTypes['__unbound__']['SavedGrid']['revision'];
+    updatedAt: FieldOutputTypes['__unbound__']['SavedGrid']['updatedAt'];
+    updatedBy: FieldOutputTypes['__unbound__']['SavedGrid']['updatedBy'];
     readonly [RelationKeys]?: never;
   };
   export type unbound_SecurityEvent = {
@@ -696,6 +1082,7 @@ export namespace Models {
     hidden: FieldOutputTypes['__unbound__']['WorkflowStep']['hidden'];
     name: FieldOutputTypes['__unbound__']['WorkflowStep']['name'];
     recordType: FieldOutputTypes['__unbound__']['WorkflowStep']['recordType'];
+    refreshManaged: FieldOutputTypes['__unbound__']['WorkflowStep']['refreshManaged'];
     starting: FieldOutputTypes['__unbound__']['WorkflowStep']['starting'];
     updatedAt: FieldOutputTypes['__unbound__']['WorkflowStep']['updatedAt'];
     readonly [RelationKeys]?: never;
@@ -752,7 +1139,14 @@ export declare const models: {
     Counter: Models.unbound_Counter;
     DashboardConfiguration: Models.unbound_DashboardConfiguration;
     DashboardType: Models.unbound_DashboardType;
+    EmailTemplate: Models.unbound_EmailTemplate;
+    EmailTemplateDraft: Models.unbound_EmailTemplateDraft;
+    EmailTemplateDraftRevision: Models.unbound_EmailTemplateDraftRevision;
+    EmailTemplateHistory: Models.unbound_EmailTemplateHistory;
+    EmailTemplateLifecycleHead: Models.unbound_EmailTemplateLifecycleHead;
+    EmailTemplateReconciliation: Models.unbound_EmailTemplateReconciliation;
     ExportJob: Models.unbound_ExportJob;
+    FigshareAdminPreview: Models.unbound_FigshareAdminPreview;
     FigshareSync: Models.unbound_FigshareSync;
     FigshareVocabularyCategory: Models.unbound_FigshareVocabularyCategory;
     FigshareVocabularyCrosswalk: Models.unbound_FigshareVocabularyCrosswalk;
@@ -760,11 +1154,23 @@ export declare const models: {
     FigshareVocabularySource: Models.unbound_FigshareVocabularySource;
     FigshareVocabularySyncRun: Models.unbound_FigshareVocabularySyncRun;
     Form: Models.unbound_Form;
+    GenerationBinding: Models.unbound_GenerationBinding;
+    GenerationFieldProvenance: Models.unbound_GenerationFieldProvenance;
+    GenerationModelConnection: Models.unbound_GenerationModelConnection;
+    GenerationModelDeployment: Models.unbound_GenerationModelDeployment;
+    GenerationProfile: Models.unbound_GenerationProfile;
+    GenerationProfileVersion: Models.unbound_GenerationProfileVersion;
+    GenerationRun: Models.unbound_GenerationRun;
+    GenerationRunArtifact: Models.unbound_GenerationRunArtifact;
     HarvestRecordEvent: Models.unbound_HarvestRecordEvent;
     HarvestRun: Models.unbound_HarvestRun;
     HarvestRunChunk: Models.unbound_HarvestRunChunk;
     I18nBundle: Models.unbound_I18nBundle;
     I18nTranslation: Models.unbound_I18nTranslation;
+    KnowledgeChunk: Models.unbound_KnowledgeChunk;
+    KnowledgeCollection: Models.unbound_KnowledgeCollection;
+    KnowledgeCollectionVersion: Models.unbound_KnowledgeCollectionVersion;
+    KnowledgeDocument: Models.unbound_KnowledgeDocument;
     Migration: Models.unbound_Migration;
     NamedQuery: Models.unbound_NamedQuery;
     PathRule: Models.unbound_PathRule;
@@ -772,6 +1178,7 @@ export declare const models: {
     RecordType: Models.unbound_RecordType;
     Role: Models.unbound_Role;
     RoleMembership: Models.unbound_RoleMembership;
+    SavedGrid: Models.unbound_SavedGrid;
     SecurityEvent: Models.unbound_SecurityEvent;
     SiemDeliveryAttempt: Models.unbound_SiemDeliveryAttempt;
     ThemeConfig: Models.unbound_ThemeConfig;
@@ -971,6 +1378,18 @@ type ContractBase = Omit<
                     readonly _id: { readonly bsonType: 'objectId' };
                     readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly css: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly draftImages: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly draftRevision: { readonly bsonType: readonly ['null', 'double'] };
                     readonly draftTypeface: {
                       readonly bsonType: readonly [
@@ -997,6 +1416,18 @@ type ContractBase = Omit<
                       ];
                     };
                     readonly hash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly imageCleanup: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly logo: {
                       readonly bsonType: readonly [
                         'object',
@@ -1210,6 +1641,193 @@ type ContractBase = Omit<
                 readonly validationLevel: 'strict';
               };
             };
+            readonly emailtemplate: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly body: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly defaultHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly format: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly revision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly subject: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly uid: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedByName: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatedraft: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly baseVersion: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly body: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly draftRevision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly format: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly restoredFromVersion: {
+                      readonly bsonType: readonly ['null', 'double'];
+                    };
+                    readonly subject: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly uid: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedByName: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatedraftrevision: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'string' };
+                    readonly revision: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatehistory: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly actorDisplayName: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly actorId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly body: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly defaultHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly draftRevision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly event: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly format: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly liveId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly previousLiveToken: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly restoredFromVersion: {
+                      readonly bsonType: readonly ['null', 'double'];
+                    };
+                    readonly subject: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatelifecyclehead: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly committedVersion: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly liveToken: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly reservation: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly emailtemplatereconciliation: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly actorDisplayName: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly actorId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly outcome: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly templateId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
             readonly exportjob: {
               readonly kind: 'mongo-collection';
               readonly validator: {
@@ -1254,6 +1872,62 @@ type ContractBase = Omit<
                 readonly validationLevel: 'strict';
               };
             };
+            readonly figshareadminpreview: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'string' };
+                    readonly action: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: 'string' };
+                    readonly claimedAt: { readonly bsonType: readonly ['null', 'date'] };
+                    readonly expiresAt: { readonly bsonType: 'date' };
+                    readonly nonce: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly oid: { readonly bsonType: 'string' };
+                    readonly outcome: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly retainUntil: { readonly bsonType: readonly ['null', 'date'] };
+                    readonly review: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly state: { readonly bsonType: 'string' };
+                    readonly userId: { readonly bsonType: 'string' };
+                  };
+                  readonly required: readonly [
+                    '_id',
+                    'brandId',
+                    'expiresAt',
+                    'oid',
+                    'state',
+                    'userId',
+                  ];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
             readonly figsharesync: {
               readonly kind: 'mongo-collection';
               readonly validator: {
@@ -1264,6 +1938,7 @@ type ContractBase = Omit<
                     readonly _id: { readonly bsonType: 'objectId' };
                     readonly accessible: { readonly bsonType: readonly ['null', 'bool'] };
                     readonly articleId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly articleKey: { readonly bsonType: readonly ['null', 'string'] };
                     readonly audit: {
                       readonly bsonType: readonly [
                         'object',
@@ -1289,6 +1964,7 @@ type ContractBase = Omit<
                         'null',
                       ];
                     };
+                    readonly bindingConflict: { readonly bsonType: readonly ['null', 'bool'] };
                     readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly checkpoints: {
                       readonly bsonType: readonly [
@@ -1347,9 +2023,22 @@ type ContractBase = Omit<
                     readonly leaseOwner: { readonly bsonType: readonly ['null', 'string'] };
                     readonly leaseUntil: { readonly bsonType: readonly ['null', 'double'] };
                     readonly namespace: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly namespaceKey: { readonly bsonType: readonly ['null', 'string'] };
                     readonly nextActionAt: { readonly bsonType: readonly ['null', 'double'] };
                     readonly observedAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly oid: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly pendingMetadata: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly publication: { readonly bsonType: readonly ['null', 'string'] };
                     readonly publicationAuditKey: {
                       readonly bsonType: readonly ['null', 'string'];
@@ -1523,10 +2212,17 @@ type ContractBase = Omit<
                     readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly createdBy: { readonly bsonType: readonly ['null', 'string'] };
                     readonly displayName: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly lastScheduleAttemptAt: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly lastScheduleStatus: { readonly bsonType: readonly ['null', 'string'] };
                     readonly lastSyncRun: { readonly bsonType: readonly ['null', 'string'] };
                     readonly lastSyncedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly nextSyncAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly remoteHash: { readonly bsonType: readonly ['null', 'string'] };
                     readonly scope: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly settingsRevision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly syncSchedule: { readonly bsonType: readonly ['null', 'string'] };
                     readonly taxonomyId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
@@ -1683,6 +2379,559 @@ type ContractBase = Omit<
                     };
                     readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
                     readonly name: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly refreshManaged: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly generationbinding: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly action: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly allowMultipleTargetsPerSource: {
+                      readonly bsonType: readonly ['null', 'bool'];
+                    };
+                    readonly allowedRoles: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly description: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly enabled: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly key: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly maxSuccessfulRunsPerIntent: {
+                      readonly bsonType: readonly ['null', 'double'];
+                    };
+                    readonly name: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly nameLower: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly profileId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly sourceModes: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly sourceRecordType: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly sourceRelationship: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly sourceValueMappings: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly sourceWorkflowStages: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly targetFormName: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly targetMode: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly targetRecordType: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly targetStartingWorkflowStage: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly generationfieldprovenance: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly candidateDigest: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly committedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly evidenceRefs: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly generatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly generatedValueHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly groundingState: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly metadataPointer: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly profileFieldId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly rationale: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly reviewReasonCode: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly reviewRequired: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly reviewedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly reviewedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly runId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly targetRecordOid: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly generationmodelconnection: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly adapterId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly authStrategy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly dataPolicy: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly deletionClaim: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly enabled: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly endpoint: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly key: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly lastHealthCheckedAt: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly lastHealthStatus: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly name: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly nameLower: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly nonSecretHeaders: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly secretRef: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly timeoutMs: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly generationmodeldeployment: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly capabilitySnapshot: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly connectionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly contentHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly key: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly modelId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly name: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly parameters: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly publishedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly publishedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly requiredCapabilities: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly routingPolicy: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly status: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly generationprofile: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly description: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly enabled: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly key: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly latestVersionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly name: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly nameLower: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly publishedVersionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly generationprofileversion: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly contentHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly definition: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly profileId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly publishedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly publishedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly retiredAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly retiredBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly schemaVersion: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly status: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly generationrun: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly actualModel: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly actualProvider: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly admissionPending: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly artifactExpiresAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly attemptCount: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly bindingId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly cancelRequestedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly candidateDigest: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly candidateSummary: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly commitAppliedFieldIds: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly commitLeaseExpiresAt: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly commitReviewedFieldIds: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly commitStartedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly commitToken: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly committedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly completedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly diagnosticRetentionDays: {
+                      readonly bsonType: readonly ['null', 'double'];
+                    };
+                    readonly errorCode: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly errorSummary: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly initiatedByUserId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly initiatedByUsername: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly inputDigest: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly knowledgeCollectionVersionIds: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly lastHeartbeatAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly modelDeploymentId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly phase: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly profileVersionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly queueJobId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly queuedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly requestedModel: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly requestedProvider: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly retryable: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly routerMetadata: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly sourceRefs: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly startedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly status: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly targetDescriptor: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly usage: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly generationrunartifact: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly authTag: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly ciphertext: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly contentKinds: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly encryptionKeyId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly expiresAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly expiresAtDate: { readonly bsonType: readonly ['null', 'date'] };
+                    readonly iv: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly payloadVersion: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly runId: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                   };
                   readonly required: readonly ['_id'];
@@ -1936,6 +3185,173 @@ type ContractBase = Omit<
                 readonly validationLevel: 'strict';
               };
             };
+            readonly knowledgechunk: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly chunkKey: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly collectionVersionId: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly content: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly contentHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly documentId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly heading: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly ordinal: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly retrievalMetadata: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly tags: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly knowledgecollection: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly description: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly enabled: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly key: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly latestVersionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly name: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly nameLower: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly publishedVersionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly knowledgecollectionversion: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly collectionId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly contentHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly manifest: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly publishedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly publishedBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly retiredAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly retiredBy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly retrievalStrategy: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly status: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly version: { readonly bsonType: readonly ['null', 'double'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly knowledgedocument: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly authority: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly classification: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly collectionVersionId: {
+                      readonly bsonType: readonly ['null', 'string'];
+                    };
+                    readonly content: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly contentHash: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly documentKey: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly effectiveFrom: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly effectiveTo: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly mediaType: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly ordinal: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly owner: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly sourceUri: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly tags: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly title: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
             readonly migration: {
               readonly indexes: readonly [
                 {
@@ -1986,7 +3402,9 @@ type ContractBase = Omit<
                     readonly branding: { readonly bsonType: readonly ['null', 'objectId'] };
                     readonly collectionName: { readonly bsonType: readonly ['null', 'string'] };
                     readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly description: { readonly bsonType: readonly ['null', 'string'] };
                     readonly expandRelations: { readonly bsonType: readonly ['null', 'bool'] };
+                    readonly graphql: { readonly bsonType: readonly ['null', 'string'] };
                     readonly key: { readonly bsonType: readonly ['null', 'string'] };
                     readonly mongoQuery: { readonly bsonType: readonly ['null', 'string'] };
                     readonly name: { readonly bsonType: readonly ['null', 'string'] };
@@ -1998,6 +3416,7 @@ type ContractBase = Omit<
                       readonly bsonType: readonly ['null', 'string'];
                     };
                     readonly sort: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly source: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                   };
                   readonly required: readonly ['_id'];
@@ -2073,7 +3492,43 @@ type ContractBase = Omit<
                         'null',
                       ];
                     };
+                    readonly definitionSettings: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly deleteRoles: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                     readonly hooks: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly integrationStatus: {
                       readonly bsonType: readonly [
                         'object',
                         'array',
@@ -2087,6 +3542,7 @@ type ContractBase = Omit<
                     };
                     readonly key: { readonly bsonType: readonly ['null', 'string'] };
                     readonly name: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly packageName: { readonly bsonType: readonly ['null', 'string'] };
                     readonly packageType: { readonly bsonType: readonly ['null', 'string'] };
                     readonly recordSchema: {
                       readonly bsonType: readonly [
@@ -2112,6 +3568,7 @@ type ContractBase = Omit<
                         'null',
                       ];
                     };
+                    readonly refreshManaged: { readonly bsonType: readonly ['null', 'bool'] };
                     readonly relatedTo: {
                       readonly bsonType: readonly [
                         'object',
@@ -2151,6 +3608,18 @@ type ContractBase = Omit<
                       ];
                     };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly workflowGuards: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                   };
                   readonly required: readonly ['_id'];
                 };
@@ -2247,6 +3716,7 @@ type ContractBase = Omit<
                     readonly _id: { readonly bsonType: 'objectId' };
                     readonly branding: { readonly bsonType: readonly ['null', 'objectId'] };
                     readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly description: { readonly bsonType: readonly ['null', 'string'] };
                     readonly name: { readonly bsonType: readonly ['null', 'string'] };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                   };
@@ -2267,6 +3737,51 @@ type ContractBase = Omit<
                     readonly _id: { readonly bsonType: 'objectId' };
                     readonly role_users: { readonly bsonType: readonly ['null', 'objectId'] };
                     readonly user_roles: { readonly bsonType: readonly ['null', 'objectId'] };
+                  };
+                  readonly required: readonly ['_id'];
+                };
+                readonly kind: 'mongo-validator';
+                readonly validationAction: 'error';
+                readonly validationLevel: 'strict';
+              };
+            };
+            readonly savedgrid: {
+              readonly kind: 'mongo-collection';
+              readonly validator: {
+                readonly jsonSchema: {
+                  readonly additionalProperties: false;
+                  readonly bsonType: 'object';
+                  readonly properties: {
+                    readonly _id: { readonly bsonType: 'objectId' };
+                    readonly brandId: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly createdAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly definition: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
+                    readonly portal: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly revision: { readonly bsonType: readonly ['null', 'double'] };
+                    readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
+                    readonly updatedBy: {
+                      readonly bsonType: readonly [
+                        'object',
+                        'array',
+                        'string',
+                        'double',
+                        'int',
+                        'long',
+                        'bool',
+                        'null',
+                      ];
+                    };
                   };
                   readonly required: readonly ['_id'];
                 };
@@ -2659,6 +4174,7 @@ type ContractBase = Omit<
                     readonly hidden: { readonly bsonType: readonly ['null', 'bool'] };
                     readonly name: { readonly bsonType: readonly ['null', 'string'] };
                     readonly recordType: { readonly bsonType: readonly ['null', 'objectId'] };
+                    readonly refreshManaged: { readonly bsonType: readonly ['null', 'bool'] };
                     readonly starting: { readonly bsonType: readonly ['null', 'bool'] };
                     readonly updatedAt: { readonly bsonType: readonly ['null', 'string'] };
                   };
@@ -2829,9 +4345,37 @@ type ContractBase = Omit<
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'DashboardType';
     };
+    readonly emailtemplate: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplate';
+    };
+    readonly emailtemplatedraft: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateDraft';
+    };
+    readonly emailtemplatedraftrevision: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateDraftRevision';
+    };
+    readonly emailtemplatehistory: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateHistory';
+    };
+    readonly emailtemplatelifecyclehead: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateLifecycleHead';
+    };
+    readonly emailtemplatereconciliation: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'EmailTemplateReconciliation';
+    };
     readonly exportjob: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'ExportJob';
+    };
+    readonly figshareadminpreview: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'FigshareAdminPreview';
     };
     readonly figsharesync: {
       readonly namespace: '__unbound__' & NamespaceId;
@@ -2858,6 +4402,38 @@ type ContractBase = Omit<
       readonly model: 'FigshareVocabularySyncRun';
     };
     readonly form: { readonly namespace: '__unbound__' & NamespaceId; readonly model: 'Form' };
+    readonly generationbinding: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'GenerationBinding';
+    };
+    readonly generationfieldprovenance: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'GenerationFieldProvenance';
+    };
+    readonly generationmodelconnection: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'GenerationModelConnection';
+    };
+    readonly generationmodeldeployment: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'GenerationModelDeployment';
+    };
+    readonly generationprofile: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'GenerationProfile';
+    };
+    readonly generationprofileversion: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'GenerationProfileVersion';
+    };
+    readonly generationrun: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'GenerationRun';
+    };
+    readonly generationrunartifact: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'GenerationRunArtifact';
+    };
     readonly harvestrecordevent: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'HarvestRecordEvent';
@@ -2877,6 +4453,22 @@ type ContractBase = Omit<
     readonly i18ntranslation: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'I18nTranslation';
+    };
+    readonly knowledgechunk: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'KnowledgeChunk';
+    };
+    readonly knowledgecollection: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'KnowledgeCollection';
+    };
+    readonly knowledgecollectionversion: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'KnowledgeCollectionVersion';
+    };
+    readonly knowledgedocument: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'KnowledgeDocument';
     };
     readonly migration: {
       readonly namespace: '__unbound__' & NamespaceId;
@@ -2902,6 +4494,10 @@ type ContractBase = Omit<
     readonly role_users__user_roles: {
       readonly namespace: '__unbound__' & NamespaceId;
       readonly model: 'RoleMembership';
+    };
+    readonly savedgrid: {
+      readonly namespace: '__unbound__' & NamespaceId;
+      readonly model: 'SavedGrid';
     };
     readonly securityevent: {
       readonly namespace: '__unbound__' & NamespaceId;
@@ -3344,6 +4940,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly draftImages: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
               readonly draftRevision: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
@@ -3359,6 +4959,10 @@ type ContractBase = Omit<
               readonly hash: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly imageCleanup: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
               };
               readonly logo: {
                 readonly nullable: true;
@@ -3392,10 +4996,12 @@ type ContractBase = Omit<
                 readonly _id: { readonly field: '_id' };
                 readonly createdAt: { readonly field: 'createdAt' };
                 readonly css: { readonly field: 'css' };
+                readonly draftImages: { readonly field: 'draftImages' };
                 readonly draftRevision: { readonly field: 'draftRevision' };
                 readonly draftTypeface: { readonly field: 'draftTypeface' };
                 readonly favicon: { readonly field: 'favicon' };
                 readonly hash: { readonly field: 'hash' };
+                readonly imageCleanup: { readonly field: 'imageCleanup' };
                 readonly logo: { readonly field: 'logo' };
                 readonly name: { readonly field: 'name' };
                 readonly typeface: { readonly field: 'typeface' };
@@ -3595,6 +5201,366 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly EmailTemplate: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly body: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly defaultHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly format: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly revision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly subject: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly uid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedByName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplate';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly body: { readonly field: 'body' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly defaultHash: { readonly field: 'defaultHash' };
+                readonly format: { readonly field: 'format' };
+                readonly revision: { readonly field: 'revision' };
+                readonly subject: { readonly field: 'subject' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly uid: { readonly field: 'uid' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
+                readonly updatedByName: { readonly field: 'updatedByName' };
+              };
+            };
+          };
+          readonly EmailTemplateDraft: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly baseVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly body: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly draftRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly format: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly restoredFromVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly subject: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly uid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedByName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatedraft';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly baseVersion: { readonly field: 'baseVersion' };
+                readonly body: { readonly field: 'body' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly draftRevision: { readonly field: 'draftRevision' };
+                readonly format: { readonly field: 'format' };
+                readonly restoredFromVersion: { readonly field: 'restoredFromVersion' };
+                readonly subject: { readonly field: 'subject' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly uid: { readonly field: 'uid' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
+                readonly updatedByName: { readonly field: 'updatedByName' };
+              };
+            };
+          };
+          readonly EmailTemplateDraftRevision: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly revision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatedraftrevision';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly revision: { readonly field: 'revision' };
+              };
+            };
+          };
+          readonly EmailTemplateHistory: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly actorDisplayName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly actorId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly body: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly defaultHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly draftRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly event: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly format: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly liveId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly previousLiveToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly restoredFromVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly subject: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatehistory';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly actorDisplayName: { readonly field: 'actorDisplayName' };
+                readonly actorId: { readonly field: 'actorId' };
+                readonly body: { readonly field: 'body' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly defaultHash: { readonly field: 'defaultHash' };
+                readonly draftRevision: { readonly field: 'draftRevision' };
+                readonly event: { readonly field: 'event' };
+                readonly format: { readonly field: 'format' };
+                readonly liveId: { readonly field: 'liveId' };
+                readonly previousLiveToken: { readonly field: 'previousLiveToken' };
+                readonly restoredFromVersion: { readonly field: 'restoredFromVersion' };
+                readonly subject: { readonly field: 'subject' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly version: { readonly field: 'version' };
+              };
+            };
+          };
+          readonly EmailTemplateLifecycleHead: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly committedVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly liveToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly reservation: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatelifecyclehead';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly committedVersion: { readonly field: 'committedVersion' };
+                readonly liveToken: { readonly field: 'liveToken' };
+                readonly reservation: { readonly field: 'reservation' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly version: { readonly field: 'version' };
+              };
+            };
+          };
+          readonly EmailTemplateReconciliation: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly actorDisplayName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly actorId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly outcome: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'emailtemplatereconciliation';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly actorDisplayName: { readonly field: 'actorDisplayName' };
+                readonly actorId: { readonly field: 'actorId' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly outcome: { readonly field: 'outcome' };
+                readonly templateId: { readonly field: 'templateId' };
+                readonly version: { readonly field: 'version' };
+              };
+            };
+          };
           readonly ExportJob: {
             readonly fields: {
               readonly _id: {
@@ -3740,6 +5706,76 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly FigshareAdminPreview: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly action: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly claimedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/date@1' };
+              };
+              readonly expiresAt: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/date@1' };
+              };
+              readonly nonce: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly oid: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly outcome: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly retainUntil: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/date@1' };
+              };
+              readonly review: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly state: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly userId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'figshareadminpreview';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly action: { readonly field: 'action' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly claimedAt: { readonly field: 'claimedAt' };
+                readonly expiresAt: { readonly field: 'expiresAt' };
+                readonly nonce: { readonly field: 'nonce' };
+                readonly oid: { readonly field: 'oid' };
+                readonly outcome: { readonly field: 'outcome' };
+                readonly retainUntil: { readonly field: 'retainUntil' };
+                readonly review: { readonly field: 'review' };
+                readonly state: { readonly field: 'state' };
+                readonly userId: { readonly field: 'userId' };
+              };
+            };
+          };
           readonly FigshareSync: {
             readonly fields: {
               readonly _id: {
@@ -3754,6 +5790,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly articleKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly audit: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
@@ -3765,6 +5805,10 @@ type ContractBase = Omit<
               readonly binding: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly bindingConflict: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
               };
               readonly brandId: {
                 readonly nullable: true;
@@ -3822,6 +5866,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly namespaceKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly nextActionAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
@@ -3833,6 +5881,10 @@ type ContractBase = Omit<
               readonly oid: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly pendingMetadata: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
               };
               readonly publication: {
                 readonly nullable: true;
@@ -3878,9 +5930,11 @@ type ContractBase = Omit<
                 readonly _id: { readonly field: '_id' };
                 readonly accessible: { readonly field: 'accessible' };
                 readonly articleId: { readonly field: 'articleId' };
+                readonly articleKey: { readonly field: 'articleKey' };
                 readonly audit: { readonly field: 'audit' };
                 readonly auditClosed: { readonly field: 'auditClosed' };
                 readonly binding: { readonly field: 'binding' };
+                readonly bindingConflict: { readonly field: 'bindingConflict' };
                 readonly brandId: { readonly field: 'brandId' };
                 readonly checkpoints: { readonly field: 'checkpoints' };
                 readonly corrections: { readonly field: 'corrections' };
@@ -3895,9 +5949,11 @@ type ContractBase = Omit<
                 readonly leaseOwner: { readonly field: 'leaseOwner' };
                 readonly leaseUntil: { readonly field: 'leaseUntil' };
                 readonly namespace: { readonly field: 'namespace' };
+                readonly namespaceKey: { readonly field: 'namespaceKey' };
                 readonly nextActionAt: { readonly field: 'nextActionAt' };
                 readonly observedAt: { readonly field: 'observedAt' };
                 readonly oid: { readonly field: 'oid' };
+                readonly pendingMetadata: { readonly field: 'pendingMetadata' };
                 readonly publication: { readonly field: 'publication' };
                 readonly publicationAuditKey: { readonly field: 'publicationAuditKey' };
                 readonly publish: { readonly field: 'publish' };
@@ -4170,6 +6226,14 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly lastScheduleAttemptAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly lastScheduleStatus: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly lastSyncRun: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -4178,11 +6242,23 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly nextSyncAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly remoteHash: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
               readonly scope: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly settingsRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly syncSchedule: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
@@ -4214,10 +6290,15 @@ type ContractBase = Omit<
                 readonly createdAt: { readonly field: 'createdAt' };
                 readonly createdBy: { readonly field: 'createdBy' };
                 readonly displayName: { readonly field: 'displayName' };
+                readonly lastScheduleAttemptAt: { readonly field: 'lastScheduleAttemptAt' };
+                readonly lastScheduleStatus: { readonly field: 'lastScheduleStatus' };
                 readonly lastSyncRun: { readonly field: 'lastSyncRun' };
                 readonly lastSyncedAt: { readonly field: 'lastSyncedAt' };
+                readonly nextSyncAt: { readonly field: 'nextSyncAt' };
                 readonly remoteHash: { readonly field: 'remoteHash' };
                 readonly scope: { readonly field: 'scope' };
+                readonly settingsRevision: { readonly field: 'settingsRevision' };
+                readonly syncSchedule: { readonly field: 'syncSchedule' };
                 readonly taxonomyId: { readonly field: 'taxonomyId' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
                 readonly updatedBy: { readonly field: 'updatedBy' };
@@ -4401,6 +6482,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly refreshManaged: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -4416,6 +6501,920 @@ type ContractBase = Omit<
                 readonly configuration: { readonly field: 'configuration' };
                 readonly createdAt: { readonly field: 'createdAt' };
                 readonly name: { readonly field: 'name' };
+                readonly refreshManaged: { readonly field: 'refreshManaged' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+              };
+            };
+          };
+          readonly GenerationBinding: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly action: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly allowMultipleTargetsPerSource: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly allowedRoles: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly enabled: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly maxSuccessfulRunsPerIntent: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly nameLower: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly profileId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly sourceModes: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly sourceRecordType: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly sourceRelationship: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly sourceValueMappings: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly sourceWorkflowStages: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly targetFormName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly targetMode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly targetRecordType: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly targetStartingWorkflowStage: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'generationbinding';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly action: { readonly field: 'action' };
+                readonly allowMultipleTargetsPerSource: {
+                  readonly field: 'allowMultipleTargetsPerSource';
+                };
+                readonly allowedRoles: { readonly field: 'allowedRoles' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly createdBy: { readonly field: 'createdBy' };
+                readonly description: { readonly field: 'description' };
+                readonly enabled: { readonly field: 'enabled' };
+                readonly key: { readonly field: 'key' };
+                readonly maxSuccessfulRunsPerIntent: {
+                  readonly field: 'maxSuccessfulRunsPerIntent';
+                };
+                readonly name: { readonly field: 'name' };
+                readonly nameLower: { readonly field: 'nameLower' };
+                readonly profileId: { readonly field: 'profileId' };
+                readonly sourceModes: { readonly field: 'sourceModes' };
+                readonly sourceRecordType: { readonly field: 'sourceRecordType' };
+                readonly sourceRelationship: { readonly field: 'sourceRelationship' };
+                readonly sourceValueMappings: { readonly field: 'sourceValueMappings' };
+                readonly sourceWorkflowStages: { readonly field: 'sourceWorkflowStages' };
+                readonly targetFormName: { readonly field: 'targetFormName' };
+                readonly targetMode: { readonly field: 'targetMode' };
+                readonly targetRecordType: { readonly field: 'targetRecordType' };
+                readonly targetStartingWorkflowStage: {
+                  readonly field: 'targetStartingWorkflowStage';
+                };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
+              };
+            };
+          };
+          readonly GenerationFieldProvenance: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly candidateDigest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly committedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly evidenceRefs: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly generatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly generatedValueHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly groundingState: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly metadataPointer: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly profileFieldId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly rationale: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly reviewReasonCode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly reviewRequired: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly reviewedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly reviewedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly runId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly targetRecordOid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'generationfieldprovenance';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly candidateDigest: { readonly field: 'candidateDigest' };
+                readonly committedAt: { readonly field: 'committedAt' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly evidenceRefs: { readonly field: 'evidenceRefs' };
+                readonly generatedAt: { readonly field: 'generatedAt' };
+                readonly generatedValueHash: { readonly field: 'generatedValueHash' };
+                readonly groundingState: { readonly field: 'groundingState' };
+                readonly metadataPointer: { readonly field: 'metadataPointer' };
+                readonly profileFieldId: { readonly field: 'profileFieldId' };
+                readonly rationale: { readonly field: 'rationale' };
+                readonly reviewReasonCode: { readonly field: 'reviewReasonCode' };
+                readonly reviewRequired: { readonly field: 'reviewRequired' };
+                readonly reviewedAt: { readonly field: 'reviewedAt' };
+                readonly reviewedBy: { readonly field: 'reviewedBy' };
+                readonly runId: { readonly field: 'runId' };
+                readonly targetRecordOid: { readonly field: 'targetRecordOid' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+              };
+            };
+          };
+          readonly GenerationModelConnection: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly adapterId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly authStrategy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly dataPolicy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly deletionClaim: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly enabled: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly endpoint: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly lastHealthCheckedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly lastHealthStatus: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly nameLower: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly nonSecretHeaders: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly secretRef: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly timeoutMs: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'generationmodelconnection';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly adapterId: { readonly field: 'adapterId' };
+                readonly authStrategy: { readonly field: 'authStrategy' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly createdBy: { readonly field: 'createdBy' };
+                readonly dataPolicy: { readonly field: 'dataPolicy' };
+                readonly deletionClaim: { readonly field: 'deletionClaim' };
+                readonly enabled: { readonly field: 'enabled' };
+                readonly endpoint: { readonly field: 'endpoint' };
+                readonly key: { readonly field: 'key' };
+                readonly lastHealthCheckedAt: { readonly field: 'lastHealthCheckedAt' };
+                readonly lastHealthStatus: { readonly field: 'lastHealthStatus' };
+                readonly name: { readonly field: 'name' };
+                readonly nameLower: { readonly field: 'nameLower' };
+                readonly nonSecretHeaders: { readonly field: 'nonSecretHeaders' };
+                readonly secretRef: { readonly field: 'secretRef' };
+                readonly timeoutMs: { readonly field: 'timeoutMs' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
+              };
+            };
+          };
+          readonly GenerationModelDeployment: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly capabilitySnapshot: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly connectionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly modelId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly parameters: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly publishedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly publishedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly requiredCapabilities: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly routingPolicy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly status: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'generationmodeldeployment';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly capabilitySnapshot: { readonly field: 'capabilitySnapshot' };
+                readonly connectionId: { readonly field: 'connectionId' };
+                readonly contentHash: { readonly field: 'contentHash' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly createdBy: { readonly field: 'createdBy' };
+                readonly key: { readonly field: 'key' };
+                readonly modelId: { readonly field: 'modelId' };
+                readonly name: { readonly field: 'name' };
+                readonly parameters: { readonly field: 'parameters' };
+                readonly publishedAt: { readonly field: 'publishedAt' };
+                readonly publishedBy: { readonly field: 'publishedBy' };
+                readonly requiredCapabilities: { readonly field: 'requiredCapabilities' };
+                readonly routingPolicy: { readonly field: 'routingPolicy' };
+                readonly status: { readonly field: 'status' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly version: { readonly field: 'version' };
+              };
+            };
+          };
+          readonly GenerationProfile: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly enabled: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly latestVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly nameLower: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly publishedVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'generationprofile';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly createdBy: { readonly field: 'createdBy' };
+                readonly description: { readonly field: 'description' };
+                readonly enabled: { readonly field: 'enabled' };
+                readonly key: { readonly field: 'key' };
+                readonly latestVersionId: { readonly field: 'latestVersionId' };
+                readonly name: { readonly field: 'name' };
+                readonly nameLower: { readonly field: 'nameLower' };
+                readonly publishedVersionId: { readonly field: 'publishedVersionId' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
+              };
+            };
+          };
+          readonly GenerationProfileVersion: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly definition: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly profileId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly publishedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly publishedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retiredAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retiredBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly schemaVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly status: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'generationprofileversion';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly contentHash: { readonly field: 'contentHash' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly createdBy: { readonly field: 'createdBy' };
+                readonly definition: { readonly field: 'definition' };
+                readonly profileId: { readonly field: 'profileId' };
+                readonly publishedAt: { readonly field: 'publishedAt' };
+                readonly publishedBy: { readonly field: 'publishedBy' };
+                readonly retiredAt: { readonly field: 'retiredAt' };
+                readonly retiredBy: { readonly field: 'retiredBy' };
+                readonly schemaVersion: { readonly field: 'schemaVersion' };
+                readonly status: { readonly field: 'status' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly version: { readonly field: 'version' };
+              };
+            };
+          };
+          readonly GenerationRun: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly actualModel: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly actualProvider: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly admissionPending: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly artifactExpiresAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly attemptCount: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly bindingId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly cancelRequestedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly candidateDigest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly candidateSummary: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly commitAppliedFieldIds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly commitLeaseExpiresAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly commitReviewedFieldIds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly commitStartedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly commitToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly committedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly completedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly diagnosticRetentionDays: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly errorCode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly errorSummary: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly initiatedByUserId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly initiatedByUsername: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly inputDigest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly knowledgeCollectionVersionIds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly lastHeartbeatAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly modelDeploymentId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly phase: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly profileVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly queueJobId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly queuedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly requestedModel: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly requestedProvider: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retryable: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly routerMetadata: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly sourceRefs: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly startedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly status: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly targetDescriptor: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly usage: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'generationrun';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly actualModel: { readonly field: 'actualModel' };
+                readonly actualProvider: { readonly field: 'actualProvider' };
+                readonly admissionPending: { readonly field: 'admissionPending' };
+                readonly artifactExpiresAt: { readonly field: 'artifactExpiresAt' };
+                readonly attemptCount: { readonly field: 'attemptCount' };
+                readonly bindingId: { readonly field: 'bindingId' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly cancelRequestedAt: { readonly field: 'cancelRequestedAt' };
+                readonly candidateDigest: { readonly field: 'candidateDigest' };
+                readonly candidateSummary: { readonly field: 'candidateSummary' };
+                readonly commitAppliedFieldIds: { readonly field: 'commitAppliedFieldIds' };
+                readonly commitLeaseExpiresAt: { readonly field: 'commitLeaseExpiresAt' };
+                readonly commitReviewedFieldIds: { readonly field: 'commitReviewedFieldIds' };
+                readonly commitStartedAt: { readonly field: 'commitStartedAt' };
+                readonly commitToken: { readonly field: 'commitToken' };
+                readonly committedAt: { readonly field: 'committedAt' };
+                readonly completedAt: { readonly field: 'completedAt' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly diagnosticRetentionDays: { readonly field: 'diagnosticRetentionDays' };
+                readonly errorCode: { readonly field: 'errorCode' };
+                readonly errorSummary: { readonly field: 'errorSummary' };
+                readonly initiatedByUserId: { readonly field: 'initiatedByUserId' };
+                readonly initiatedByUsername: { readonly field: 'initiatedByUsername' };
+                readonly inputDigest: { readonly field: 'inputDigest' };
+                readonly knowledgeCollectionVersionIds: {
+                  readonly field: 'knowledgeCollectionVersionIds';
+                };
+                readonly lastHeartbeatAt: { readonly field: 'lastHeartbeatAt' };
+                readonly modelDeploymentId: { readonly field: 'modelDeploymentId' };
+                readonly phase: { readonly field: 'phase' };
+                readonly profileVersionId: { readonly field: 'profileVersionId' };
+                readonly queueJobId: { readonly field: 'queueJobId' };
+                readonly queuedAt: { readonly field: 'queuedAt' };
+                readonly requestedModel: { readonly field: 'requestedModel' };
+                readonly requestedProvider: { readonly field: 'requestedProvider' };
+                readonly retryable: { readonly field: 'retryable' };
+                readonly routerMetadata: { readonly field: 'routerMetadata' };
+                readonly sourceRefs: { readonly field: 'sourceRefs' };
+                readonly startedAt: { readonly field: 'startedAt' };
+                readonly status: { readonly field: 'status' };
+                readonly targetDescriptor: { readonly field: 'targetDescriptor' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly usage: { readonly field: 'usage' };
+              };
+            };
+          };
+          readonly GenerationRunArtifact: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly authTag: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly ciphertext: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly contentKinds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly encryptionKeyId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly expiresAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly expiresAtDate: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/date@1' };
+              };
+              readonly iv: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly payloadVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly runId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'generationrunartifact';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly authTag: { readonly field: 'authTag' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly ciphertext: { readonly field: 'ciphertext' };
+                readonly contentKinds: { readonly field: 'contentKinds' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly encryptionKeyId: { readonly field: 'encryptionKeyId' };
+                readonly expiresAt: { readonly field: 'expiresAt' };
+                readonly expiresAtDate: { readonly field: 'expiresAtDate' };
+                readonly iv: { readonly field: 'iv' };
+                readonly payloadVersion: { readonly field: 'payloadVersion' };
+                readonly runId: { readonly field: 'runId' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
               };
             };
@@ -4915,6 +7914,341 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly KnowledgeChunk: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly chunkKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly collectionVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly content: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly documentId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly heading: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly ordinal: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly retrievalMetadata: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly tags: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'knowledgechunk';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly chunkKey: { readonly field: 'chunkKey' };
+                readonly collectionVersionId: { readonly field: 'collectionVersionId' };
+                readonly content: { readonly field: 'content' };
+                readonly contentHash: { readonly field: 'contentHash' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly documentId: { readonly field: 'documentId' };
+                readonly heading: { readonly field: 'heading' };
+                readonly ordinal: { readonly field: 'ordinal' };
+                readonly retrievalMetadata: { readonly field: 'retrievalMetadata' };
+                readonly tags: { readonly field: 'tags' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+              };
+            };
+          };
+          readonly KnowledgeCollection: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly enabled: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly latestVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly nameLower: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly publishedVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'knowledgecollection';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly createdBy: { readonly field: 'createdBy' };
+                readonly description: { readonly field: 'description' };
+                readonly enabled: { readonly field: 'enabled' };
+                readonly key: { readonly field: 'key' };
+                readonly latestVersionId: { readonly field: 'latestVersionId' };
+                readonly name: { readonly field: 'name' };
+                readonly nameLower: { readonly field: 'nameLower' };
+                readonly publishedVersionId: { readonly field: 'publishedVersionId' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
+              };
+            };
+          };
+          readonly KnowledgeCollectionVersion: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly collectionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly manifest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly publishedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly publishedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retiredAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retiredBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly retrievalStrategy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly status: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'knowledgecollectionversion';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly collectionId: { readonly field: 'collectionId' };
+                readonly contentHash: { readonly field: 'contentHash' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly createdBy: { readonly field: 'createdBy' };
+                readonly manifest: { readonly field: 'manifest' };
+                readonly publishedAt: { readonly field: 'publishedAt' };
+                readonly publishedBy: { readonly field: 'publishedBy' };
+                readonly retiredAt: { readonly field: 'retiredAt' };
+                readonly retiredBy: { readonly field: 'retiredBy' };
+                readonly retrievalStrategy: { readonly field: 'retrievalStrategy' };
+                readonly status: { readonly field: 'status' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly version: { readonly field: 'version' };
+              };
+            };
+          };
+          readonly KnowledgeDocument: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly authority: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly classification: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly collectionVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly content: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly documentKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly effectiveFrom: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly effectiveTo: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly mediaType: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly ordinal: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly owner: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly sourceUri: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly tags: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly title: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'knowledgedocument';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly authority: { readonly field: 'authority' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly classification: { readonly field: 'classification' };
+                readonly collectionVersionId: { readonly field: 'collectionVersionId' };
+                readonly content: { readonly field: 'content' };
+                readonly contentHash: { readonly field: 'contentHash' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly documentKey: { readonly field: 'documentKey' };
+                readonly effectiveFrom: { readonly field: 'effectiveFrom' };
+                readonly effectiveTo: { readonly field: 'effectiveTo' };
+                readonly mediaType: { readonly field: 'mediaType' };
+                readonly ordinal: { readonly field: 'ordinal' };
+                readonly owner: { readonly field: 'owner' };
+                readonly sourceUri: { readonly field: 'sourceUri' };
+                readonly tags: { readonly field: 'tags' };
+                readonly title: { readonly field: 'title' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+              };
+            };
+          };
           readonly Migration: {
             readonly fields: {
               readonly _id: {
@@ -4992,9 +8326,17 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly expandRelations: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
+              readonly graphql: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
               readonly key: {
                 readonly nullable: true;
@@ -5024,6 +8366,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly source: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
@@ -5038,7 +8384,9 @@ type ContractBase = Omit<
                 readonly branding: { readonly field: 'branding' };
                 readonly collectionName: { readonly field: 'collectionName' };
                 readonly createdAt: { readonly field: 'createdAt' };
+                readonly description: { readonly field: 'description' };
                 readonly expandRelations: { readonly field: 'expandRelations' };
+                readonly graphql: { readonly field: 'graphql' };
                 readonly key: { readonly field: 'key' };
                 readonly mongoQuery: { readonly field: 'mongoQuery' };
                 readonly name: { readonly field: 'name' };
@@ -5046,6 +8394,7 @@ type ContractBase = Omit<
                 readonly relatedRecordFilters: { readonly field: 'relatedRecordFilters' };
                 readonly resultObjectMapping: { readonly field: 'resultObjectMapping' };
                 readonly sort: { readonly field: 'sort' };
+                readonly source: { readonly field: 'source' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
               };
             };
@@ -5202,7 +8551,19 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
               };
+              readonly definitionSettings: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly deleteRoles: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
               readonly hooks: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly integrationStatus: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
               };
@@ -5211,6 +8572,10 @@ type ContractBase = Omit<
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
               readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly packageName: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
@@ -5225,6 +8590,10 @@ type ContractBase = Omit<
               readonly recordValidation: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly refreshManaged: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
               };
               readonly relatedTo: {
                 readonly nullable: true;
@@ -5250,6 +8619,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
+              readonly workflowGuards: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
             };
             readonly relations: Record<string, never>;
             readonly storage: {
@@ -5260,18 +8633,24 @@ type ContractBase = Omit<
                 readonly concurrentModification: { readonly field: 'concurrentModification' };
                 readonly createdAt: { readonly field: 'createdAt' };
                 readonly dashboard: { readonly field: 'dashboard' };
+                readonly definitionSettings: { readonly field: 'definitionSettings' };
+                readonly deleteRoles: { readonly field: 'deleteRoles' };
                 readonly hooks: { readonly field: 'hooks' };
+                readonly integrationStatus: { readonly field: 'integrationStatus' };
                 readonly key: { readonly field: 'key' };
                 readonly name: { readonly field: 'name' };
+                readonly packageName: { readonly field: 'packageName' };
                 readonly packageType: { readonly field: 'packageType' };
                 readonly recordSchema: { readonly field: 'recordSchema' };
                 readonly recordValidation: { readonly field: 'recordValidation' };
+                readonly refreshManaged: { readonly field: 'refreshManaged' };
                 readonly relatedTo: { readonly field: 'relatedTo' };
                 readonly searchCore: { readonly field: 'searchCore' };
                 readonly searchFilters: { readonly field: 'searchFilters' };
                 readonly searchable: { readonly field: 'searchable' };
                 readonly transferResponsibility: { readonly field: 'transferResponsibility' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly workflowGuards: { readonly field: 'workflowGuards' };
               };
             };
           };
@@ -5286,6 +8665,10 @@ type ContractBase = Omit<
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
               };
               readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly description: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
               };
@@ -5305,6 +8688,7 @@ type ContractBase = Omit<
                 readonly _id: { readonly field: '_id' };
                 readonly branding: { readonly field: 'branding' };
                 readonly createdAt: { readonly field: 'createdAt' };
+                readonly description: { readonly field: 'description' };
                 readonly name: { readonly field: 'name' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
               };
@@ -5332,6 +8716,56 @@ type ContractBase = Omit<
                 readonly _id: { readonly field: '_id' };
                 readonly role_users: { readonly field: 'role_users' };
                 readonly user_roles: { readonly field: 'user_roles' };
+              };
+            };
+          };
+          readonly SavedGrid: {
+            readonly fields: {
+              readonly _id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly definition: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+              readonly portal: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly revision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/double@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/string@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/json@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly collection: 'savedgrid';
+              readonly fields: {
+                readonly _id: { readonly field: '_id' };
+                readonly brandId: { readonly field: 'brandId' };
+                readonly createdAt: { readonly field: 'createdAt' };
+                readonly definition: { readonly field: 'definition' };
+                readonly portal: { readonly field: 'portal' };
+                readonly revision: { readonly field: 'revision' };
+                readonly updatedAt: { readonly field: 'updatedAt' };
+                readonly updatedBy: { readonly field: 'updatedBy' };
               };
             };
           };
@@ -5997,6 +9431,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/objectId@1' };
               };
+              readonly refreshManaged: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
+              };
               readonly starting: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'mongo/bool@1' };
@@ -6017,6 +9455,7 @@ type ContractBase = Omit<
                 readonly hidden: { readonly field: 'hidden' };
                 readonly name: { readonly field: 'name' };
                 readonly recordType: { readonly field: 'recordType' };
+                readonly refreshManaged: { readonly field: 'refreshManaged' };
                 readonly starting: { readonly field: 'starting' };
                 readonly updatedAt: { readonly field: 'updatedAt' };
               };

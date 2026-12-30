@@ -1,12 +1,12 @@
 import type { PersistenceOwner } from '../owner.js';
 import { cleanupPersistence, prismaDatabase } from '../runtime.js';
 import { definePersistenceGroup } from '../groupRuntime.js';
-import type { CacheEntryRepository } from './CacheEntryRepository.js';
+import type { CacheEntryRepository, PartyImportClaims } from './CacheEntryRepository.js';
 import { safePersistenceFailure } from './errors.js';
 import { inspectCachePersistence, requireCacheIndex } from './preflight.js';
 import { postgresqlRepositoryUrl } from '../prisma/postgresqlSelection.js';
 
-const group = definePersistenceGroup<CacheEntryRepository>('cache', async app => {
+const group = definePersistenceGroup<CacheEntryRepository & PartyImportClaims>('cache', async app => {
   requireCacheIndex(await inspectCachePersistence(app));
   const url = postgresqlRepositoryUrl(app, 'cache');
   if (url) {
@@ -26,7 +26,8 @@ export async function initializeCachePersistence(app: PersistenceOwner): Promise
     throw safePersistenceFailure(error);
   }
 }
-export const getCacheEntryRepository = group.get;
+export const getCacheEntryRepository: (owner?: PersistenceOwner) => CacheEntryRepository = group.get;
+export const getPartyImportStore = group.get;
 
 /** Cache borrows the shared runtime, so its public cleanup uses the same drain/close boundary. */
 export const cleanupCachePersistence = cleanupPersistence;

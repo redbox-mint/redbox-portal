@@ -206,16 +206,16 @@ export const brandingThemeTokens: BrandingThemeToken[] = [
   {
     key: 'main-menu-selected-item-color',
     cssVar: '--rb-main-menu-selected-item-color',
-    defaultValue: '#000000',
+    defaultValue: '#ffffff',
     aliases: ['main-menu-selected-item-colour'],
-    exposed: false,
+    exposed: true,
   },
   {
     key: 'main-menu-selected-item-background-color',
     cssVar: '--rb-main-menu-selected-item-background-color',
-    defaultValue: '#500005',
+    defaultValue: '#b1101a',
     aliases: ['main-menu-selected-item-background-colour'],
-    exposed: false,
+    exposed: true,
   },
   {
     key: 'body-background-color',

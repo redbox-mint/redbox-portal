@@ -9,6 +9,7 @@ export interface DomSanitizerInput {
   readonly log: ILogger;
 }
 type DomPurifyInstance = {
+  readonly removed?: unknown[];
   sanitize: (input: string, config?: Record<string, unknown>) => string;
   addHook: (hook: string, cb: (...args: unknown[]) => void) => void;
   removeHook: (hook: string) => void;
@@ -123,6 +124,24 @@ export namespace Services {
   export class DomSanitizer {
     private window?: import('jsdom').DOMWindow;
     private purifier?: DomPurifyInstance;
+    private attemptedWarmup = false;
+    public state(): 'cold' | 'warm' {
+      return this.purifier ? 'warm' : 'cold';
+    }
+    /** Pay for the server DOM before the first validation deadline starts. */
+    public warm(): void {
+      if (this.attemptedWarmup || this.purifier) return;
+      this.attemptedWarmup = true;
+      try {
+        this.getPurifier();
+      } catch {
+        try {
+          this.input.log.warn('DOM sanitizer warm-up failed. Content sanitization will retry on demand.');
+        } catch {
+          // A diagnostics failure must not prevent startup.
+        }
+      }
+    }
     public constructor(private readonly input: DomSanitizerInput) {}
     private createPurifier(): DomPurifyInstance {
       if (!this.window) {
@@ -135,9 +154,73 @@ export namespace Services {
       return (this.purifier ??= this.createPurifier());
     }
     public async close(): Promise<void> {
+      this.attemptedWarmup = false;
       this.purifier = undefined;
       this.window?.close();
       this.window = undefined;
+    }
+
+    /** Strict email profile with attribute-specific URL checks (DOMPurify permits data images by default). */
+    sanitizeEmail(
+      content: string,
+      includeRemovals = false
+    ): { sanitized: string; removed: boolean; removals?: Array<{ element?: string; attribute?: string }> } {
+      if (typeof content !== 'string') throw new Error('Content must be a string');
+      if (!this.input.config.dompurify?.profiles?.email) throw new Error('DOMPurify email profile is required');
+      const instance = this.createPurifier();
+      let removed = false;
+      const removals: Array<{ element?: string; attribute?: string }> = [];
+      // Names only: no attribute values, node text, URLs, or serialized markup.
+      const safeName = (name: string | undefined) =>
+        name && /^[a-z][a-z0-9:-]{0,63}$/i.test(name) ? name.toLowerCase() : 'other';
+      instance.addHook('uponSanitizeAttribute', (node: unknown, event: unknown) => {
+        const attribute = event as { attrName: string; attrValue: string; keepAttr: boolean };
+        const name = attribute.attrName.toLowerCase();
+        const value = attribute.attrValue.trim();
+        const tag = (node as { tagName?: string }).tagName?.toLowerCase();
+        const unsafe =
+          name.startsWith('on') ||
+          (name === 'href' && (tag !== 'a' || !/^(?:https?:\/\/|mailto:)/i.test(value))) ||
+          (name === 'src' && (tag !== 'img' || !/^https?:\/\//i.test(value))) ||
+          // Keep inline presentation, but no CSS execution, escapes or resource loading.
+          (name === 'style' &&
+            /url\s*\(|(?:image-set|image|src|expression)\s*\(|(?:javascript|vbscript|data)\s*:|@|\\|\/\*|behavior\s*:|-moz-binding/i.test(
+              value
+            ));
+        if (unsafe) {
+          attribute.keepAttr = false;
+          removed = true;
+          removals.push({ element: safeName(tag), attribute: safeName(name) });
+        }
+      });
+      try {
+        const sanitized = String(instance.sanitize(content, this.getDOMPurifyConfig('email')));
+        // DOMPurify records its parser-created BODY wrapper as removed when
+        // BODY is absent from ALLOWED_TAGS. Attribute removals on that wrapper
+        // still count; serialization/HTML normalization alone does not.
+        const removedContent = instance.removed?.some(entry => {
+          const removal = entry as { element?: { tagName?: string }; attribute?: unknown };
+          return removal.attribute || removal.element?.tagName !== 'BODY';
+        });
+        for (const entry of instance.removed ?? []) {
+          const item = entry as {
+            element?: { tagName?: string };
+            attribute?: { name?: string };
+            from?: { tagName?: string };
+          };
+          if (item.attribute)
+            removals.push({ element: safeName(item.from?.tagName), attribute: safeName(item.attribute.name) });
+          else if (item.element?.tagName !== 'BODY') removals.push({ element: safeName(item.element?.tagName) });
+        }
+        const unique = [...new Map(removals.map(item => [JSON.stringify(item), item])).values()];
+        return {
+          sanitized,
+          removed: removed || Boolean(removedContent),
+          ...(includeRemovals ? { removals: unique } : {}),
+        };
+      } finally {
+        instance.removeHook('uponSanitizeAttribute');
+      }
     }
 
     getMaxBytes(): number {

@@ -1,3 +1,4 @@
+import type { BrandingImages } from '../../model/BrandingImages.js';
 import type { BrandingTypefaceState } from '../../model/BrandingTypeface.js';
 import type { RoleModel } from '../../model/storage/RoleModel.js';
 
@@ -12,6 +13,8 @@ export interface BrandRow {
   draftRevision?: number;
   typeface?: BrandingTypefaceState | null;
   draftTypeface?: BrandingTypefaceState | null;
+  draftImages?: BrandingImages | null;
+  imageCleanup?: string[];
   logo?: Record<string, unknown>;
   favicon?: Record<string, unknown>;
   roles?: RoleModel[];
@@ -27,6 +30,7 @@ export interface BrandingHistoryRow {
   variables?: Record<string, string>;
   typeface?: BrandingTypefaceState | null;
   dateCreated?: string;
+  images?: BrandingImages | null;
   actorId?: string;
   actorDisplayName?: string;
   restoredFromVersion?: number;
@@ -53,6 +57,7 @@ export interface BrandingRepository {
   getHistory(lookup: { id: string } | { branding: string; version: number }): Promise<BrandingHistoryRow | null>;
   listHistories(branding?: string, order?: 'ASC' | 'DESC'): Promise<BrandingHistoryRow[]>;
   insertHistory(values: BrandingValues): Promise<BrandingHistoryRow>;
+  backfillHistoryImages(id: string, images: BrandingImages): Promise<void>;
   removeHistory(id: string): Promise<void>;
   /** Frozen historical allowlist bypass; no arbitrary native patch API. */
   migrateAdminSidebarTextColor(): Promise<number>;

@@ -17,7 +17,13 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { type Observable, defer, firstValueFrom, map } from 'rxjs';
+import {
+  collapseDuplicateDefinitions,
+  createRefreshManagedDefinition,
+  reviseIfChanged,
+} from '../persistence/reference/DefinitionRefresh.js';
+import type { BrandedDefinition, DefinitionValues } from '../persistence/reference/ReferenceRepositories.js';
+import { type Observable, defer, map } from 'rxjs';
 import {
   resolveRecordConcurrentModificationConfig,
   type RecordConcurrentModificationConfig,
@@ -56,7 +62,7 @@ export type RecordTypeConfiguration =
   (RecordTypeDefinition & { searchCore?: string }) | (RecordTypeModel & { dashboard?: unknown });
 
 export interface RecordTypesConfiguration {
-  readonly appmode: { readonly bootstrapAlways?: boolean };
+  readonly appmode: { readonly bootstrapAlways?: boolean; readonly refreshConfiguredDefinitions?: boolean };
   readonly recordtype: Readonly<Record<string, RecordTypeConfiguration>>;
   readonly recordSchema?: unknown;
 }
@@ -65,7 +71,8 @@ export interface RecordTypesDependencies {
   readonly repository: Pick<
     RecordTypeRepository,
     'listForBrand' | 'findByName' | 'createDefinition' | 'removeForBrand'
-  >;
+  > &
+    Partial<Pick<RecordTypeRepository, 'consolidate' | 'reviseDefinition'>>;
   readonly config: RecordTypesConfiguration;
   readonly log: { debug(message: string): void; verbose(message: string): void };
   readonly storageCapability: () => StorageCapabilityProvider | undefined;
@@ -95,74 +102,113 @@ export class RecordTypes {
   protected recordTypes: RecordTypeModel[] | undefined;
 
   public async bootstrap(defBrand: Pick<BrandingModel, 'id'>): Promise<RecordTypeModel[]> {
-    let recordTypes: RecordTypeModel[] = (await this.dependencies.repository.listForBrand(
-      defBrand.id
-    )) as unknown as RecordTypeModel[];
-    if (this.dependencies.config.appmode.bootstrapAlways) {
-      await this.dependencies.repository.removeForBrand(defBrand.id);
-      recordTypes = [];
-    }
-    if (recordTypes === undefined) {
-      recordTypes = [];
-    }
-    this.dependencies.log.debug(
-      `RecordTypes found: ${recordTypes} and boostrapAlways set to: ${this.dependencies.config.appmode.bootstrapAlways}`
-    );
-    if (recordTypes.length === 0) {
-      const configuredRecordTypes: Array<readonly [string, RecordTypeConfiguration]> = [];
-      for (const recordType in this.dependencies.config.recordtype) {
-        const config = this.dependencies.config.recordtype[recordType];
-        configuredRecordTypes.push([recordType, config]);
+    const { repository, config } = this.dependencies;
+    const { bootstrapAlways, refreshConfiguredDefinitions: refresh } = config.appmode;
+    const branding = defBrand.id;
+    let rows = (await repository.listForBrand(branding)) ?? [];
+    if (refresh || bootstrapAlways || !rows.length) {
+      const definitions = Object.entries(config.recordtype).map(
+        ([name, settings]) => [name, this.configuredValues(name, settings)] as const
+      );
+      for (const [, values] of definitions)
+        this.assertConcurrentModificationCapability(values.concurrentModification.mode);
+      if (refresh) {
+        if (!repository.consolidate || !repository.reviseDefinition)
+          throw new Error('Definition refresh is unavailable.');
+        rows = await collapseDuplicateDefinitions(rows, row => row.name, repository.consolidate);
+        for (const row of rows) {
+          const key = branding + '_' + row.name;
+          if (row.key !== key) Object.assign(row, await reviseIfChanged(row, { key }, repository.reviseDefinition));
+        }
+      } else if (bootstrapAlways) {
+        await repository.removeForBrand(branding);
+        rows = [];
       }
-      for (const [recordType, config] of configuredRecordTypes) {
-        this.assertRecordSchemaConfig(recordType, config.recordSchema);
+      const remaining = new Map(rows.map(row => [row.name, row]));
+      const configured: BrandedDefinition[] = [];
+      for (const [name, values] of definitions) {
+        const row = remaining.get(name);
+        if (row) {
+          configured.push(await reviseIfChanged(row, values, repository.reviseDefinition!));
+          remaining.delete(name);
+        } else {
+          const input = { ...values, name, branding };
+          configured.push(
+            refresh
+              ? await createRefreshManagedDefinition(
+                  'recordtype',
+                  branding,
+                  name,
+                  input,
+                  repository.createDefinition,
+                  () => repository.findByName(branding, name)
+                )
+              : await repository.createDefinition(input)
+          );
+        }
       }
-      const rTypes = [];
-      for (const [recordType, config] of configuredRecordTypes) {
-        rTypes.push(await firstValueFrom(this.create(defBrand, recordType, config)));
-      }
-      this.recordTypes = rTypes;
-      this.assertStrictStorageCapabilities(rTypes);
-      return rTypes;
+      rows = [...configured, ...remaining.values()];
     }
-    this.dependencies.log.verbose('Default recordTypes definition(s) exist.');
-    this.assertRecordSchemaConfigs(recordTypes);
-    this.dependencies.log.verbose(JSON.stringify(recordTypes));
-    this.recordTypes = recordTypes;
-    this.assertStrictStorageCapabilities(recordTypes);
-    return recordTypes;
+    const types = rows as unknown as RecordTypeModel[];
+    this.assertRecordSchemaConfigs(types);
+    this.assertStrictStorageCapabilities(types);
+    this.recordTypes = types;
+    return types;
   }
 
-  /**
-   * Persist a record type from configuration.  Concurrency policy is
-   * normalized here, at the boundary where configuration enters storage, so
-   * a malformed mode fails the lift instead of being discovered by the first
-   * conditional write.
-   */
+  private configuredValues(name: string, config: RecordTypeConfiguration) {
+    this.assertRecordSchemaConfig(name, config.recordSchema);
+    // Explicit defaults clear settings removed from configuration on an in-place refresh.
+    const values: DefinitionValues = {
+      packageType: '',
+      packageName: '',
+      searchCore: 'default',
+      searchable: true,
+      searchFilters: null,
+      hooks: null,
+      transferResponsibility: null,
+      relatedTo: null,
+      dashboard: null,
+      recordValidation: null,
+      deleteRoles: null,
+      workflowGuards: null,
+      integrationStatus: null,
+    };
+    const definitionSettings: DefinitionValues = 'definitionSettings' in config ? { ...config.definitionSettings } : {};
+    const reserved = new Set([
+      'name',
+      'branding',
+      'id',
+      '_id',
+      'createdAt',
+      'updatedAt',
+      'key',
+      'refreshManaged',
+      'workflowSteps',
+      'definitionSettings',
+      'concurrentModification',
+      'recordSchema',
+    ]);
+    for (const [key, value] of Object.entries(config)) {
+      if (reserved.has(key) || value === undefined) continue;
+      if (Object.hasOwn(values, key)) values[key] = value;
+      else Object.defineProperty(definitionSettings, key, { value, enumerable: true, configurable: true });
+    }
+    return {
+      ...values,
+      definitionSettings,
+      recordSchema: config.recordSchema ?? {},
+      concurrentModification: resolveRecordConcurrentModificationConfig(config.concurrentModification),
+    };
+  }
+
   public create(
     brand: Pick<BrandingModel, 'id'>,
     name: string,
     config: RecordTypeConfiguration
   ): Observable<RecordTypeModel> {
-    this.assertRecordSchemaConfig(name, config.recordSchema);
-    const concurrentModification = resolveRecordConcurrentModificationConfig(config.concurrentModification);
-    return this.observe(() =>
-      this.dependencies.repository.createDefinition({
-        name: name,
-        branding: brand.id,
-        packageType: config.packageType,
-        searchCore: config.searchCore,
-        searchFilters: config.searchFilters,
-        hooks: config.hooks,
-        transferResponsibility: config.transferResponsibility,
-        relatedTo: config.relatedTo,
-        searchable: config.searchable,
-        dashboard: config.dashboard,
-        recordValidation: config.recordValidation,
-        concurrentModification,
-        recordSchema: config.recordSchema,
-      })
-    );
+    const values = this.configuredValues(name, config);
+    return this.observe(() => this.dependencies.repository.createDefinition({ ...values, name, branding: brand.id }));
   }
 
   public get(

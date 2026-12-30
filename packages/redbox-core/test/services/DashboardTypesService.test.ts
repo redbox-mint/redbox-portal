@@ -1,3 +1,4 @@
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
 import { referenceFixtures, configurationFixtures } from '../helpers/serviceRepositories.js';
 const collaborators: any = {};
 let fixture: any;
@@ -103,6 +104,88 @@ describe('DashboardTypesService', function () {
     delete collaborators.WorkflowStepsService;
     delete collaborators.DashboardConfigService;
     sinon.restore();
+  });
+
+  it('resolves default actions and presentation as configuration and honours brand record-type overrides', async () => {
+    const get = collaborators.RecordTypesService.get;
+    get.returns(of({ name: 'party', dashboard: { showAdd: false, presentation: { textFilters: [] } } }));
+    const options = await service.getRecordTypeDashboardConfig(
+      Object.assign(new BrandingModel(), { id: 'brand-1' }),
+      'party'
+    );
+    expect(options?.showAdd).to.equal(false);
+    expect(options?.importAction?.component).to.equal('party-csv-import');
+    expect(options?.presentation?.textFilters).to.deep.equal([]);
+    expect(options?.presentation?.defaultSort).to.deep.equal({
+      variable: 'metadata.fullName',
+      direction: 'asc',
+    });
+  });
+
+  it('supports custom record-type actions and replaces configured filter arrays without hardcoded types', async () => {
+    fixture.config.adminDashboard = {
+      customLookup: {
+        adminDashboard: true,
+        presentation: {
+          textFilters: [
+            { name: 'Title', path: 'metadata.title' },
+            { name: 'Code', path: 'metadata.code' },
+          ],
+        },
+      },
+    };
+    collaborators.RecordTypesService.get.returns(
+      of({
+        name: 'customLookup',
+        dashboard: {
+          showImport: false,
+          addAction: { labelKey: 'Create lookup', path: '/record/customLookup/edit' },
+          presentation: { textFilters: [{ name: 'Code', path: 'metadata.code' }] },
+        },
+      })
+    );
+    const options = await service.getRecordTypeDashboardConfig(
+      Object.assign(new BrandingModel(), { id: 'brand-2' }),
+      'customLookup'
+    );
+    expect(options?.adminDashboard).to.equal(true);
+    expect(options?.showImport).to.equal(false);
+    expect(options?.addAction?.path).to.equal('/record/customLookup/edit');
+    expect(options?.presentation?.textFilters).to.deep.equal([{ name: 'Code', path: 'metadata.code' }]);
+  });
+
+  for (const recordType of ['activity', 'funding']) {
+    it(`leaves unconfigured actions off for ${recordType}`, async () => {
+      const options = await service.getRecordTypeDashboardConfig(
+        Object.assign(new BrandingModel(), { id: 'brand-1' }),
+        recordType
+      );
+      expect(options?.adminDashboard).to.equal(true);
+      expect(options?.addAction).to.equal(undefined);
+      expect(options?.importAction).to.equal(undefined);
+    });
+  }
+
+  it('rejects import components whose registered record types do not match the dashboard', async () => {
+    collaborators.RecordTypesService.get.returns(
+      of({
+        name: 'funding',
+        dashboard: {
+          importAction: {
+            labelKey: 'Import funding',
+            path: '/dashboard/funding?import=csv',
+            component: 'party-csv-import',
+            backLabelKey: 'Back',
+            backPath: '/dashboard/funding',
+          },
+        },
+      })
+    );
+    const options = await service.getRecordTypeDashboardConfig(
+      Object.assign(new BrandingModel(), { id: 'brand-1' }),
+      'funding'
+    );
+    expect(options?.importAction).to.equal(undefined);
   });
 
   it('bootstraps dashboard types from config', async function () {

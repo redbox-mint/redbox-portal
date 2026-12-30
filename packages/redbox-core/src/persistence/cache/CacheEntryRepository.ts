@@ -11,6 +11,13 @@ export interface CacheEntryRecord {
   updatedAt?: string;
 }
 
+export interface PartyImportClaims {
+  /** Atomically consume a single preview. A competing server receives false. */
+  consumePartyImport(token: string, hash: string): Promise<boolean>;
+  /** Expiry is in epoch seconds, like CacheEntryRecord.ts_added. */
+  expirePartyImports(before: number): Promise<void>;
+}
+
 export interface CacheEntryWrite {
   name: string;
   data?: JsonValue;
@@ -29,6 +36,7 @@ export interface CacheEntryRepository {
   create(entry: CacheEntryWrite): Promise<void>;
   /** Missing names are a no-op. Omitted data leaves existing data unchanged. */
   updateByName(name: string, entry: CacheEntryWrite): Promise<void>;
+  expireBrandingPreviewImages?(before: number): Promise<void>;
   /** Missing IDs are a no-op. IDs are opaque strings, not necessarily ObjectId hex. */
   deleteById(id: string): Promise<void>;
 }

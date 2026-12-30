@@ -958,6 +958,7 @@ describe('MongoStorageService', function () {
       'oid-1',
       {
         revision: 999,
+        deletedBy: { brandId: 'brand-1', username: 'restorer' },
         lifecycleState: 'restore-pending',
         lifecycleOperation: operation,
         deletedRecordMetadata: {
@@ -973,6 +974,7 @@ describe('MongoStorageService', function () {
     const persisted = deletedRecordCollection.findOneAndUpdate.firstCall.args[1].$set;
     expect(persisted).to.not.have.property('revision');
     expect(persisted.deletedRecordMetadata).to.not.have.property('revision');
+    expect(persisted).to.not.have.property('deletedBy');
     expect(persisted.lifecycleOperation.requestId).to.equal(operation.requestId);
     expect(updated.requestId).to.equal(requestId);
     expect(deletedRecordCollection.findOneAndUpdate.firstCall.args[0].$and).to.deep.include.members([
@@ -1646,7 +1648,7 @@ describe('MongoStorageService', function () {
         const value = filter['deletedRecordMetadata.metadata.title'];
         if (mode === 'equal') expect(value).to.equal('Title.[x]');
         else {
-          expect(value.test('prefix Title.[x] suffix')).to.be.true;
+          expect(value.test('prefix tITLE.[X] suffix')).to.be.true;
           expect(value.test('Titleax')).to.be.false;
         }
       });

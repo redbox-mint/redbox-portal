@@ -202,6 +202,7 @@ export function createNativeAuthenticationActions(
       return authJson(request, reply.code(400), { message: 'Invalid login parameters' });
     }
     let actor: AuthenticatedActor | false = false;
+    let user: Data | null = null;
     let reason: 'authorized-email-denied' | 'authentication-rejected' = 'authentication-rejected';
     try {
       if (
@@ -215,7 +216,7 @@ export function createNativeAuthenticationActions(
         await request.session.save();
         return sendProviderRedirect(reply, redirect);
       }
-      const user =
+      user =
         kind === 'local'
           ? await authentication.accounts.authenticateLocal(username as string, password as string)
           : kind === 'aaf'
@@ -235,7 +236,7 @@ export function createNativeAuthenticationActions(
       }
     }
     if (actor && !actor.roles.some(role => role.brandId === input.brandId(selected.brand))) actor = false;
-    if (!actor) return denied(request, reply, kind === 'local', reason);
+    if (!actor || !user) return denied(request, reply, kind === 'local', reason);
     const profile = await input.identity.profile(actor.id);
     if (!profile) return reply.code(403).send();
     const logoutUrl = request.session.get('logoutUrl');
@@ -259,6 +260,8 @@ export function createNativeAuthenticationActions(
       }
       await request.session.save();
       await input.audit('login', actor, request);
+      const signedIn = await authentication.accounts.recordSuccessfulLogin(user);
+      if (signedIn.id === profile.id) profile.lastLogin = signedIn.lastLogin;
     } catch (error) {
       await observeLoginFailure(request);
       await request.session.destroy();

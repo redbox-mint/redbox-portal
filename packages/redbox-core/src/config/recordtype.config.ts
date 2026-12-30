@@ -213,7 +213,25 @@ export interface RecordTypeValidationConfig {
   operations?: Record<string, ValidationOperationOverride>;
 }
 
+export interface RecordTypeWorkflowGuards {
+  /** Allowed stages for a first save. */
+  initialStages?: string[];
+  /** Allowed transitions keyed by source and destination stage. */
+  transitions?: Record<string, Record<string, import('./workflow.config.js').WorkflowTransitionRule | true>>;
+  /** Rules on ordinary edits, keyed by current stage. */
+  saves?: Record<string, import('./workflow.config.js').WorkflowTransitionRule>;
+  /** Replace these role names with the target stage ACL, preserving other grants. */
+  managedRoles?: string[];
+}
+
+export interface RecordTypeIntegrationStatusConfig {
+  roles?: string[];
+  /** Restrict status to this integration action even when the caller supplies a filter. */
+  action?: string;
+}
+
 export interface RecordTypeDefinition {
+  enforceFormWritePolicy?: boolean;
   packageType: string;
   packageName?: string;
   searchable?: boolean;
@@ -226,6 +244,10 @@ export interface RecordTypeDefinition {
   recordValidation?: RecordTypeValidationConfig;
   concurrentModification?: RecordConcurrentModificationConfig;
   recordSchema?: RecordTypeRecordSchemaConfig;
+  deleteRoles?: string[];
+  workflowGuards?: RecordTypeWorkflowGuards;
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
+  reporting?: import('./recordTypeReporting.js').RecordTypeReportingConfig;
 }
 
 export interface RecordTypeConfig {

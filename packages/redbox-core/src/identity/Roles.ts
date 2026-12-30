@@ -34,6 +34,7 @@ export namespace Services {
   }
 
   interface AuthBrandConfig {
+    active?: string[];
     aaf?: { defaultRole?: string };
     defaultRole?: string;
   }
@@ -112,9 +113,36 @@ export namespace Services {
       return this.getRoleWithName(brand.roles, this.getConfigRole(defaultRole).name);
     };
 
-    public getRolesWithBrand = (brand: BrandingModel): Observable<RoleModel[]> => {
+    public getSignInMethods(brandName: string): string[] {
+      const methods = this.input.auth(brandName)?.active ?? [];
+      return [...new Set(methods.filter(method => ['local', 'aaf', 'oidc'].includes(method)))];
+    }
+
+    public adminRoleSummary(brand: BrandingModel, roles: RoleModel[]) {
+      const defaultRole = this.getDefUnathenticatedRole({ ...brand, roles });
+      return roles.map(({ id, name, description }) => ({
+        id,
+        name,
+        description: description || '',
+        descriptionKey: ['Admin', 'Librarians', 'Researcher', 'Guest'].includes(name)
+          ? 'admin-roles-description-' + name.toLowerCase()
+          : null,
+        isDefault: id === defaultRole?.id,
+      }));
+    }
+
+    public async updateDescription(brandId: string, roleId: string, description: string): Promise<boolean> {
+      const updated = await this.input.repository.update(
+        'role',
+        { id: roleId, branding: brandId },
+        { description: description.trim() }
+      );
+      return updated.length === 1;
+    }
+
+    public getRolesWithBrand = (brand: BrandingModel, populateUsers = true): Observable<RoleModel[]> => {
       return this.observe<RoleModel[]>(() =>
-        this.input.repository.list('role', { branding: brand.id }, { populate: ['users'] })
+        this.input.repository.list('role', { branding: brand.id }, populateUsers ? { populate: ['users'] } : {})
       );
     };
 

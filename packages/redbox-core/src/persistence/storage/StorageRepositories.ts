@@ -72,6 +72,7 @@ export interface CounterRepository {
   incrementGlobal(name: string | undefined, branding: string): Promise<number>;
 }
 export interface StorageRepositories {
+  renditions: import('../../record-rendition-job.js').RecordRenditionRepository;
   attachments: AttachmentRepository;
   counters: CounterRepository;
   records: RecordRepository;

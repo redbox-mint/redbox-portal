@@ -1,3 +1,5 @@
+import { brandingResetDraftRoute, brandingDraftImageRoute } from '../../../src/api-routes/groups/branding.js';
+import { emailTemplateControllerName } from '../../../src/http/emailRoutes.js';
 import { authorizationWitness } from './authorizationRequests.js';
 import { goldenControls } from './goldenContracts.js';
 import { assertProductionContract } from './productionContracts.js';
@@ -5,6 +7,10 @@ import assert from 'node:assert/strict';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
 import { open } from 'node:fs/promises';
 import { ObjectId, type Document } from 'mongodb';
+import { adminTranslationApiRoutes } from '../../../src/api-routes/groups/admin-translation.js';
+import { partyImportApiRoutes } from '../../../src/api-routes/groups/party-import.js';
+import { figshareAdminApiRoutes } from '../../../src/api-routes/groups/figshare-admin.js';
+import { updateFigshareSourceRoute } from '../../../src/api-routes/groups/figshare-vocabulary.js';
 import { integrationDeclarations } from '../../../src/http/integrationRoutes.js';
 import { referenceReadDeclarations } from '../../../src/http/referenceRoutes.js';
 import { recordQueryReadDeclarations } from '../../../src/http/readRoutes.js';
@@ -79,7 +85,19 @@ const cases: {
   reduced: boolean;
 }[] = [];
 for (const reduced of [false, true])
-  for (const route of integrationDeclarations)
+  // Later routes have dedicated production tests in FigshareSourceUpdateMongo, PartyImportMongo,
+  // EmailTemplateAdminMongo, SavedGridMongo, BrandingFontDeliveryMongo and TranslationAdminApi.
+  for (const route of integrationDeclarations.filter(
+    route =>
+      route.controller !== 'SavedGridController' &&
+      route.controller !== emailTemplateControllerName &&
+      route !== brandingResetDraftRoute &&
+      route !== brandingDraftImageRoute &&
+      route !== updateFigshareSourceRoute &&
+      !figshareAdminApiRoutes.includes(route) &&
+      !partyImportApiRoutes.includes(route) &&
+      !adminTranslationApiRoutes.includes(route)
+  ))
     for (const version of ['1.0', '2.0']) {
       const selected: string[] = reduced
         ? ['anonymous', 'missing-actor', 'invalid-body-anonymous', 'invalid-body-missing-actor', 'reader']

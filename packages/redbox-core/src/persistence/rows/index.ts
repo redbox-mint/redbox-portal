@@ -10,6 +10,7 @@ import type {
 // Repository rows admit extension keys; public attributes expose only declared fields.
 type RowFields<T> = { [K in keyof T as string extends K ? never : number extends K ? never : K]: T[K] };
 /** Plain repository data contracts. No runtime model registration or query methods. */
+import type { BrandingImages } from '../../model/BrandingImages.js';
 import type { BrandingTypefaceState } from '../../model/BrandingTypeface.js';
 import type { DashboardConfigurationData } from '../../configmodels/DashboardSettings.js';
 import type { DashboardTableConfig } from '../../config/workflow.config.js';
@@ -17,7 +18,7 @@ import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import type { HarvestOperation, HarvestOutcome } from '../../model/storage/HarvestRunModel.js';
 import type { HarvestRunStatus } from '../../model/storage/HarvestRunModel.js';
 import type { HarvestChunkStatus } from '../../model/storage/HarvestRunModel.js';
-import type { RecordTypeValidationConfig } from '../../config/recordtype.config.js';
+import type { RecordTypeValidationConfig, RecordTypeWorkflowGuards, RecordTypeIntegrationStatusConfig } from '../../config/recordtype.config.js';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config.js';
 export type JsonMap = Record<string, unknown>;
@@ -110,6 +111,8 @@ export interface BrandingConfigAttributes extends PersistenceRow {
   version?: number;
   typeface?: BrandingTypefaceState | null;
   draftTypeface?: BrandingTypefaceState | null;
+  draftImages?: BrandingImages | null;
+  imageCleanup?: string[];
   draftRevision?: number;
 }
 
@@ -121,6 +124,7 @@ export interface BrandingConfigHistoryAttributes extends PersistenceRow {
   variables?: Record<string, string>;
   version: number;
   typeface?: BrandingTypefaceState | null;
+  images?: BrandingImages | null;
   actorId?: string;
   actorDisplayName?: string;
   restoredFromVersion?: number;
@@ -195,6 +199,7 @@ export interface FigshareVocabularySyncRunAttributes extends Omit<
 }
 
 export interface FormAttributes extends PersistenceRow {
+  refreshManaged?: boolean;
   name: string;
   branding: string | number | BrandingConfigAttributes;
   configuration?: FormConfigFrame;
@@ -300,14 +305,17 @@ export interface MigrationAttributes extends PersistenceRow {
 }
 
 export interface NamedQueryAttributes extends PersistenceRow {
+  source?: 'database' | 'graphql' | null;
+  description?: string | null;
+  graphql?: string | null;
   brandIdFieldPath?: string;
   branding: string | number | BrandingConfigAttributes;
-  collectionName: string;
+  collectionName?: string | null;
   key?: string;
-  mongoQuery: string;
+  mongoQuery?: string | null;
   name: string;
-  queryParams: string;
-  resultObjectMapping: string;
+  queryParams?: string | null;
+  resultObjectMapping?: string | null;
   sort?: string;
   expandRelations?: boolean;
   relatedRecordFilters?: string;
@@ -335,6 +343,9 @@ export interface ReportAttributes extends PersistenceRow {
 }
 
 export interface RecordTypeAttributes extends PersistenceRow {
+  refreshManaged?: boolean;
+  packageName?: string;
+  definitionSettings?: Record<string, unknown>;
   branding: string | number | BrandingConfigAttributes;
   dashboard?: Record<string, unknown>;
   hooks?: Record<string, unknown>;
@@ -345,6 +356,9 @@ export interface RecordTypeAttributes extends PersistenceRow {
   recordValidation?: RecordTypeValidationConfig;
   concurrentModification?: RecordConcurrentModificationConfig;
   recordSchema?: RecordTypeRecordSchemaConfig;
+  deleteRoles?: string[];
+  workflowGuards?: RecordTypeWorkflowGuards;
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
   searchable?: boolean;
   searchCore?: string;
   searchFilters?: Record<string, unknown>;
@@ -353,6 +367,7 @@ export interface RecordTypeAttributes extends PersistenceRow {
 }
 
 export interface RoleAttributes extends PersistenceRow {
+  description?: string;
   branding?: string | number | BrandingConfigAttributes;
   name: string;
   users?: unknown[];
@@ -462,6 +477,7 @@ export interface VocabularyEntryAttributes extends Omit<RowFields<EntryRow>, 'ch
 }
 
 export interface WorkflowStepAttributes extends PersistenceRow {
+  refreshManaged?: boolean;
   config: Record<string, unknown>;
   form?: string | number | FormAttributes;
   hidden?: boolean;

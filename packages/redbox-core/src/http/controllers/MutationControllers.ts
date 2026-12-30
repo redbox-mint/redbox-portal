@@ -4,6 +4,7 @@ import { defineController } from '../controllers.js';
 import { readAction } from '../fastify/readActions.js';
 import { resolvedRequestContract } from '../fastify/validation.js';
 import * as r from '../actions/recordMutations.js';
+import { bulkDeletedRecords } from '../actions/deletedRecords.js';
 import * as c from '../actions/configurationWrites.js';
 import * as q from '../actions/queryWrites.js';
 import * as h from '../actions/harvestMutations.js';
@@ -258,6 +259,14 @@ export class RecordMutationController extends reads.RecordReadController {
       true
     );
   }
+  bulkDeletedRecords(request: FastifyRequest, reply: FastifyReply) {
+    return readAction(
+      request,
+      reply,
+      facts => bulkDeletedRecords(this.input.records, facts, request.session?.get('passport')?.user),
+      (facts, error) => r.recordMutationFailure(this.input, facts, error)
+    );
+  }
   stepTo(request: FastifyRequest, reply: FastifyReply) {
     const contract = resolvedRequestContract(request);
     return readAction(
@@ -278,6 +287,7 @@ export const recordMutationController = defineController({
     'delete',
     'restoreRecord',
     'destroyDeletedRecord',
+    'bulkDeletedRecords',
     'stepTo',
   ],
   create: (input: RecordMutationControllerInput) => new RecordMutationController(input),

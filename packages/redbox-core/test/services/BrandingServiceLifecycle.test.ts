@@ -269,7 +269,7 @@ describe('BrandingService lifecycle', function () {
       revision: number;
       variables: Record<string, unknown>;
       typeface: { mode: string; faces: Record<string, unknown> };
-      dirty: { colours: boolean; typeface: boolean };
+      dirty: { colours: boolean; typeface: boolean; logo: boolean; favicon: boolean };
     };
     versions: Array<Record<string, unknown>>;
     healthWarnings: Array<Record<string, unknown>>;
@@ -280,7 +280,7 @@ describe('BrandingService lifecycle', function () {
         revision: number;
         variables: Record<string, unknown>;
         typeface: { mode: string; faces: Record<string, unknown> };
-        dirty: { colours: boolean; typeface: boolean };
+        dirty: { colours: boolean; typeface: boolean; logo: boolean; favicon: boolean };
       };
       versions: Array<Record<string, unknown>>;
       healthWarnings: Array<Record<string, unknown>>;
@@ -301,6 +301,36 @@ describe('BrandingService lifecycle', function () {
     expect(brands[0].variables).to.deep.equal({ primary: '#ffffff' });
     const missing = await conflictOf(service.saveDraft({ branding: 'default', variables: {} }));
     expect(missing.code).to.equal('branding-conflict');
+  });
+
+  it('previews and publishes the focus colours and reloads the normalized stored value', async function () {
+    const key = 'main-menu-selected-item-background-color';
+    const textKey = 'main-menu-selected-item-color';
+    const colours = { [key]: '#f1f3f4', [textKey]: '#333333' };
+    const declaration = '--rb-main-menu-selected-item-background-color:';
+    const legacyPreview = await service.preview('default', 'portal', 0);
+    expect((await service.fetchPreview(String(legacyPreview.token))).css).to.contain(`${declaration} #b1101a;`);
+    expect((await service.getAdminState('default')).active)
+      .to.have.property('variables')
+      .that.does.not.have.property(textKey);
+    expect(adminStateOf(await service.getAdminState('default')).draft.variables).to.not.have.property(key);
+
+    await service.saveDraft({
+      branding: 'default',
+      variables: { 'main-menu-selected-item-background-colour': '#F1F3F4', 'main-menu-selected-item-colour': '#333' },
+      expectedDraftRevision: 0,
+    });
+    const preview = await service.preview('default', 'portal', 1);
+    const snapshot = await service.fetchPreview(String(preview.token));
+    expect(snapshot.css).to.contain(`${declaration} #f1f3f4;`);
+    expect(snapshot.css).to.contain('--rb-main-menu-selected-item-color: #333333;');
+    await service.publish('default', 'portal', {}, { expectedVersion: 0, expectedDraftRevision: 1 });
+    expect(brands[0].css).to.equal(snapshot.css);
+    expect(histories[0].variables).to.deep.equal(colours);
+    expect(histories[0].css).to.contain(`${declaration} #f1f3f4;`);
+    const reloaded = await service.getAdminState('default');
+    expect(reloaded.active).to.have.property('variables').that.deep.equals(colours);
+    expect(adminStateOf(reloaded).draft.variables).to.deep.equal(colours);
   });
 
   it('saves, previews, publishes and restores contextual text colours and older drafts', async function () {
@@ -489,7 +519,7 @@ describe('BrandingService lifecycle', function () {
     const state = adminStateOf(await service.getAdminState('default'));
     expect(state.active.version).to.equal(1);
     expect(state.draft.revision).to.equal(1);
-    expect(state.draft.dirty).to.deep.equal({ colours: false, typeface: false });
+    expect(state.draft.dirty).to.deep.equal({ colours: false, typeface: false, logo: false, favicon: false });
     const second = await service.publish('default', 'portal', actor, { expectedVersion: 1, expectedDraftRevision: 1 });
     expect(second.version).to.equal(1);
     expect(second.idempotent).to.equal(true);
@@ -643,7 +673,7 @@ describe('BrandingService lifecycle', function () {
     const state = adminStateOf(await service.getAdminState('default'));
     expect(state.active.version).to.equal(3);
     expect(state.draft.revision).to.equal(4);
-    expect(state.draft.dirty).to.deep.equal({ colours: false, typeface: false });
+    expect(state.draft.dirty).to.deep.equal({ colours: false, typeface: false, logo: false, favicon: false });
     // Restoring the currently active snapshot still creates an audited version.
     const activeId = histories.find(row => row.version === 3)?.id as string;
     const repeat = await service.restore({

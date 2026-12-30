@@ -116,6 +116,11 @@ export const vocabularyFields: Record<VocabularyCollection, Record<string, Vocab
     lastSyncRun: {
       type: 'string',
     },
+    syncSchedule: { type: 'string', default: 'manual' },
+    nextSyncAt: { type: 'string', nullable: true },
+    settingsRevision: { type: 'number', default: 0 },
+    lastScheduleStatus: { type: 'string', nullable: true },
+    lastScheduleAttemptAt: { type: 'string', nullable: true },
     archived: {
       type: 'boolean',
       default: false,

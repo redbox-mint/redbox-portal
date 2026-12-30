@@ -7,6 +7,7 @@ import {
   ensurePersistenceIndex,
   requirePersistenceIndex,
 } from '../../src/persistence/indexes.js';
+import { inspectCachePersistence, ensureCachePersistenceIndex } from '../../src/persistence/cache/preflight.js';
 import type { PersistenceIndex } from '../../src/persistence/indexes.js';
 import {
   initializeCachePersistence,
@@ -94,14 +95,26 @@ suite('isolated standalone driver foundation', function () {
   it('starts Prisma cache without model registration, refuses missing index and restarts without rewrite', async () => {
     await assert.rejects(initializeCachePersistence(app), /index.*missing|index is missing/);
     await initializePersistence(app);
-    const cacheIndex: PersistenceIndex = {
-      datastore: 'mongodb',
-      collection: 'cacheentry',
-      name: 'cacheentry_name_unique',
-      keys: { name: 1 },
-      unique: true,
-    };
-    await ensurePersistenceIndex(app, cacheIndex);
+    const cache = raw.db().collection('cacheentry');
+    // Existing next installations carry a partial unique key for import/sync claims.
+    await cache.createIndex(
+      { name: 1 },
+      {
+        name: 'lookup_claim_name_unique',
+        unique: true,
+        partialFilterExpression: {
+          $or: [
+            { name: { $gte: 'figshare-vocabulary-sync:', $lt: 'figshare-vocabulary-sync;' } },
+            { name: { $gte: 'party-import:', $lt: 'party-import;' } },
+          ],
+        },
+      }
+    );
+    assert.equal((await inspectCachePersistence(app)).index, 'missing');
+    assert.equal((await ensureCachePersistenceIndex(app)).index, 'ready');
+    const names = (await cache.indexes()).map(index => index.name);
+    assert(names.includes('lookup_claim_name_unique'));
+    assert(names.includes('cacheentry_name_unique'));
     await initializeCachePersistence(app);
     const repository = getCacheEntryRepository(app);
     await repository.create({ name: 'driver', data: { nested: [false, 0, null] }, ts_added: 42 });

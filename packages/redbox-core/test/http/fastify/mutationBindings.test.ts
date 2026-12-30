@@ -9,8 +9,10 @@ import { coreRoutePrecedence } from '../../../src/http/fastify/precedence.js';
 import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies.js';
 import { nativePolicyNames } from '../../../src/http/fastify/policies.js';
 
-// The FM-002 snapshot predates the form configuration editor.
-const historicalDeclarations = mutationDeclarations.filter(route => !route.path.includes('/form-config/'));
+// The FM-002 snapshot predates the form configuration editor and deleted-record batches.
+const historicalDeclarations = mutationDeclarations.filter(
+  route => !route.path.includes('/form-config/') && route.action !== 'bulkDeletedRecords' && !route.path.includes('/admin/appconfig/')
+);
 
 describe('FM-026 production mutation scope and bindings', () => {
   it('binds the 55 inventory declarations once, excludes other tasks, and preserves request metadata', async () => {

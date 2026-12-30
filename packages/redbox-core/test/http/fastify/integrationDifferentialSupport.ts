@@ -171,7 +171,42 @@ export async function normalizeIntegrations(f: Fixture, response: Wire, headEnti
     if (v instanceof ObjectId) return ids.get(v.toHexString()) ?? v.toHexString();
     if (v instanceof Date) return '<time>';
     if (Array.isArray(v)) return v.map(x => clean(x));
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x, k)]));
+    if (v && typeof v === 'object') {
+      // These historical cases have no image uploads. Check the new draft and
+      // version fields explicitly, then compare all the archived fields and bytes.
+      if ('draftTypeface' in v && 'draftRevision' in v && 'css' in v) {
+        const { draftImages, imageCleanup, ...config } = v as Document;
+        assert.equal(draftImages, null);
+        assert.equal(imageCleanup, null);
+        return Object.fromEntries(Object.entries(config).map(([k, x]) => [k, clean(x, k)]));
+      }
+      if (('typeface' in v && 'variables' in v) || ('token' in v && 'url' in v && 'hash' in v)) {
+        const { images, ...version } = v as Document;
+        assert.deepEqual(images, { logo: null, favicon: null });
+        if (version.dirty) {
+          const { logo, favicon, ...dirty } = version.dirty;
+          assert.equal(logo, false);
+          assert.equal(favicon, false);
+          version.dirty = dirty;
+        }
+        return Object.fromEntries(Object.entries(version).map(([k, x]) => [k, clean(x, k)]));
+      }
+      // Check the fields introduced after FM-027 independently, then compare the
+      // original source shape and its wire encoding with the retained corpus.
+      if ('taxonomyId' in v && 'displayName' in v && 'archived' in v) {
+        const { syncSchedule, settingsRevision, nextSyncAt, lastScheduleStatus, lastScheduleAttemptAt, ...source } =
+          v as Document;
+        assert.equal(syncSchedule, 'manual');
+        assert.equal(settingsRevision, 0);
+        if ('vocabularyId' in source) {
+          assert.equal(nextSyncAt, null);
+          assert.equal(lastScheduleStatus, null);
+          assert.equal(lastScheduleAttemptAt, null);
+        }
+        return Object.fromEntries(Object.entries(source).map(([k, x]) => [k, clean(x, k)]));
+      }
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x, k)]));
+    }
     if (
       [
         'uploadedAt',
@@ -203,7 +238,9 @@ export async function normalizeIntegrations(f: Fixture, response: Wire, headEnti
   let text = headEntityText ?? base.wire.text;
   try {
     text = JSON.stringify(clean(JSON.parse(text)));
-  } catch {}
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+  }
   const headers = clean(base.wire.headers) as Record<string, unknown>;
   if (headers['content-length']) headers['content-length'] = String(Buffer.byteLength(text));
   if (typeof headers.etag === 'string' && headers.etag.startsWith('W/')) {

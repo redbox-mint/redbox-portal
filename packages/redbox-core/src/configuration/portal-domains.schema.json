@@ -9,6 +9,7 @@
     "workflow": { "$ref": "#/definitions/WorkflowConfig" },
     "dashboardtype": { "$ref": "#/definitions/DashboardTypeConfig" },
     "dashboardview": { "$ref": "#/definitions/DashboardViewConfig" },
+    "adminDashboard": { "$ref": "#/definitions/AdminDashboardConfig" },
     "workspacetype": { "$ref": "#/definitions/WorkspaceTypeConfig" },
     "i18n": { "$ref": "#/definitions/I18nConfig" },
     "vocab": { "$ref": "#/definitions/VocabConfig" },
@@ -71,6 +72,7 @@
   },
   "required": [
     "action",
+    "adminDashboard",
     "branding",
     "brandingConfigurationDefaults",
     "companion",
@@ -187,6 +189,7 @@
     "RecordTypeDefinition": {
       "type": "object",
       "properties": {
+        "enforceFormWritePolicy": { "type": "boolean" },
         "packageType": { "type": "string" },
         "packageName": { "type": "string" },
         "searchable": { "type": "boolean" },
@@ -201,7 +204,11 @@
           "$ref": "#/definitions/RecordTypeValidationConfig"
         },
         "concurrentModification": { "$ref": "#/definitions/RecordConcurrentModificationConfig" },
-        "recordSchema": { "$ref": "#/definitions/RecordTypeRecordSchemaConfig" }
+        "recordSchema": { "$ref": "#/definitions/RecordTypeRecordSchemaConfig" },
+        "deleteRoles": { "type": "array", "items": { "type": "string" } },
+        "workflowGuards": { "$ref": "#/definitions/RecordTypeWorkflowGuards" },
+        "integrationStatus": { "$ref": "#/definitions/RecordTypeIntegrationStatusConfig" },
+        "reporting": { "$ref": "#/definitions/RecordTypeReportingConfig" }
       },
       "required": ["packageType"]
     },
@@ -382,6 +389,101 @@
       "type": "object",
       "properties": { "unknownProperties": { "enum": ["allow", "declared"], "type": "string" } }
     },
+    "RecordTypeWorkflowGuards": {
+      "type": "object",
+      "properties": {
+        "initialStages": {
+          "description": "Allowed stages for a first save.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "transitions": {
+          "description": "Allowed transitions keyed by source and destination stage.",
+          "$ref": "#/definitions/Record%3Cstring%2CRecord%3Cstring%2Ctrue%7CWorkflowTransitionRule%3E%3E"
+        },
+        "saves": {
+          "description": "Rules on ordinary edits, keyed by current stage.",
+          "$ref": "#/definitions/Record%3Cstring%2CWorkflowTransitionRule%3E"
+        },
+        "managedRoles": {
+          "description": "Replace these role names with the target stage ACL, preserving other grants.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "Record<string,Record<string,true|WorkflowTransitionRule>>": { "type": "object" },
+    "Record<string,WorkflowTransitionRule>": { "type": "object" },
+    "RecordTypeIntegrationStatusConfig": {
+      "type": "object",
+      "properties": {
+        "roles": { "type": "array", "items": { "type": "string" } },
+        "action": {
+          "description": "Restrict status to this integration action even when the caller supplies a filter.",
+          "type": "string"
+        }
+      }
+    },
+    "RecordTypeReportingConfig": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "allowedRoles": { "type": "array", "items": { "type": "string" } },
+        "source": { "enum": ["catalogue", "explicit"], "type": "string" },
+        "exposure": {
+          "description": "Catalogue mode defaults to allowlist; an empty list exposes no fields.",
+          "enum": ["all-safe", "allowlist"],
+          "type": "string"
+        },
+        "workflowStages": { "type": "array", "items": { "type": "string" } },
+        "include": { "type": "array", "items": { "type": "string" } },
+        "exclude": { "type": "array", "items": { "type": "string" } },
+        "overrides": {
+          "$ref": "#/definitions/Record%3Cstring%2CPartial%3CPick%3CReportingFieldDefinition%2C%22type%22%7C%22enabled%22%7C%22id%22%7C%22label%22%7C%22description%22%7C%22operations%22%7C%22allowedRoles%22%3E%3E%3E"
+        },
+        "includeConditionalReadFields": { "type": "boolean" },
+        "forms": {
+          "description": "Explicit authoritative forms covered by metadata analytics.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "searchCore": { "type": "string" },
+        "searchFullTextVisibleToAllReportingRoles": {
+          "description": "Opt in only after verifying every indexed field is visible to all allowed reporting roles.",
+          "type": "boolean"
+        },
+        "fields": { "type": "array", "items": { "$ref": "#/definitions/ReportingFieldDefinition" } }
+      },
+      "required": ["allowedRoles", "enabled"]
+    },
+    "Record<string,Partial<Pick<ReportingFieldDefinition,\"type\"|\"enabled\"|\"id\"|\"label\"|\"description\"|\"operations\"|\"allowedRoles\">>>": {
+      "type": "object"
+    },
+    "ReportingFieldDefinition": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "description": { "type": "string" },
+        "path": {
+          "description": "Trusted configuration only. Never included in public schema/results.",
+          "type": "string"
+        },
+        "tokens": { "type": "array", "items": { "type": "string" } },
+        "catalogueId": { "type": "string" },
+        "type": { "enum": ["boolean", "category", "date", "number", "text"], "type": "string" },
+        "operations": { "type": "array", "items": { "$ref": "#/definitions/ReportingOperation" } },
+        "array": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "allowedRoles": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "label", "operations", "path", "type"]
+    },
+    "ReportingOperation": {
+      "description": "Data-only configuration used by the portal schema generator.",
+      "enum": ["average", "filter", "group", "histogram", "read", "sum"],
+      "type": "string"
+    },
     "WorkflowConfig": { "type": "object", "additionalProperties": { "$ref": "#/definitions/WorkflowRecordType" } },
     "WorkflowRecordType": {
       "type": "object",
@@ -389,7 +491,11 @@
     },
     "WorkflowStageDefinition": {
       "type": "object",
-      "properties": { "config": { "$ref": "#/definitions/WorkflowStageConfig" }, "starting": { "type": "boolean" } },
+      "properties": {
+        "config": { "$ref": "#/definitions/WorkflowStageConfig" },
+        "starting": { "type": "boolean" },
+        "hidden": { "type": "boolean" }
+      },
       "required": ["config"]
     },
     "WorkflowStageConfig": {
@@ -416,7 +522,8 @@
       "type": "object",
       "properties": {
         "viewRoles": { "type": "array", "items": { "type": "string" } },
-        "editRoles": { "type": "array", "items": { "type": "string" } }
+        "editRoles": { "type": "array", "items": { "type": "string" } },
+        "transitionRoles": { "type": "array", "items": { "type": "string" } }
       },
       "required": ["editRoles", "viewRoles"]
     },
@@ -587,6 +694,10 @@
       "required": ["fetchMode", "name", "sourceRecordType"]
     },
     "DashboardViewFetchMode": { "enum": ["allForRecordType", "workflowStage"], "type": "string" },
+    "AdminDashboardConfig": {
+      "description": "Defaults are configuration data; hooks and persisted record-type settings may override them.",
+      "type": "object"
+    },
     "WorkspaceTypeConfig": {
       "type": "object",
       "additionalProperties": { "$ref": "#/definitions/WorkspaceTypeDefinition" }
@@ -866,9 +977,21 @@
       "additionalProperties": { "$ref": "#/definitions/NamedQueryDefinition" }
     },
     "NamedQueryDefinition": {
+      "anyOf": [
+        { "$ref": "#/definitions/DatabaseNamedQueryDefinition" },
+        { "$ref": "#/definitions/GraphqlNamedQueryDefinition" }
+      ]
+    },
+    "DatabaseNamedQueryDefinition": {
       "type": "object",
       "properties": {
+        "source": {
+          "description": "Omission selects the legacy database source; readers must not add a default.",
+          "const": "database",
+          "type": "string"
+        },
         "name": { "type": "string" },
+        "description": { "type": "string" },
         "collectionName": { "type": "string" },
         "brandIdFieldPath": { "type": "string" },
         "resultObjectMapping": { "$ref": "#/definitions/Record%3Cstring%2Cstring%3E" },
@@ -884,14 +1007,153 @@
     "RelatedRecordFilterDefinition": {
       "type": "object",
       "properties": {
+        "rootRecordType": { "type": "string" },
+        "relationId": { "type": "string" },
         "collectionName": { "type": "string" },
         "mongoQuery": { "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E" },
         "localField": { "type": "string" },
         "foreignField": { "type": "string" }
       },
-      "required": ["collectionName", "foreignField", "localField", "mongoQuery"]
+      "required": ["mongoQuery"]
     },
     "Record<string,NamedQueryParam>": { "type": "object" },
+    "GraphqlNamedQueryDefinition": {
+      "type": "object",
+      "properties": {
+        "source": { "type": "string", "const": "graphql" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "graphql": { "$ref": "#/definitions/GraphqlNamedQueryOperation" },
+        "sourceSavedQuery": {
+          "description": "Read-only admin metadata. Never used to execute a named query.",
+          "anyOf": [{ "$ref": "#/definitions/NamedQueryExplorerSource" }, { "type": "null" }]
+        }
+      },
+      "required": ["graphql", "source"]
+    },
+    "GraphqlNamedQueryOperation": {
+      "type": "object",
+      "properties": {
+        "document": { "type": "string" },
+        "operationName": { "type": "string" },
+        "variables": {
+          "$ref": "#/definitions/Record%3Cstring%2CGraphqlNamedQueryVariable%3E",
+          "description": "Keys are target operation variable names, without '$'."
+        },
+        "resultPath": {
+          "description": "Property segments relative to data (resultPath) or the selected item (mappings).\nAliases and punctuation are literal property names; no templates or flattening.\nRuntime resolution uses own properties and rejects prototype-related segments.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "mappings": { "$ref": "#/definitions/GraphqlNamedQueryMappings" },
+        "lookup": {
+          "description": "Paths are relative to data, including aliased collection/continuation fields.\nfirstVariable and afterVariable are exclusively server-owned, absent from variables.\nThe current RecordGraphql collection exposes hasNextPage/endCursor directly.",
+          "$ref": "#/definitions/GraphqlNamedQueryLookupPage"
+        },
+        "provenance": {
+          "description": "Informational only. Execution never loads or follows this reference.",
+          "type": "object",
+          "properties": {
+            "explorerId": { "type": "string" },
+            "explorerRevision": { "type": "number" },
+            "explorerPortal": { "type": "string" }
+          }
+        }
+      },
+      "required": ["document", "resultPath", "variables"]
+    },
+    "Record<string,GraphqlNamedQueryVariable>": { "type": "object" },
+    "GraphqlNamedQueryMappings": {
+      "type": "object",
+      "properties": {
+        "oid": {
+          "description": "Property segments relative to data (resultPath) or the selected item (mappings).\nAliases and punctuation are literal property names; no templates or flattening.\nRuntime resolution uses own properties and rejects prototype-related segments.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "title": {
+          "description": "Property segments relative to data (resultPath) or the selected item (mappings).\nAliases and punctuation are literal property names; no templates or flattening.\nRuntime resolution uses own properties and rejects prototype-related segments.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "metadata": {
+          "description": "Property segments relative to data (resultPath) or the selected item (mappings).\nAliases and punctuation are literal property names; no templates or flattening.\nRuntime resolution uses own properties and rejects prototype-related segments.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "dateCreated": {
+          "description": "Property segments relative to data (resultPath) or the selected item (mappings).\nAliases and punctuation are literal property names; no templates or flattening.\nRuntime resolution uses own properties and rejects prototype-related segments.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "lastSaveDate": {
+          "description": "Property segments relative to data (resultPath) or the selected item (mappings).\nAliases and punctuation are literal property names; no templates or flattening.\nRuntime resolution uses own properties and rejects prototype-related segments.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "GraphqlNamedQueryLookupPage": {
+      "description": "Paths are relative to data, including aliased collection/continuation fields.\nfirstVariable and afterVariable are exclusively server-owned, absent from variables.\nThe current RecordGraphql collection exposes hasNextPage/endCursor directly.",
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "const": "firstPage" },
+        "collectionPath": {
+          "description": "Property segments relative to data (resultPath) or the selected item (mappings).\nAliases and punctuation are literal property names; no templates or flattening.\nRuntime resolution uses own properties and rejects prototype-related segments.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "hasNextPagePath": {
+          "description": "Property segments relative to data (resultPath) or the selected item (mappings).\nAliases and punctuation are literal property names; no templates or flattening.\nRuntime resolution uses own properties and rejects prototype-related segments.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "endCursorPath": {
+          "description": "Property segments relative to data (resultPath) or the selected item (mappings).\nAliases and punctuation are literal property names; no templates or flattening.\nRuntime resolution uses own properties and rejects prototype-related segments.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "firstVariable": { "type": "string" },
+        "afterVariable": { "type": "string" },
+        "searchParameter": { "type": "string" }
+      },
+      "required": ["afterVariable", "collectionPath", "firstVariable", "hasNextPagePath", "mode", "searchParameter"]
+    },
+    "NamedQueryExplorerSource": {
+      "description": "Null current details mean that the source was deleted. A reference from another\nportal is never resolved or returned. Unlinked/legacy definitions return null.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "publishedRevision": { "type": "number" },
+        "revision": { "type": ["null", "number"] },
+        "name": { "type": ["null", "string"] },
+        "recordType": { "type": ["null", "string"] },
+        "recordTypeLabel": { "type": ["null", "string"] },
+        "mode": { "anyOf": [{ "enum": ["graphql", "visual"], "type": "string" }, { "type": "null" }] },
+        "updatedAt": { "type": ["null", "string"] },
+        "updatedBy": { "anyOf": [{ "$ref": "#/definitions/ExplorerQueryAuthor" }, { "type": "null" }] },
+        "missing": { "type": "boolean" },
+        "changedSincePublished": { "type": ["null", "boolean"] }
+      },
+      "required": [
+        "changedSincePublished",
+        "id",
+        "missing",
+        "mode",
+        "name",
+        "publishedRevision",
+        "recordType",
+        "recordTypeLabel",
+        "revision",
+        "updatedAt",
+        "updatedBy"
+      ]
+    },
+    "ExplorerQueryAuthor": {
+      "type": "object",
+      "properties": { "username": { "type": "string" }, "displayName": { "type": "string" } },
+      "required": ["displayName", "username"]
+    },
     "ActionConfig": { "type": "object", "additionalProperties": { "$ref": "#/definitions/ActionDefinition" } },
     "ActionDefinition": {
       "description": "Action Config Interface and Default Values\nAuto-generated from config/action.js",
@@ -925,9 +1187,31 @@
         "enabled": { "type": "boolean" },
         "from": { "type": "string" },
         "templateDir": { "type": "string" },
+        "exposedConfigPaths": {
+          "description": "Dotted config paths exposed to email templates. Non-secret values only.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "additionalContextRoots": {
+          "description": "Extra hook-supplied display roots accepted in persisted templates.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "maxSubjectBytes": {
+          "description": "Maximum UTF-8 bytes for source and rendered subjects/bodies.",
+          "type": "number"
+        },
+        "maxBodyBytes": { "type": "number" },
+        "maxTemplateNesting": {
+          "description": "Pre-parse bounds for combined block/subexpression depth and expression count.",
+          "type": "number"
+        },
+        "maxTemplateExpressions": { "type": "number" },
+        "historyMaxVersions": { "type": "number" },
+        "maxPreviewContextBytes": { "type": "number" },
         "serverOptions": { "anyOf": [{ "$ref": "#/definitions/EmailServerOptions" }, { "type": "string" }] }
       },
-      "required": ["enabled", "from", "serverOptions", "templateDir"]
+      "required": ["enabled", "exposedConfigPaths", "from", "serverOptions", "templateDir"]
     },
     "EmailServerOptions": {
       "type": "object",
@@ -962,7 +1246,33 @@
     },
     "EmailTemplate": {
       "type": "object",
-      "properties": { "subject": { "type": "string" }, "template": { "type": "string" } }
+      "properties": {
+        "subject": { "type": "string" },
+        "template": { "type": "string" },
+        "description": { "type": "string" },
+        "format": { "enum": ["html", "text"], "type": "string" },
+        "relatedMetadata": {
+          "description": "Requests select trusted relations, never arbitrary projections or queries.",
+          "$ref": "#/definitions/RelatedMetadataRequest"
+        }
+      }
+    },
+    "RelatedMetadataRequest": {
+      "description": "Requests select trusted relations, never arbitrary projections or queries.",
+      "type": "object",
+      "properties": { "relations": { "type": "array", "items": { "$ref": "#/definitions/RelatedMetadataSelection" } } },
+      "required": ["relations"]
+    },
+    "RelatedMetadataSelection": {
+      "type": "object",
+      "properties": {
+        "relationId": { "type": "string" },
+        "required": {
+          "description": "Default false. Required relations must be nonempty and complete.",
+          "type": "boolean"
+        }
+      },
+      "required": ["relationId"]
     },
     "BrandingConfigurationDefaultsConfig": {
       "type": "object",
@@ -970,10 +1280,15 @@
         "auth": { "$ref": "#/definitions/BrandAuthConfig" },
         "menu": { "$ref": "#/definitions/BrandingMenuConfig" },
         "homePanels": { "$ref": "#/definitions/BrandingHomePanelsConfig" },
-        "adminSidebar": { "$ref": "#/definitions/BrandingAdminSidebarConfig" },
+        "adminSidebar": { "$ref": "#/definitions/AdminSidebarConfigData" },
+        "mcp": {
+          "description": "Validated by the adapter so incomplete OAuth configuration can be diagnosed on the setup page.",
+          "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E"
+        },
+        "mcpSetup": { "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E" },
         "doiPublishing": { "$ref": "#/definitions/DoiPublishingConfigData" },
         "figsharePublishing": {
-          "$ref": "#/definitions/%7Bprocessing%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BcoalesceMs%3F%3Anumber%7Cundefined%3BleaseMs%3F%3Anumber%7Cundefined%3BheartbeatMs%3F%3Anumber%7Cundefined%3BmaxAttempts%3F%3Anumber%7Cundefined%3BretryBaseMs%3F%3Anumber%7Cundefined%3BobservationMs%3F%3Anumber%7Cundefined%3BcleanupMs%3F%3Anumber%7Cundefined%3BserviceUsername%3F%3Astring%7Cundefined%3BserviceUserType%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bimpersonation%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BinstitutionalIdPath%3F%3Astring%7Cundefined%3BemailPath%3F%3Astring%7Cundefined%3BallowEmailFallback%3F%3Aboolean%7Cundefined%3Boperations%3F%3A%7Bcreate%3F%3AFigshareActor%7Cundefined%3Bmetadata%3F%3AFigshareActor%7Cundefined%3Bpublish%3F%3AFigshareActor%7Cundefined%3Brecovery%3F%3AFigshareActor%7Cundefined%3Bassets%3F%3AFigshareActor%7Cundefined%3Bembargo%3F%3AFigshareActor%7Cundefined%3Bread%3F%3AFigshareActor%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Benabled%3F%3Aboolean%7Cundefined%3Bconnection%3F%3A%7BbaseUrl%3F%3Astring%7Cundefined%3BfrontEndUrl%3F%3Astring%7Cundefined%3Btoken%3F%3Astring%7Cundefined%3BtimeoutMs%3F%3Anumber%7Cundefined%3BoperationTimeouts%3F%3A%7BmetadataMs%3F%3Anumber%7Cundefined%3BuploadInitMs%3F%3Anumber%7Cundefined%3BuploadPartMs%3F%3Anumber%7Cundefined%3BpublishMs%3F%3Anumber%7Cundefined%3B%7D%7Cundefined%3Bretry%3F%3A%7BmaxAttempts%3F%3Anumber%7Cundefined%3BbaseDelayMs%3F%3Anumber%7Cundefined%3BmaxDelayMs%3F%3Anumber%7Cundefined%3BretryOnStatusCodes%3F%3Anumber%5B%5D%7Cundefined%3BretryOnMethods%3F%3Astring%5B%5D%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Barticle%3F%3A%7BitemType%3F%3AFigshareArticleItemType%7Cundefined%3BgroupId%3F%3Anumber%7Cundefined%3BpublishMode%3F%3A%22immediate%22%7C%22afterUploadsComplete%22%7C%22manual%22%7Cundefined%3BrepublishOnMetadataChange%3F%3Aboolean%7Cundefined%3BrepublishOnAssetChange%3F%3Aboolean%7Cundefined%3BcurationLock%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BstatusField%3F%3Astring%7Cundefined%3BtargetValue%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Brecord%3F%3A%7BarticleIdPath%3F%3Astring%7Cundefined%3BdataLocationsPath%3F%3Astring%7Cundefined%3BstatusPath%3F%3Astring%7Cundefined%3BerrorPath%3F%3Astring%7Cundefined%3BsyncStatePath%3F%3Astring%7Cundefined%3BallFilesUploadedPath%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bselection%3F%3A%7BattachmentMode%3F%3A%22all%22%7C%22selectedOnly%22%7Cundefined%3BurlMode%3F%3A%22all%22%7C%22selectedOnly%22%7Cundefined%3BselectedFlagPath%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bauthors%3F%3A%7BcontributorPaths%3F%3Astring%5B%5D%7Cundefined%3BuniqueBy%3F%3A%22username%22%7C%22email%22%7C%22orcid%22%7C%22none%22%7Cundefined%3BexternalNameField%3F%3Astring%7Cundefined%3BmaxInlineAuthors%3F%3Anumber%7Cundefined%3BemailTransform%3F%3A%7Bprefix%3F%3Astring%7Cundefined%3BdomainOverride%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Blookup%3F%3AAuthorLookupRule%5B%5D%7Cundefined%3B%7D%7Cundefined%3Bmetadata%3F%3A%7Btitle%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bdescription%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bkeywords%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bfunding%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Blicense%3F%3A%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BmatchBy%3F%3A%22urlContains%22%7C%22nameExact%22%7C%22valueExact%22%7Cundefined%3Brequired%3F%3Aboolean%7Cundefined%3B%7D%7Cundefined%3Bcategories%3F%3A%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3BrelatedResource%3F%3A%7Btitle%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bdoi%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3BcustomFields%3F%3ACustomFieldBinding%5B%5D%7Cundefined%3B%7D%7Cundefined%3Bcategories%3F%3A%7BmappingTable%3F%3A%7BsourceCode%3Astring%3BfigshareCategoryId%3Anumber%3B%7D%5B%5D%7Cundefined%3BallowUnmapped%3F%3Aboolean%7Cundefined%3B%7D%7Cundefined%3Bassets%3F%3A%7BenableHostedFiles%3F%3Aboolean%7Cundefined%3BenableLinkFiles%3F%3Aboolean%7Cundefined%3Bstaging%3F%3A%7Bdisk%3F%3Astring%7Cundefined%3BkeyPrefix%3F%3Astring%7Cundefined%3BcleanupPolicy%3F%3A%22deleteAfterSuccess%22%7C%22retainForRetry%22%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Bembargo%3F%3A%7Bmode%3F%3A%22none%22%7C%22recordDriven%22%7Cundefined%3BforceSync%3F%3Aboolean%7Cundefined%3BaccessRights%3F%3A%7BaccessRights%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BembargoType%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BfullEmbargoUntil%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Breason%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Bqueue%3F%3A%7BpublishAfterUploadDelay%3F%3Astring%7Cundefined%3BuploadedFilesCleanupDelay%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bworkflow%3F%3A%7BtransitionJob%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BnamedQuery%3F%3Astring%7Cundefined%3BtargetStep%3F%3Astring%7Cundefined%3BparamMap%3F%3A%7B%5Bx%3Astring%5D%3Aunknown%3B%7D%7Cundefined%3BfigshareTargetFieldKey%3F%3Astring%7Cundefined%3BfigshareTargetFieldValue%3F%3Astring%7Cundefined%3Busername%3F%3Astring%7Cundefined%3BuserType%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3BwriteBack%3F%3A%7BarticleId%3F%3Astring%7Cundefined%3BarticleUrls%3F%3Astring%5B%5D%7Cundefined%3BextraFields%3F%3AWriteBackBinding%5B%5D%7Cundefined%3B%7D%7Cundefined%3B%7D"
+          "$ref": "#/definitions/%7BadministrationEnabled%3F%3Aboolean%7Cundefined%3Bprocessing%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BcoalesceMs%3F%3Anumber%7Cundefined%3BleaseMs%3F%3Anumber%7Cundefined%3BheartbeatMs%3F%3Anumber%7Cundefined%3BmaxAttempts%3F%3Anumber%7Cundefined%3BretryBaseMs%3F%3Anumber%7Cundefined%3BobservationMs%3F%3Anumber%7Cundefined%3BcleanupMs%3F%3Anumber%7Cundefined%3BserviceUsername%3F%3Astring%7Cundefined%3BserviceUserType%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bimpersonation%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BinstitutionalIdPath%3F%3Astring%7Cundefined%3BemailPath%3F%3Astring%7Cundefined%3BallowEmailFallback%3F%3Aboolean%7Cundefined%3Boperations%3F%3A%7Bcreate%3F%3AFigshareActor%7Cundefined%3Bread%3F%3AFigshareActor%7Cundefined%3Bmetadata%3F%3AFigshareActor%7Cundefined%3Bpublish%3F%3AFigshareActor%7Cundefined%3Brecovery%3F%3AFigshareActor%7Cundefined%3Bassets%3F%3AFigshareActor%7Cundefined%3Bembargo%3F%3AFigshareActor%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Benabled%3F%3Aboolean%7Cundefined%3Bconnection%3F%3A%7BbaseUrl%3F%3Astring%7Cundefined%3BfrontEndUrl%3F%3Astring%7Cundefined%3Btoken%3F%3Astring%7Cundefined%3BtimeoutMs%3F%3Anumber%7Cundefined%3BoperationTimeouts%3F%3A%7BmetadataMs%3F%3Anumber%7Cundefined%3BuploadInitMs%3F%3Anumber%7Cundefined%3BuploadPartMs%3F%3Anumber%7Cundefined%3BpublishMs%3F%3Anumber%7Cundefined%3B%7D%7Cundefined%3Bretry%3F%3A%7BmaxAttempts%3F%3Anumber%7Cundefined%3BbaseDelayMs%3F%3Anumber%7Cundefined%3BmaxDelayMs%3F%3Anumber%7Cundefined%3BretryOnStatusCodes%3F%3Anumber%5B%5D%7Cundefined%3BretryOnMethods%3F%3Astring%5B%5D%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Barticle%3F%3A%7BitemType%3F%3AFigshareArticleItemType%7Cundefined%3BgroupId%3F%3Anumber%7Cundefined%3BpublishMode%3F%3A%22immediate%22%7C%22afterUploadsComplete%22%7C%22manual%22%7Cundefined%3BrepublishOnMetadataChange%3F%3Aboolean%7Cundefined%3BrepublishOnAssetChange%3F%3Aboolean%7Cundefined%3BcurationLock%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BstatusField%3F%3Astring%7Cundefined%3BtargetValue%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Brecord%3F%3A%7BarticleIdPath%3F%3Astring%7Cundefined%3BdataLocationsPath%3F%3Astring%7Cundefined%3BstatusPath%3F%3Astring%7Cundefined%3BerrorPath%3F%3Astring%7Cundefined%3BsyncStatePath%3F%3Astring%7Cundefined%3BallFilesUploadedPath%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bselection%3F%3A%7BattachmentMode%3F%3A%22all%22%7C%22selectedOnly%22%7Cundefined%3BurlMode%3F%3A%22all%22%7C%22selectedOnly%22%7Cundefined%3BselectedFlagPath%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bauthors%3F%3A%7BcontributorPaths%3F%3Astring%5B%5D%7Cundefined%3BuniqueBy%3F%3A%22username%22%7C%22email%22%7C%22orcid%22%7C%22none%22%7Cundefined%3BexternalNameField%3F%3Astring%7Cundefined%3BmaxInlineAuthors%3F%3Anumber%7Cundefined%3BemailTransform%3F%3A%7Bprefix%3F%3Astring%7Cundefined%3BdomainOverride%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Blookup%3F%3AAuthorLookupRule%5B%5D%7Cundefined%3B%7D%7Cundefined%3Bmetadata%3F%3A%7Btitle%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bdescription%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bkeywords%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bfunding%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Blicense%3F%3A%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BmatchBy%3F%3A%22urlContains%22%7C%22nameExact%22%7C%22valueExact%22%7Cundefined%3Brequired%3F%3Aboolean%7Cundefined%3B%7D%7Cundefined%3Bcategories%3F%3A%7Bsource%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3BrelatedResource%3F%3A%7Btitle%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Bdoi%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3BcustomFields%3F%3ACustomFieldBinding%5B%5D%7Cundefined%3B%7D%7Cundefined%3Bcategories%3F%3A%7BmappingTable%3F%3A%7BsourceCode%3Astring%3BfigshareCategoryId%3Anumber%3B%7D%5B%5D%7Cundefined%3BallowUnmapped%3F%3Aboolean%7Cundefined%3B%7D%7Cundefined%3Bassets%3F%3A%7BenableHostedFiles%3F%3Aboolean%7Cundefined%3BenableLinkFiles%3F%3Aboolean%7Cundefined%3Bstaging%3F%3A%7Bdisk%3F%3Astring%7Cundefined%3BkeyPrefix%3F%3Astring%7Cundefined%3BcleanupPolicy%3F%3A%22deleteAfterSuccess%22%7C%22retainForRetry%22%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Bembargo%3F%3A%7Bmode%3F%3A%22none%22%7C%22recordDriven%22%7Cundefined%3BforceSync%3F%3Aboolean%7Cundefined%3BaccessRights%3F%3A%7BaccessRights%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BembargoType%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3BfullEmbargoUntil%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3Breason%3F%3AHandlebarsBinding%7CJsonataBinding%7CCrosswalkBinding%7CPartial%3CPathBinding%3E%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3Bqueue%3F%3A%7BpublishAfterUploadDelay%3F%3Astring%7Cundefined%3BuploadedFilesCleanupDelay%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3Bworkflow%3F%3A%7BtransitionJob%3F%3A%7Benabled%3F%3Aboolean%7Cundefined%3BnamedQuery%3F%3Astring%7Cundefined%3BtargetStep%3F%3Astring%7Cundefined%3BparamMap%3F%3A%7B%5Bx%3Astring%5D%3Aunknown%3B%7D%7Cundefined%3BfigshareTargetFieldKey%3F%3Astring%7Cundefined%3BfigshareTargetFieldValue%3F%3Astring%7Cundefined%3Busername%3F%3Astring%7Cundefined%3BuserType%3F%3Astring%7Cundefined%3B%7D%7Cundefined%3B%7D%7Cundefined%3BwriteBack%3F%3A%7BarticleId%3F%3Astring%7Cundefined%3BarticleUrls%3F%3Astring%5B%5D%7Cundefined%3BextraFields%3F%3AWriteBackBinding%5B%5D%7Cundefined%3B%7D%7Cundefined%3B%7D"
         },
         "raidPublishing": { "$ref": "#/definitions/RaidPublishingConfigData" },
         "oniPublishing": { "$ref": "#/definitions/OniPublishingConfigData" }
@@ -1152,33 +1467,142 @@
       "properties": { "id": { "type": "string" }, "labelKey": { "type": "string" }, "href": { "type": "string" } },
       "required": ["href", "labelKey"]
     },
-    "BrandingAdminSidebarConfig": {
+    "AdminSidebarConfigData": {
+      "description": "Interface for admin sidebar configuration data (used for config defaults and storage)",
       "type": "object",
       "properties": {
         "header": {
-          "type": "object",
-          "properties": { "titleKey": { "type": "string" }, "iconClass": { "type": "string" } },
-          "required": ["iconClass", "titleKey"]
+          "description": "Header configuration for the admin sidebar",
+          "$ref": "#/definitions/AdminSidebarHeader"
         },
-        "sections": { "type": "array", "items": { "$ref": "#/definitions/AdminSidebarSectionConfig" } },
-        "footerLinks": { "type": "array", "items": { "$ref": "#/definitions/AdminSidebarItemConfig" } }
+        "sections": { "type": "array", "items": { "$ref": "#/definitions/AdminSidebarSection" } },
+        "footerLinks": { "type": "array", "items": { "$ref": "#/definitions/AdminSidebarItem" } }
       },
-      "required": ["footerLinks", "header", "sections"]
+      "required": ["footerLinks", "sections"]
     },
-    "AdminSidebarSectionConfig": {
+    "AdminSidebarHeader": {
+      "description": "Header configuration for the admin sidebar",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "titleKey": { "type": "string" },
-        "defaultExpanded": { "type": "boolean" },
-        "requiredRoles": { "type": "array", "items": { "type": "string" } },
-        "items": { "type": "array", "items": { "$ref": "#/definitions/AdminSidebarItemConfig" } }
+        "titleKey": {
+          "description": "Translation key for the sidebar title",
+          "title": "Title Key",
+          "default": "menu-admin",
+          "type": "string"
+        },
+        "iconClass": {
+          "description": "Icon class for the sidebar header (e.g., 'fa fa-cog')",
+          "title": "Icon Class",
+          "default": "fa fa-cog",
+          "type": "string"
+        }
+      }
+    },
+    "AdminSidebarSection": {
+      "description": "Represents a collapsible section in the admin sidebar",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Unique identifier for the section (used for collapse target IDs)",
+          "title": "ID",
+          "type": "string"
+        },
+        "titleKey": {
+          "description": "Translation key for the section heading",
+          "title": "Title Key",
+          "type": "string"
+        },
+        "defaultExpanded": {
+          "description": "Whether the section is expanded by default",
+          "title": "Default Expanded",
+          "default": true,
+          "type": "boolean"
+        },
+        "requiredRoles": {
+          "description": "Role names required to see this section (user must have at least one)",
+          "title": "Required Roles",
+          "default": [],
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "requiresAuth": {
+          "description": "If true, section is only shown when user is authenticated",
+          "title": "Requires Authentication",
+          "default": true,
+          "type": "boolean"
+        },
+        "hideWhenAuth": {
+          "description": "If true, section is hidden when user is authenticated (for anonymous-only sections)",
+          "title": "Hide When Authenticated",
+          "default": false,
+          "type": "boolean"
+        },
+        "featureFlag": {
+          "description": "Optional feature flag key (evaluated via configuration.appmode)",
+          "title": "Feature Flag",
+          "type": "string"
+        },
+        "items": {
+          "description": "Items within this section",
+          "title": "Items",
+          "type": "array",
+          "items": { "$ref": "#/definitions/AdminSidebarItem" }
+        }
       },
       "required": ["id", "items", "titleKey"]
     },
-    "AdminSidebarItemConfig": {
+    "AdminSidebarItem": {
+      "description": "Represents a single item within an admin sidebar section\nMirrors the link behavior from menu/home panel items",
       "type": "object",
-      "properties": { "id": { "type": "string" }, "labelKey": { "type": "string" }, "href": { "type": "string" } },
+      "properties": {
+        "id": {
+          "description": "Optional unique identifier for testing/override purposes",
+          "title": "ID",
+          "type": "string"
+        },
+        "labelKey": { "description": "Translation key for the item label", "title": "Label Key", "type": "string" },
+        "href": {
+          "description": "URL path (relative to brand/portal) or absolute URL if external is true",
+          "title": "URL",
+          "type": "string"
+        },
+        "external": {
+          "description": "If true, opens in new tab with rel=\"noopener noreferrer\"",
+          "title": "External Link",
+          "default": false,
+          "type": "boolean"
+        },
+        "requiresAuth": {
+          "description": "If true, item is only shown when user is authenticated",
+          "title": "Requires Authentication",
+          "default": true,
+          "type": "boolean"
+        },
+        "hideWhenAuth": {
+          "description": "If true, item is hidden when user is authenticated (for anonymous-only items)",
+          "title": "Hide When Authenticated",
+          "default": false,
+          "type": "boolean"
+        },
+        "requiredRoles": {
+          "description": "Role names required to see this item (user must have at least one)",
+          "title": "Required Roles",
+          "default": [],
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "featureFlag": {
+          "description": "Optional feature flag key (evaluated via configuration.appmode)",
+          "title": "Feature Flag",
+          "type": "string"
+        },
+        "visibleWhenTranslationExists": {
+          "description": "If true, item is hidden when translation equals the key (no translation exists)",
+          "title": "Visible When Translation Exists",
+          "default": false,
+          "type": "boolean"
+        }
+      },
       "required": ["href", "labelKey"]
     },
     "DoiPublishingConfigData": {
@@ -1222,14 +1646,15 @@
       "required": ["connection", "enabled", "operations", "profiles"]
     },
     "Record<string,DoiProfile>": { "type": "object" },
-    "{processing?:{enabled?:boolean|undefined;coalesceMs?:number|undefined;leaseMs?:number|undefined;heartbeatMs?:number|undefined;maxAttempts?:number|undefined;retryBaseMs?:number|undefined;observationMs?:number|undefined;cleanupMs?:number|undefined;serviceUsername?:string|undefined;serviceUserType?:string|undefined;}|undefined;impersonation?:{enabled?:boolean|undefined;institutionalIdPath?:string|undefined;emailPath?:string|undefined;allowEmailFallback?:boolean|undefined;operations?:{create?:FigshareActor|undefined;metadata?:FigshareActor|undefined;publish?:FigshareActor|undefined;recovery?:FigshareActor|undefined;assets?:FigshareActor|undefined;embargo?:FigshareActor|undefined;read?:FigshareActor|undefined;}|undefined;}|undefined;enabled?:boolean|undefined;connection?:{baseUrl?:string|undefined;frontEndUrl?:string|undefined;token?:string|undefined;timeoutMs?:number|undefined;operationTimeouts?:{metadataMs?:number|undefined;uploadInitMs?:number|undefined;uploadPartMs?:number|undefined;publishMs?:number|undefined;}|undefined;retry?:{maxAttempts?:number|undefined;baseDelayMs?:number|undefined;maxDelayMs?:number|undefined;retryOnStatusCodes?:number[]|undefined;retryOnMethods?:string[]|undefined;}|undefined;}|undefined;article?:{itemType?:FigshareArticleItemType|undefined;groupId?:number|undefined;publishMode?:\"immediate\"|\"afterUploadsComplete\"|\"manual\"|undefined;republishOnMetadataChange?:boolean|undefined;republishOnAssetChange?:boolean|undefined;curationLock?:{enabled?:boolean|undefined;statusField?:string|undefined;targetValue?:string|undefined;}|undefined;}|undefined;record?:{articleIdPath?:string|undefined;dataLocationsPath?:string|undefined;statusPath?:string|undefined;errorPath?:string|undefined;syncStatePath?:string|undefined;allFilesUploadedPath?:string|undefined;}|undefined;selection?:{attachmentMode?:\"all\"|\"selectedOnly\"|undefined;urlMode?:\"all\"|\"selectedOnly\"|undefined;selectedFlagPath?:string|undefined;}|undefined;authors?:{contributorPaths?:string[]|undefined;uniqueBy?:\"username\"|\"email\"|\"orcid\"|\"none\"|undefined;externalNameField?:string|undefined;maxInlineAuthors?:number|undefined;emailTransform?:{prefix?:string|undefined;domainOverride?:string|undefined;}|undefined;lookup?:AuthorLookupRule[]|undefined;}|undefined;metadata?:{title?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;description?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;keywords?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;funding?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;license?:{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;matchBy?:\"urlContains\"|\"nameExact\"|\"valueExact\"|undefined;required?:boolean|undefined;}|undefined;categories?:{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;relatedResource?:{title?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;doi?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;customFields?:CustomFieldBinding[]|undefined;}|undefined;categories?:{mappingTable?:{sourceCode:string;figshareCategoryId:number;}[]|undefined;allowUnmapped?:boolean|undefined;}|undefined;assets?:{enableHostedFiles?:boolean|undefined;enableLinkFiles?:boolean|undefined;staging?:{disk?:string|undefined;keyPrefix?:string|undefined;cleanupPolicy?:\"deleteAfterSuccess\"|\"retainForRetry\"|undefined;}|undefined;}|undefined;embargo?:{mode?:\"none\"|\"recordDriven\"|undefined;forceSync?:boolean|undefined;accessRights?:{accessRights?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;embargoType?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;fullEmbargoUntil?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;reason?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;}|undefined;queue?:{publishAfterUploadDelay?:string|undefined;uploadedFilesCleanupDelay?:string|undefined;}|undefined;workflow?:{transitionJob?:{enabled?:boolean|undefined;namedQuery?:string|undefined;targetStep?:string|undefined;paramMap?:{[x:string]:unknown;}|undefined;figshareTargetFieldKey?:string|undefined;figshareTargetFieldValue?:string|undefined;username?:string|undefined;userType?:string|undefined;}|undefined;}|undefined;writeBack?:{articleId?:string|undefined;articleUrls?:string[]|undefined;extraFields?:WriteBackBinding[]|undefined;}|undefined;}": {
+    "{administrationEnabled?:boolean|undefined;processing?:{enabled?:boolean|undefined;coalesceMs?:number|undefined;leaseMs?:number|undefined;heartbeatMs?:number|undefined;maxAttempts?:number|undefined;retryBaseMs?:number|undefined;observationMs?:number|undefined;cleanupMs?:number|undefined;serviceUsername?:string|undefined;serviceUserType?:string|undefined;}|undefined;impersonation?:{enabled?:boolean|undefined;institutionalIdPath?:string|undefined;emailPath?:string|undefined;allowEmailFallback?:boolean|undefined;operations?:{create?:FigshareActor|undefined;read?:FigshareActor|undefined;metadata?:FigshareActor|undefined;publish?:FigshareActor|undefined;recovery?:FigshareActor|undefined;assets?:FigshareActor|undefined;embargo?:FigshareActor|undefined;}|undefined;}|undefined;enabled?:boolean|undefined;connection?:{baseUrl?:string|undefined;frontEndUrl?:string|undefined;token?:string|undefined;timeoutMs?:number|undefined;operationTimeouts?:{metadataMs?:number|undefined;uploadInitMs?:number|undefined;uploadPartMs?:number|undefined;publishMs?:number|undefined;}|undefined;retry?:{maxAttempts?:number|undefined;baseDelayMs?:number|undefined;maxDelayMs?:number|undefined;retryOnStatusCodes?:number[]|undefined;retryOnMethods?:string[]|undefined;}|undefined;}|undefined;article?:{itemType?:FigshareArticleItemType|undefined;groupId?:number|undefined;publishMode?:\"immediate\"|\"afterUploadsComplete\"|\"manual\"|undefined;republishOnMetadataChange?:boolean|undefined;republishOnAssetChange?:boolean|undefined;curationLock?:{enabled?:boolean|undefined;statusField?:string|undefined;targetValue?:string|undefined;}|undefined;}|undefined;record?:{articleIdPath?:string|undefined;dataLocationsPath?:string|undefined;statusPath?:string|undefined;errorPath?:string|undefined;syncStatePath?:string|undefined;allFilesUploadedPath?:string|undefined;}|undefined;selection?:{attachmentMode?:\"all\"|\"selectedOnly\"|undefined;urlMode?:\"all\"|\"selectedOnly\"|undefined;selectedFlagPath?:string|undefined;}|undefined;authors?:{contributorPaths?:string[]|undefined;uniqueBy?:\"username\"|\"email\"|\"orcid\"|\"none\"|undefined;externalNameField?:string|undefined;maxInlineAuthors?:number|undefined;emailTransform?:{prefix?:string|undefined;domainOverride?:string|undefined;}|undefined;lookup?:AuthorLookupRule[]|undefined;}|undefined;metadata?:{title?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;description?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;keywords?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;funding?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;license?:{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;matchBy?:\"urlContains\"|\"nameExact\"|\"valueExact\"|undefined;required?:boolean|undefined;}|undefined;categories?:{source?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;relatedResource?:{title?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;doi?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;customFields?:CustomFieldBinding[]|undefined;}|undefined;categories?:{mappingTable?:{sourceCode:string;figshareCategoryId:number;}[]|undefined;allowUnmapped?:boolean|undefined;}|undefined;assets?:{enableHostedFiles?:boolean|undefined;enableLinkFiles?:boolean|undefined;staging?:{disk?:string|undefined;keyPrefix?:string|undefined;cleanupPolicy?:\"deleteAfterSuccess\"|\"retainForRetry\"|undefined;}|undefined;}|undefined;embargo?:{mode?:\"none\"|\"recordDriven\"|undefined;forceSync?:boolean|undefined;accessRights?:{accessRights?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;embargoType?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;fullEmbargoUntil?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;reason?:HandlebarsBinding|JsonataBinding|CrosswalkBinding|Partial<PathBinding>|undefined;}|undefined;}|undefined;queue?:{publishAfterUploadDelay?:string|undefined;uploadedFilesCleanupDelay?:string|undefined;}|undefined;workflow?:{transitionJob?:{enabled?:boolean|undefined;namedQuery?:string|undefined;targetStep?:string|undefined;paramMap?:{[x:string]:unknown;}|undefined;figshareTargetFieldKey?:string|undefined;figshareTargetFieldValue?:string|undefined;username?:string|undefined;userType?:string|undefined;}|undefined;}|undefined;writeBack?:{articleId?:string|undefined;articleUrls?:string[]|undefined;extraFields?:WriteBackBinding[]|undefined;}|undefined;}": {
       "type": "object",
       "properties": {
+        "administrationEnabled": { "type": "boolean" },
         "processing": {
           "$ref": "#/definitions/%7Benabled%3F%3Aboolean%7Cundefined%3BcoalesceMs%3F%3Anumber%7Cundefined%3BleaseMs%3F%3Anumber%7Cundefined%3BheartbeatMs%3F%3Anumber%7Cundefined%3BmaxAttempts%3F%3Anumber%7Cundefined%3BretryBaseMs%3F%3Anumber%7Cundefined%3BobservationMs%3F%3Anumber%7Cundefined%3BcleanupMs%3F%3Anumber%7Cundefined%3BserviceUsername%3F%3Astring%7Cundefined%3BserviceUserType%3F%3Astring%7Cundefined%3B%7D"
         },
         "impersonation": {
-          "$ref": "#/definitions/%7Benabled%3F%3Aboolean%7Cundefined%3BinstitutionalIdPath%3F%3Astring%7Cundefined%3BemailPath%3F%3Astring%7Cundefined%3BallowEmailFallback%3F%3Aboolean%7Cundefined%3Boperations%3F%3A%7Bcreate%3F%3AFigshareActor%7Cundefined%3Bmetadata%3F%3AFigshareActor%7Cundefined%3Bpublish%3F%3AFigshareActor%7Cundefined%3Brecovery%3F%3AFigshareActor%7Cundefined%3Bassets%3F%3AFigshareActor%7Cundefined%3Bembargo%3F%3AFigshareActor%7Cundefined%3Bread%3F%3AFigshareActor%7Cundefined%3B%7D%7Cundefined%3B%7D"
+          "$ref": "#/definitions/%7Benabled%3F%3Aboolean%7Cundefined%3BinstitutionalIdPath%3F%3Astring%7Cundefined%3BemailPath%3F%3Astring%7Cundefined%3BallowEmailFallback%3F%3Aboolean%7Cundefined%3Boperations%3F%3A%7Bcreate%3F%3AFigshareActor%7Cundefined%3Bread%3F%3AFigshareActor%7Cundefined%3Bmetadata%3F%3AFigshareActor%7Cundefined%3Bpublish%3F%3AFigshareActor%7Cundefined%3Brecovery%3F%3AFigshareActor%7Cundefined%3Bassets%3F%3AFigshareActor%7Cundefined%3Bembargo%3F%3AFigshareActor%7Cundefined%3B%7D%7Cundefined%3B%7D"
         },
         "enabled": { "type": "boolean" },
         "connection": {
@@ -1285,7 +1710,7 @@
         "serviceUserType": { "type": "string" }
       }
     },
-    "{enabled?:boolean|undefined;institutionalIdPath?:string|undefined;emailPath?:string|undefined;allowEmailFallback?:boolean|undefined;operations?:{create?:FigshareActor|undefined;metadata?:FigshareActor|undefined;publish?:FigshareActor|undefined;recovery?:FigshareActor|undefined;assets?:FigshareActor|undefined;embargo?:FigshareActor|undefined;read?:FigshareActor|undefined;}|undefined;}": {
+    "{enabled?:boolean|undefined;institutionalIdPath?:string|undefined;emailPath?:string|undefined;allowEmailFallback?:boolean|undefined;operations?:{create?:FigshareActor|undefined;read?:FigshareActor|undefined;metadata?:FigshareActor|undefined;publish?:FigshareActor|undefined;recovery?:FigshareActor|undefined;assets?:FigshareActor|undefined;embargo?:FigshareActor|undefined;}|undefined;}": {
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean" },
@@ -1293,20 +1718,20 @@
         "emailPath": { "type": "string" },
         "allowEmailFallback": { "type": "boolean" },
         "operations": {
-          "$ref": "#/definitions/%7Bcreate%3F%3AFigshareActor%7Cundefined%3Bmetadata%3F%3AFigshareActor%7Cundefined%3Bpublish%3F%3AFigshareActor%7Cundefined%3Brecovery%3F%3AFigshareActor%7Cundefined%3Bassets%3F%3AFigshareActor%7Cundefined%3Bembargo%3F%3AFigshareActor%7Cundefined%3Bread%3F%3AFigshareActor%7Cundefined%3B%7D"
+          "$ref": "#/definitions/%7Bcreate%3F%3AFigshareActor%7Cundefined%3Bread%3F%3AFigshareActor%7Cundefined%3Bmetadata%3F%3AFigshareActor%7Cundefined%3Bpublish%3F%3AFigshareActor%7Cundefined%3Brecovery%3F%3AFigshareActor%7Cundefined%3Bassets%3F%3AFigshareActor%7Cundefined%3Bembargo%3F%3AFigshareActor%7Cundefined%3B%7D"
         }
       }
     },
-    "{create?:FigshareActor|undefined;metadata?:FigshareActor|undefined;publish?:FigshareActor|undefined;recovery?:FigshareActor|undefined;assets?:FigshareActor|undefined;embargo?:FigshareActor|undefined;read?:FigshareActor|undefined;}": {
+    "{create?:FigshareActor|undefined;read?:FigshareActor|undefined;metadata?:FigshareActor|undefined;publish?:FigshareActor|undefined;recovery?:FigshareActor|undefined;assets?:FigshareActor|undefined;embargo?:FigshareActor|undefined;}": {
       "type": "object",
       "properties": {
         "create": { "enum": ["owner", "token"], "type": "string" },
+        "read": { "enum": ["owner", "token"], "type": "string" },
         "metadata": { "enum": ["owner", "token"], "type": "string" },
         "publish": { "enum": ["owner", "token"], "type": "string" },
         "recovery": { "enum": ["owner", "token"], "type": "string" },
         "assets": { "enum": ["owner", "token"], "type": "string" },
-        "embargo": { "enum": ["owner", "token"], "type": "string" },
-        "read": { "enum": ["owner", "token"], "type": "string" }
+        "embargo": { "enum": ["owner", "token"], "type": "string" }
       }
     },
     "{baseUrl?:string|undefined;frontEndUrl?:string|undefined;token?:string|undefined;timeoutMs?:number|undefined;operationTimeouts?:{metadataMs?:number|undefined;uploadInitMs?:number|undefined;uploadPartMs?:number|undefined;publishMs?:number|undefined;}|undefined;retry?:{maxAttempts?:number|undefined;baseDelayMs?:number|undefined;maxDelayMs?:number|undefined;retryOnStatusCodes?:number[]|undefined;retryOnMethods?:string[]|undefined;}|undefined;}": {

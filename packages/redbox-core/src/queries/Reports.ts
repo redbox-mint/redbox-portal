@@ -5,14 +5,32 @@ import { defer, from, map } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { ReferenceRepositories } from '../persistence/reference/ReferenceRepositories.js';
 import type { Services as Queries } from './NamedQueries.js';
+import type { Services as Graphql } from '../record-graphql/RecordGraphql.js';
+import type { RecordGraphqlConfig } from '../config/recordGraphql.config.js';
+import type { ReadCaller } from '../record-graphql/read-record.js';
+import { GRAPHQL_NAMED_QUERY_ROWS } from '../services/named-query/graphql-execution.js';
+import {
+  graphqlReportPage,
+  graphqlReportCsv,
+  graphqlQueryVersionMatches,
+  assertReportQueryVersion,
+  describeGraphqlReport,
+  graphqlReportLimits,
+} from '../services/reports/graphql.js';
+
 export interface ReportParameters {
   param(name: string): string | undefined | null;
 }
 export interface ReportsInput {
   readonly reports: ReferenceRepositories['reports'];
   readonly namedQueries: Pick<Queries.NamedQueryService, 'getNamedQueryConfig' | 'performNamedQueryFromConfig'>;
+  readonly recordGraphql?: Pick<Graphql.RecordGraphql, 'getReadSchema' | 'execute'>;
   readonly search: Pick<SearchService, 'searchAdvanced'>;
-  readonly config: { solr?: Pick<import('../config/solr.config.js').SolrSearchConfig, 'cores'>; bootstrap?: { bootstrapDataPath?: string } };
+  readonly config: {
+    recordGraphql?: Pick<RecordGraphqlConfig, 'cursorSecret' | 'reportExport'>;
+    solr?: Pick<import('../config/solr.config.js').SolrSearchConfig, 'cores'>;
+    bootstrap?: { bootstrapDataPath?: string };
+  };
   readonly log: ILogger;
   portalUrl(parameters: ReportParameters): string;
 }
@@ -40,25 +58,53 @@ import { type Observable, firstValueFrom } from 'rxjs';
 import type { ListAPIResponse } from '../model/ListAPIResponse.js';
 import { ReportConfig, ReportFilterType, ReportSource, ReportResult } from '../model/config/ReportConfig.js';
 import type { ReportDefinition } from '../config/report.config.js';
-import type { NamedQueryConfig } from './NamedQueries.js';
+import type { NamedQueryConfig, ResolvedNamedQueryConfig } from './NamedQueries.js';
 import type { ReportModel } from '../model/storage/ReportModel.js';
 import type { SearchService } from '../SearchService.js';
 
 import type { BrandingModel } from '../model/storage/BrandingModel.js';
-import { handlebarsCompile, ReportDto, type TemplateCompileInput } from '@researchdatabox/sails-ng-common';
 import csv = require('csv-stringify/sync');
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 
-const DEFAULT_BOOTSTRAP_DATA_PATH = 'bootstrap-data';
+import type { FormRecordAccessContext } from '../forms/Forms.js';
+import type { NamedQueryEditor } from './NamedQueryEditor.js';
+import {
+  handlebarsCompile,
+  ReportDto,
+  reportDisplayValue,
+  reportDisplayTemplateFields,
+  reportCsvTemplateFields,
+  type TemplateCompileInput,
+  type ReportConfigDto,
+  type ReportConfigColumnDto,
+  type ReportConfigFilterDto,
+  type ReportConfigPreviewDto,
+  type ReportConfigValidation,
+  type ReportNamedQueryDescription,
+  type NamedQuerySchemaSelection,
+} from '@researchdatabox/sails-ng-common';
+import {
+  boundedJsonBytes,
+  previewDeadlineIssue,
+  checkDraftBudget,
+  NAMED_QUERY_PREVIEW_LIMITS,
+  NamedQueryExecutionBudget,
+  NamedQueryAssistanceError,
+} from '../utilities/NamedQueryPreview.js';
+import {
+  renderNamedQueryPreviewTemplate,
+  NamedQueryPreviewOutputLimitError,
+} from '../utilities/NamedQueryPreviewTemplate.js';
+import {
+  reportStructure,
+  reportBindingAdvice,
+  reportDiagnostic,
+  reportTemplateAdvice,
+  displayedReportDiagnostics,
+} from '../utilities/ReportConfigAssistance.js';
 
-type ReportColumnLike = {
-  label: string;
-  property: string;
-  exportTemplate?: string;
-  template?: string;
-  multivalue?: boolean;
-};
+const DEFAULT_BOOTSTRAP_DATA_PATH = 'bootstrap-data';
 
 type ReportFilterLike = ReportConfig['filter'][number] & {
   [key: string]: unknown;
@@ -78,37 +124,7 @@ type SolrSearchResponse = {
   };
 };
 
-type ReportConfigFilterDto = {
-  type: string;
-  paramName: string;
-  message: string;
-  property: string;
-  database?: { fromProperty: string; toProperty: string } | null;
-};
-
-type ReportConfigColumnDto = {
-  label: string;
-  property: string;
-  hide?: boolean;
-  exportTemplate?: string;
-  template?: string;
-  multivalue?: boolean;
-};
-
-export type ReportConfigDto = {
-  name: string;
-  title: string;
-  reportSource: 'database' | 'solr';
-  databaseQuery: { queryName: string } | null;
-  solrQuery: { baseQuery: string; searchCore: string } | null;
-  filter: ReportConfigFilterDto[];
-  columns: ReportConfigColumnDto[];
-  readOnly: boolean;
-  readOnlyReason?: string;
-  canEdit: boolean;
-  canDelete: boolean;
-  canPreview: boolean;
-};
+export type { ReportConfigDto };
 
 export namespace Services {
   /**
@@ -251,13 +267,16 @@ export namespace Services {
       if (!existing) {
         throw new ReportConfigServiceError(404, `Report '${name}' not found`);
       }
-      if (this.getReportConfigDto(existing as unknown as ReportModel).readOnly) {
+      const current = this.getReportConfigDto(existing as unknown as ReportModel);
+      if (current.readOnly) {
         throw new ReportConfigServiceError(403, 'Solr reports cannot be modified');
       }
       const { dto: normalized } = await this.validateMutableConfig(brand, { ...config, name }, true);
       if (config.name && config.name !== name) {
         throw new ReportConfigServiceError(400, 'Report name cannot be changed');
       }
+      // A no-op save must preserve stored hook properties and omitted defaults.
+      if (_.isEqual(normalized, current)) return current;
       const reports = this.input.reports;
       const updated = await reports.reviseDefinition(`${brand.id}_${name}`, {
         title: normalized.title,
@@ -285,27 +304,269 @@ export namespace Services {
       return { deleted: true };
     }
 
+    private assertCaller(brand: BrandingModel, caller: FormRecordAccessContext): void {
+      if (!caller?.user?.username || !brand.id || String(caller.brand?.id) !== String(brand.id))
+        throw new NamedQueryAssistanceError('FORBIDDEN', 403);
+    }
+
+    public async describeQuery(
+      brand: BrandingModel,
+      portal: string,
+      caller: FormRecordAccessContext,
+      name: string,
+      property = '',
+      multivalue = false,
+      guidance: NamedQuerySchemaSelection | undefined,
+      editor: Pick<NamedQueryEditor, 'describeSaved'>
+    ): Promise<ReportNamedQueryDescription> {
+      this.assertCaller(brand, caller);
+      checkDraftBudget({ name, property, multivalue, guidance });
+      const saved = await this.input.namedQueries.getNamedQueryConfig(brand, name);
+      if (saved?.source === 'graphql')
+        return describeGraphqlReport(this.input, brand, portal, caller, saved, property, multivalue);
+      const description = await editor.describeSaved(brand, portal, caller, name, guidance);
+      if (description.source === 'graphql') throw new ReportConfigServiceError(409, 'REPORT_QUERY_CHANGED');
+      return {
+        ...description,
+        templateContexts: {
+          display: {
+            ...description.result,
+            fields: reportDisplayTemplateFields(description.result.fields, property, multivalue),
+          },
+          csv: {
+            ...description.result,
+            fields: reportCsvTemplateFields(description.result.fields, property, multivalue),
+          },
+        },
+      };
+    }
+
+    public async validateConfig(
+      brand: BrandingModel,
+      portal: string,
+      caller: FormRecordAccessContext,
+      config: unknown,
+      editor: Pick<NamedQueryEditor, 'describeSaved'>
+    ): Promise<ReportConfigValidation> {
+      this.assertCaller(brand, caller);
+      checkDraftBudget(config);
+      const diagnostics = reportStructure(config);
+      if (diagnostics.some(item => item.severity === 'error'))
+        return { valid: false, diagnostics: displayedReportDiagnostics(diagnostics) };
+      const normalized = this.normalizeReportConfigDto(config as ReportConfigDto);
+      const queryName = normalized.databaseQuery!.queryName;
+      const saved = await this.input.namedQueries.getNamedQueryConfig(brand, queryName);
+      if (!saved)
+        return {
+          valid: false,
+          diagnostics: [
+            reportDiagnostic(
+              'QUERY_NOT_FOUND',
+              'databaseQuery.queryName',
+              'The selected saved query no longer exists in this brand.',
+              'error'
+            ),
+          ],
+        };
+      const version = normalized.databaseQuery!.queryVersion;
+      const versionMatches = saved.source === 'graphql' ? graphqlQueryVersionMatches(saved, version) : !version;
+      if (!versionMatches)
+        diagnostics.push(
+          reportDiagnostic(
+            'REPORT_QUERY_CHANGED',
+            'databaseQuery.queryVersion',
+            'report-graphql-query-changed',
+            'error'
+          )
+        );
+      if (saved.source === 'graphql') {
+        const description = await describeGraphqlReport(this.input, brand, portal, caller, saved);
+        diagnostics.push(...description.diagnostics);
+        return { valid: description.valid && versionMatches, diagnostics: displayedReportDiagnostics(diagnostics) };
+      }
+      if (!versionMatches) return { valid: false, diagnostics: displayedReportDiagnostics(diagnostics) };
+      const description = await editor.describeSaved(brand, portal, caller, queryName);
+      if (description.source === 'graphql') throw new ReportConfigServiceError(409, 'REPORT_QUERY_CHANGED');
+      diagnostics.push(
+        ...reportBindingAdvice(normalized, description, Object.keys(saved.resultObjectMapping ?? {}).length > 0)
+      );
+      return { valid: true, diagnostics: displayedReportDiagnostics(diagnostics) };
+    }
+
     public async previewConfig(
       brand: BrandingModel,
       config: ReportConfigDto,
-      req: ReportParameters
-    ): Promise<ReportResult> {
+      req: ReportParameters,
+      context: { portal: string; caller: FormRecordAccessContext; graphqlCaller?: ReadCaller },
+      editor: Pick<NamedQueryEditor, 'previewDraft'>
+    ): Promise<ReportConfigPreviewDto> {
+      this.assertCaller(brand, context?.caller);
+      checkDraftBudget(config);
+      if (config?.reportSource === ReportSource.solr)
+        throw new ReportConfigServiceError(403, 'Only database reports can be changed');
+      const [invalid] = reportStructure(config);
+      if (invalid) throw new ReportConfigServiceError(400, invalid.reason);
       const { dto: normalized, namedQuery } = await this.validateMutableConfig(brand, config, false);
-      const paramMap = this.buildNamedQueryParamMap(req, normalized as unknown as ReportConfig);
-      const dbResult = await this.input.namedQueries.performNamedQueryFromConfig(namedQuery, paramMap, brand, 0, 100);
-      const response = this.getTranslateDatabaseResultToReportResult(
-        dbResult as unknown as ListAPIResponse<Record<string, unknown>>,
-        normalized as unknown as ReportConfig
+      const paramMap = this.buildNamedQueryParamMap(req, normalized);
+      checkDraftBudget({ config, parameters: paramMap });
+      let budget = new NamedQueryExecutionBudget();
+      const deadlineEnforced = namedQuery.source === 'graphql' || !previewDeadlineIssue({ ...namedQuery });
+      const templateDiagnostics = budget.run(() =>
+        normalized.columns.flatMap((column, i) =>
+          (['template', 'exportTemplate'] as const).flatMap(key =>
+            reportTemplateAdvice(column[key] ?? '', [], `columns.${i}.${key}`, false, false).filter(
+              item => item.code !== 'UNKNOWN_TEMPLATE_REFERENCE'
+            )
+          )
+        )
       );
-      response.success = true;
+      // Determine execution safety before capping diagnostics; later columns must not escape the guard.
+      const templateBlocked = templateDiagnostics.some(item => item.code === 'TEMPLATE_COMPLEXITY');
+      const sample = templateBlocked
+        ? {
+            summary: { numFound: 0, page: 1 },
+            valid: false,
+            records: [],
+            truncated: false,
+            truncationReasons: [],
+            diagnostics: [
+              reportDiagnostic(
+                'PREVIEW_TEMPLATE_COMPLEXITY',
+                'columns',
+                'Simplify templates before previewing; saving remains available.',
+                'error'
+              ),
+            ],
+          }
+        : namedQuery.source === 'graphql'
+          ? await graphqlReportPage(
+              this.input,
+              brand,
+              normalized,
+              namedQuery,
+              paramMap,
+              undefined,
+              GRAPHQL_NAMED_QUERY_ROWS,
+              context.graphqlCaller,
+              budget
+            )
+          : !deadlineEnforced
+            ? await this.previewLegacyReportQuery(brand, namedQuery, paramMap, context.caller.user)
+            : await editor.previewDraft(
+                brand,
+                context.portal,
+                context.caller,
+                {
+                  definition: { ...namedQuery },
+                  parameters: paramMap,
+                },
+                budget
+              );
+      // Legacy queries have no enforceable database deadline. Start the
+      // bounded rendering window after it returns, without claiming to cancel it.
+      if (!deadlineEnforced) budget = new NamedQueryExecutionBudget();
+      const response: ReportConfigPreviewDto = {
+        deadlineEnforced,
+        total: sample.summary.numFound,
+        pageNum: sample.summary.page,
+        recordsPerPage: 0,
+        records: [],
+        success: sample.valid,
+        valid: sample.valid,
+        diagnostics: displayedReportDiagnostics([...sample.diagnostics, ...templateDiagnostics]),
+        renderedRows: [],
+        truncated: sample.truncated,
+        truncationReasons: [...sample.truncationReasons],
+        limits: {
+          rows: NAMED_QUERY_PREVIEW_LIMITS.rows,
+          responseBytes: NAMED_QUERY_PREVIEW_LIMITS.responseBytes,
+          inputBytes: NAMED_QUERY_PREVIEW_LIMITS.inputBytes,
+          timeMs: NAMED_QUERY_PREVIEW_LIMITS.timeMs,
+        },
+      };
+      if (!sample.valid) return response;
+      const optTemplateData = this.buildOptTemplateData(req);
+      let bytes = boundedJsonBytes({ data: response }, response.limits.responseBytes) + 128;
+      const truncate = () => {
+        if (!response.truncationReasons.includes('bytes')) response.truncationReasons.push('bytes');
+        response.truncated = true;
+      };
+      for (const result of sample.records.slice(0, response.limits.rows)) {
+        const row = { ...result };
+        try {
+          const rendered = budget.run(() => {
+            // Bound raw rows before serialization, including legacy executor results.
+            if (boundedJsonBytes(row, response.limits.responseBytes - bytes) > response.limits.responseBytes - bytes)
+              throw new NamedQueryPreviewOutputLimitError();
+            // Angular receives JSON, while CSV renders templates against native values.
+            const displayRow = JSON.parse(JSON.stringify(row)) as Record<string, unknown>;
+            const exports = this.getDataRows(normalized, [row], optTemplateData, budget)[0];
+            return {
+              cells: normalized.columns.map((column, i) => {
+                const display = this.getColValue(displayRow, column, optTemplateData, budget, true);
+                // As in the live table, Angular [innerHTML] owns display sanitization.
+                const untrustedDisplayHtml = display == null ? '' : String(display);
+                // Reuse the actual CSV serializer's casts, without cell quoting or
+                // a record terminator. Dates become milliseconds; templates stay native.
+                const exportValue = csv.stringify([[exports[i]]], { quote: false, escape: '', eof: false });
+                if (!budget.output(exportValue)) throw new NamedQueryPreviewOutputLimitError();
+                return { untrustedDisplayHtml, export: exportValue };
+              }),
+            };
+          });
+          const size = boundedJsonBytes({ row, rendered }, response.limits.responseBytes - bytes) + 2;
+          if (bytes + size > response.limits.responseBytes) {
+            truncate();
+            break;
+          }
+          response.records.push(row);
+          response.renderedRows.push(rendered);
+          bytes += size;
+        } catch (error) {
+          if (error instanceof NamedQueryPreviewOutputLimitError || error instanceof RangeError) {
+            truncate();
+            break;
+          }
+          throw error;
+        }
+      }
+      response.recordsPerPage = response.records.length;
       return response;
+    }
+
+    private async previewLegacyReportQuery(
+      brand: BrandingModel,
+      namedQuery: NamedQueryConfig,
+      parameters: Record<string, unknown>,
+      user: FormRecordAccessContext['user']
+    ) {
+      // Preserve the pre-assistance report preview path and its 100-row cap.
+      // Draft named-query previews deliberately retain their stricter refusal.
+      const result = await this.input.namedQueries.performNamedQueryFromConfig(
+        namedQuery,
+        parameters,
+        brand,
+        0,
+        NAMED_QUERY_PREVIEW_LIMITS.rows,
+        user
+      );
+      if (result.source === 'graphql') throw new ReportConfigServiceError(409, 'REPORT_QUERY_CHANGED');
+      const truncationReasons: Array<'rows' | 'bytes'> =
+        Math.max(result.summary.numFound, result.records.length) > NAMED_QUERY_PREVIEW_LIMITS.rows ? ['rows'] : [];
+      return {
+        ...result,
+        valid: true,
+        diagnostics: [],
+        truncated: truncationReasons.length > 0,
+        truncationReasons,
+      };
     }
 
     private async validateMutableConfig(
       brand: BrandingModel,
       config: ReportConfigDto,
       isUpdate: boolean
-    ): Promise<{ dto: ReportConfigDto; namedQuery: NamedQueryConfig }> {
+    ): Promise<{ dto: ReportConfigDto; namedQuery: ResolvedNamedQueryConfig }> {
       const normalized = this.normalizeReportConfigDto(config);
       if (_.isEmpty(normalized.name) || !/^[A-Za-z0-9_-]+$/.test(normalized.name)) {
         throw new ReportConfigServiceError(400, 'Report name is required and must be URL safe');
@@ -323,6 +584,8 @@ export namespace Services {
       if (!namedQuery) {
         throw new ReportConfigServiceError(400, `Named query '${normalized.databaseQuery.queryName}' not found`);
       }
+      if (namedQuery.source === 'graphql' || normalized.databaseQuery.queryVersion)
+        assertReportQueryVersion(normalized, namedQuery);
       for (const column of normalized.columns) {
         if (_.isEmpty(column.label) || _.isEmpty(column.property)) {
           throw new ReportConfigServiceError(400, 'Report columns require label and property');
@@ -360,6 +623,8 @@ export namespace Services {
         exportTemplate: column.exportTemplate ?? '',
         template: column.template ?? '',
         multivalue: column.multivalue ?? false,
+        ...(column.format ? { format: column.format } : {}),
+        ...(column.valueLabels ? { valueLabels: column.valueLabels } : {}),
       }));
       return {
         name: config.name ?? '',
@@ -389,7 +654,10 @@ export namespace Services {
         throw new Error('Missing solrQuery in report config');
       }
       const params = new URLSearchParams(report.solrQuery.baseQuery);
-      const sort = requestedReportSort(req, reportSortFields(report, undefined, this.input.config.solr?.cores[report.solrQuery.searchCore]?.schema));
+      const sort = requestedReportSort(
+        req,
+        reportSortFields(report, undefined, this.input.config.solr?.cores[report.solrQuery.searchCore]?.schema)
+      );
       if (sort) params.set('sort', `${sort.field} ${sort.direction}`);
       else params.append('sort', 'date_object_modified desc');
       params.append('version', '2.2');
@@ -425,7 +693,24 @@ export namespace Services {
       return params;
     }
 
-    public async getResults(brand: BrandingModel, name = '', req: ReportParameters, start = 0, rows = 10) {
+    private async getReportQuery(brand: BrandingModel, report: ReportModel) {
+      if (!report.databaseQuery) throw new Error(`Report '${report.name}' is missing databaseQuery config`);
+      const query = await this.input.namedQueries.getNamedQueryConfig(brand, report.databaseQuery.queryName);
+      if (!query) throw new Error(`Named query '${report.databaseQuery.queryName}' not found`);
+      // A GraphQL binding must not silently fall back to a database query with the same name.
+      if (report.databaseQuery.queryVersion) assertReportQueryVersion(report, query);
+      return query;
+    }
+
+    public async getResults(
+      brand: BrandingModel,
+      name = '',
+      req: ReportParameters,
+      start = 0,
+      rows = 10,
+      user?: unknown,
+      caller?: ReadCaller
+    ) {
       const reports = this.input.reports;
       const reportObs = defer(() => reports.findByKey(brand.id + '_' + name));
 
@@ -433,23 +718,35 @@ export namespace Services {
       if (!row) throw new ReportConfigServiceError(404, 'Report not found');
       const report = this.convertLegacyReport(Object.assign(new ReportConfig(), row));
       if (report.reportSource == ReportSource.database) {
-        if (!report.databaseQuery) {
-          throw new Error(`Report '${name}' is missing databaseQuery config`);
-        }
-        const namedQueryConfig = await this.input.namedQueries.getNamedQueryConfig(
-          brand,
-          report.databaseQuery.queryName
-        );
-        if (!namedQueryConfig) {
-          throw new Error(`Named query '${report.databaseQuery.queryName}' not found`);
-        }
+        const namedQueryConfig = await this.getReportQuery(brand, report);
         const paramMap = this.buildNamedQueryParamMap(req, report);
+        if (namedQueryConfig.source === 'graphql') {
+          if (start !== 0) throw new ReportConfigServiceError(400, 'REPORT_OFFSET_UNSUPPORTED');
+          const page = await graphqlReportPage(
+            this.input,
+            brand,
+            report,
+            namedQueryConfig,
+            paramMap,
+            req.param('cursor'),
+            rows,
+            caller
+          );
+          return {
+            total: null,
+            pageNum: 1,
+            recordsPerPage: page.records.length,
+            records: page.records,
+            pagination: page.pagination,
+          };
+        }
         const dbResult = await this.input.namedQueries.performNamedQueryFromConfig(
           this.withReportSort(namedQueryConfig, report, req),
           paramMap,
           brand,
           start,
-          rows
+          rows,
+          user
         );
         return this.getTranslateDatabaseResultToReportResult(
           dbResult as unknown as ListAPIResponse<Record<string, unknown>>,
@@ -491,7 +788,10 @@ export namespace Services {
       return response;
     }
 
-    buildNamedQueryParamMap(req: ReportParameters, report: ReportConfig) {
+    buildNamedQueryParamMap(
+      req: ReportParameters,
+      report: { filter: Pick<ReportConfigFilterDto, 'type' | 'paramName' | 'database'>[] }
+    ) {
       const paramMap: Record<string, unknown> = {};
       if (report.filter != null) {
         for (const filter of report.filter) {
@@ -559,7 +859,15 @@ export namespace Services {
       return legacyReport;
     }
 
-    public async getCSVResult(brand: BrandingModel, name = '', req: ReportParameters, start = 0, rows = 1000000000) {
+    public async getCSVResult(
+      brand: BrandingModel,
+      name = '',
+      req: ReportParameters,
+      start = 0,
+      rows = 1000000000,
+      user?: unknown,
+      caller?: ReadCaller
+    ) {
       const reports = this.input.reports;
       const row = await reports.findByKey(brand.id + '_' + name);
       if (!row) throw new ReportConfigServiceError(404, 'Report not found');
@@ -569,23 +877,24 @@ export namespace Services {
       //       Stream the resultset rather than load it in-memory
       let result: ReportResult = new ReportResult();
       if (report.reportSource == ReportSource.database) {
-        if (!report.databaseQuery) {
-          throw new Error(`Report '${name}' is missing databaseQuery config`);
-        }
-        const namedQueryConfig = await this.input.namedQueries.getNamedQueryConfig(
-          brand,
-          report.databaseQuery.queryName
-        );
-        if (!namedQueryConfig) {
-          throw new Error(`Named query '${report.databaseQuery.queryName}' not found`);
-        }
+        const namedQueryConfig = await this.getReportQuery(brand, report);
         const paramMap = this.buildNamedQueryParamMap(req, report);
+        if (namedQueryConfig.source === 'graphql') {
+          if (start !== 0 || req.param('cursor')) throw new ReportConfigServiceError(400, 'REPORT_OFFSET_UNSUPPORTED');
+          return graphqlReportCsv(this.input, brand, report, namedQueryConfig, paramMap, caller, records =>
+            csv.stringify([
+              this.getCSVHeaderRow(report),
+              ...this.getDataRows(report, records, this.buildOptTemplateData(req)),
+            ])
+          );
+        }
         const dbResult = await this.input.namedQueries.performNamedQueryFromConfig(
           this.withReportSort(namedQueryConfig, report, req),
           paramMap,
           brand,
           start,
-          rows
+          rows,
+          user
         );
         result = this.getTranslateDatabaseResultToReportResult(
           dbResult as unknown as ListAPIResponse<Record<string, unknown>>,
@@ -615,16 +924,16 @@ export namespace Services {
       return templateData;
     }
 
-    //TODO: It's public only because we need it at the moment to unit test it
     public getDataRows(
-      report: ReportConfig,
+      report: { columns: ReportConfigColumnDto[] },
       data: Array<Record<string, unknown>>,
-      optTemplateData: Record<string, unknown>
+      optTemplateData: Record<string, unknown>,
+      budget?: NamedQueryExecutionBudget
     ): string[][] {
       const dataRows: string[][] = [];
 
       for (const row of data) {
-        const sanitizedRow = this.getDataRow(row, report.columns, optTemplateData).map(cell => {
+        const sanitizedRow = this.getDataRow(row, report.columns, optTemplateData, budget).map(cell => {
           if (typeof cell === 'string' && /^[=+\-@\t\r\n]/.test(cell)) {
             return "'" + cell;
           }
@@ -638,56 +947,71 @@ export namespace Services {
 
     getDataRow(
       row: Record<string, unknown>,
-      columns: ReportColumnLike[],
-      optTemplateData: Record<string, unknown>
+      columns: ReportConfigColumnDto[],
+      optTemplateData: Record<string, unknown>,
+      budget?: NamedQueryExecutionBudget
     ): string[] {
       const dataRow: string[] = [];
       for (const column of columns) {
-        dataRow.push(this.getColValue(row, column, optTemplateData));
+        dataRow.push(this.getColValue(row, column, optTemplateData, budget));
       }
       return dataRow;
     }
 
-    getColValue(row: Record<string, unknown>, col: ReportColumnLike, optTemplateData: Record<string, unknown>): string {
-      if (col.multivalue) {
+    getColValue(
+      row: Record<string, unknown>,
+      col: ReportConfigColumnDto,
+      optTemplateData: Record<string, unknown>,
+      budget?: NamedQueryExecutionBudget,
+      display = false
+    ): string {
+      if (col.multivalue && (display || !col.format)) {
         const retVal: string[] = [];
         const values = _.get(row, col.property);
-        if (Array.isArray(values)) {
+        if (col.format && !Array.isArray(values))
+          return this.getEntryValue(row, col, undefined, optTemplateData, budget, display) as string;
+        if (Array.isArray(values) || (display && typeof values === 'string')) {
           for (const val of values) {
-            retVal.push(this.getEntryValue(row, col, val, optTemplateData) as string);
+            const entry = this.getEntryValue(row, col, val, optTemplateData, budget, display) as string;
+            retVal.push(entry);
           }
         }
-        return retVal.join('');
+        return retVal.join(display && col.format && Array.isArray(values) && !col.template ? '<br>' : '');
       } else {
-        return this.getEntryValue(row, col, _.get(row, col.property), optTemplateData) as string;
+        return this.getEntryValue(
+          row,
+          col,
+          display ? undefined : _.get(row, col.property),
+          optTemplateData,
+          budget,
+          display
+        ) as string;
       }
     }
 
     getEntryValue(
       row: Record<string, unknown>,
-      col: ReportColumnLike,
+      col: ReportConfigColumnDto,
       val: unknown = undefined,
-      optTemplateData: Record<string, unknown> = {}
+      optTemplateData: Record<string, unknown> = {},
+      budget?: NamedQueryExecutionBudget,
+      display = false
     ) {
       let retVal: unknown = '';
-      const template = this.getExportTemplate(col);
+      const template = display ? (!_.isEmpty(col.template) ? col.template : null) : this.getExportTemplate(col);
       if (template != null) {
-        const data = _.merge({}, row, {
-          recordTableMeta: {
-            col: col,
-            val: val,
-          },
-          optTemplateData: optTemplateData,
-        });
+        const data = { ...row, recordTableMeta: { col, val }, optTemplateData };
 
-        retVal = this.runTemplate(data, { template, noEscape: true });
+        retVal = this.runTemplate(data, { template, noEscape: !display }, {}, undefined, budget);
       } else {
-        retVal = _.get(row, col.property, val);
+        retVal = display && col.multivalue && col.format && val !== undefined ? val : _.get(row, col.property, val);
+        if (display) retVal = reportDisplayValue(retVal, col);
       }
+      if (budget && !budget.output(retVal)) throw new NamedQueryPreviewOutputLimitError();
       return retVal;
     }
 
-    getExportTemplate(col: ReportColumnLike) {
+    getExportTemplate(col: ReportConfigColumnDto) {
       if (!_.isEmpty(col.exportTemplate)) {
         return col.exportTemplate;
       }
@@ -723,14 +1047,19 @@ export namespace Services {
       data: Record<string, unknown>,
       config: TemplateConfig,
       additionalImports: Record<string, unknown> = {},
-      _field: unknown = undefined
+      _field: unknown = undefined,
+      budget?: NamedQueryExecutionBudget
     ) {
       try {
-        const template = this.getCompiledTemplate(config.template, config.noEscape === true);
-        // Build context compatible with the new Handlebars templates
-        // The data is provided as the root context
         const context = _.merge({}, data, additionalImports);
-        const templateRes = template(context);
+        const templateRes = budget
+          ? renderNamedQueryPreviewTemplate(
+              config.template,
+              context,
+              budget.remainingOutputBytes(),
+              config.noEscape === true
+            )
+          : this.getCompiledTemplate(config.template, config.noEscape === true)(context);
 
         // added ability to parse the string template result into JSON
         // requirement: template must return a valid JSON string object
@@ -738,7 +1067,14 @@ export namespace Services {
           return JSON.parse(templateRes);
         }
         return templateRes;
-      } catch (_error) {
+      } catch (error) {
+        if (
+          budget &&
+          (error instanceof NamedQueryPreviewOutputLimitError ||
+            error instanceof RangeError ||
+            error instanceof NamedQueryAssistanceError)
+        )
+          throw error;
         this.input.log.error('ReportsService: Error running template.');
         return '';
       }
@@ -831,16 +1167,29 @@ export namespace Services {
     public async getReportDto(reportModel: ReportModel, brand: BrandingModel): Promise<ReportDto> {
       const report = this.convertLegacyReport(reportModel);
       const source = report.reportSource === ReportSource.database ? ReportSource.database : ReportSource.solr;
-      const query = source === ReportSource.database && report.databaseQuery
-        ? await this.input.namedQueries.getNamedQueryConfig(brand, report.databaseQuery.queryName) : undefined;
-      const fields = reportSortFields(report, query ?? undefined,
-        report.solrQuery ? this.input.config.solr?.cores[report.solrQuery.searchCore]?.schema : undefined);
+      const query =
+        source === ReportSource.database && report.databaseQuery
+          ? await this.input.namedQueries.getNamedQueryConfig(brand, report.databaseQuery.queryName)
+          : undefined;
+      const graphql = query?.source === 'graphql';
+      const fields = reportSortFields(
+        report,
+        graphql ? undefined : (query ?? undefined),
+        report.solrQuery ? this.input.config.solr?.cores[report.solrQuery.searchCore]?.schema : undefined
+      );
       // Deliberate allowlist: report viewers never receive query bodies or connection details.
       return Object.assign(new ReportDto(), {
-        name: report.name, title: report.title, filter: report.filter,
+        name: report.name,
+        title: report.title,
+        filter: report.filter,
         reportSource: source,
-        databaseQuery: source === ReportSource.database && report.databaseQuery ? { queryName: report.databaseQuery.queryName } : null,
-        columns: report.columns.map(column => ({ ...column, sortable: fields.has(column.property) }))
+        querySource: graphql ? 'graphql' : source,
+        ...(graphql ? { exportMaxRows: graphqlReportLimits(this.input.config.recordGraphql).maxRows } : {}),
+        databaseQuery:
+          source === ReportSource.database && report.databaseQuery
+            ? { queryName: report.databaseQuery.queryName }
+            : null,
+        columns: report.columns.map(column => ({ ...column, sortable: !graphql && fields.has(column.property) })),
       });
     }
 

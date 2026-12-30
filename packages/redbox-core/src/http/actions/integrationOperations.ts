@@ -128,7 +128,7 @@ export function sendNotification(
   req: ReferenceRequest,
   contract: Contract
 ): Promise<ReferenceResult> {
-  return administer(input, req, contract, 'sendNotification', async ({ input, req, body }) => {
+  return administer(input, req, contract, 'sendNotification', async ({ input, req, body, brand }) => {
     const payload = body as Record<string, unknown>;
     if (
       !payload.to ||
@@ -151,7 +151,8 @@ export function sendNotification(
         template: payload.template,
       },
       {},
-      payload.data as Record<string, unknown> | undefined
+      payload.data as Record<string, unknown> | undefined,
+      { brandId: brand.id }
     );
     if (!options.templateRendered) throw new Error('Template unavailable');
     const built = await referenceValue(options.templateRendered);
@@ -164,9 +165,9 @@ export function sendNotification(
       input.email.sendMessage(
         options.toRendered,
         String(built.body),
-        options.subjectRendered,
+        (built.subject as string | undefined) ?? options.subjectRendered,
         options.fromRendered,
-        options.formatRendered,
+        (built.format as string | undefined) ?? options.formatRendered,
         options.ccRendered,
         options.bccRendered,
         typeof replyTo === 'string' ? { replyTo } : undefined

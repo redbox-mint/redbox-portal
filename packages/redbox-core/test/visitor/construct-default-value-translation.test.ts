@@ -76,6 +76,7 @@ describe('Form delivery answer values', () => {
           createBundle: writeBundle,
           reviseBundle: writeBundle,
           setEnabled: writeBundle,
+          setDisplayName: writeBundle,
         },
       },
     });
@@ -88,7 +89,7 @@ describe('Form delivery answer values', () => {
     const form = { name: 'dataset', configuration };
     const translationCalls: string[] = [];
     const forms = new Forms({
-      log: nothingLogger, defaultBrand: () => brand, vocabulary: {},
+      config: {}, log: nothingLogger, defaultBrand: () => brand, vocabulary: {},
       translate: (key: string, brandName: string) => {
         translationCalls.push(key);
         return translation.formDefault(key, brandName);
@@ -183,7 +184,7 @@ describe('Form delivery answer values', () => {
       data: form, formMode: 'edit', translate: key => translation.formDefault(key, brand.name),
     });
     const [group, repeatable] = result.componentDefinitions;
-    expect((group.model?.config as { value: unknown }).value).to.deep.equal(resolved);
+    expect(group.model?.config?.value).to.deep.equal(resolved);
     expect((repeatable.component.config as { elementTemplate: { model: { config: { newEntryValue: unknown } } } })
       .elementTemplate.model.config.newEntryValue).to.deep.equal(resolved);
     expect(form.componentDefinitions[0].model.config?.defaultValue).to.equal(authored);

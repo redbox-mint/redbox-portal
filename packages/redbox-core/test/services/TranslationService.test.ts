@@ -55,6 +55,7 @@ describe('TranslationService', function () {
     repositoryFixtures.I18nBundle = mockI18nBundle;
     collaborators.BrandingService = {
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
+      getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrandNameFromReq: sinon.stub().returns('default'),
       getAvailable: sinon.stub().returns(['default']),
     };
@@ -73,6 +74,7 @@ describe('TranslationService', function () {
       log: fixture.log,
       config: fixture.config,
       getBrand: (name: string) => collaborators.BrandingService.getBrand(name),
+      getBrandById: (id: string) => collaborators.BrandingService.getBrandById(id),
       availableBrands: () => collaborators.BrandingService.getAvailable(),
     });
   });
@@ -217,6 +219,8 @@ describe('TranslationService', function () {
       await TranslationService.reloadResources('brand-1');
 
       expect(clearStub.calledWith('brand-1')).to.be.true;
+      expect(collaborators.BrandingService.getBrandById.calledOnceWithExactly('brand-1')).to.be.true;
+      expect(collaborators.BrandingService.getBrand.called).to.be.false;
 
       clearStub.restore();
     });

@@ -16,6 +16,8 @@ export interface ReportFilterConfig {
 }
 
 export interface ReportColumnConfig {
+  format?: 'text' | 'date' | 'datetime';
+  valueLabels?: { value: string; label: string }[];
   label: string;
   property: string;
   template?: string;
@@ -24,6 +26,7 @@ export interface ReportColumnConfig {
 }
 
 export interface ReportDatabaseQuery {
+  queryVersion?: string;
   queryName: string;
 }
 

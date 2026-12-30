@@ -132,10 +132,10 @@ describe('NavigationService', function () {
 
       expect(config).to.have.property('sections');
       expect(config.sections).to.be.an('array');
-      const analyzeSection = config.sections.find((section: any) => section.id === 'analyze');
-      expect(analyzeSection?.items).to.deep.include({
+      const recordsSection = config.sections.find((section: any) => section.id === 'records');
+      expect(recordsSection?.items).to.deep.include({
         id: 'harvest-runs',
-        labelKey: 'menu-harvest-runs',
+        labelKey: 'admin-nav-harvest-runs',
         href: '/admin/harvest-runs',
       });
     });
@@ -245,6 +245,64 @@ describe('NavigationService', function () {
       expect(result).to.have.property('footerLinks');
       expect(result.header).to.have.property('title');
       expect(result.header).to.have.property('iconClass');
+    });
+
+    for (const [path, active] of [
+      ['/dashboard/party', 'parties'],
+      ['/admin/parties/', 'parties'],
+      ['/admin/report/usage', 'reports'],
+    ]) {
+      it(`marks the canonical sidebar destination for ${path}`, async function () {
+        fixture.config.brandingAware = sinon.stub().returns({
+          adminSidebar: {
+            sections: [
+              {
+                id: 'custom',
+                titleKey: 'custom',
+                items: [
+                  { href: '/admin/parties', labelKey: 'parties' },
+                  { href: '/admin/reports', labelKey: 'reports' },
+                  { href: '/admin/roles', labelKey: 'restricted', requiredRoles: ['Admin'] },
+                ],
+              },
+            ],
+          },
+        });
+        collaborators.UsersService.hasRole.returns(false);
+        const result = await forRequest({
+          isAuthenticated: () => true,
+          user: { roles: [] },
+          path: '/default/portal' + path,
+        }).resolveAdminSidebar();
+        const items = result.sections[0].items;
+        expect(items.map((item: any) => item.label)).to.deep.equal(['parties', 'reports']);
+        expect(items.filter((item: any) => item.active).map((item: any) => item.label)).to.deep.equal([active]);
+      });
+    }
+
+    it('hides saved MCP links until the deployment and active brand are enabled', async function () {
+      fixture.config.brandingAware = sinon.stub().returns({
+        adminSidebar: {
+          sections: [
+            {
+              id: 'integrations',
+              titleKey: 'integrations',
+              items: [{ id: 'legacy', href: '/admin/mcp', labelKey: 'setup' }],
+            },
+          ],
+        },
+      });
+      const links = async () =>
+        (
+          await forRequest({
+            isAuthenticated: () => true,
+            user: { roles: ['Librarians'] },
+            path: '/default/portal/admin/mcp',
+          }).resolveAdminSidebar()
+        ).sections.flatMap((section: any) => section.items.map((item: any) => item.href));
+      expect(await links()).not.to.include('/default/portal/admin/mcp');
+      input.mcpEnabled = true;
+      expect(await links()).to.include('/default/portal/admin/mcp');
     });
 
     it('should return minimal sidebar on error', async function () {

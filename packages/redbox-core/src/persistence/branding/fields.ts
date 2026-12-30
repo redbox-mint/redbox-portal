@@ -16,6 +16,8 @@ export const brandingFields: Record<BrandingCollection, Record<string, BrandingF
     favicon: { type: 'json' },
     typeface: { type: 'json' },
     draftTypeface: { type: 'json' },
+    draftImages: { type: 'json' },
+    imageCleanup: { type: 'json' },
     draftRevision: { type: 'number', default: 0 },
   },
   brandingconfighistory: {
@@ -25,6 +27,7 @@ export const brandingFields: Record<BrandingCollection, Record<string, BrandingF
     css: { type: 'string' },
     variables: { type: 'json' },
     typeface: { type: 'json' },
+    images: { type: 'json' },
     actorId: { type: 'string' },
     actorDisplayName: { type: 'string' },
     restoredFromVersion: { type: 'number' },

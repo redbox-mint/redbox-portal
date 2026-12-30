@@ -31,6 +31,11 @@ describe('admin API docs', function () {
       action: 'render',
       view: 'admin/api-docs',
     });
+    expect(pageRoutes.find(route => route.path === '/:branding/:portal/admin/api-docs/reference')).to.deep.include({
+      controller: 'RenderViewController',
+      action: 'render',
+      view: 'admin/api-docs-reference',
+    });
     expect(
       brandingDeliveryRoutes.find(route => route.path === '/:branding/:portal/admin/api-docs/openapi.json')
     ).to.deep.include({
@@ -77,26 +82,28 @@ describe('admin API docs', function () {
   it('keeps the EJS view self-contained and local to the portal', function () {
     const viewPath = path.resolve(
       sourceDirectory(import.meta.dirname),
-      '../../../../views/default/default/admin/api-docs.ejs'
+      '../../../../views/default/default/admin/api-docs-reference.ejs'
     );
     const contents = fs.readFileSync(viewPath, 'utf8');
 
     expect(contents).to.include('<!doctype html>');
     expect(contents).to.include('/default/default/js/admin-api-docs-init.js');
-    expect(contents).to.include('/default/default/js/admin-api-docs-bootstrap.js');
+    expect(contents).to.include('/default/default/js/admin-api-docs-load.js');
     expect(contents).to.include('/admin/api-docs/openapi.json');
-    expect(contents).to.include('/default/default/js/redoc.standalone.js');
+    const wrapper = fs.readFileSync(path.resolve(path.dirname(viewPath), 'api-docs.ejs'), 'utf8');
+    expect(wrapper).to.include('layout/start.ejs');
+    expect(wrapper).to.include('/admin/api-docs/reference');
+    expect(wrapper).to.include('/api-docs.yaml');
+    expect(wrapper).to.include('/api-docs.json');
     expect(contents).to.not.include('cdn.redoc.ly');
   });
 
   it('loads the Redoc 3 ES module bundle through a module bootstrap', function () {
-    const viewPath = path.resolve(
+    const loadPath = path.resolve(
       sourceDirectory(import.meta.dirname),
-      '../../../../views/default/default/admin/api-docs.ejs'
+      '../../../../assets/default/default/js/admin-api-docs-load.js'
     );
-    const view = fs.readFileSync(viewPath, 'utf8');
-    expect(view).to.match(/js\/redoc\.standalone\.js" type="module"/);
-    expect(view).to.match(/js\/admin-api-docs-bootstrap\.js" type="module"/);
+    expect(fs.readFileSync(loadPath, 'utf8')).to.include("import('./admin-api-docs-bootstrap.js')");
 
     const bootstrapPath = path.resolve(
       sourceDirectory(import.meta.dirname),

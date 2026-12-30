@@ -1,0 +1,34 @@
+{
+  "name": "@researchdatabox/redbox-mcp",
+  "version": "0.0.1",
+  "description": "Authenticated MCP reporting adapter for ReDBox",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "license": "GPL-3.0",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.test.json && mocha --no-config --fail-zero --timeout 10000 \"dist-test/test/**/*.test.js\"",
+    "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
+    "example:client": "tsc -p tsconfig.test.json && node dist-test/examples/client.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.3.0",
+    "@researchdatabox/redbox-core": "file:../redbox-core",
+    "jose": "6.2.12",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.3.0",
+    "@types/mocha": "10.0.10",
+    "@types/node": "24.12.4",
+    "mocha": "11.7.6",
+    "typescript": "5.9.3",
+    "mongodb": "7.10.1",
+    "@researchdatabox/sails-ng-common": "file:../sails-ng-common"
+  },
+  "type": "module"
+}

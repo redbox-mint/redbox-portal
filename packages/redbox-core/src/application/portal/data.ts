@@ -23,7 +23,7 @@ import { Services as Records, type RecordPipelineInput } from '../../records/Rec
 import { Services as Workspaces } from '../../workspaces/Workspaces.js';
 import { Services as WorkspaceWorkers } from '../../workspaces/WorkspaceAsync.js';
 import { RecordTriggers } from '../../records/RecordTriggers.js';
-import { Services as WorkflowTriggers } from '../../records/WorkflowTriggers.js';
+import { Services as WorkflowTriggers, type WorkflowTriggersInput } from '../../records/WorkflowTriggers.js';
 import { Services as Rva } from '../../vocabulary/RvaImport.js';
 import { Services as Progress } from '../../progress/Asynchs.js';
 import { Services as Harvest } from '../../records/HarvestRuns.js';
@@ -67,6 +67,7 @@ export function portalDataPlan(
   config: Readonly<PortalConfiguration>,
   log: ILogger,
   input: {
+    queryPortal(): import('./application.js').PortalApplicationContext;
     readonly contributors?: readonly import('../../record-contract/index.js').RecordContractContributorRegistration[];
     readonly models: ConfigModelRegistry;
     readonly forms: Readonly<Record<string, unknown>>;
@@ -87,6 +88,7 @@ export function portalDataPlan(
     return storage;
   };
   const reference: ReturnType<typeof portalReferencePlan> = portalReferencePlan(owner, config, log, {
+    queryPortal: input.queryPortal,
     storage: getStorage,
     disks: () => disks.get(),
     records: () => records.get(),
@@ -279,7 +281,7 @@ export function portalDataPlan(
       resolveHook: name => input.resolveHook(name),
     })
   );
-  const workflowTriggers = portalDomain(
+  const workflowTriggers: PortalDomainPlan<WorkflowTriggersInput, WorkflowTriggers.Trigger> = portalDomain(
     'workflowTriggers',
     ['records'],
     (input: ConstructorParameters<typeof WorkflowTriggers.Trigger>[0]) => new WorkflowTriggers.Trigger(input),
@@ -287,6 +289,11 @@ export function portalDataPlan(
     (value): value is WorkflowTriggers.Trigger => value instanceof WorkflowTriggers.Trigger,
     () => ({
       log,
+      defaultPortal: config.auth.defaultPortal,
+      calendarTimeZone: config.record.calendarTimeZone,
+      get audits(): WorkflowTriggersInput['audits'] {
+        return input.queryPortal().providers.audits.get();
+      },
       records: records.get(),
       translation: reference.translation.get(),
       brand: id => reference.branding.get().getBrandById(id) ?? reference.branding.get().getBrand(id),

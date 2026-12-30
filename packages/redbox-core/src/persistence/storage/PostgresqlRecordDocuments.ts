@@ -1,4 +1,5 @@
 import { dateOperators, type RecordDateFilter } from './recordDateFilters.js';
+import { previewFailure, previewMilliseconds, type PreviewBudget } from './recordPreview.js';
 import { ObjectId } from 'mongodb';
 import {
   postgresqlAffectedRows,
@@ -35,13 +36,14 @@ const recordTables = {
       'previousWorkflow',
       'notification',
       'figshareSyncIntent',
+      'savedRevisionHookIntent',
       'harvestSource',
     ],
   },
   deletedrecord: {
     text: ['incarnationId', 'brandId', 'lifecycleState', 'dateDeleted', 'updatedAt'],
     number: ['revision'],
-    json: ['lifecycleOperation', 'deletedRecordMetadata'],
+    json: ['lifecycleOperation', 'deletedRecordMetadata', 'deletedBy'],
   },
   recordidentity: { text: ['incarnationId'], number: [], json: [] },
 } satisfies Record<string, Record<ColumnType, string[]>>;
@@ -82,6 +84,7 @@ export interface PostgresqlRecordListOptions {
   skip?: number;
   limit?: number;
   snapshot?: boolean;
+  previewBudget?: PreviewBudget;
 }
 
 /** Prisma handles typed inserts. Bound SQL supplies atomic returning mutations and document predicates. */
@@ -136,6 +139,21 @@ export function postgresqlRecordDocuments(client: PostgresqlPrismaClient, name: 
     }
     return terms.join(' AND ');
   };
+  const readRows = async <Row extends Document>(text: string, values: readonly unknown[], budget?: PreviewBudget) => {
+    if (!budget) return postgresqlRows<Row>(client, text, values);
+    // A transaction pins one connection and resets the setting on commit or rollback.
+    // Calculate a fresh deadline after pool acquisition for each count and page.
+    return client
+      .transaction(async tx => {
+        await postgresqlAffectedRows(tx, 'SET TRANSACTION READ ONLY');
+        await postgresqlRows(tx, "SELECT set_config('statement_timeout', $1, true)", [
+          String(previewMilliseconds(budget)),
+        ]);
+        previewMilliseconds(budget);
+        return postgresqlRows<Row>(tx, text, values);
+      })
+      .catch(previewFailure);
+  };
   const list = async <T = Document>(criteria: Document, options: PostgresqlRecordListOptions = {}): Promise<T[]> => {
     const query = new PostgresqlPredicates();
     const where = readWhere(query, criteria, options.dates);
@@ -158,8 +176,7 @@ export function postgresqlRecordDocuments(client: PostgresqlPrismaClient, name: 
       .filter(Boolean);
     const skip = count(options.skip),
       limit = count(options.limit);
-    const rows = await postgresqlRows<Document>(
-      client,
+    const rows = await readRows<Document>(
       'SELECT r.* FROM ' +
         table +
         ' AS r WHERE ' +
@@ -167,7 +184,8 @@ export function postgresqlRecordDocuments(client: PostgresqlPrismaClient, name: 
         (sort.length ? ' ORDER BY ' + sort.join(', ') : '') +
         (limit ? ' LIMIT ' + query.bind(limit) + '::bigint' : '') +
         (skip ? ' OFFSET ' + query.bind(skip) + '::bigint' : ''),
-      query.values
+      query.values,
+      options.previewBudget
     );
     return rows.map(row => document(row, options.snapshot ?? false, active) as T);
   };
@@ -341,13 +359,13 @@ export function postgresqlRecordDocuments(client: PostgresqlPrismaClient, name: 
       return { modifiedCount: result.rowCount ?? 0 };
     },
     deleteOne: remove,
-    async count(criteria: Document, dates?: readonly RecordDateFilter[]) {
+    async count(criteria: Document, dates?: readonly RecordDateFilter[], previewBudget?: PreviewBudget) {
       const query = new PostgresqlPredicates();
       const where = readWhere(query, criteria, dates);
-      const rows = await postgresqlRows<{ total: number }>(
-        client,
+      const rows = await readRows<{ total: number }>(
         'SELECT count(*) AS total FROM ' + table + ' AS r WHERE ' + where,
-        query.values
+        query.values,
+        previewBudget
       );
       return Number(rows[0].total);
     },

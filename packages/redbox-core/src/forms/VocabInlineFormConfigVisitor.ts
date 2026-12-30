@@ -1,4 +1,10 @@
 import {
+  type CheckboxWithDetailsFormComponentDefinitionOutline,
+  checkCheckboxWithDetailsOptions,
+  type QuestionTreeFieldComponentDefinitionOutline,
+  type QuestionTreeFormComponentDefinitionOutline,
+} from '@researchdatabox/sails-ng-common';
+import {
   type AccordionFieldComponentDefinitionOutline,
   type AccordionFormComponentDefinitionOutline,
   type AccordionPanelFieldComponentDefinitionOutline,
@@ -11,7 +17,9 @@ import {
   type DropdownOption,
   type FormConfigOutline,
   FormConfigVisitor,
-  hasAvailableOption, hasAvailableTreeOption, checkboxTreeStoredCode,
+  hasAvailableOption,
+  hasAvailableTreeOption,
+  checkboxTreeStoredCode,
   type FormComponentDefinitionOutline,
   type HistoricalVocabMode,
   type GroupFieldComponentDefinitionOutline,
@@ -53,13 +61,37 @@ type ComponentConfigWithInlineVocab = {
 type ResolveVocabsOptions = {
   includeHistoricalValues?: boolean;
   resolveReferences?: 'flat' | 'all';
+  /** View, contract compilation and validated writes also resolve editor-loaded choices. */
+  resolveDeferredCheckboxDetails?: boolean;
+  checkboxDetailsOnly?: boolean;
+  /** Limit checkbox resolution to the requested vocabulary references. */
+  checkboxVocabFilter?: (vocabRef: string) => boolean;
+  /** Leave failed checkbox reads to normal validation or to stored-answer presentation. */
+  checkboxLookupFallback?: {
+    onMissingVocabulary?: (field: string) => void;
+    onReadFailure?: (field: string) => void;
+  };
 };
+
+class VocabularyEntriesReadError extends Error {}
+class VocabularyNotFoundError extends Error {}
+
+export function checkboxPresentationLookupFallback(logger: ILogger): ResolveVocabsOptions['checkboxLookupFallback'] {
+  return {
+    onMissingVocabulary: field =>
+      logger.warn(`The checkbox vocabulary for '${field}' is missing. Showing stored answers for this record.`),
+  };
+}
 
 export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
   protected override logName = 'VocabInlineFormConfigVisitor';
   private branding = '';
   private includeHistoricalValues = false;
   private resolveReferences?: ResolveVocabsOptions['resolveReferences'];
+  private resolveDeferredCheckboxDetails = false;
+  private checkboxDetailsOnly = false;
+  private checkboxVocabFilter?: ResolveVocabsOptions['checkboxVocabFilter'];
+  private checkboxLookupFallback?: ResolveVocabsOptions['checkboxLookupFallback'];
   private pendingResolutions: Promise<void>[] = [];
 
   constructor(
@@ -82,6 +114,10 @@ export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
     this.branding = branding;
     this.includeHistoricalValues = options?.includeHistoricalValues === true;
     this.resolveReferences = options?.resolveReferences;
+    this.resolveDeferredCheckboxDetails = options?.resolveDeferredCheckboxDetails === true;
+    this.checkboxDetailsOnly = options?.checkboxDetailsOnly === true;
+    this.checkboxVocabFilter = options?.checkboxVocabFilter;
+    this.checkboxLookupFallback = options?.checkboxLookupFallback;
     this.pendingResolutions = [];
     await form.accept(this);
     await Promise.all(this.pendingResolutions);
@@ -111,6 +147,67 @@ export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
     item: CheckboxInputFormComponentDefinitionOutline
   ): Promise<void> {
     await this.enqueueIfInlineVocab(item, item.component?.config, false);
+  }
+
+  override async visitCheckboxWithDetailsFormComponentDefinition(
+    item: CheckboxWithDetailsFormComponentDefinitionOutline
+  ): Promise<void> {
+    const config = item.component.config;
+    if (
+      !config?.vocabRef ||
+      (!config.inlineVocab && !this.resolveDeferredCheckboxDetails) ||
+      this.checkboxVocabFilter?.(config.vocabRef) === false
+    )
+      return;
+    const fallback = this.checkboxLookupFallback;
+    const lookup = this.fetchAllEntries(this.branding, config.vocabRef, true, false, fallback !== undefined);
+    this.enqueueResolution(
+      lookup.then(
+        entries => {
+          config.options = (entries ?? []).map(entry => ({
+            label: entry.label,
+            value: entry.value,
+            ...(entry.historical ? { historical: true } : {}),
+          }));
+          // Keep retired entries available to nested repeatable instances. The editor
+          // filters the options against the selected codes in each actual instance.
+          const unmatched = checkCheckboxWithDetailsOptions(config);
+          if (unmatched.length) {
+            this.logger.warn(
+              `CheckboxWithDetails '${item.name}': vocabulary '${config.vocabRef}' has no entries for detail mappings ${JSON.stringify(unmatched)}.`
+            );
+          }
+        },
+        error => {
+          if (error instanceof VocabularyNotFoundError && fallback?.onMissingVocabulary) {
+            fallback.onMissingVocabulary(item.name ?? '');
+            return;
+          }
+          if (!fallback || !(error instanceof VocabularyEntriesReadError)) throw error;
+          fallback.onReadFailure?.(item.name ?? '');
+          this.logger.warn(error.message);
+          this.logger.debug(error.cause);
+        }
+      )
+    );
+  }
+
+  override async visitQuestionTreeFormComponentDefinition(
+    item: QuestionTreeFormComponentDefinitionOutline
+  ): Promise<void> {
+    await item.component.accept(this);
+  }
+
+  override async visitQuestionTreeFieldComponentDefinition(
+    item: QuestionTreeFieldComponentDefinitionOutline
+  ): Promise<void> {
+    const previous = this.checkboxDetailsOnly;
+    this.checkboxDetailsOnly = true;
+    try {
+      for (const def of item.config?.componentDefinitions ?? []) await def.accept(this);
+    } finally {
+      this.checkboxDetailsOnly = previous;
+    }
   }
 
   override async visitCheckboxTreeFormComponentDefinition(
@@ -191,11 +288,17 @@ export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
     treeMode: boolean
   ): Promise<void> {
     const resolveReference = this.resolveReferences === 'all' || (this.resolveReferences === 'flat' && !treeMode);
-    if (!componentConfig?.vocabRef || (!componentConfig.inlineVocab && !resolveReference)) {
+    if (this.checkboxDetailsOnly || !componentConfig?.vocabRef || (!componentConfig.inlineVocab && !resolveReference)) {
       return;
     }
 
-    this.pendingResolutions.push(this.resolveInlineVocab(definition, componentConfig, treeMode));
+    this.enqueueResolution(this.resolveInlineVocab(definition, componentConfig, treeMode));
+  }
+
+  private enqueueResolution(resolution: Promise<void>): void {
+    // Traversal can await another field before Promise.all observes this result.
+    void resolution.catch(() => undefined);
+    this.pendingResolutions.push(resolution);
   }
 
   private async resolveInlineVocab(
@@ -224,27 +327,49 @@ export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  async choiceAvailability(brand: string, reference: string, configs: readonly {
-    tree: boolean; leafOnly: boolean; maxDepth: number;
-  }[]): Promise<Array<boolean | undefined>> {
-    const entries = (await this.fetchAllEntries(brand, reference, false, true))?.filter(entry => !this.isHistorical(entry));
+  async choiceAvailability(
+    brand: string,
+    reference: string,
+    configs: readonly {
+      tree: boolean;
+      leafOnly: boolean;
+      maxDepth: number;
+    }[]
+  ): Promise<Array<boolean | undefined>> {
+    const entries = (await this.fetchAllEntries(brand, reference, false, true))?.filter(
+      entry => !this.isHistorical(entry)
+    );
     const tree = entries && configs.some(config => config.tree) ? this.buildTreeData(entries, {}) : [];
-    return configs.map(config => entries === undefined ? undefined : config.tree
-      ? hasAvailableTreeOption(tree, config.leafOnly, config.maxDepth)
-      : hasAvailableOption(entries));
+    return configs.map(config =>
+      entries === undefined
+        ? undefined
+        : config.tree
+          ? hasAvailableTreeOption(tree, config.leafOnly, config.maxDepth)
+          : hasAvailableOption(entries)
+    );
   }
 
-  async ruleChoiceAvailability(brand: string, reference: string, checks: readonly {
-    code: string; tree: boolean; leafOnly: boolean; maxDepth: number;
-  }[]): Promise<Array<{ available: boolean; label?: string } | undefined>> {
+  async ruleChoiceAvailability(
+    brand: string,
+    reference: string,
+    checks: readonly {
+      code: string;
+      tree: boolean;
+      leafOnly: boolean;
+      maxDepth: number;
+    }[]
+  ): Promise<Array<{ available: boolean; label?: string } | undefined>> {
     const entries = await this.fetchAllEntries(brand, reference, true, true);
     const active = entries?.filter(entry => !this.isHistorical(entry));
     const tree = active && checks.some(check => check.tree) ? this.buildTreeData(active, {}) : [];
     return checks.map(({ code, tree: useTree, leafOnly, maxDepth }) => {
       if (!active) return undefined;
-      const contains = (nodes: CheckboxTreeNode[], depth: number): boolean => nodes.some(node =>
-        (!node.disabled && (!leafOnly || !node.children?.length) && checkboxTreeStoredCode(node) === code) ||
-        ((!maxDepth || depth < maxDepth) && contains(node.children ?? [], depth + 1)));
+      const contains = (nodes: CheckboxTreeNode[], depth: number): boolean =>
+        nodes.some(
+          node =>
+            (!node.disabled && (!leafOnly || !node.children?.length) && checkboxTreeStoredCode(node) === code) ||
+            ((!maxDepth || depth < maxDepth) && contains(node.children ?? [], depth + 1))
+        );
       const available = useTree ? contains(tree, 1) : active.some(entry => entry.value === code);
       const label = entries?.find(entry => entry.value === code)?.label;
       return { available, label: label == null ? undefined : String(label) };
@@ -255,22 +380,28 @@ export class VocabInlineFormConfigVisitor extends FormConfigVisitor {
     branding: string,
     vocabRef: string,
     includeHistoricalValues = this.includeHistoricalValues,
-    allowMissing = this.resolveReferences !== undefined
+    allowMissing = this.resolveReferences !== undefined,
+    identifyReadFailures = false
   ): Promise<VocabularyEntryAttributes[] | undefined> {
     const allEntries: VocabularyEntryAttributes[] = [];
     const limit = 1000;
     let offset = 0;
     let total: number | null = null;
+    const getEntries = this.input.getEntries.bind(this.input);
 
     while (total === null || allEntries.length < total) {
-      const response = await this.input.getEntries(branding, vocabRef, {
-        limit,
-        offset,
-        includeHistoricalValues,
-      });
+      let response: Awaited<ReturnType<InlineVocabularyInput['getEntries']>>;
+      try {
+        response = await getEntries(branding, vocabRef, { limit, offset, includeHistoricalValues });
+      } catch (cause) {
+        if (!identifyReadFailures) throw cause;
+        throw new VocabularyEntriesReadError(`Could not read vocabulary '${vocabRef}' for branding '${branding}'.`, {
+          cause,
+        });
+      }
       if (!response) {
         if (allowMissing) return undefined;
-        throw new Error(`Inline vocabulary '${vocabRef}' was not found for branding '${branding}'`);
+        throw new VocabularyNotFoundError(`Inline vocabulary '${vocabRef}' was not found for branding '${branding}'`);
       }
       const pageEntries = response.entries ?? [];
       allEntries.push(...pageEntries);

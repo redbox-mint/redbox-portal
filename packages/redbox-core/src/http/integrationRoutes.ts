@@ -1,3 +1,6 @@
+import { generationRoutes } from './generationRoutes.js';
+import { generationModelAdminRoutes } from '../api-routes/groups/ai-models.js';
+import { generationProfileAdminRoutes } from '../api-routes/groups/ai-profiles.js';
 import type { ApiRouteDefinition } from '../api-routes/types.js';
 import type { BrandingOperationsInput } from './actions/brandingOperations.js';
 import type { ReferenceRequest, ReferenceResult } from './actions/reference.js';
@@ -8,9 +11,13 @@ import { vocabularyApiRoutes } from '../api-routes/groups/vocabulary.js';
 import { importVocabularyRoute, syncVocabularyRoute } from '../api-routes/groups/vocabulary.js';
 import { brandingApiRoutes, brandingPreviewRoute } from '../api-routes/groups/branding.js';
 import { figshareCrosswalkApiRoutes } from '../api-routes/groups/figshare-crosswalks.js';
+import { adminTranslationApiRoutes } from '../api-routes/groups/admin-translation.js';
+import { figshareAdminApiRoutes } from '../api-routes/groups/figshare-admin.js';
+import { partyImportApiRoutes } from '../api-routes/groups/party-import.js';
 import { figshareVocabularyApiRoutes } from '../api-routes/groups/figshare-vocabulary.js';
 import { indexRecordRoute, indexAllRecordsRoute, removeAllIndexedRoute } from '../api-routes/groups/search.js';
 import { sendNotificationRoute } from '../api-routes/groups/notifications.js';
+import { emailTemplateDeclarations } from './emailRoutes.js';
 const apiRoutes = vocabularyApiRoutes.filter(r => !['import', 'sync'].includes(r.action));
 export const vocabularyAdministrationRoutes = [
   ...apiRoutes,
@@ -36,7 +43,7 @@ const api = brandingApiRoutes.filter(r => !['uploadFace', 'logo', 'favicon'].inc
 export const brandingOperationRoutes = [
   ...api,
   ...api
-    .filter(r => r.action !== 'history')
+    .filter(r => r.action !== 'history' && r.path.includes('/api/branding/'))
     .map(r => ({
       ...r,
       path: r.path.replace('/api/branding/', '/app/branding/'),
@@ -78,6 +85,21 @@ export const formVocabularyRoutes = [
   })),
   { method: 'get' as const, path: '/:branding/:portal/user/find', controller: 'UserController', action: 'find' },
 ];
+const savedGridRoutes = [
+  ['get', '', 'list'],
+  ['post', '', 'create'],
+  ['get', '/schema', 'schema'],
+  ['get', '/scopes/:recordType', 'stages'],
+  ['get', '/:gridId', 'read'],
+  ['put', '/:gridId', 'update'],
+  ['delete', '/:gridId', 'remove'],
+] as const;
+export const savedGridDeclarations = savedGridRoutes.map(([method, suffix, action]) => ({
+  method,
+  path: '/:branding/:portal/app/data-grids' + suffix,
+  controller: 'SavedGridController',
+  action,
+}));
 export interface IntegrationPreparation {
   readonly request: RequestPreparation<BrandingOperationsInput>;
   failure(input: BrandingOperationsInput, request: ReferenceRequest, error: unknown): ReferenceResult;
@@ -89,6 +111,14 @@ export const integrationDeclarations: readonly (ApiRouteDefinition & {
   ...vocabularyIntegrationRoutes,
   ...brandingOperationRoutes,
   ...figshareAdministrationRoutes,
+  ...figshareAdminApiRoutes,
+  ...partyImportApiRoutes,
+  ...generationRoutes,
+  ...adminTranslationApiRoutes,
+  ...generationModelAdminRoutes,
+  ...generationProfileAdminRoutes,
   ...integrationOperationRoutes,
+  ...savedGridDeclarations,
+  ...emailTemplateDeclarations,
   ...formVocabularyRoutes,
 ];

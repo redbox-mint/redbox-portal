@@ -44,6 +44,10 @@ export function portalRecordOperations(input: {
       input.triggers().removeWorkspaceFromRecord(...args),
     'record.updateNotificationLog': (...args: Parameters<Records.Records['updateNotificationLog']>) =>
       input.records().updateNotificationLog(...args),
+    'workflow.normalizeDateOnlyFields': (...args: Parameters<Workflows.Trigger['normalizeDateOnlyFields']>) =>
+      input.workflows().normalizeDateOnlyFields(...args),
+    'workflow.validateRelatedRecordAccess': (...args: Parameters<Workflows.Trigger['validateRelatedRecordAccess']>) =>
+      input.workflows().validateRelatedRecordAccess(...args),
     'workflow.transition': (...args: Parameters<Workflows.Trigger['transitionWorkflow']>) =>
       input.workflows().transitionWorkflow(...args),
     'workflow.runHooksSync': (...args: Parameters<Workflows.Trigger['runHooksSync']>) =>
@@ -56,6 +60,19 @@ export function portalRecordOperations(input: {
       input.workflows().validateFieldsUsingTemplate(...args),
     'workflow.validateFieldMapUsingRegex': (...args: Parameters<Workflows.Trigger['validateFieldMapUsingRegex']>) =>
       input.workflows().validateFieldMapUsingRegex(...args),
+    'workflow.requireRelatedRecordEditAccess': (
+      ...args: Parameters<Workflows.Trigger['requireRelatedRecordEditAccess']>
+    ) => input.workflows().requireRelatedRecordEditAccess(...args),
+    'workflow.linkChildToParentRecord': (...args: Parameters<Workflows.Trigger['linkChildToParentRecord']>) =>
+      input.workflows().linkChildToParentRecord(...args),
+    'workflow.preserveSavedFields': (...args: Parameters<Workflows.Trigger['preserveSavedFields']>) =>
+      input.workflows().preserveSavedFields(...args),
+    'workflow.hydrateFromRelatedRecord': (...args: Parameters<Workflows.Trigger['hydrateFromRelatedRecord']>) =>
+      input.workflows().hydrateFromRelatedRecord(...args),
+    'workflow.patchRecordFields': (...args: Parameters<Workflows.Trigger['patchRecordFields']>) =>
+      input.workflows().patchRecordFields(...args),
+    'workflow.rejectOperation': (...args: Parameters<Workflows.Trigger['rejectOperation']>) =>
+      input.workflows().rejectOperation(...args),
     'workflow.runTemplatesOnRelatedRecord': (...args: Parameters<Workflows.Trigger['runTemplatesOnRelatedRecord']>) =>
       input.workflows().runTemplatesOnRelatedRecord(...args),
     'email.sendRecordNotification': (...args: Parameters<Email.Email['sendRecordNotification']>) =>

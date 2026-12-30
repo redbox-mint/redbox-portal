@@ -1,3 +1,6 @@
+import { portalRecordGraphql } from './recordGraphql.js';
+import { portalSavedGrids } from './savedGrids.js';
+import { normalizeRecordRelations } from '../../config/recordtype.config.js';
 import { getBrandingPositiveInt } from '../../config/branding.config.js';
 import { validators } from '../../config/validators.config.js';
 import path from 'node:path';
@@ -7,6 +10,7 @@ import type { PortalConfiguration } from '../../configuration/portal.js';
 import type { PersistenceOwner } from '../../persistence/owner.js';
 import {
   runAcceptedPersistenceWork,
+  mongoGridFSDatabase,
   getReferenceRepositories,
   getConfigurationRepositories,
   getBrandingRepository,
@@ -26,6 +30,7 @@ import {
   QUEUED_RECORD_HOOK_OPERATIONS_MIGRATION_NAME,
   NOTIFICATION_RECORD_HOOK_OPERATIONS_MIGRATION_NAME,
 } from '../../recordTypes/index.js';
+import { Services as ImageService } from '../../branding/BrandingLogo.js';
 import { Services as Branding } from '../../branding/Branding.js';
 import { Services as Typeface } from '../../branding/BrandingTypeface.js';
 import { Services as Theme } from '../../branding/BrandingThemeCss.js';
@@ -58,15 +63,17 @@ import { bootstrapDefaultAdministrator, bootstrapPathRules } from '../../identit
 import { PathRules } from '../../authorization/PathRules.js';
 import { portalDomain, noDomainResources, type PortalDomainPlan } from './domain.js';
 import type { ApplicationWork } from '../Application.js';
+import { migratePartyForm } from '../../forms/partyFormMigration.js';
 import type { ApplicationMigration } from '../migrations.js';
 import { BRANDING_TYPEFACE_MIGRATION_NAME, migrateBrandingTypefaces } from '../../branding/typefaceMigration.js';
 import { DASHBOARD_CONFIGURATION_MIGRATION_NAME } from '../../dashboards/DashboardConfig.js';
 
 /** Internal composition ports; individual factories below receive only their concrete input. */
 export interface PortalReferencePorts {
+  queryPortal(): import('./application.js').PortalApplicationContext;
   storage(): StorageService;
   disks(): Disks.StorageManager;
-  records(): Pick<RecordsService, 'hasCreateAccess' | 'getRelatedRecords'>;
+  records(): Pick<RecordsService, 'hasCreateAccess' | 'getRelatedRecords' | 'resolveRelatedMetadata'>;
   search(): Solr.SolrSearchService;
   readonly rva: VocabularyDependencies['rva'];
   readonly localesDirectory: string;
@@ -106,11 +113,19 @@ export function portalReferencePlan(
     'branding',
     ['brandingTypeface'],
     (input: ConstructorParameters<typeof Branding.Branding>[0]) => new Branding.Branding(input),
-    noDomainResources,
+    value => ({ initialize: async () => {}, close: () => value.closeImages() }),
     (value): value is Branding.Branding => value instanceof Branding.Branding,
     () => ({
       repository: brands(),
       cacheEntries: () => getCacheEntryRepository(owner),
+      images: new ImageService.BrandingLogo({
+        repository: brands(),
+        disk: () => ports.disks().primaryDisk(),
+        legacyDatabase: () => mongoGridFSDatabase(owner, 'mongodb'),
+        sanitize: (...args) => sanitizer.get().sanitize(...args),
+        config: config.branding,
+        log,
+      }),
       log,
       theme,
       typeface: typeface.get(),
@@ -181,7 +196,7 @@ export function portalReferencePlan(
     'domSanitizer',
     [],
     (input: ConstructorParameters<typeof Sanitizer.DomSanitizer>[0]) => new Sanitizer.DomSanitizer(input),
-    value => ({ initialize: async () => {}, close: () => value.close() }),
+    value => ({ initialize: async () => value.warm(), close: () => value.close() }),
     (value): value is Sanitizer.DomSanitizer => value instanceof Sanitizer.DomSanitizer,
     () => ({ config, log })
   );
@@ -211,19 +226,33 @@ export function portalReferencePlan(
       () => ({
         config: { ...config, validators },
         log,
+        sanitizerState: () => sanitizer.get().state(),
+        vocabulary: {
+          getEntries: (...args) => vocabulary.get().getEntries(...args),
+          defaultBrand: () => branding.get().getDefault().name,
+        },
         readers: {
           loadRecord: oid => ports.storage().getMeta(oid),
           loadRecordType: (brand, name) => refs().recordTypes.findByName(brand, name),
           loadStartingWorkflowStep: type => firstValueFrom(workflows.get().getFirst(type)),
           loadWorkflowStep: (type, step) => firstValueFrom(workflows.get().get(type, step)),
           loadWorkflowSteps: type => refs().workflows.listForRecordType(type.id ?? '', true),
+          resolveRelatedMetadata: (candidate, context, request) =>
+            ports
+              .records()
+              .resolveRelatedMetadata(
+                candidate as unknown as import('../../model/storage/RecordModel.js').RecordModel,
+                context,
+                request
+              ),
           loadForm: (name, brand) => firstValueFrom(forms.get().getFormByName(name, true, brand)),
         },
         html: {
           sanitizeWithProfile: (html, profile) => sanitizer.get().sanitizeWithProfile(html, profile),
           htmlSanitizationMode: () => config.record.form?.htmlSanitizationMode ?? 'sanitize',
         },
-        isDisabledVocabularyChoice: (brand, reference, value) => vocabulary.get().isHistoricalChoice(brand, reference, value),
+        isDisabledVocabularyChoice: (brand, reference, value) =>
+          vocabulary.get().isHistoricalChoice(brand, reference, value),
       })
     );
   const forms: PortalDomainPlan<ConstructorParameters<typeof Forms>[0], Forms> = portalDomain(
@@ -241,6 +270,7 @@ export function portalReferencePlan(
       validation: validation.get(),
       records: {
         getMeta: oid => ports.storage().getMeta(oid),
+        resolveRelatedMetadata: (...args) => ports.records().resolveRelatedMetadata(...args),
         hasViewAccess,
         hasEditAccess,
         hasTransitionRoleAuthorization,
@@ -362,6 +392,7 @@ export function portalReferencePlan(
       log,
       config,
       getBrand: name => branding.get().getBrand(name) ?? branding.get().getBrandById(name)!,
+      getBrandById: id => branding.get().getBrandById(id) ?? null,
       availableBrands: () => branding.get().getAvailable(),
     })
   );
@@ -402,10 +433,14 @@ export function portalReferencePlan(
         list: async (brandId, includeCounts) => {
           const repository = getVocabularyRepositories(owner);
           const rows = await repository.listVocabularies({ branding: brandId }, { sort: 'name ASC' });
-          return Promise.all(rows.map(async ({ id, name, slug }) => ({
-            id, name, slug,
-            ...(includeCounts ? { count: await repository.countEntries({ vocabulary: id, historical: false }) } : {}),
-          })));
+          return Promise.all(
+            rows.map(async ({ id, name, slug }) => ({
+              id,
+              name,
+              slug,
+              ...(includeCounts ? { count: await repository.countEntries({ vocabulary: id, historical: false }) } : {}),
+            }))
+          );
         },
       },
       translationExists: (key, locale, brand) => translation.get().exists(key, locale, brand),
@@ -414,7 +449,7 @@ export function portalReferencePlan(
       log,
     })
   );
-  const queries = portalDomain(
+  const queries: PortalDomainPlan<ConstructorParameters<typeof Queries.NamedQueryService>[0], Queries.NamedQueryService> = portalDomain(
     'namedQueries',
     ['appConfigs'],
     (input: ConstructorParameters<typeof Queries.NamedQueryService>[0]) => new Queries.NamedQueryService(input),
@@ -422,6 +457,14 @@ export function portalReferencePlan(
     (value): value is Queries.NamedQueryService => value instanceof Queries.NamedQueryService,
     () => ({
       queries: refs().namedQueries,
+      recordGraphql: portalRecordGraphql(ports.queryPortal()),
+      savedGrids: portalSavedGrids(ports.queryPortal()),
+      defaultPortal: config.auth.defaultPortal,
+      confirmationSecret: config.recordGraphql.cursorSecret,
+      async relations(brand, name) {
+        const type = await firstValueFrom(types.get().get(brand, name));
+        return normalizeRecordRelations(name, type?.relatedTo ?? []);
+      },
       async usage(brand) {
         const repositories = refs();
         const [reports, dashboards, dashboardTypes, recordTypes, forms] = await Promise.all([
@@ -431,10 +474,16 @@ export function portalReferencePlan(
           repositories.recordTypes.listForBrand(brand.id),
           repositories.forms.list(brand.id),
         ]);
-        const workflowSteps = await Promise.all(recordTypes.map(type => repositories.workflows.listForRecordType(type.id, true)));
+        const workflowSteps = await Promise.all(
+          recordTypes.map(type => repositories.workflows.listForRecordType(type.id, true))
+        );
         const settings = appConfigs.get().getMaskedAppConfigurationForBrand(brand.name);
         return buildNamedQueryUsage({
-          reports, dashboards: dashboards?.configData, dashboardTypes, recordTypes, forms,
+          reports,
+          dashboards: dashboards?.configData,
+          dashboardTypes,
+          recordTypes,
+          forms,
           workflowSteps: workflowSteps.flat(),
           appConfigs: Object.entries(settings ?? {}).map(([configKey, configData]) => ({ configKey, configData })),
           views: config.dashboardview ?? {},
@@ -448,7 +497,7 @@ export function portalReferencePlan(
       records: { getRelatedRecords: (...args) => ports.records().getRelatedRecords(...args) },
     })
   );
-  const reports = portalDomain(
+  const reports: PortalDomainPlan<ConstructorParameters<typeof Reports.Reports>[0], Reports.Reports> = portalDomain(
     'reports',
     ['namedQueries', 'search'],
     (input: ConstructorParameters<typeof Reports.Reports>[0]) => new Reports.Reports(input),
@@ -456,6 +505,7 @@ export function portalReferencePlan(
     (value): value is Reports.Reports => value instanceof Reports.Reports,
     () => ({
       reports: refs().reports,
+      recordGraphql: portalRecordGraphql(ports.queryPortal()),
       namedQueries: queries.get(),
       search: ports.search(),
       config,
@@ -540,18 +590,17 @@ export function portalReferencePlan(
       run: async () => {
         const allTypes = await refs().recordTypes.listForBrand(branding.get().getDefault().id);
         const stages = await workflows.get().bootstrap(allTypes);
-        // Require the stored form binding for every stage, including hidden ones.
-        for (const type of allTypes)
-          for (const step of await refs().workflows.listForRecordType(type.id)) {
-            if (typeof step.config.form !== 'string' || !step.config.form)
-              throw new Error('Persisted workflow stage has no form binding.');
-            await forms
-              .get()
-              .bootstrap(
-                { id: step.id, starting: step.starting, config: { form: step.config.form } },
-                branding.get().getDefault().id
-              );
-          }
+        const brandingId = branding.get().getDefault().id;
+        if (config.appmode.refreshConfiguredDefinitions) {
+          await forms.get().bootstrapConfiguredForms(brandingId, stages.map(step => String(step.config.form)));
+        }
+        for (const step of stages) {
+          if (typeof step.config.form !== 'string' || !step.config.form)
+            throw new Error('Persisted workflow stage has no form binding.');
+          await forms.get().bootstrap(
+            { id: step.id, starting: step.starting, form: step.form, config: { form: step.config.form } }, brandingId
+          );
+        }
         log.debug(`Workflow bootstrap completed (${stages.length} result groups).`);
       },
     },
@@ -626,8 +675,14 @@ export function portalReferencePlan(
         log.info(`Admin sidebar text colour: migrated ${updated} branding and history settings.`);
       },
     },
+    {
+      name: '20261106T120000-party-record-form',
+      source: 'core',
+      up: () => migratePartyForm(brands(), refs(), forms.get()),
+    },
   ];
   return {
+    registry,
     modules,
     bootstrap,
     postBootstrap,

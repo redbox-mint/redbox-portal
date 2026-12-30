@@ -26,20 +26,35 @@ for (const collection of ['i18nbundle', 'i18ntranslation']) {
     .createIndex({ uid: 1 }, { unique: true, name: `${collection}_uid_unique`, collation: { locale: 'simple' } });
 }
 
+for (const collection of ['emailtemplate', 'emailtemplatedraft', 'emailtemplatelifecyclehead']) {
+  application
+    .getCollection(collection)
+    .createIndex(
+      { brandId: 1, templateId: 1 },
+      { name: 'brandId_1_templateId_1', unique: true, collation: { locale: 'simple' } }
+    );
+}
+for (const collection of ['emailtemplatehistory', 'emailtemplatereconciliation']) {
+  application
+    .getCollection(collection)
+    .createIndex(
+      { brandId: 1, templateId: 1, version: 1 },
+      { name: 'brandId_1_templateId_1_version_1', unique: true, collation: { locale: 'simple' } }
+    );
+}
+
 // J2 lineage/query indexes, including dimensions and hash/attempt uniqueness.
 application
   .getCollection('exportjob')
   .createIndex({ jobId: 1 }, { name: 'jobId_1', unique: true, collation: { locale: 'simple' } });
-application
-  .getCollection('exportjob')
-  .createIndex(
-    { brandId: 1, portal: 1, requestedByUserId: 1, createdAt: -1, jobId: -1 },
-    {
-      name: 'brandId_1_portal_1_requestedByUserId_1_createdAt_-1_jobId_-1',
-      unique: false,
-      collation: { locale: 'simple' },
-    }
-  );
+application.getCollection('exportjob').createIndex(
+  { brandId: 1, portal: 1, requestedByUserId: 1, createdAt: -1, jobId: -1 },
+  {
+    name: 'brandId_1_portal_1_requestedByUserId_1_createdAt_-1_jobId_-1',
+    unique: false,
+    collation: { locale: 'simple' },
+  }
+);
 application
   .getCollection('exportjob')
   .createIndex(

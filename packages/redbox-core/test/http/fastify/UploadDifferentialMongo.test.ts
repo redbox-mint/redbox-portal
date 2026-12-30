@@ -222,7 +222,18 @@ describe(uploadSuiteTitle, function () {
                       ? 'face'
                       : c.route.action,
                   c.route.action === 'logo' ? svg : payload,
-                  c.route.action === 'uploadFace' ? [{ name: 'expectedDraftRevision', value: '0' }] : []
+                  c.route.action === 'uploadFace'
+                    ? [{ name: 'expectedDraftRevision', value: '0' }]
+                    : ['logo', 'favicon'].includes(c.route.action)
+                      ? [
+                          {
+                            name: 'expectedDraftRevision',
+                            value: String(
+                              (await f.data.reference.branding.get().getAdminState('default')).draft.revision
+                            ),
+                          },
+                        ]
+                      : []
                 );
                 let target = routePath(c.route);
                 if ('foreign' in c.variant) target = target.replace('reference-record', 'foreign-record');

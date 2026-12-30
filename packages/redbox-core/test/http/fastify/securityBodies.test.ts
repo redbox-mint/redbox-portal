@@ -80,7 +80,7 @@ describe('FM-016 native raw HTTP parsing and session precedence', function () {
       env: { REDBOX_SESSION_SECRET: 'fm016-session-secret-000000000000000001' },
       argv: [],
     });
-    const queries = new ApiNamedQueryReadController({ queries: { list: async () => [] } as never });
+    const queries = new ApiNamedQueryReadController({ queries: { list: async () => [], getUsage: async () => ({}) } as never, editor: {} as never, reports: {} as never });
     const pages = new PageController({
       csrfToken: () => '',
       rendering: {

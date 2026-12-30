@@ -5,6 +5,7 @@ export * from './report.config.js';
 export * from './recordtype.config.js';
 export * from './workflow.config.js';
 export * from './dashboardview.config.js';
+export * from './adminDashboard.config.js';
 export * from './agendaQueue.config.js';
 export * from './bootstrap.config.js';
 export * from './policies.config.js';
@@ -31,6 +32,7 @@ export * from './storage.config.js';
 export * from './orcid.config.js';
 export * from './mint.config.js';
 export * from './jsonld.config.js';
+export * from './generation.config.js';
 export * from './emailnotification.config.js';
 export * from './figshareDev.config.js';
 export * from './solr.config.js';
@@ -49,6 +51,8 @@ export * from './custom_cache.config.js';
 export * from './validators.config.js';
 export * from './recordValidation.config.js';
 export * from './recordSchema.config.js';
+export * from './recordGraphql.config.js';
+export * from './reporting.config.js';
 export * from './harvestRuns.config.js';
 import { appConfigSecrets } from './appConfigSecrets.config.js';
 import { api } from './api.config.js';
@@ -72,6 +76,7 @@ import { storage } from './storage.config.js';
 import { orcid } from './orcid.config.js';
 import { mint } from './mint.config.js';
 import { jsonld } from './jsonld.config.js';
+import { generation } from './generation.config.js';
 import { emailnotification } from './emailnotification.config.js';
 import { figshareDev } from './figshareDev.config.js';
 import { solr } from './solr.config.js';
@@ -89,6 +94,8 @@ import { redboxToCkan } from './redboxToCkan.config.js';
 import { custom_cache } from './custom_cache.config.js';
 import { validators } from './validators.config.js';
 import { recordValidation } from './recordValidation.config.js';
+import { recordGraphql } from './recordGraphql.config.js';
+import { reporting } from './reporting.config.js';
 import { recordSchema } from './recordSchema.config.js';
 import { harvestRuns } from './harvestRuns.config.js';
 export const Config = {
@@ -114,6 +121,7 @@ export const Config = {
   orcid,
   mint,
   jsonld,
+  generation,
   emailnotification,
   figshareDev,
   solr,
@@ -133,6 +141,8 @@ export const Config = {
   validators,
   recordValidation,
   recordSchema,
+  recordGraphql,
+  reporting,
   harvestRuns,
 } as const;
 export type ConfigType = typeof Config;

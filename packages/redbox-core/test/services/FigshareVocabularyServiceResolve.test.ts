@@ -154,6 +154,16 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
   }
 
   describe('output modes', function () {
+    it('excludes only explicitly non-selectable targets when publishing categories', async function () {
+      categoryFind.resolves([CATEGORIES[0], { ...CATEGORIES[1], selectable: false }]);
+      const publishing = await service.resolveCrosswalkValues(
+        resolveInput({ outputs: 'categoryId', selectableOnly: true })
+      );
+      const generic = await service.resolveCrosswalkValues(resolveInput({ outputs: 'categoryId' }));
+      expect(publishing.values).to.deep.equal([25508]);
+      expect(generic.values).to.deep.equal([25508, 25509]);
+    });
+
     it('emits numerically sorted category ids for categoryId output', async function () {
       mappingFind.resolves([
         { localEntry: 'entry-2', figshareCategory: 'cat-2' },

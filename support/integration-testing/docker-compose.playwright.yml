@@ -42,6 +42,7 @@ x-rbportal-env: &rbportal-env
   - NODE_ENV=integrationtest
   - RBPORTAL_TEST_PROFILE=general
   - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/portal-integration.config.cjs
+  - REDBOX_MCP_ENABLED=true
   - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
   - RBPORTAL_PLAYWRIGHT_MODE=${RBPORTAL_PLAYWRIGHT_MODE:-image}
   # Scenario registrations are opt-in. The lifecycle wrapper sets this to true

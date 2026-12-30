@@ -44,4 +44,5 @@ timeout 180s ../../node_modules/.bin/mocha --no-config --fail-zero --exit --requ
   --require ./dist-test/redbox-core/test/setup.js \
   dist-test/redbox-core/test/integration/HarvestHistoryRetention.test.js \
   dist-test/redbox-core/test/integration/ExportJobs.test.js \
+  dist-test/redbox-core/test/integration/GenerationPersistence.test.js dist-test/redbox-core/test/integration/NamedQueryStorage.test.js dist-test/redbox-core/test/integration/ConfiguredDefinitions.test.js dist-test/redbox-core/test/integration/RecordCollectionStorage.test.js \
   dist-test/redbox-core/test/integration/PostgresqlPrismaPersistence.test.js

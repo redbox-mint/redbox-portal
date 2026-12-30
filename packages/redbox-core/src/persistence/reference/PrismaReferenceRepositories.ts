@@ -16,12 +16,23 @@ import type {
   DashboardDefinition,
   ReportDefinitionRow,
   NamedQueryDefinitionRow,
+  SavedGridRow,
 } from './ReferenceRepositories.js';
 import { formEditorOverrideKey } from './ReferenceRepositories.js';
-import { referenceId as id, encodeReference, decodeReference, referenceOperation } from './physical.js';
+import {
+  referenceFields,
+  referenceId as id,
+  encodeReference,
+  decodeReference,
+  referenceOperation,
+} from './physical.js';
 
 export interface ReferenceDocuments {
-  list(collection: ReferenceCollection, where: DefinitionValues): Promise<DefinitionValues[]>;
+  list(
+    collection: ReferenceCollection,
+    where: DefinitionValues,
+    page?: { sort: Record<string, 1 | -1>; rows: number }
+  ): Promise<DefinitionValues[]>;
   find(collection: ReferenceCollection, where: DefinitionValues): Promise<DefinitionValues | null>;
   create(collection: ReferenceCollection, values: DefinitionValues): Promise<DefinitionValues>;
   update(
@@ -43,11 +54,15 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
       | 'WorkflowStep'
       | 'DashboardType'
       | 'RBReport'
+      | 'SavedGrid'
       | 'NamedQuery'
       | 'WorkspaceType'
     >;
   return referenceRepositories({
-    list: (collection, where) => model(collection).where(prismaModelFilter(where)).all().toArray(),
+    list: (collection, where, page) => {
+      const query = model(collection).where(prismaModelFilter(where));
+      return (page ? query.orderBy(page.sort).limit(page.rows) : query).all().toArray();
+    },
     find: (collection, where) => model(collection).where(prismaModelFilter(where)).first(),
     create: (collection, values) => model(collection).create(prismaModelValues(values)),
     update: (collection, where, values) =>
@@ -60,6 +75,8 @@ export function prismaReferenceRepositories(client: CorePrismaClient): Reference
     },
   });
 }
+
+const gridRow = (row: DefinitionValues) => decodeReference<SavedGridRow>('savedgrid', row, true)!;
 
 export function referenceRepositories(documents: ReferenceDocuments): ReferenceRepositories {
   const list = async <T extends Definition>(
@@ -93,6 +110,20 @@ export function referenceRepositories(documents: ReferenceDocuments): ReferenceR
   const remove = async (collection: ReferenceCollection, where: DefinitionValues, many = true): Promise<void> => {
     await documents.delete(collection, where, many);
   };
+  const consolidate = (collection: 'recordtype' | 'form' | 'workflowstep') =>
+    (kept: string, removed: readonly string[]) => referenceOperation(async () => {
+      if (!removed.length) return;
+      const duplicates = { $in: removed.map(id) };
+      if (collection !== 'workflowstep') {
+        const field = collection === 'form' ? 'form' : 'recordType';
+        const steps = await list<WorkflowDefinition>('workflowstep', { [field]: duplicates });
+        for (const step of steps) {
+          // A concurrent refresh may already have rebound or removed this stage.
+          await patch('workflowstep', { _id: id(step.id), [field]: duplicates }, { [field]: kept });
+        }
+      }
+      await remove(collection, { _id: duplicates });
+    });
   const byBrand = (branding: string) => ({ branding: id(branding) });
   const byKey = (key: string) => ({ key: coercePersistenceQueryScalar(key, 'string') });
   return {
@@ -107,6 +138,7 @@ export function referenceRepositories(documents: ReferenceDocuments): ReferenceR
       createDefinition: values => referenceOperation(() => create<Definition>('themeconfig', values)),
     },
     forms: {
+      consolidate: consolidate('form'),
       list: branding =>
         referenceOperation(() => list<FormDefinition>('form', branding === undefined ? {} : byBrand(branding))),
       listByName: (name, branding) =>
@@ -140,6 +172,7 @@ export function referenceRepositories(documents: ReferenceDocuments): ReferenceR
         ),
     },
     recordTypes: {
+      consolidate: consolidate('recordtype'),
       listForBrand: (branding, fields) =>
         referenceOperation(() => list<BrandedDefinition>('recordtype', byBrand(branding), fields)),
       findByName: (branding, name, fields) =>
@@ -153,6 +186,9 @@ export function referenceRepositories(documents: ReferenceDocuments): ReferenceR
       createDefinition: values => referenceOperation(() => create<BrandedDefinition>('recordtype', values)),
     },
     workflows: {
+      consolidate: consolidate('workflowstep'),
+      reviseDefinition: (identity, values) =>
+        referenceOperation(() => patch<WorkflowDefinition>('workflowstep', { _id: id(identity) }, values)),
       listAll: () => referenceOperation(() => list<WorkflowDefinition>('workflowstep', {})),
       listForRecordType: (recordType, includeHidden = true) =>
         referenceOperation(() =>
@@ -169,9 +205,13 @@ export function referenceRepositories(documents: ReferenceDocuments): ReferenceR
         referenceOperation(() =>
           one<WorkflowDefinition>('workflowstep', { recordType: id(recordType), starting: true })
         ),
-      attachForm: (identity, form) =>
+      attachForm: (identity, form, config) =>
         referenceOperation(async () => {
-          const row = await patch<WorkflowDefinition>('workflowstep', { _id: id(identity) }, { form });
+          const row = await patch<WorkflowDefinition>(
+            'workflowstep',
+            { _id: id(identity) },
+            { form, ...(config ? { config } : {}) }
+          );
           return row ? [row] : [];
         }),
       removeAllForBootstrap: () =>
@@ -214,12 +254,65 @@ export function referenceRepositories(documents: ReferenceDocuments): ReferenceR
       removeByKey: key => referenceOperation(() => remove('report', byKey(key), false)),
       createDefinition: values => referenceOperation(() => create<ReportDefinitionRow>('report', values)),
     },
+    savedGrids: {
+      list: (scope, after, { q, mode } = {}) =>
+        referenceOperation(async () => {
+          const literal = q?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const match = { $regex: literal, $options: 'i' };
+          const rows = await documents.list(
+            'savedgrid',
+            {
+              ...scope,
+              ...(after ? { _id: { $gt: after } } : {}),
+              ...(mode ? { 'definition.mode': mode === 'graphql' ? mode : { $ne: 'graphql' } } : {}),
+              ...(literal ? { $or: [{ 'definition.name': match }, { 'definition.recordType': match }] } : {}),
+            },
+            { sort: { _id: 1 }, rows: 101 }
+          );
+          return rows.map(gridRow);
+        }),
+      findByIds: (scope, ids) =>
+        referenceOperation(async () =>
+          (await documents.list('savedgrid', { ...scope, _id: { $in: ids.map(id) } })).map(gridRow)
+        ),
+      create: (scope, values) =>
+        referenceOperation(async () =>
+          gridRow(
+            await documents.create('savedgrid', encodeReference('savedgrid', { ...values, ...scope, revision: 1 }))
+          )
+        ),
+      update: (scope, identity, revision, values) =>
+        referenceOperation(async () => {
+          const row = await documents.update(
+            'savedgrid',
+            { ...scope, _id: id(identity), revision },
+            encodeReference('savedgrid', { ...values, revision: revision + 1 }, true)
+          );
+          return row && gridRow(row);
+        }),
+      remove: (scope, identity, revision) =>
+        referenceOperation(
+          async () => !!(await documents.delete('savedgrid', { ...scope, _id: id(identity), revision }, false))
+        ),
+    },
     namedQueries: {
       listForBrand: branding =>
         referenceOperation(() => list<NamedQueryDefinitionRow>('namedquery', byBrand(branding))),
       findByKey: key => referenceOperation(() => one<NamedQueryDefinitionRow>('namedquery', byKey(key))),
-      reviseDefinition: (key, values) =>
-        referenceOperation(() => patch<NamedQueryDefinitionRow>('namedquery', byKey(key), values)),
+      reviseDefinition: (key, values, reviewed) =>
+        referenceOperation(() => {
+          const where: DefinitionValues = byKey(key);
+          if (reviewed) {
+            // Compare the actual reviewed payload in the write. Timestamp precision alone
+            // cannot distinguish two edits in the same millisecond.
+            where._id = id(reviewed.id);
+            where.branding = id(reviewed.branding);
+            for (const field of Object.keys(referenceFields.namedquery)) {
+              if (field !== 'key' && field !== 'branding') where[field] = reviewed[field] ?? null;
+            }
+          }
+          return patch<NamedQueryDefinitionRow>('namedquery', where, values);
+        }),
       removeByKey: key =>
         referenceOperation(async () =>
           decodeReference<NamedQueryDefinitionRow>(

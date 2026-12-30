@@ -14,6 +14,8 @@ export interface PersistenceIndex {
   sparse?: boolean;
   hidden?: boolean;
   partialFilter?: { [key: string]: JsonValue };
+  /** An earlier release can leave this exact narrower index alongside the full key. */
+  retainedPartialIndex?: { name: string; partialFilter: { [key: string]: JsonValue } };
   expireAfterSeconds?: number;
   collation?: CollationOptions;
 }
@@ -75,13 +77,12 @@ export function inspectPersistenceIndex(
     const relevant = indexes.filter(
       index => index.name === descriptor.name || ordered(index.key) === ordered(descriptor.keys)
     );
-    const compatible = (index: (typeof indexes)[number]): boolean =>
+    const compatible = (index: (typeof indexes)[number], partialFilter = descriptor.partialFilter): boolean =>
       ordered(index.key) === ordered(descriptor.keys) &&
       Boolean(index.unique) === Boolean(descriptor.unique) &&
       Boolean(index.sparse) === Boolean(descriptor.sparse) &&
       Boolean(index.hidden) === Boolean(descriptor.hidden) &&
-      ordered(canonicalPredicates(index.partialFilterExpression)) ===
-        ordered(canonicalPredicates(descriptor.partialFilter)) &&
+      ordered(canonicalPredicates(index.partialFilterExpression)) === ordered(canonicalPredicates(partialFilter)) &&
       index.expireAfterSeconds === descriptor.expireAfterSeconds &&
       (index.collation?.locale ?? info?.options?.collation?.locale ?? 'simple') ===
         (descriptor.collation?.locale ?? 'simple') &&
@@ -101,9 +102,13 @@ export function inspectPersistenceIndex(
             (index.collation?.[option] ?? defaultValue) ===
             (Reflect.get(descriptor.collation ?? {}, option) ?? defaultValue)
         ));
-    const status: PersistenceIndexInspection['index'] = relevant.some(index => !compatible(index))
+    const retained = descriptor.retainedPartialIndex;
+    const required = relevant.filter(
+      index => !retained || index.name !== retained.name || !compatible(index, retained.partialFilter)
+    );
+    const status: PersistenceIndexInspection['index'] = required.some(index => !compatible(index))
       ? 'conflicting'
-      : relevant.some(compatible)
+      : required.some(index => compatible(index))
         ? 'ready'
         : 'missing';
     // Plain full unique keys only: partial/sparse/expression semantics need an

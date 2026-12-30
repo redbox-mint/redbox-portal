@@ -96,6 +96,8 @@ export interface DashboardSettingsTableConfig {
 }
 
 export interface DashboardSettings {
+  /** Omission preserves the legacy ten rows per page and saved settings fingerprint. */
+  rowsPerPage?: 10 | 25 | 50 | 100;
   searchable: boolean;
   showStageTitle: boolean;
   tableConfig: DashboardSettingsTableConfig;
@@ -144,6 +146,7 @@ export const DASHBOARD_COPY_GROUP_FIELDS: Record<DashboardCopyGroup, string[]> =
     'tableConfig.formatRules.sortBy',
     'searchable',
     'showStageTitle',
+    'rowsPerPage',
   ],
   grouping: [
     'tableConfig.formatRules.groupBy',
@@ -153,7 +156,7 @@ export const DASHBOARD_COPY_GROUP_FIELDS: Record<DashboardCopyGroup, string[]> =
   ],
 };
 
-const KNOWN_SETTINGS_FIELDS = new Set(['searchable', 'showStageTitle', 'tableConfig']);
+const KNOWN_SETTINGS_FIELDS = new Set(['searchable', 'showStageTitle', 'rowsPerPage', 'tableConfig']);
 const KNOWN_TABLE_FIELDS = new Set([
   'rowConfig',
   'rowRulesConfig',
@@ -512,6 +515,7 @@ export function describeGroupChanges(
         ),
         item('Search box', b.searchable ? 'shown' : 'hidden', a.searchable ? 'shown' : 'hidden'),
         item('Stage title', b.showStageTitle ? 'shown' : 'hidden', a.showStageTitle ? 'shown' : 'hidden'),
+        item('admin-dashboard-rows-per-page', String(b.rowsPerPage ?? 10), String(a.rowsPerPage ?? 10)),
       ];
     } else {
       items = [
@@ -660,6 +664,9 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
     return findings;
   }
   const settings = input as Record<string, unknown>;
+  if (settings.rowsPerPage !== undefined && ![10, 25, 50, 100].includes(settings.rowsPerPage as number)) {
+    error('invalid-page-size', 'rowsPerPage', 'Rows per page must be 10, 25, 50 or 100.');
+  }
   if (typeof settings.searchable !== 'boolean') {
     error('invalid-shape', 'searchable', 'searchable must be true or false.');
   }

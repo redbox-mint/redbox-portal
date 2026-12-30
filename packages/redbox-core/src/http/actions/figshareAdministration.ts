@@ -1,3 +1,4 @@
+import { figshareSourceUpdateInput } from '../../vocabulary/FigshareSourceUpdate.js';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { Services as Figshare } from '../../vocabulary/FigshareVocabulary.js';
 import type { FigshareCategoryScope } from '../../services/figshare-v2/types.js';
@@ -63,6 +64,10 @@ async function administer(
   const refusal = integrationAdministratorPrelude(req);
   if (refusal) return refusal;
   const { actor, brand } = req.context;
+  // Legacy API extraction projects known properties and coerces scalar values.
+  // Source edits require the original JSON body to match the strict contract.
+  if (action === 'updateSource' && !figshareSourceUpdateInput.safeParse(req.body).success)
+    return referenceErrors(req, 400, [{ detail: 'Invalid source metadata or sync schedule' }]);
   const validated = validateApiRouteRequest(req, contract);
   if (!validated.valid) return referenceValidationErrors(req, validated.issues);
   const { params, query, body } = validated;
@@ -286,6 +291,15 @@ export function getSource(
     const source = await input.vocabulary.getSource(String(params.sourceId ?? ''), context);
     return { data: source };
   });
+}
+export function updateSource(
+  input: FigshareAdministrationInput,
+  req: ReferenceRequest,
+  contract: Contract
+): Promise<ReferenceResult> {
+  return administer(input, req, contract, 'updateSource', async ({ input, params, body, context }) => ({
+    data: await input.vocabulary.updateSource(String(params.sourceId), body, context),
+  }));
 }
 export function listSourceCategories(
   input: FigshareAdministrationInput,

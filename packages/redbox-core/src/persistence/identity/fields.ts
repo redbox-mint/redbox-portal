@@ -36,7 +36,7 @@ export const identityFields: Record<IdentityCollection, Record<string, IdentityF
       ].map(key => [key, { ...string, extension: true }])
     ),
   },
-  role: { name: required, branding: id },
+  role: { name: required, description: { ...string, extension: true }, branding: id },
   userlink: {
     primaryUserId: required,
     primaryUsername: required,

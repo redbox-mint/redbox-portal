@@ -18,18 +18,16 @@ const { mutationDeclarations } = source('http/mutationRoutes');
 const { integrationDeclarations } = source('http/integrationRoutes');
 const { uploadDeclarations } = source('http/uploadRoutes');
 const { getMetaRoute, listDatastreamsRoute, getDataStreamRoute } = source('api-routes/groups/records');
-const { formConfigApiRoutes, browserFormConfigRoutes } = source('api-routes/groups/form-config');
+const { added } = require(path.join(root, 'packages/redbox-core/test/http/fastify/fixtures/api-contract-changes.json'));
 const docsPath = value => value.replace(/:([A-Za-z0-9_]+)\*/g, '{$1}').replace(/:([A-Za-z0-9_]+)/g, '{$1}');
-// FM-028 qualifies the frozen FM-002 inventory. Later additions have dedicated route tests.
-const { listHarvestRunChunksRoute, getHarvestRunStatisticsRoute } = source('api-routes/groups/harvest-runs');
-const { cancelExportJobRoute, exportJobRoutes } = source('api-routes/groups/export');
-const additionalApis = [cancelExportJobRoute, ...formConfigApiRoutes, getHarvestRunStatisticsRoute, listHarvestRunChunksRoute];
-const additions = new Set([...additionalApis, ...browserFormConfigRoutes, ...exportJobRoutes]);
+// Keep the FM-002 evidence frozen. Qualify later operations separately against
+// their explicit controller/action inventory and generated documentation.
+const apiKey = route => route.method.toUpperCase() + ' ' + docsPath(route.path).replace('/{branding}/{portal}', '');
+const allApis = registerCoreApiRoutes();
+const additionalApis = allApis.filter(route => Object.hasOwn(added, apiKey(route)));
 const additionalOperations = new Set(additionalApis.map(route => route.method + ' ' + docsPath(route.path)));
-const historicalRoute = route => !additions.has(route);
-const apiDeclarations = registerCoreApiRoutes().filter(historicalRoute);
-// Collections retain their executable definitions; metadata GET predates FM-024.
-const migratedDeclarations = Object.freeze([
+const apiDeclarations = allApis.filter(route => !Object.hasOwn(added, apiKey(route)));
+const allDeclarations = [
   ...new Set([
     ...referenceReadDeclarations,
     ...recordQueryReadDeclarations,
@@ -40,10 +38,13 @@ const migratedDeclarations = Object.freeze([
     getMetaRoute,
     listDatastreamsRoute,
     getDataStreamRoute,
-  ].filter(historicalRoute)),
-]);
-assert(migratedDeclarations.every(Boolean));
-
+  ]),
+];
+// Both browser lists were already present before they gained API declarations.
+const historicalNames = new Set(inventory.routes.map(row => row.name));
+const migratedDeclarations = Object.freeze(
+  allDeclarations.filter(route => historicalNames.has(coreRouteName(route.method, route.path)))
+);
 async function offlineApplication(declarations = migratedDeclarations, browser = false) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'fm028-reconciliation-'));
   try {
@@ -114,6 +115,34 @@ function reconcile(installation, document = buildCoreApiOpenApiDocument(), bluep
       .filter(operation => !additionalOperations.has(operation)).length,
     152
   );
+  const blueprintLines = new Set(blueprint.split('\n'));
+  function checkDocumentation(declaration, name) {
+    const docPath = docsPath(declaration.path);
+    const operation = document.paths[docPath]?.[declaration.method];
+    assert(operation, 'Missing OpenAPI operation: ' + name);
+    assert.deepEqual(
+      operation,
+      buildOpenApiDocument([declaration], document.info).paths[docPath][declaration.method],
+      'OpenAPI request/response/security metadata drift: ' + name
+    );
+    assert(
+      blueprintLines.has(declaration.method.toUpperCase() + ' ' + docPath),
+      'Missing generated API Blueprint entry: ' + name
+    );
+    return { docPath, operation };
+  }
+  assert.equal(additionalApis.length, Object.keys(added).length);
+  for (const declaration of additionalApis) {
+    const name = apiKey(declaration);
+    const { controller, action } = added[name];
+    const selected = allDeclarations.filter(route => route.method === declaration.method && route.path === declaration.path);
+    assert.equal(selected.length, 1, 'API must resolve exactly once: ' + name);
+    for (const route of [declaration, selected[0]]) {
+      assert.equal(route.controller, controller, name);
+      assert.equal(route.action, action, name);
+    }
+    checkDocumentation(declaration, name);
+  }
   const rows = apiRows.map(row => {
     const declarations = apiDeclarations.filter(route => coreRouteName(route.method, route.path) === row.name);
     assert.equal(declarations.length, 1, row.name);
@@ -122,18 +151,7 @@ function reconcile(installation, document = buildCoreApiOpenApiDocument(), bluep
     assert.equal(expressRuntimePath(declaration.path), row.path);
     assert.equal(declaration.controller, row.controller);
     assert.equal(declaration.action, row.action);
-    const docPath = docsPath(declaration.path);
-    const operation = document.paths[docPath]?.[declaration.method];
-    assert(operation, 'Missing OpenAPI operation: ' + row.name);
-    assert.deepEqual(
-      operation,
-      buildOpenApiDocument([declaration], document.info).paths[docPath][declaration.method],
-      'OpenAPI request/response/security metadata drift: ' + row.name
-    );
-    assert(
-      blueprint.split('\n').includes(declaration.method.toUpperCase() + ' ' + docPath),
-      'Missing generated API Blueprint entry: ' + row.name
-    );
+    const { docPath, operation } = checkDocumentation(declaration, row.name);
     const resolved = installation.routePlan.routes.filter(route => route.declaration.name === row.name);
     const base = {
       name: row.name,

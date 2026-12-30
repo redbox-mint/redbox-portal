@@ -206,6 +206,10 @@ export function brandingRepository(
         ).map(row => decodeBranding<BrandingHistoryRow>(row, true)!);
       }),
     insertHistory: values => operation(() => create<BrandingHistoryRow>(values, true)),
+    backfillHistoryImages: (id, images) =>
+      operation(async () => {
+        await documents.update('brandingconfighistory', criteria({ id }), prepare({ images }, true, true));
+      }),
     removeHistory: id =>
       operation(async () => {
         await documents.delete('brandingconfighistory', criteria({ id }), true);

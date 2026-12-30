@@ -14,6 +14,9 @@ export interface BrandingOperationsInput {
   readonly branding: Pick<
     Branding.Branding,
     | 'getAdminState'
+    | 'draftImage'
+    | 'previewImage'
+    | 'resetDraft'
     | 'listVersions'
     | 'saveDraft'
     | 'removeTypefaceFace'
@@ -25,6 +28,7 @@ export interface BrandingOperationsInput {
     | 'restore'
   >;
   audit(actor: { id: string; username: string }, action: string, context: { brandId: string }): Promise<unknown>;
+  defaultImage?(kind: 'logo' | 'favicon'): Promise<{ buffer: Buffer; contentType: string } | null>;
   readonly log: ILogger;
 }
 class PreviewPreludeFailure {
@@ -114,6 +118,42 @@ async function administer(
     await input.audit(actor!, 'branding-' + action, { brandId: brand.id });
   return referenceData(req, result.data, result.headers);
 }
+export function resetDraft(input: BrandingOperationsInput, req: ReferenceRequest, contract: Contract) {
+  return administer(
+    input,
+    req,
+    contract,
+    'resetDraft',
+    async ({ branding, expectedVersion, expectedDraftRevision }) => ({
+      data: await input.branding.resetDraft({ branding, expectedVersion, expectedDraftRevision }),
+    })
+  );
+}
+
+export async function draftImage(
+  input: BrandingOperationsInput,
+  req: ReferenceRequest,
+  contract: Contract
+): Promise<ReferenceResult> {
+  const refusal = integrationAdministratorPrelude(req);
+  if (refusal) return refusal;
+  const validated = validateApiRouteRequest(req, contract);
+  if (!validated.valid) return referenceValidationErrors(req, validated.issues);
+  const { brand, portal } = req.context;
+  const kind = validated.params.kind;
+  const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+  if (kind !== 'logo' && kind !== 'favicon') return { kind: 'empty', status: 404, headers, body: undefined };
+  const { preview } = validated.query;
+  const image = preview
+    ? await input.branding.previewImage(brand.name ?? '', portal, String(preview), kind)
+    : validated.query.default === 'true'
+      ? null
+      : await input.branding.draftImage(brand.name ?? '', kind);
+  const asset = image ?? (await input.defaultImage?.(kind));
+  if (!asset) return { kind: 'empty', status: 404, headers, body: undefined };
+  return { kind: 'text', status: 200, headers: { ...headers, 'Content-Type': asset.contentType }, body: asset.buffer };
+}
+
 export function config(
   input: BrandingOperationsInput,
   req: ReferenceRequest,

@@ -1,6 +1,5 @@
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { Services as Branding } from '../../branding/Branding.js';
-import type { Services as Logo } from '../../branding/BrandingLogo.js';
 import type { Services as Disks } from '../../storage/StorageManager.js';
 import type { ApiRouteDefinition } from '../../api-routes/types.js';
 import { BRANDING_TYPEFACE_FACE_MAX_BYTES } from '../../model/BrandingTypeface.js';
@@ -10,8 +9,7 @@ import { administratorRefusal } from '../actors.js';
 import { type StreamingMultipart, MultipartError, type MultipartResult } from '../integrations/multipart.js';
 import { actionApiData, actionApiErrors, type ActionRequest, type JsonOutput } from './jsonOutput.js';
 export interface BrandingUploadInput {
-  readonly branding: Pick<Branding.Branding, 'uploadTypefaceFace'>;
-  readonly logos: Pick<Logo.BrandingLogo, 'putLogo' | 'putFavicon'>;
+  readonly branding: Pick<Branding.Branding, 'uploadTypefaceFace' | 'uploadImage'>;
   readonly multipart: StreamingMultipart;
   readonly faceMaxBytes?: number;
   readonly staging: Pick<Disks.IDisk, 'getBytes'>;
@@ -50,11 +48,12 @@ export function validateBrandingUpload(
     }
   );
   if (!files.valid) throw new MultipartError(400, 'Invalid ' + field + ' upload');
+  const revision = received.fields.expectedDraftRevision;
+  if (revision !== undefined && (!/^\d+$/.test(revision) || !Number.isSafeInteger(Number(revision))))
+    throw new MultipartError(400, 'Invalid draft revision');
   const body = {
     ...received.fields,
-    ...(received.fields.expectedDraftRevision === undefined
-      ? {}
-      : { expectedDraftRevision: Number(received.fields.expectedDraftRevision) }),
+    ...(revision === undefined ? {} : { expectedDraftRevision: Number(revision) }),
   };
   const validated = validateApiRouteRequest(
     { params: req.params, query: req.query, headers: req.headers, body },
@@ -83,11 +82,12 @@ export async function executeBrandingUpload(
   req: ActionRequest,
   res: JsonOutput,
   route: Pick<ApiRouteDefinition, 'action' | 'request'>,
-  receive: <T>(consume: (received: MultipartResult) => Promise<T>) => Promise<T>
+  receive: <T>(consume: (received: MultipartResult) => Promise<T>) => Promise<T>,
+  adminState = false
 ) {
   const identity = brandingUploadActorPrelude(req, res);
   if (!identity) return;
-  const { actor, brand, portal } = identity;
+  const { actor, brand } = identity;
   try {
     const data = await receive(async received => {
       const { file, field, body, validated } = validateBrandingUpload(input, req, route, received);
@@ -103,15 +103,15 @@ export async function executeBrandingUpload(
           actor,
         });
       else {
-        const options = {
+        const kind = route.action === 'logo' ? 'logo' : 'favicon';
+        const state = await input.branding.uploadImage({
           branding: brand.name ?? '',
-          portal: portal ?? '',
+          kind,
           fileBuffer: bytes,
           contentType: file.mimeType,
-        };
-        const result =
-          route.action === 'logo' ? await input.logos.putLogo(options) : await input.logos.putFavicon(options);
-        data = { hash: result.hash };
+          expectedDraftRevision: body.expectedDraftRevision,
+        });
+        data = adminState ? state : { hash: state.draft.images[kind]?.sha256 };
       }
       await input.audit(actor, 'branding-upload-' + field, { brandId: brand.id });
       return data;

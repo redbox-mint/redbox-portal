@@ -1,0 +1,10 @@
+<% let appName = 'admin-figshare-sync'; %>
+<%- include('../../layout/start.ejs') %>
+    <admin-figshare-sync <% if (typeof contentSecurityPolicyNonce !== "undefined" && contentSecurityPolicyNonce) {%>ngCspNonce="<%= contentSecurityPolicyNonce %>"<% } %>>
+      <div class="col-xs-12">
+        <img class="center-block" src="<%= page.root %>/images/loading.svg" alt="<%= page.t('loading-alt-text') %>">
+      </div>
+    </admin-figshare-sync>
+<%- include('../../layout/end.ejs') %>
+<script src="<%= page.root %>/angular/<%= appName %>/browser/main<%= page.bundleHash(appName, 'main', '-') %>.js" type="module"></script>
+<link rel="stylesheet" href="<%= page.root %>/angular/<%= appName %>/browser/styles<%= page.bundleHash(appName, 'styles', '-') %>.css">

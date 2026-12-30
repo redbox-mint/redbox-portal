@@ -26400,13 +26400,13 @@
       "text": ""
     },
     "core-http-get-93a9eb08a7c2aec0:nested-pagination": {
-      "$ref": "v000009"
+      "$ref": "v000355"
     },
     "core-http-get-93a9eb08a7c2aec0:duplicate-pagination": {
-      "$ref": "v000009"
+      "$ref": "v000260"
     },
     "core-http-get-93a9eb08a7c2aec0:nested-scalars": {
-      "$ref": "v000326"
+      "$ref": "v000356"
     },
     "core-http-get-93a9eb08a7c2aec0:negative-pagination": {
       "$ref": "v000009"
@@ -26421,7 +26421,7 @@
       "$ref": "v000395"
     },
     "core-http-get-93a9eb08a7c2aec0:structured-sort": {
-      "$ref": "v000326"
+      "$ref": "v000356"
     },
     "core-http-get-93a9eb08a7c2aec0:malicious-filter": {
       "$ref": "v000358"
@@ -59338,6 +59338,14 @@
               [
                 "dateDeleted",
                 "2026-01-03T00:00:00Z"
+              ],
+              [
+                "recordType",
+                "dataRecord"
+              ],
+              [
+                "deletedBy",
+                null
               ]
             ]
           }
@@ -59347,7 +59355,7 @@
     "v000363": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "714",
+        "content-length": "757",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -59366,7 +59374,7 @@
     "v000364": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "733",
+        "content-length": "776",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -59398,7 +59406,7 @@
     "v000365": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "714",
+        "content-length": "757",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -59411,7 +59419,7 @@
     "v000366": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "733",
+        "content-length": "776",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -60316,6 +60324,14 @@
               [
                 "dateDeleted",
                 "2026-01-03T00:00:00Z"
+              ],
+              [
+                "recordType",
+                "dataRecord"
+              ],
+              [
+                "deletedBy",
+                null
               ]
             ]
           }
@@ -60325,7 +60341,7 @@
     "v000395": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "263",
+        "content-length": "306",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -60344,7 +60360,7 @@
     "v000396": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "282",
+        "content-length": "325",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -60410,7 +60426,7 @@
     "v000398": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "263",
+        "content-length": "306",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -60423,7 +60439,7 @@
     "v000399": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "282",
+        "content-length": "325",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",

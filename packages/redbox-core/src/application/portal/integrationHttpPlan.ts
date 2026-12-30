@@ -1,9 +1,24 @@
+import {
+  generationController,
+  generationModelAdminController,
+  generationProfileAdminController,
+  type GenerationHttpInput,
+} from '../../http/controllers/GenerationControllers.js';
+import { readFile } from 'node:fs/promises';
+import { savedGridController } from '../../http/controllers/SavedGridController.js';
+import { portalSavedGrids } from './savedGrids.js';
+import { translationAdminController } from '../../http/controllers/TranslationAdminController.js';
+import { figshareAdminController } from '../../http/controllers/FigshareAdminController.js';
+import { partyImportController } from '../../http/controllers/PartyImportController.js';
+import { getPartyImportStore } from '../../persistence/cache/runtime.js';
 import { apiBrandingUploadController, brandingAppUploadController } from '../../http/controllers/UploadControllers.js';
 import type { BrandingUploadInput } from '../../http/actions/brandingUploads.js';
 import { brandingAssetController } from '../../http/controllers/AssetControllers.js';
 import { combineBrowserInput } from './pageHttpPlan.js';
 import * as browserControllers from '../../http/controllers/BrowserControllers.js';
 import type { BrowserPageBinding } from '../../http/controllers/BrowserControllers.js';
+import { emailTemplateAdminController } from '../../http/controllers/EmailTemplateAdminController.js';
+import { portalEmailAdmin } from './email.js';
 import { integrationDeclarations } from '../../http/integrationRoutes.js';
 import { prepareReferenceRequest } from '../../http/actions/requestPreparation.js';
 import { readRequest, applyPreparedReadRequest, readAction } from '../../http/fastify/readActions.js';
@@ -49,6 +64,17 @@ export function portalIntegrationHttpInputs(portal: PortalApplicationContext) {
       audit,
       log,
     },
+    parties: {
+      get records() {
+        return data.records.get();
+      },
+      get recordTypes() {
+        return ref.types.get();
+      },
+      get store() {
+        return getPartyImportStore(portal.owner);
+      },
+    },
     figshare: {
       get vocabulary() {
         return providers.figshareVocabulary.get();
@@ -89,12 +115,30 @@ export function portalIntegrationControllers(
   cache: BrandingDeliveryCache,
   browser?: BrowserPageBinding,
   delivery?: { readonly delivery: import('../../pages/brandingDelivery.js').BrandingDelivery },
-  uploads?: BrandingUploadInput
+  uploads?: BrandingUploadInput,
+  generationUpload?: GenerationHttpInput['upload']
 ) {
   const input = portalIntegrationHttpInputs(portal),
     combine = combineHttpInputs;
+  const brandingApp = combine(input.branding, {
+    async defaultImage(kind: 'logo' | 'favicon') {
+      const assets = browser?.pages.rendering.artifacts;
+      const config = portal.config.static_assets;
+      const file = assets?.find(assets.assets, kind === 'logo' ? 'images/' + config.logoName : config.faviconName);
+      if (!file) return null;
+      return { buffer: await readFile(file), contentType: kind === 'logo' ? config.imageType : config.faviconType };
+    },
+  });
   const vocabulary = combine(input.vocabulary, input.rva);
+  const generation: GenerationHttpInput = {
+    generation: () => portal.generation(),
+    brand: id => portal.data.reference.branding.get().getBrandById(id),
+    upload: generationUpload,
+  };
   const bindings = [
+    bindControllerFactory(generationController, generation),
+    bindControllerFactory(generationModelAdminController, generation),
+    bindControllerFactory(generationProfileAdminController, generation),
     bindControllerFactory(c.apiVocabularyController, vocabulary),
     browser
       ? bindControllerFactory(browserControllers.vocabularyBrowserController, combineBrowserInput(vocabulary, browser))
@@ -103,15 +147,25 @@ export function portalIntegrationControllers(
       ? bindControllerFactory(apiBrandingUploadController, combine(input.branding, { uploads }))
       : bindControllerFactory(c.apiBrandingController, input.branding),
     uploads
-      ? bindControllerFactory(brandingAppUploadController, combine(input.branding, { uploads }))
-      : bindControllerFactory(c.brandingAppController, input.branding),
+      ? bindControllerFactory(brandingAppUploadController, combine(brandingApp, { uploads }))
+      : bindControllerFactory(c.brandingAppController, brandingApp),
     delivery
       ? bindControllerFactory(brandingAssetController, combine(input.branding, delivery))
       : bindControllerFactory(c.brandingController, input.branding),
     bindControllerFactory(c.apiFigshareCrosswalkController, input.figshare),
+    bindControllerFactory(figshareAdminController, {
+      service:()=>portal.providers.figshare.get().administration,
+      brand:id=>portal.data.reference.branding.get().getBrandById(id),
+      translate:(brand,key,language)=>portal.data.reference.translation.get().t(key,{},language,brand),
+      enabled:name=>portal.data.reference.appConfigs.get().getAppConfigurationForBrand(name).figsharePublishing?.administrationEnabled===true,
+    }),
+    bindControllerFactory(partyImportController, input.parties),
+    bindControllerFactory(savedGridController, () => portalSavedGrids(portal)),
+    bindControllerFactory(translationAdminController, () => portal.data.reference.entries.get()),
     bindControllerFactory(c.apiFigshareVocabularyController, input.figshare),
     bindControllerFactory(c.apiSearchController, combine(portalReadHttpInputs(portal).queries, input.operations)),
     bindControllerFactory(c.emailController, input.operations),
+    bindControllerFactory(emailTemplateAdminController, () => portalEmailAdmin(portal)),
     bindControllerFactory(c.formVocabularyController, input.lookups),
     browser
       ? bindControllerFactory(

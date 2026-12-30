@@ -41,6 +41,11 @@ export interface SourceRow extends VocabularyData {
   createdBy: string;
   displayName: string;
   lastSyncRun?: string;
+  syncSchedule?: 'manual' | 'daily' | 'weekly';
+  nextSyncAt?: string | null;
+  settingsRevision?: number;
+  lastScheduleStatus?: 'running' | 'succeeded' | 'failed' | null;
+  lastScheduleAttemptAt?: string | null;
   lastSyncedAt?: string;
   remoteHash?: string;
   scope: string;
@@ -152,6 +157,7 @@ export interface SourceLookup {
   taxonomyId?: string;
 }
 export interface SourceFilter {
+  dueAt?: string;
   branding?: string;
   scope?: string;
   search?: string;

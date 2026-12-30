@@ -1,4 +1,7 @@
+import { portalGeneration } from './generation.js';
 import path from 'node:path';
+import { initializeEmailPersistence } from '../../persistence/email/runtime.js';
+import { initializeGenerationPersistence } from '../../persistence/generation/runtime.js';
 import { initializeExportPersistence } from '../../persistence/exports/runtime.js';
 import type { ExportAgendaJob } from '../../records/Exports.js';
 import { retainHttpRequestFollowup } from '../../middleware/requestLifetime.js';
@@ -34,6 +37,7 @@ import { resolvePortalInstallation, type PortalFastifySelection } from './instal
 import type { ProductionExtensionLoadingOptions } from './compositionInputs.js';
 
 export interface PortalApplicationContext {
+  readonly generation: ReturnType<typeof portalGeneration>;
   readonly models: ConfigModelRegistry;
   readonly owner: PersistenceOwner;
   readonly config: Readonly<import('../../configuration/portal.js').PortalConfiguration>;
@@ -62,7 +66,11 @@ type InstalledContributions = {
 export interface PortalPdfInput {
   readonly config: { readonly appUrl: string; readonly loginPath: string };
   readonly log: ILogger;
-  readonly datastreams: Pick<ReturnType<ReturnType<typeof portalDataPlan>['datastream']['get']>, 'addDatastream'>;
+  readonly datastreams: Pick<ReturnType<ReturnType<typeof portalDataPlan>['datastream']['get']>,
+    'addDatastream' | 'listDatastreams' | 'removeDatastream'>;
+  readonly renditions: import('../../record-rendition-job.js').RecordRenditionRepository;
+  getRecord(oid: string): Promise<RecordModel | undefined>;
+  wake(job: string): Promise<unknown>;
   readonly audit: Pick<
     ReturnType<ReturnType<typeof portalProviderPlan>['audits']['get']>,
     'startAudit' | 'completeAudit' | 'failAudit'
@@ -73,6 +81,8 @@ export interface PortalPdfInput {
   stagingDisk(): ReturnType<ReturnType<ReturnType<typeof portalDataPlan>['disks']['get']>['stagingDisk']>;
 }
 export interface PortalPdfModule extends ApplicationModule {
+  queueSavedVersionPdf(oid: string, record: RecordModel, options: Record<string, unknown>, user: unknown, revision?: number): Promise<unknown>;
+  processSavedVersionPdf(): Promise<void>;
   createPDF(oid: string, record: RecordModel, options: Record<string, unknown>, user: unknown): Observable<unknown>;
 }
 
@@ -169,6 +179,7 @@ async function buildPortalApplication<R extends LifecycleResolution>(
     return registry[name]!;
   };
   const data = portalDataPlan(owner, config, options.log, {
+    queryPortal: () => context,
     models,
     contributors: installed.providers.flatMap(provider =>
       (provider.declaration.contributors ?? []).map(item => ({
@@ -214,6 +225,10 @@ async function buildPortalApplication<R extends LifecycleResolution>(
   let pdf: PortalPdfModule | undefined;
   const recordOperations: Record<string, unknown> = {
     ...operations.operations,
+    'pdf.queueSavedVersionPdf': (...args: Parameters<PortalPdfModule['queueSavedVersionPdf']>) => {
+      if (!pdf) throw new Error('The selected PDF extension is unavailable.');
+      return pdf.queueSavedVersionPdf(...args);
+    },
     'pdf.create': (...args: Parameters<PortalPdfModule['createPDF']>) => {
       if (!pdf) throw new Error('The selected PDF extension is unavailable.');
       return pdf.createPDF(...args);
@@ -223,7 +238,19 @@ async function buildPortalApplication<R extends LifecycleResolution>(
   function resolveHook(name: string): unknown {
     return lookup(recordOperations, name, 'record operation');
   }
+  const generation = portalGeneration({ owner, config, data, log: options.log });
   const jobs: Record<string, AgendaJobHandler> = {
+    'generationworkerservice.executeQueuedRun': async job => {
+      const payload = job.attrs.data;
+      if (config.generation.enabled && payload && typeof payload === 'object') {
+        const { brandId, runId } = payload as Record<string, unknown>;
+        if (typeof brandId === 'string' && typeof runId === 'string')
+          await generation().worker.executeQueuedRun({ data: { brandId, runId } });
+      }
+    },
+    'generationrunservice.expireAbandonedRuns': async () => {
+      if (config.generation.enabled) await generation().runs.expireAbandonedRuns();
+    },
     'solrsearchservice.solrAddOrUpdate': async job => {
       await data.search
         .get()
@@ -241,6 +268,11 @@ async function buildPortalApplication<R extends LifecycleResolution>(
       });
     },
     'recordsservice.storeRecordAudit': job => data.records.get().storeRecordAudit({ attrs: job.attrs }),
+    'pdfservice.processSavedVersionPdf': async () => {
+      if (!pdf) throw new Error('The selected PDF extension is unavailable.');
+      await pdf.processSavedVersionPdf();
+    },
+    'recordsservice.dispatchSavedRevisionHooks': () => data.records.get().dispatchSavedRevisionHooks(),
     'recordsservice.reconcilePostCommitSave': job => data.records.get().reconcilePostCommitSave(job),
     'integrationauditservice.storeIntegrationAudit': job =>
       providers.audits.get().storeIntegrationAudit({ attrs: job.attrs }),
@@ -256,6 +288,9 @@ async function buildPortalApplication<R extends LifecycleResolution>(
     'exportservice.generateCsvJob': job => data.exports.get().generateCsvJob(job as ExportAgendaJob),
     'exportservice.maintenanceJob': job => data.exports.get().maintenanceJob(job as ExportAgendaJob),
     'agendaqueueservice.moveCompletedJobsToHistory': job => data.queue.get().moveCompletedJobsToHistory(job),
+    'figsharevocabularyservice.scheduledSyncJob': async () => {
+      await providers.figshareVocabulary.get().scheduledSyncJob();
+    },
     'figshareservice.syncRecordJob': async job => {
       await providers.figshare
         .get()
@@ -282,6 +317,7 @@ async function buildPortalApplication<R extends LifecycleResolution>(
     },
     'brandingtypefaceservice.reconcileAssets': async () => {
       await data.reference.typeface.get().reconcileAssets();
+      await data.reference.branding.get().reconcileImages();
     },
     'rdmpservice.queuedTriggerSubscriptionHandler': async job => {
       // External queues cannot be enumerated at startup. Convert each delivered
@@ -294,7 +330,8 @@ async function buildPortalApplication<R extends LifecycleResolution>(
   for (const job of Object.values(config.agendaQueue.jobs))
     if (!Object.hasOwn(jobs, job.fnName)) throw new Error('Unregistered Agenda operation: ' + job.fnName);
   const plans = [...data.modules, ...providers.modules];
-  const resolved = await select({ owner, config, data, providers, models, log: options.log, plans });
+  const context: PortalApplicationContext = { owner, config, data, providers, models, generation, log: options.log };
+  const resolved = await select({ ...context, plans });
   const storage = resolved.modules.find(item => item.declaration.name === 'storage');
   if (!storage) throw new Error('Select an installed storage extension.');
   const storageExports = installed.entrypoints.get(storage.provider);
@@ -326,7 +363,18 @@ async function buildPortalApplication<R extends LifecycleResolution>(
           config: { appUrl: config.server.publicUrl, loginPath: config.auth.loginPath },
           log: options.log,
           runAcceptedWork: operation => persistence.runAcceptedPersistenceWork(owner, operation),
-          datastreams: { addDatastream: (...args) => data.datastream.get().addDatastream(...args) },
+          datastreams: {
+            addDatastream: (...args) => data.datastream.get().addDatastream(...args),
+            listDatastreams: (...args) => data.datastream.get().listDatastreams(...args),
+            removeDatastream: (...args) => data.datastream.get().removeDatastream(...args),
+          },
+          get renditions() {
+            const repository = data.storage().renditions;
+            if (!repository) throw new Error('Selected storage does not support versioned PDFs.');
+            return repository;
+          },
+          getRecord: oid => data.records.get().getMeta(oid),
+          wake: name => data.queue.get().now(name),
           audit: {
             startAudit: (...args) => providers.audits.get().startAudit(...args),
             completeAudit: (...args) => providers.audits.get().completeAudit(...args),
@@ -369,6 +417,16 @@ async function buildPortalApplication<R extends LifecycleResolution>(
   };
   const migrations = [
     ...data.reference.migrations,
+    ...(config.generation.enabled
+      ? [{
+          name: '20261230T010000-v6-generation-artifact-expiry',
+          source: 'core',
+          up: async () => {
+            const { migrateGenerationArtifactExpiry } = await import('../../persistence/generation/migrateArtifactExpiry.js');
+            await migrateGenerationArtifactExpiry(owner);
+          },
+        }]
+      : []),
     {
       name: QUEUED_PAYLOAD_OPERATIONS_MIGRATION_NAME,
       source: 'core',
@@ -433,8 +491,10 @@ async function buildPortalApplication<R extends LifecycleResolution>(
         persistence.initializeConfigurationPersistence,
         persistence.initializeProgressPersistence,
         persistence.initializeHarvestPersistence,
+        initializeEmailPersistence,
         initializeExportPersistence,
         persistence.initializeSiemPersistence,
+        ...(config.generation.enabled ? [initializeGenerationPersistence] : []),
         persistence.initializeFigsharePersistence,
         (selectedOwner: PersistenceOwner) =>
           persistence.initializeIdentityPersistence(selectedOwner, {
@@ -462,6 +522,14 @@ async function buildPortalApplication<R extends LifecycleResolution>(
     extensionBootstrap,
     postBootstrap: [
       ...data.reference.postBootstrap,
+      ...(config.generation.enabled
+        ? [
+            {
+              name: 'generation',
+              run: () => generation().bootstrap.bootstrap(data.reference.branding.get().getDefault()),
+            },
+          ]
+        : []),
       { name: 'figshare-vocabulary', run: () => providers.figshareVocabulary.get().bootstrapData() },
       ...(options.postBootstrap ?? []),
     ],
@@ -474,6 +542,7 @@ async function buildPortalApplication<R extends LifecycleResolution>(
     providers,
     models,
     resolved,
+    generation,
     jobs,
     resolveHook,
     preflight,

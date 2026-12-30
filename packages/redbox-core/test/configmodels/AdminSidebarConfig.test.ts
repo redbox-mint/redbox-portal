@@ -27,10 +27,32 @@ describe('AdminSidebarConfig', function () {
     expect(ADMIN_SIDEBAR_CONFIG_SCHEMA).to.have.property('type', 'object');
   });
 
+  it('shares canonical sections with branding and includes email and form management', function () {
+    const sidebar = brandingConfigurationDefaults.adminSidebar!;
+    expect(sidebar).to.deep.equal(DEFAULT_ADMIN_SIDEBAR_CONFIG);
+    expect(sidebar.sections.map(section => section.id)).to.deep.equal([
+      'records',
+      'people',
+      'site',
+      'lookups',
+      'integrations',
+      'developer',
+    ]);
+    const integrations = sidebar.sections.find(section => section.id === 'integrations')!;
+    expect(integrations.requiredRoles).to.deep.equal(['Admin', 'Librarians']);
+    expect(integrations.items.find(item => item.id === 'mcp-connect')).to.deep.include({
+      href: '/admin/mcp',
+      requiredRoles: ['Admin', 'Librarians'],
+    });
+    for (const item of integrations.items.filter(item => item.id !== 'mcp-connect')) {
+      expect(item.requiredRoles).to.deep.equal(['Admin']);
+    }
+    const site = sidebar.sections.find(section => section.id === 'site')!;
+    expect(site.items.map(item => item.href)).to.include.members(['/admin/form-config', '/admin/email-templates']);
+  });
+
   it('should expose SIEM in the effective branding sidebar after the sidebar editor', function () {
-    const navigation = brandingConfigurationDefaults.adminSidebar!.sections.find(
-      section => section.id === 'navigation'
-    );
+    const navigation = brandingConfigurationDefaults.adminSidebar!.sections.find(section => section.id === 'site');
     const sidebarEditorIndex = navigation!.items.findIndex(item => item.id === 'adminsidebar');
     const contractSiem = DEFAULT_ADMIN_SIDEBAR_CONFIG.sections
       .flatMap(section => section.items)

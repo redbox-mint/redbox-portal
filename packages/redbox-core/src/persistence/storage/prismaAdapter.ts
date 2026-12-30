@@ -9,6 +9,13 @@ const loadStorageModule = createRequire(new URL('persistence/storage/prismaAdapt
 
 export { postgresqlRepositoryUrl } from '../prisma/postgresqlSelection.js';
 
+export async function executeRecordCollection(
+  app: PersistenceOwner,
+  request: import('../../record-graphql/grid-types.js').GridStorageRequest
+) {
+  return (await import('./recordCollection.js')).executeRecordCollection(app, request);
+}
+
 /** First-party storage hook shares the application-owned PostgreSQL client. @internal */
 export async function postgresqlRecords(app: PersistenceOwner) {
   return (await import('./postgresqlRecords.js')).postgresqlRecords(app);

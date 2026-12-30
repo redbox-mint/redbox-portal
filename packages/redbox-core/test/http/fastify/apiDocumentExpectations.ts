@@ -1,6 +1,62 @@
 import { golden } from './goldenContracts.js';
 import yaml = require('js-yaml');
 import additions from './fixtures/api-additions.json' with { type: 'json' };
+import changes from './fixtures/api-contract-changes.json' with { type: 'json' };
+
+type Operation = { summary: string; description?: string; [key: string]: unknown };
+const added: Record<string, { before?: string; admin?: boolean }> = changes.added;
+const shared: Record<string, unknown> = changes.shared;
+
+// Expand repeated schema fragments independently so YAML has no alias anchors.
+function expand(_key: string, value: unknown): unknown {
+  if (value && typeof value === 'object' && '$ref' in value && typeof value.$ref === 'string' &&
+      Object.hasOwn(shared, value.$ref)) {
+    return JSON.parse(JSON.stringify(shared[value.$ref]), expand);
+  }
+  return value;
+}
+const updates: Record<string, Operation> = JSON.parse(JSON.stringify(changes.operations), expand);
+
+function operationOrder(previous: string[]) {
+  const appConfig = '/api/appconfig/{appConfigId}';
+  const order = previous.filter(id => id !== 'DELETE ' + appConfig);
+  order.splice(order.indexOf('GET ' + appConfig), 0, 'DELETE ' + appConfig);
+  const additions = Object.keys(added);
+  return order.flatMap(id => [...additions.filter(key => added[key].before === id), id]);
+}
+
+function updatedBlueprint(text: string, prefix: string) {
+  const [header, ...blocks] = text.split('\n\n');
+  const original = new Map(blocks.map(block => [block.split('\n')[0].replace(' ' + prefix + '/', ' /'), block]));
+  const operations = operationOrder([...original.keys()]).map(id => {
+    const update = updates[id];
+    const block = original.get(id);
+    if (!update) return block;
+    const lines = [id.replace(' /', ' ' + prefix + '/'), '+ Summary: ' + update.summary];
+    if (update.description) lines.push('+ Description: ' + update.description);
+    if (block) lines.push(...block.split('\n').filter(line => line.startsWith('+ File')));
+    return lines.join('\n');
+  });
+  return [header, ...operations].join('\n\n');
+}
+
+function updatedPaths(paths: Record<string, Record<string, Operation>>, prefix: string, unrestricted: boolean) {
+  const original = new Map<string, Operation>();
+  for (const [path, methods] of Object.entries(paths)) {
+    for (const [method, operation] of Object.entries(methods)) {
+      original.set(method.toUpperCase() + ' ' + path.slice(prefix.length), operation);
+    }
+  }
+  const result: Record<string, Record<string, Operation>> = {};
+  for (const id of operationOrder([...original.keys()])) {
+    const [method, path] = id.split(' ');
+    const operation = updates[id] ? structuredClone(updates[id]) : original.get(id)!;
+    // Some controller actions still require Admin with unrestricted path rules.
+    if (unrestricted && !added[id]?.admin) delete operation['x-redbox-roles'];
+    (result[prefix + path] ??= {})[method.toLowerCase()] = operation;
+  }
+  return result;
+}
 
 // Reuse the multi-megabyte reference documents. Only the additional routes
 // and fields are stored separately. Compare every byte, including formatting.
@@ -55,8 +111,20 @@ export function apiDocumentExpectations(profile: string, unrestricted = false) {
             marker
         );
       }
+      text = updatedBlueprint(text, prefix);
     } else {
-      const document = JSON.parse(source);
+      const document = JSON.parse(source, (key, value) => {
+        if (key === 'concurrency' && value?.properties?.formFingerprint && value.properties.revision) {
+          const { mode, revision, expectedRevision, currentRevision, entityTag, formFingerprint, ...rest } =
+            value.properties;
+          value.properties = {
+            mode, revision, savedRevision: structuredClone(revision), expectedRevision, currentRevision,
+            entityTag, formFingerprint, formReloadRequired: { type: 'boolean', enum: [true] }, ...rest,
+          };
+        }
+        return value;
+      });
+      document.components.securitySchemes.sessionAuth = { type: 'apiKey', in: 'cookie', name: 'fm023.sid' };
       const paths = document.paths;
       const runs = prefix + '/api/harvest-runs';
       const detail = paths[runs + '/{id}'].get.responses[200].content['application/json'].schema;
@@ -162,14 +230,7 @@ export function apiDocumentExpectations(profile: string, unrestricted = false) {
       const query = paths[prefix + '/api/report/namedQuery'].get;
       query.description = additions.description;
       query.parameters.push(additions.additional);
-      if (unrestricted) {
-        // Cancellation requires Admin even with an unrestricted path policy.
-        for (const [path, operations] of Object.entries(document.paths)) {
-          if (path === prefix + '/export/jobs/{id}/cancel') continue;
-          for (const operation of Object.values(operations as Record<string, Record<string, unknown>>))
-            delete operation['x-redbox-roles'];
-        }
-      }
+      document.paths = updatedPaths(document.paths, prefix, unrestricted);
       text = format === 'json' ? JSON.stringify(document, null, 2) : yaml.dump(document, { lineWidth: -1 });
     }
     const result = Buffer.from(text);

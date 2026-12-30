@@ -104,7 +104,17 @@ for (const keyEncoding of [undefined, 'raw']) {
           brand: () => ({ id: 'qualified-brand', name: 'qualified' }),
           brandName: () => 'qualified',
           creator: unexpected,
-          records: { updateMetaInternal: unexpected },
+          records: {
+            updateMetaInternal: unexpected,
+            getMeta: async oid => {
+              assert.equal(oid, 'qualified-data');
+              return {
+                redboxOid: oid,
+                metaMetadata: { brandId: 'qualified-brand' },
+                metadata: { dataLocations: [{ type: 'attachment', fileId: 'selected', isc: 'public' }] },
+              };
+            },
+          },
           audit,
           createRepository: () => ({
             ensureStorageRoot: () => actual.ensureStorageRoot(),
@@ -138,7 +148,9 @@ for (const keyEncoding of [undefined, 'raw']) {
             citation_doi: '',
             dataRecord: { oid: 'qualified-data' },
             creators: [{ email: 'creator@example.invalid', text_full_name: 'Qualified Creator' }],
-            dataLocations: [{ type: 'attachment', selected: true, fileId: 'selected', name: 'data.csv' }],
+            dataLocations: [
+              { type: 'attachment', isc: 'public', selected: true, fileId: 'selected', name: 'data.csv' },
+            ],
           },
           metaMetadata: { brandId: 'qualified-brand', createdBy: 'creator', createdOn: '2026-10-24T00:00:00.000Z' },
         };

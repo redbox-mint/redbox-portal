@@ -2,8 +2,8 @@ const { spawnSync } = require('node:child_process');
 const { globSync, realpathSync, statSync } = require('node:fs');
 const { constants } = require('node:os');
 const path = require('node:path');
-const collectFiles = require('mocha/lib/cli/collect-files.js');
-const { loadOptions } = require('mocha/lib/cli/options.js');
+const collectFiles = require('mocha/lib/cli/collect-files.cjs');
+const { loadOptions } = require('mocha/lib/cli/options.cjs');
 
 const mocha = require.resolve('mocha/bin/mocha.js');
 const source = 'test/http/fastify/*.test.ts';

@@ -320,7 +320,7 @@ describe('EmailService', function () {
     it('rejects a real missing template without attempting delivery', async function () {
       const send = sinon.spy(EmailService, 'sendMessage');
 
-      await rejects(EmailService.sendTemplate('to@example.com', 'Subject', 'missing', {}), /ENOENT/);
+      await rejects(EmailService.sendTemplate('to@example.com', 'Subject', 'missing', {}), /Unknown email template/);
       expect(send.called).to.be.false;
     });
 

@@ -1,4 +1,6 @@
-import type { RecordFieldWriteResult } from './RecordWriteOptions.js';
+import type { GridStorageRequest, GridStoragePage } from './record-graphql/grid-types.js';
+import type { RelatedRecordReadContext } from './related-records/types.js';
+import type { RecordFieldWriteResult, SavedRevisionHookWork } from './RecordWriteOptions.js';
 import type { Readable } from 'node:stream';
 import type { DeletedRecordModel, RecordModel } from './model/index.js';
 import type { StorageMutationResponse, StorageServiceResponse } from './StorageServiceResponse.js';
@@ -14,6 +16,14 @@ import type {
   RecordSchemaReferenceModel,
   RecordSchemaReferenceQuery,
 } from './model/storage/record-schema.js';
+
+export function isRecordFilterFieldPath(field: unknown): field is string {
+  return (
+    typeof field === 'string' &&
+    /^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$/.test(field) &&
+    !field.split('.').some(segment => ['__proto__', 'prototype', 'constructor'].includes(segment))
+  );
+}
 
 export const RECORD_SCHEMA_STORAGE_CAPABILITY_METHODS = [
   'putRecordSchemaArtifact',
@@ -32,7 +42,44 @@ export type RecordSchemaStorageCapabilityMethod = (typeof RECORD_SCHEMA_STORAGE_
  * Note: This interface uses `unknown` types extensively for backward compatibility.
  * Type safety will be improved incrementally in future phases.
  */
+/** Trusted server configuration only; never populate this query from HTTP input. */
+export interface RecordRelationQuery {
+  context: RelatedRecordReadContext;
+  recordType: string;
+  foreignField: string;
+  /** Already extracted, validated and deduplicated references. */
+  values: readonly string[];
+  /** Positive integer, at most 1,000; per-operation smaller bounds are resolver-owned. */
+  limit: number;
+}
+
+export interface RecordRelationQueryResult {
+  records: RecordModel[];
+  /** False means the result must not be presented as a complete relation. */
+  complete: boolean;
+  overflow: boolean;
+}
+/** Opt-in record queries; omitted options preserve legacy filtering and pagination. */
+export interface RecordQueryOptions {
+  /** Additional OR predicates, ANDed with brand, ACL, type and existing field filters. */
+  anyOf?: Array<{ field: string; value: string; match: 'contains' | 'exact' }>;
+  /** Present (including null for the first batch): binary OID order, no offset, 1–100 rows, no internal IDs. */
+  afterOid?: string | null;
+  /** Defaults to true. False avoids the count query and leaves totalItems at zero. */
+  count?: boolean;
+  /** Resolve canonical brand role IDs and legacy ACLs as RecordsService.hasViewAccess does. */
+  authorization?: 'record-view';
+}
+
+export interface DeletionFilters {
+  deletedWithin?: '' | 'any' | '7' | '30';
+  deletedBy?: string;
+}
+
 export interface StorageService {
+  /** Optional, bounded candidate read. GraphQL refuses collection queries when absent. */
+  executeRecordCollection?(request: GridStorageRequest): Promise<GridStoragePage>;
+  findRecordsByRelation?(query: RecordRelationQuery): Promise<RecordRelationQueryResult>;
   create(
     brand: unknown,
     record: unknown,
@@ -92,7 +139,7 @@ export interface StorageService {
     recordType: string,
     brandId?: string
   ): Promise<Record<string, unknown>[]>;
-  scanFigshareRecords?(afterOid: string, limit: number): Promise<RecordModel[]>;
+  scanFigshareRecords?(afterOid: string, limit: number, brandId?:string): Promise<RecordModel[]>;
   findFigshareArticleRecords?(path: string, articleId: string): Promise<RecordModel[]>;
   setRecordFields?(
     oid: string,
@@ -100,6 +147,10 @@ export interface StorageService {
     expectedVersion: number,
     allowedPaths: string[]
   ): Promise<RecordFieldWriteResult>;
+  readonly renditions?: import('./record-rendition-job.js').RecordRenditionRepository;
+  pendingSavedRevisionHooks?(limit: number, afterOid: string): Promise<SavedRevisionHookWork[]>;
+  markSavedRevisionHooksReady?(oid: string, token: string, revision: number): Promise<boolean>;
+  acknowledgeSavedRevisionHooks?(work: SavedRevisionHookWork): Promise<void>;
   readyFigshareIntent?(oid: string, saveToken: string): Promise<boolean>;
   /** Ready pending records ordered by OID, strictly after the optional cursor. Skipped records remain pending. */
   pendingFigshareIntents?(limit: number, afterOid?: string): Promise<RecordModel[]>;
@@ -150,7 +201,8 @@ export interface StorageService {
     fieldNames?: unknown,
     filterString?: unknown,
     filterMode?: unknown,
-    secondarySort?: unknown
+    secondarySort?: unknown,
+    queryOptions?: RecordQueryOptions
   ): Promise<StorageServiceResponse>;
   getDeletedRecords(
     workflowState: unknown,
@@ -165,7 +217,9 @@ export interface StorageService {
     sort: unknown,
     fieldNames?: unknown,
     filterString?: unknown,
-    filterMode?: unknown
+    filterMode?: unknown,
+    secondarySort?: unknown,
+    deletionFilters?: DeletionFilters
   ): Promise<StorageServiceResponse>;
   getDeletedRecordMeta(oid: unknown): Promise<RecordModel | null>;
   exportAllPlans(

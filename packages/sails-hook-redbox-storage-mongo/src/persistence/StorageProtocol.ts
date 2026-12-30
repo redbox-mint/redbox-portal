@@ -1,4 +1,4 @@
-import { metTriggerCondition } from '@researchdatabox/redbox-core/extensions/storage';
+import { isRecordFilterFieldPath, metTriggerCondition } from '@researchdatabox/redbox-core/extensions/storage';
 import { prismaModelRow } from '@researchdatabox/redbox-core/extensions/storage';
 import type { RecordDocuments } from './RecordDocuments.js';
 import { firstValueFrom, Observable, of } from 'rxjs';
@@ -22,6 +22,10 @@ import {
   StorageManagerService as StorageManagerServiceTypes,
   DatastreamService,
   StorageService,
+  type RecordQueryOptions,
+  type DeletionFilters,
+  type RecordRelationQuery,
+  type RecordRelationQueryResult,
   StorageServiceResponse,
   StorageMutationResponse,
   RBValidationError,
@@ -165,6 +169,10 @@ type RelatedRecordsContext = {
 };
 
 import {
+  getStorageRepositories,
+  type SavedRevisionHookWork,
+  executeRecordCollection,
+  type GridStorageRequest,
   prismaDatabase,
   mongoGridFSDatabase,
   prismaModelFilter,
@@ -261,6 +269,8 @@ const derived = (intent: Document, saves: Document[]): Document => ({
     saves.length === 0 ? 'abandoned' : saves.some(save => save.readiness === 'initialising') ? 'initialising' : 'ready',
   pending: saves.length > 0,
 });
+
+const SAVED_REVISION_HOOK_RECOVERY_GRACE_MS = 5 * 60_000;
 
 export class PrismaStorage implements StorageService, DatastreamService {
   gridFsBucket!: mongodb.GridFSBucket;
@@ -563,7 +573,8 @@ export class PrismaStorage implements StorageService, DatastreamService {
     if (expectedCommittedRevision !== undefined && normalizedRevision !== expectedCommittedRevision) {
       return this.unknownMutation(response, 'Storage returned an inconsistent committed revision');
     }
-    const normalized = { ...document, revision: normalizedRevision };
+    const { savedRevisionHookIntent: _intent, ...snapshot } = document;
+    const normalized = { ...snapshot, revision: normalizedRevision };
     response.success = true;
     response.applicationState = 'applied';
     response.committedRevision = normalizedRevision;
@@ -1163,6 +1174,14 @@ export class PrismaStorage implements StorageService, DatastreamService {
     serverRecord.revision = INITIAL_RECORD_REVISION;
     serverRecord.recordVersion = 1;
     delete serverRecord.figshareSyncIntent;
+    delete serverRecord.savedRevisionHookIntent;
+    if (options?.savedRevisionHookIntent) {
+      serverRecord.savedRevisionHookIntent = {
+        ...options.savedRevisionHookIntent,
+        revision: INITIAL_RECORD_REVISION,
+        dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS,
+      };
+    }
     if (options?.figshareIntent) {
       const { saveToken, readiness, intents } = options.figshareIntent;
       const requestedAt = new Date().toISOString();
@@ -1270,6 +1289,7 @@ export class PrismaStorage implements StorageService, DatastreamService {
       'revision',
       'recordVersion',
       'figshareSyncIntent',
+      'savedRevisionHookIntent',
       'incarnationId',
       'lifecycleOperationId',
       'dateCreated',
@@ -1498,7 +1518,7 @@ export class PrismaStorage implements StorageService, DatastreamService {
     }
 
     const candidate = _.cloneDeep(record);
-    for (const field of ['_id', 'id', 'redboxOid', 'revision', 'incarnationId', 'dateDeleted'])
+    for (const field of ['_id', 'id', 'redboxOid', 'revision', 'incarnationId', 'dateDeleted', 'deletedBy'])
       _.unset(candidate, field);
     if (this.unsafeCandidateField(candidate) !== undefined) {
       this.collaborators.log.error(
@@ -1782,8 +1802,11 @@ export class PrismaStorage implements StorageService, DatastreamService {
     )) as unknown as DeletedRecordModel[];
   }
 
-  public async scanFigshareRecords(afterOid: string, limit: number): Promise<RecordModel[]> {
-    return this.recordCol.list<RecordModel>({ redboxOid: { $gt: afterOid } }, { sort: { redboxOid: 1 }, limit: limit });
+  public async scanFigshareRecords(afterOid: string, limit: number, brandId?:string): Promise<RecordModel[]> {
+    return this.recordCol.list<RecordModel>(
+      { redboxOid: { $gt: afterOid }, ...(brandId ? { 'metaMetadata.brandId': brandId } : {}) },
+      { sort: { redboxOid: 1 }, limit }
+    );
   }
 
   public async findFigshareArticleRecords(path: string, articleId: string): Promise<RecordModel[]> {
@@ -1810,6 +1833,43 @@ export class PrismaStorage implements StorageService, DatastreamService {
       { returnDocument: 'after', includeResultMetadata: false }
     );
     return { updated: result != null, recordVersion: result?.recordVersion };
+  }
+
+  get renditions() {
+    return getStorageRepositories(this.binaryApp).renditions;
+  }
+
+  public async pendingSavedRevisionHooks(limit: number, afterOid: string): Promise<SavedRevisionHookWork[]> {
+    const rows = await this.recordCol.list({
+      redboxOid: { $gt: afterOid },
+      'savedRevisionHookIntent.token': { $exists: true },
+      $or: [
+        { 'savedRevisionHookIntent.dispatchAfter': { $lte: Date.now() } },
+        { 'savedRevisionHookIntent.dispatchAfter': { $exists: false } },
+      ],
+    }, { sort: { redboxOid: 1 }, limit });
+    return rows.map(row => ({
+      oid: row.redboxOid,
+      brandId: String(row.metaMetadata?.brandId ?? ''),
+      revision: row.savedRevisionHookIntent.revision,
+      intent: row.savedRevisionHookIntent,
+    }));
+  }
+
+  public async markSavedRevisionHooksReady(oid: string, token: string, revision: number): Promise<boolean> {
+    const result = await this.recordCol.updateOne({
+      redboxOid: oid, revision, 'savedRevisionHookIntent.token': token,
+    }, { $set: { 'savedRevisionHookIntent.revision': revision, 'savedRevisionHookIntent.dispatchAfter': 0 } });
+    return result.matchedCount === 1;
+  }
+
+  public async acknowledgeSavedRevisionHooks(work: SavedRevisionHookWork): Promise<void> {
+    await this.recordCol.updateOne({
+      redboxOid: work.oid,
+      'metaMetadata.brandId': work.brandId,
+      'savedRevisionHookIntent.token': work.intent.token,
+      'savedRevisionHookIntent.revision': work.revision,
+    }, { $unset: { savedRevisionHookIntent: '' } });
   }
 
   public async pendingFigshareIntents(limit: number, afterOid = ''): Promise<RecordModel[]> {
@@ -2238,11 +2298,23 @@ export class PrismaStorage implements StorageService, DatastreamService {
     filterFields = undefined,
     filterString = undefined,
     filterMode: string = 'regex',
-    secondarySort = undefined
+    secondarySort = undefined,
+    deletionFilters: DeletionFilters = {}
   ) {
-    const query = {
+    const query: JsonMap = {
       'deletedRecordMetadata.metaMetadata.brandId': brand.id,
+      $or: [{ brandId: brand.id }, { brandId: { $exists: false } }],
     };
+    const { deletedWithin, deletedBy } = deletionFilters;
+    if (deletedWithin && deletedWithin !== 'any') {
+      if (deletedWithin !== '7' && deletedWithin !== '30') throw new TypeError('Invalid deletion period');
+      query.dateDeleted = { $gte: new Date(Date.now() - Number(deletedWithin) * 86400000).toISOString() };
+    }
+    if (deletedBy) {
+      if (typeof deletedBy !== 'string') throw new TypeError('Invalid deletion actor');
+      query['deletedBy.brandId'] = String(brand.id);
+      query['deletedBy.username'] = deletedBy;
+    }
     const directSortFields = ['_id', 'redboxOid', 'dateDeleted', 'deletedRecordMetadata'];
     const sortAliases = new Map([
       ['title', 'deletedRecordMetadata.metadata.title'],
@@ -2301,7 +2373,7 @@ export class PrismaStorage implements StorageService, DatastreamService {
         if (filterMode == 'equal') {
           filterQuery[storedField] = filterString;
         } else if (filterMode == 'regex') {
-          filterQuery[storedField] = new RegExp(`.*${escapedFilterString}.*`);
+          filterQuery[storedField] = new RegExp(`.*${escapedFilterString}.*`, 'i');
           this.collaborators.log.verbose(filterQuery);
         }
         andArray.push(filterQuery);
@@ -2334,11 +2406,47 @@ export class PrismaStorage implements StorageService, DatastreamService {
     filterFields = undefined,
     filterString = undefined,
     filterMode = undefined,
-    secondarySort = undefined
+    secondarySort = undefined,
+    queryOptions?: RecordQueryOptions
   ) {
     if (_.isUndefined(filterMode) || _.isNull(filterMode) || _.isEmpty(filterMode)) {
       filterMode = 'regex';
     }
+    // Existing callers also pass the selected mode in a one-element array.
+    const mode = Array.isArray(filterMode) && filterMode.length === 1 ? filterMode[0] : filterMode;
+    if (!['regex', 'equal', 'all', 'any'].includes(mode)) throw new Error('Invalid filter mode');
+    if (
+      filterFields != null &&
+      (!Array.isArray(filterFields) || filterFields.length > 20 || !filterFields.every(isRecordFilterFieldPath))
+    ) {
+      throw new Error('Invalid filter fields');
+    }
+    if (
+      queryOptions !== undefined &&
+      (!queryOptions ||
+        typeof queryOptions !== 'object' ||
+        Array.isArray(queryOptions) ||
+        Object.keys(queryOptions).some(key => !['anyOf', 'afterOid', 'count', 'authorization'].includes(key)) ||
+        (queryOptions.count !== undefined && typeof queryOptions.count !== 'boolean') ||
+        (queryOptions.authorization !== undefined && queryOptions.authorization !== 'record-view') ||
+        (queryOptions.afterOid !== undefined &&
+          queryOptions.afterOid !== null &&
+          (typeof queryOptions.afterOid !== 'string' || queryOptions.afterOid.length > 1024)) ||
+        (queryOptions.anyOf !== undefined &&
+          (!Array.isArray(queryOptions.anyOf) ||
+            queryOptions.anyOf.length > 20 ||
+            queryOptions.anyOf.some(
+              term =>
+                !term ||
+                typeof term !== 'object' ||
+                Object.keys(term).some(key => !['field', 'value', 'match'].includes(key)) ||
+                !isRecordFilterFieldPath(term.field) ||
+                !['contains', 'exact'].includes(term.match) ||
+                typeof term.value !== 'string' ||
+                term.value.length > 1024
+            ))))
+    )
+      throw new Error('Invalid record query options');
     const query = {
       'metaMetadata.brandId': brand.id,
     };
@@ -2348,7 +2456,18 @@ export class PrismaStorage implements StorageService, DatastreamService {
       sort: this.getRecordSort(sort, secondarySort),
     };
 
-    const roleNames = this.getRoleNames(roles, brand);
+    const cursorBatch = queryOptions?.afterOid !== undefined;
+    if (cursorBatch) {
+      if (!Number.isSafeInteger(rows) || rows < 1 || rows > 100 || start !== 0) {
+        throw new Error('OID cursor batches require zero offset and 1 to 100 rows');
+      }
+      query['redboxOid'] = { $gt: queryOptions.afterOid ?? '' };
+      options.sort = { redboxOid: 1 };
+    }
+    const roleNames =
+      queryOptions?.authorization === 'record-view'
+        ? (brand.roles ?? []).filter(role => roles.some(held => held.id === role.id)).map(role => role.name)
+        : this.getRoleNames(roles, brand);
     const andArray = [];
     const permissions = {
       $or: [
@@ -2358,7 +2477,23 @@ export class PrismaStorage implements StorageService, DatastreamService {
         { 'authorization.viewRoles': { $in: roleNames } },
       ],
     };
-    andArray.push(permissions);
+    if (queryOptions?.authorization === 'record-view') {
+      // The legacy flat representation applies only without nested authorization.
+      andArray.push({
+        $or: [
+          permissions,
+          {
+            authorization: null,
+            $or: [
+              { authorization_view: username },
+              { authorization_edit: username },
+              { authorization_editRoles: { $in: roleNames } },
+              { authorization_viewRoles: { $in: roleNames } },
+            ],
+          },
+        ],
+      });
+    } else andArray.push(permissions);
     if (_.isArray(recordType)) {
       if (recordType.length > 1) {
         const typeArray = [];
@@ -2395,30 +2530,87 @@ export class PrismaStorage implements StorageService, DatastreamService {
       query['workflow.stage'] = workflowState;
     }
     if (!_.isEmpty(filterString) && !_.isEmpty(filterFields)) {
-      const escapedFilterString = this.escapeRegExp(filterString);
-      this.collaborators.log.verbose('escapedFilterString ' + escapedFilterString);
-      for (const filterField of filterFields) {
-        if (filterMode == 'equal') {
-          andArray.push({ [filterField]: filterString });
-        } else if (filterMode == 'regex') {
-          andArray.push({ [filterField]: new RegExp(`.*${escapedFilterString}.*`, 'i') });
-        }
-      }
+      const value = mode === 'equal' ? filterString : new RegExp(this.escapeRegExp(filterString), 'i');
+      const predicates = filterFields.map(field => ({ [field]: value }));
+      // Keep the search disjunction inside the existing brand, scope and permission restrictions.
+      if (mode === 'any') andArray.push({ $or: predicates });
+      else andArray.push(...predicates);
     }
 
+    if (queryOptions?.anyOf?.length) {
+      andArray.push({
+        $or: queryOptions.anyOf.map(term => ({
+          [term.field]: term.match === 'exact' ? term.value : new RegExp(this.escapeRegExp(term.value), 'i'),
+        })),
+      });
+    }
     query['$and'] = andArray;
 
-    this.collaborators.log.verbose(query);
-    this.collaborators.log.verbose(`Query: ${JSON.stringify(query)}`);
-    this.collaborators.log.verbose(`Options: ${JSON.stringify(options)}`);
-    const { items, totalItems } = await this.runRecordQuery('record', query, options);
+    const { items, totalItems } = await this.runRecordQuery('record', query, options, queryOptions?.count !== false);
     const response = new StorageServiceResponse();
     response.success = true;
-    response.items = items;
+    response.items = cursorBatch ? items.map(({ _id, ...record }) => record) : items;
     response.totalItems = totalItems;
     return response;
   }
+  public executeRecordCollection(request: GridStorageRequest) {
+    return executeRecordCollection(this.binaryApp, request);
+  }
 
+  public async findRecordsByRelation(query: RecordRelationQuery): Promise<RecordRelationQueryResult> {
+    const { context, recordType, foreignField, values, limit } = query ?? ({} as RecordRelationQuery);
+    if (
+      !context?.brand?.id ||
+      !context.user?.username ||
+      !Array.isArray(context.user.roles) ||
+      !recordType ||
+      !foreignField ||
+      !Array.isArray(values) ||
+      values.some(value => typeof value !== 'string' || !value.trim()) ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 1000
+    ) {
+      throw new Error('Invalid authorized relation query.');
+    }
+    if (values.length === 0) return { records: [], complete: true, overflow: false };
+
+    const tokens = _.toPath(foreignField);
+    if (
+      !tokens.length ||
+      tokens.some(
+        key =>
+          !key || key.includes('.') || key.startsWith('$') || ['constructor', 'prototype', '__proto__'].includes(key)
+      )
+    )
+      throw new Error('Unsupported relation field.');
+    const user = context.user;
+    const roleNames = (context.brand.roles ?? [])
+      .filter(candidate => user.roles.some(role => role.id === candidate.id))
+      .map(role => role.name);
+    const where = {
+      $and: [
+        { [tokens.join('.')]: { $in: [...values] } },
+        { 'metaMetadata.brandId': context.brand.id, 'metaMetadata.type': recordType },
+        {
+          $or: [
+            { 'authorization.view': user.username },
+            { 'authorization.edit': user.username },
+            { 'authorization.viewRoles': { $in: roleNames } },
+            { 'authorization.editRoles': { $in: roleNames } },
+          ],
+        },
+      ],
+    };
+    const found = await this.recordCol.list(where, { sort: { redboxOid: 1 }, limit: limit + 1 });
+    const overflow = found.length > limit;
+    const records = found.slice(0, limit).map(row => this.publicRecord(row));
+    if (foreignField === 'redboxOid') {
+      const order = new Map(values.map((value, index) => [value, index]));
+      records.sort((a, b) => order.get(a.redboxOid) - order.get(b.redboxOid));
+    }
+    return { records: records as unknown as RecordModel[], overflow, complete: !overflow };
+  }
   private escapeRegExp(string) {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
@@ -2426,16 +2618,15 @@ export class PrismaStorage implements StorageService, DatastreamService {
   // The replay signature is only for findHarvestRecords. Preserve the original
   // document so returning a public projection cannot invalidate the next replay.
   private publicRecord(record: Document): Document {
-    if (!Object.hasOwn(record, 'harvestSource')) return record;
-    const { harvestSource: _source, ...visible } = record;
+    const { harvestSource: _source, savedRevisionHookIntent: _intent, ...visible } = record;
     return visible;
   }
 
-  protected async runRecordQuery(colName, query, options) {
+  protected async runRecordQuery(colName, query, options, includeCount = true) {
     const items = await this.recordCol.list(query, { ...options });
     return {
       items: items.map(record => this.publicRecord(record)),
-      totalItems: await this.recordCol.count(query),
+      totalItems: includeCount ? await this.recordCol.count(query) : 0,
     };
   }
 
@@ -3192,7 +3383,7 @@ export class PrismaStorage implements StorageService, DatastreamService {
     candidate: Document,
     options?: RecordStorageMutationOptions
   ): Promise<unknown> {
-    if (!options?.figshareIntent)
+    if (!options?.figshareIntent && !options?.savedRevisionHookIntent)
       return collection.findOneAndUpdate(selector, {
         $set: { ...candidate, lastSaveDate: new Date().toISOString() },
         $inc: { revision: 1, recordVersion: 1 },
@@ -3205,7 +3396,7 @@ export class PrismaStorage implements StorageService, DatastreamService {
       const prior = current.figshareSyncIntent ?? {};
       const intent = options.figshareIntent;
       const requestedAt = new Date().toISOString();
-      const next = derived({ ...intent, generation: (prior.generation ?? 0) + 1, pending: true, requestedAt }, [
+      const next = intent && derived({ ...intent, generation: (prior.generation ?? 0) + 1, pending: true, requestedAt }, [
         ...savesOf(prior),
         { saveToken: intent.saveToken, readiness: intent.readiness, requestedAt, intents: intent.intents },
       ]);
@@ -3225,7 +3416,12 @@ export class PrismaStorage implements StorageService, DatastreamService {
           $set: {
             ...candidate,
             lastSaveDate: requestedAt,
-            figshareSyncIntent: next,
+            ...(next ? { figshareSyncIntent: next } : {}),
+            ...(options.savedRevisionHookIntent ? { savedRevisionHookIntent: {
+              ...options.savedRevisionHookIntent,
+              revision: (current.revision ?? INITIAL_RECORD_REVISION) + 1,
+              dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS,
+            } } : {}),
             revision: (current.revision ?? INITIAL_RECORD_REVISION) + 1,
             recordVersion: (current.recordVersion ?? 0) + 1,
           },
@@ -3315,7 +3511,7 @@ export class PrismaStorage implements StorageService, DatastreamService {
       ? await this.sqlRecords.active.findOne({ redboxOid: oid }, true)
       : await prismaRecordSnapshot(this.requireClient(), { redboxOid: oid });
     if (!row) return undefined;
-    const { _id, ...values } = row;
+    const { _id, savedRevisionHookIntent: _intent, ...values } = row;
     return { ...values, id: _id } as RecordModel;
   }
 

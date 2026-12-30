@@ -26,7 +26,11 @@ describe('production email callback ownership', () => {
       };
       const plan = portalProviderPlan(
         owner,
-        { emailnotification: {} },
+        {
+          emailnotification: {},
+          server: { publicUrl: 'https://example.com', rootContext: '' },
+          auth: { defaultPortal: 'portal' },
+        },
         nothingLogger,
         { reference: {} },
         {

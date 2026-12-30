@@ -1,3 +1,4 @@
+import { clientConfiguration } from './clientConfiguration.js';
 import { STATUS_CODES } from 'node:http';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { HttpRequestContext } from '../http/context.js';
@@ -32,6 +33,7 @@ export interface PageRenderingInput {
   readonly origin: string;
   readonly environment: string;
   readonly csp: CspConfig;
+  mcpEnabled?(brand: string): boolean;
   readonly log: ILogger;
   settings(brand: {
     id: string;
@@ -75,9 +77,11 @@ export async function preparePageRendering(
     branding: brand.name,
     portal,
     lang: language,
+    clientConfig: clientConfiguration(input.templateConfig, brand.name!, portal, language),
     req: {
       query: req.queryValues,
       url: req.relativeTarget,
+      path: req.requestTarget.split('?')[0],
       originalUrl: req.requestTarget,
       session: req.session,
       user: actor,
@@ -88,6 +92,7 @@ export async function preparePageRendering(
     availableLanguages: languages,
     _csrf: req.csrfToken(),
     isAdmin: hasRole('Admin'),
+    mcpEnabled: input.mcpEnabled?.(brand.name!) === true,
     oid: req.routeParameters.oid ?? '',
     rdmp: req.queryValues.rdmp ?? '',
     formName: '',
@@ -137,6 +142,9 @@ export async function preparePageRendering(
       currentPath: req.requestTarget.split('?')[0],
     },
     configuration: settings,
+    mcpEnabled: locals.mcpEnabled === true,
+    figshareAdminSession:
+      hasRole('Admin') && !!actor?.id && (req.session.passport as { user?: string } | undefined)?.user === actor.id,
     appmode: input.templateConfig.appmode ?? {},
     log: input.log,
     translate: t,

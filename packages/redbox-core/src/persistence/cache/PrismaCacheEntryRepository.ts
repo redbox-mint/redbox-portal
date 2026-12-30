@@ -1,3 +1,4 @@
+import { prismaModelFilter } from '../prisma/modelFilter.js';
 import { MongoFieldFilter } from '@prisma/orm-mongo/query-ast';
 import type { CorePrismaClient } from '../prisma/client.js';
 import type { CacheEntryRecord, CacheEntryRepository, CacheEntryWrite } from './CacheEntryRepository.js';
@@ -61,6 +62,28 @@ export class PrismaCacheEntryRepository implements CacheEntryRepository {
     } catch (error) {
       this.operationFailure(error);
     }
+  }
+
+  async consumePartyImport(token: string, hash: string): Promise<boolean> {
+    const removed = await this.client.orm.cacheentry
+      .where(prismaModelFilter({ name: `party-import:${token}`, 'data.hash': hash }))
+      .deleteAndCount()
+      .catch(error => this.operationFailure(error));
+    return removed === 1;
+  }
+
+  async expirePartyImports(before: number): Promise<void> {
+    await this.client.orm.cacheentry
+      .where(prismaModelFilter({ name: { $regex: '^party-import:' }, ts_added: { $lt: before } }))
+      .deleteAndCount()
+      .catch(error => this.operationFailure(error));
+  }
+
+  async expireBrandingPreviewImages(before: number): Promise<void> {
+    await this.client.orm.cacheentry
+      .where(prismaModelFilter({ name: { $regex: '^branding-preview-images:' }, ts_added: { $lt: before } }))
+      .deleteAndCount()
+      .catch(error => this.operationFailure(error));
   }
 
   async deleteById(id: string): Promise<void> {

@@ -1,3 +1,4 @@
+import { cachedRelatedDisplayDeclarations, bindRelatedDisplayContract } from './related-records/display-descriptors.js';
 import { createHash } from 'node:crypto';
 import { isRecordFormFingerprint, type RecordFormFingerprint } from '@researchdatabox/sails-ng-common';
 
@@ -9,6 +10,10 @@ const RECORD_FORM_FINGERPRINT_MAX_NODES = 50_000;
  * Accessors are never invoked and the serialized contract is never retained.
  */
 export function formatRecordFormFingerprint(value: unknown): RecordFormFingerprint | undefined {
+  return fingerprint(value).value;
+}
+
+function fingerprint(value: unknown): { value?: RecordFormFingerprint; bytes: number; nodes: number } {
   const hash = createHash('sha256');
   const seen = new WeakSet<object>();
   let bytes = 0;
@@ -92,9 +97,45 @@ export function formatRecordFormFingerprint(value: unknown): RecordFormFingerpri
   };
 
   walk(value);
-  if (!bounded) return undefined;
+  if (!bounded) return { bytes, nodes };
   const fingerprint = `sha256:${hash.digest('hex')}`;
-  return isRecordFormFingerprint(fingerprint) ? fingerprint : undefined;
+  return { value: isRecordFormFingerprint(fingerprint) ? fingerprint : undefined, bytes, nodes };
+}
+
+/** Compose individually bounded form contracts without treating a catalogue as one form.
+ * Even for scoped discovery, hash the full reusable-definition snapshot. Overrides
+ * and hook contributors can introduce reusable references during compilation, so
+ * the pre-compilation fingerprint has no complete dependency list to narrow.
+ */
+export function formatRecordFormCatalogueFingerprint(
+  candidates: readonly unknown[],
+  reusableFormDefinitions: unknown
+): RecordFormFingerprint | undefined {
+  if (candidates.length > 100) return undefined;
+  const reusable = formatRecordFormFingerprint(reusableFormDefinitions);
+  if (!reusable) return undefined;
+  const forms = candidates.map(candidate => formatRecordFormFingerprint(candidate));
+  if (forms.some(fingerprint => !fingerprint)) return undefined;
+  return formatRecordFormFingerprint({ forms, reusable });
+}
+
+/** Partition a grid snapshot into bounded fields/contracts before hashing its summary.
+ * Retains each 1 MiB/50k-node part bound and an aggregate 8 MiB/250k-node budget.
+ * Unlike a form, a catalogue may contain 1,000 fields across 100 read variants.
+ */
+export function formatRecordGridFingerprint(parts: readonly unknown[]): RecordFormFingerprint | undefined {
+  if (parts.length > 1104) return undefined;
+  let bytes = 0;
+  let nodes = 0;
+  const hashes: RecordFormFingerprint[] = [];
+  for (const part of parts) {
+    const result = fingerprint(part);
+    bytes += result.bytes;
+    nodes += result.nodes;
+    if (!result.value || bytes > 8_388_608 || nodes > 250_000) return undefined;
+    hashes.push(result.value);
+  }
+  return formatRecordFormFingerprint(hashes);
 }
 
 interface RecordFingerprintWorkflowStep {
@@ -143,7 +184,7 @@ export async function resolveRecordFormFingerprint(
       };
     })
     .sort((first, second) => first.name.localeCompare(second.name));
-  return formatRecordFormFingerprint({
+  const fingerprintInput = {
     recordType: String(recordType.name ?? '').trim(),
     recordValidation: recordType.recordValidation,
     currentWorkflow: {
@@ -152,7 +193,7 @@ export async function resolveRecordFormFingerprint(
     },
     workflowFormContract,
     form: {
-      id: form.id,
+      // An unchanged form may have a new row ID after bootstrap.
       name: form.name,
       branding: form.branding,
       configuration: form.configuration
@@ -165,5 +206,20 @@ export async function resolveRecordFormFingerprint(
     },
     reusableFormDefinitions: input.reusableFormDefinitions ?? {},
     validatorDefinitions: input.validatorDefinitions ?? [],
-  });
+  };
+  const configurationFingerprint = formatRecordFormFingerprint(fingerprintInput);
+  if (!configurationFingerprint) return undefined;
+  const declarations = cachedRelatedDisplayDeclarations(
+    configurationFingerprint,
+    form.configuration as import('@researchdatabox/sails-ng-common').FormConfigFrame,
+    (input.reusableFormDefinitions ?? {}) as import('@researchdatabox/sails-ng-common').ReusableFormDefinitions
+  );
+  // Legacy forms return the exact existing digest, without a second hash or compilation.
+  if (!declarations) return configurationFingerprint;
+  const relatedContract = bindRelatedDisplayContract(
+    declarations,
+    String(recordType.name ?? ''),
+    (recordType.relatedTo ?? []) as import('./config/recordtype.config.js').RecordRelation[]
+  );
+  return formatRecordFormFingerprint({ ...fingerprintInput, relatedRecords: relatedContract });
 }

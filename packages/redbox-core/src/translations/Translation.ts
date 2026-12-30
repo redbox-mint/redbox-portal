@@ -29,6 +29,7 @@ export interface TranslationInput {
   readonly log: ILogger;
   readonly config: { i18n: { next: { init: InitOptions & { supportedLngs?: string[] } } } };
   readonly getBrand: (name: string) => BrandingModel;
+  readonly getBrandById?: (id: string) => BrandingModel | null;
   readonly availableBrands: () => string[];
 }
 
@@ -287,7 +288,7 @@ export namespace Services {
       for (const bId of brandingsToReload) {
         try {
           await this.clearInstances(bId);
-          const branding = this.input.getBrand(bId);
+          const branding = this.input.getBrandById?.(bId) ?? this.input.getBrand(bId);
           if (!branding) continue;
           await this.getI18nextForBranding(branding);
           this.input.log.debug(`Re-created i18next instance for branding: ${bId}`);

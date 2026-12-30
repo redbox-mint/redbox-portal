@@ -2,9 +2,9 @@
 
 const { createRequire } = require('node:module');
 const path = require('node:path');
-const lookupFiles = require('mocha/lib/cli/lookup-files');
-const { loadOptions } = require('mocha/lib/cli/options');
-const { ONE_AND_DONE_ARGS } = require('mocha/lib/cli/one-and-dones');
+const { lookupFiles } = require('mocha/lib/cli/lookup-files.js');
+const { loadOptions } = require('mocha/lib/cli/options.cjs');
+const { ONE_AND_DONE_ARGS } = require('mocha/lib/cli/one-and-dones.js');
 const { minimatch } = createRequire(require.resolve('mocha/package.json'))('minimatch');
 const typeScriptExtension = /\.(?:[cm]?ts|tsx)$/i;
 

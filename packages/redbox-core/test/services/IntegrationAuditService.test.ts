@@ -606,6 +606,37 @@ describe('IntegrationAuditService', function () {
     expect(result.rows[0].traceId).to.equal('trace-2');
   });
 
+  it('scopes recent attempts to brand and action before grouping, retaining the latest of less active integrations', async function () {
+    const row = (number: number) => ({
+      brandId: 'brand-1',
+      redboxOid: 'oid-1',
+      integrationName: 'publisher',
+      integrationAction: 'triggerService',
+      status: 'success',
+      traceId: 'trace-' + number,
+      spanId: 'span-' + number,
+      startedAt: new Date(Date.UTC(2026, 0, number + 1)).toISOString(),
+      requestSummary: { startedBy: 'editor-' + number },
+    });
+    const rows = [
+      ...Array.from({ length: 12 }, (_, i) => row(i + 1)),
+      { ...row(0), integrationName: 'other' },
+      { ...row(13), brandId: 'other-brand' },
+      { ...row(14), integrationAction: 'syncRecordWithFigshare' },
+    ];
+    mockStorageService.countIntegrationAudit.resolves(rows.length);
+    mockStorageService.getIntegrationAudit.resolves(rows);
+    const summaries = await service.getStatusSummary({
+      oid: 'oid-1',
+      brandId: 'brand-1',
+      integrationAction: 'triggerService',
+    } as any);
+    expect(summaries.map((item: { traceId: string }) => item.traceId)).to.deep.equal(
+      [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 0].map(i => 'trace-' + i)
+    );
+    expect(summaries[0].startedBy).to.equal('editor-12');
+  });
+
   it('getStatusSummary filters by integrationName (single)', async function () {
     mockStorageService.countIntegrationAudit.resolves(4);
     mockStorageService.getIntegrationAudit.resolves([

@@ -1,0 +1,20 @@
+<%
+const appName = 'mcp-connect';
+const header = {
+  title: page.t('mcp-connect-title'),
+  description: page.t('mcp-connect-description'),
+  adminLabel: page.t('menu-admin'),
+  adminUrl: page.base + '/admin',
+  breadcrumbLabel: page.t('admin-breadcrumb-label'),
+  section: ((typeof adminSidebar !== 'undefined' && adminSidebar.sections) || []).find(section => section.items.some(item => item.active))?.title || '',
+  refresh: page.t('mcp-check-readiness')
+};
+%>
+<%- include('layout/start.ejs') %>
+  <mcp-connect data-header="<%= JSON.stringify(header) %>" <% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %>ngCspNonce="<%= contentSecurityPolicyNonce %>"<% } %>>
+    <%- include('layout/early-header.ejs', { header }) %>
+    <p role="status"><%= page.t('mcp-loading') %></p>
+  </mcp-connect>
+<%- include('layout/end.ejs') %>
+<script src="<%= page.root %>/angular/<%= appName %>/browser/main<%= page.bundleHash(appName, 'main', '-') %>.js" type="module" <% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %>nonce="<%= contentSecurityPolicyNonce %>"<% } %>></script>
+<link rel="stylesheet" href="<%= page.root %>/angular/<%= appName %>/browser/styles<%= page.bundleHash(appName, 'styles', '-') %>.css">

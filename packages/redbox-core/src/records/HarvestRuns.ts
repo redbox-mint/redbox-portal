@@ -1,3 +1,5 @@
+import { trackedCreateRollbackContext } from './tracked-harvest-rollback.js';
+import { recordRoleNames } from '../reporting/authorization.js';
 import { serializeRedboxCanonicalJsonV1 } from '../record-contract/canonical-json.js';
 import { HarvestHistory } from '../queries/HarvestHistory.js';
 import { toRunModel, toChunkModel } from '../queries/harvestModels.js';
@@ -41,6 +43,7 @@ import {
   isRecordSaveContext,
   type RecordSaveContext,
   type RecordSaveOperation,
+  type RecordSaveResponse,
 } from '../RecordSaveResponse.js';
 import type {
   HarvestRunRow,
@@ -56,6 +59,7 @@ type LegacyHarvestSource = {
   actorHash: string;
   mode: 'merge' | 'replace';
 };
+const staleRevisionCode = 'record-revision-stale';
 type RecordTypeWithName = RecordTypeModel & { name?: string };
 type HarvestRecordEventCreateInput = Omit<HarvestRecordEventRow, 'id'>;
 type TrackedOperation = HarvestOperation | 'invalid';
@@ -63,6 +67,7 @@ type TrackedUpdateStrategy = 'replace' | 'merge' | 'ignoreIfExists';
 type ProcessingContext = {
   existingByHarvestId: Map<string, AnyRecord[]>;
   duplicateHarvestIds: Set<string>;
+  writePolicyError?: string;
   events: HarvestRecordEventCreateInput[];
 };
 type ProcessTrackedRecordResult = {
@@ -145,6 +150,13 @@ export namespace Services {
 
     private resolveRecordTypeName(recordTypeModel: RecordTypeWithName | Partial<RecordTypeWithName>): string {
       return String((recordTypeModel as RecordTypeWithName | undefined)?.name ?? '').trim();
+    }
+
+    private harvestWritePolicyError(recordTypeModel: RecordTypeModel): string | undefined {
+      if (recordTypeModel.definitionSettings?.enforceFormWritePolicy === true) {
+        return 'Harvest is not supported for record types that enforce form write policy.';
+      }
+      return undefined;
     }
 
     private authoritativeHarvestContext(context: RecordSaveContext | undefined): RecordSaveContext | undefined {
@@ -291,9 +303,8 @@ export namespace Services {
     ): LegacyHarvestSource | undefined {
       try {
         // A feed must be re-evaluated if its actor gains or loses a role in this brand.
-        const ids = new Set((user?.roles ?? []).map(role => role.id).filter(Boolean));
-        const names = new Set((brand.roles ?? []).map(role => role.name));
-        const roles = [...names].filter(name => ids.has(brand.roles.find(role => role.name === name)?.id ?? '')).sort();
+        const userRoles = Array.isArray(user?.roles) ? user.roles.filter(role => typeof role?.id === 'string') : [];
+        const roles = recordRoleNames(brand, userRoles).sort();
         const actor = { id: user?.id ?? '', username: user?.username ?? '', roles };
         const hash = (data: unknown) =>
           createHash('sha256').update(serializeRedboxCanonicalJsonV1(data), 'utf8').digest('hex');
@@ -363,6 +374,16 @@ export namespace Services {
       return byHarvestId;
     }
 
+    private revisionConflictCode(response: RecordSaveResponse): typeof staleRevisionCode | undefined {
+      if (
+        response.problems?.some(
+          problem => problem.kind === 'conflict' && problem.issues.some(issue => issue.code === staleRevisionCode)
+        )
+      )
+        return staleRevisionCode;
+      return undefined;
+    }
+
     private async legacyUpdateHarvestRecord(
       brand: BrandingModel,
       recordTypeModel: RecordTypeModel,
@@ -400,6 +421,7 @@ export namespace Services {
             kind: context?.routeFamily === 'api' || context?.routeFamily === 'browser' ? 'record-edit' : 'service',
           },
           mutationClass: 'full-record',
+          enforceWorkflowGuards: true,
           brand,
           oid,
           record,
@@ -409,12 +431,15 @@ export namespace Services {
           context: this.recordSaveContext(context, 'update'),
         });
         if (!response.wasPersisted()) {
-          return new APIHarvestResponse(
+          const result = new APIHarvestResponse(
             harvestId,
             oid,
             false,
             `Record update was not fully completed: ${response.outcome}`
           );
+          const errorCode = this.revisionConflictCode(response);
+          if (errorCode) result.errorCode = errorCode;
+          return result;
         }
         return new APIHarvestResponse(harvestId, oid, true, String(response.message || response.outcome));
       } catch (error) {
@@ -508,7 +533,7 @@ export namespace Services {
       harvestId: string,
       user: UserModel,
       context: RecordSaveContext | undefined
-    ): Promise<HarvestTrackedRecordResponse> {
+    ): Promise<ProcessTrackedRecordResult> {
       const request: AnyRecord = {
         harvestId,
         metadata: this.normalizeMetadata(recordRequest),
@@ -526,25 +551,47 @@ export namespace Services {
           this.recordSaveContext(context, 'create')
         );
         if (response.wasPersisted()) {
+          const oid = String(response.oid ?? '');
+          const brandId = this.resolveBrandId(brand);
           return {
-            harvestId,
-            oid: String(response.oid ?? ''),
-            operation: HarvestOperation.create,
-            outcome: HarvestOutcome.created,
-            status: true,
-            message: String(response.message || response.outcome),
-            details: '',
+            response: {
+              harvestId,
+              oid,
+              operation: HarvestOperation.create,
+              outcome: HarvestOutcome.created,
+              status: true,
+              message: String(response.message || response.outcome),
+              details: '',
+            },
+            rollback: async () => {
+              const rollbackContext = trackedCreateRollbackContext(response, brandId, harvestId);
+              const result = await this.input.records.delete(
+                oid,
+                false,
+                request,
+                recordTypeModel,
+                user,
+                rollbackContext
+              );
+              if (!result.isSuccessful()) {
+                throw new Error(String(result.message ?? `Failed to roll back created record ${oid}.`));
+              }
+            },
           };
         }
 
-        return this.buildTrackedFailureResponse(
-          harvestId,
-          HarvestOperation.create,
-          String(response.message ?? 'Record creation failed'),
-          typeof response.details === 'string' ? response.details : ''
-        );
+        return {
+          response: this.buildTrackedFailureResponse(
+            harvestId,
+            HarvestOperation.create,
+            String(response.message ?? 'Record creation failed'),
+            typeof response.details === 'string' ? response.details : ''
+          ),
+        };
       } catch (error) {
-        return this.buildTrackedFailureResponse(harvestId, HarvestOperation.create, this.asError(error).message);
+        return {
+          response: this.buildTrackedFailureResponse(harvestId, HarvestOperation.create, this.asError(error).message),
+        };
       }
     }
 
@@ -560,6 +607,7 @@ export namespace Services {
       success: boolean;
       message: string;
       details: string;
+      errorCode?: string;
       previousRecord?: RecordModel;
       committedRevision?: number;
     }> {
@@ -587,6 +635,7 @@ export namespace Services {
             kind: context?.routeFamily === 'api' || context?.routeFamily === 'browser' ? 'record-edit' : 'service',
           },
           mutationClass: 'full-record',
+          enforceWorkflowGuards: true,
           brand,
           oid,
           record,
@@ -599,6 +648,7 @@ export namespace Services {
           return {
             success: false,
             message: String(response.message ?? 'Failed to update meta'),
+            errorCode: this.revisionConflictCode(response),
             details: typeof response.details === 'string' ? response.details : '',
           };
         }
@@ -608,7 +658,8 @@ export namespace Services {
           message: String(response.message || response.outcome),
           details: typeof response.details === 'string' ? response.details : '',
           previousRecord,
-          committedRevision: response.concurrency?.revision,
+          // The reload may already include a later edit by another writer.
+          committedRevision: response.concurrency?.savedRevision,
         };
       } catch (error) {
         return {
@@ -616,18 +667,6 @@ export namespace Services {
           message: this.asError(error).message,
           details: '',
         };
-      }
-    }
-
-    private async rollbackCreatedTrackedRecord(
-      oid: string,
-      recordTypeModel: RecordTypeModel,
-      user: UserModel
-    ): Promise<void> {
-      const currentRecord = await this.input.records.getMeta(oid);
-      const response = await this.input.records.delete(oid, false, currentRecord, recordTypeModel, user);
-      if (!response.isSuccessful()) {
-        throw new Error(String(response.message ?? `Failed to rollback created record ${oid}.`));
       }
     }
 
@@ -719,7 +758,7 @@ export namespace Services {
         status: response.status,
         message: response.message || undefined,
         details: response.details || undefined,
-        errorCode,
+        errorCode: response.errorCode ?? errorCode,
         recordSnapshot: response.status ? undefined : this.captureRecordSnapshot(request),
         createdAt: this.nowIso(),
       };
@@ -835,10 +874,12 @@ export namespace Services {
     private buildChunkContentHash(
       brandId: string,
       recordTypeName: string,
-      request: HarvestTrackedChunkRequest
+      request: HarvestTrackedChunkRequest,
+      writePolicyBlocked: boolean
     ): string {
       const payload = {
         algorithm: 'redbox-harvest-chunk-v1',
+        ...(writePolicyBlocked ? { writePolicyBlocked } : {}),
         brandId,
         recordType: recordTypeName,
         sourceName: request.sourceName,
@@ -984,6 +1025,20 @@ export namespace Services {
         return { response };
       }
 
+      if (context.writePolicyError) {
+        const response = this.buildTrackedFailureResponse(harvestId, operation, context.writePolicyError);
+        this.bufferTrackedEvent(
+          context,
+          run,
+          chunk,
+          recordTypeName,
+          request,
+          response,
+          'form-write-policy-unsupported'
+        );
+        return { response };
+      }
+
       if (context.duplicateHarvestIds.has(harvestId)) {
         const response = this.buildTrackedFailureResponse(
           harvestId,
@@ -1036,7 +1091,7 @@ export namespace Services {
             this.bufferTrackedEvent(context, run, chunk, recordTypeName, request, response, 'record-exists');
             return { response };
           }
-          const response = await this.createTrackedRecord(
+          const { response, rollback } = await this.createTrackedRecord(
             brand,
             recordTypeModel,
             recordRequest,
@@ -1053,13 +1108,7 @@ export namespace Services {
             response,
             response.status ? undefined : 'create-failed'
           );
-          return {
-            response,
-            rollback:
-              response.status && !_.isEmpty(response.oid)
-                ? async () => await this.rollbackCreatedTrackedRecord(response.oid, recordTypeModel, user)
-                : undefined,
-          };
+          return { response, rollback };
         }
 
         case HarvestOperation.update: {
@@ -1107,6 +1156,7 @@ export namespace Services {
             status: updateResult.success,
             message: updateResult.message,
             details: updateResult.details,
+            errorCode: updateResult.errorCode,
           };
           this.bufferTrackedEvent(
             context,
@@ -1199,7 +1249,7 @@ export namespace Services {
         case HarvestOperation.upsert:
         default: {
           if (existingRecords.length === 0) {
-            const response = await this.createTrackedRecord(
+            const { response, rollback } = await this.createTrackedRecord(
               brand,
               recordTypeModel,
               recordRequest,
@@ -1217,13 +1267,7 @@ export namespace Services {
               response,
               response.status ? undefined : 'create-failed'
             );
-            return {
-              response,
-              rollback:
-                response.status && !_.isEmpty(response.oid)
-                  ? async () => await this.rollbackCreatedTrackedRecord(response.oid, recordTypeModel, user)
-                  : undefined,
-            };
+            return { response, rollback };
           }
 
           const existingRecord = existingRecords[0] as AnyRecord;
@@ -1274,6 +1318,7 @@ export namespace Services {
             status: updateResult.success,
             message: updateResult.message,
             details: updateResult.details,
+            errorCode: updateResult.errorCode,
           };
           this.bufferTrackedEvent(
             context,
@@ -1332,10 +1377,15 @@ export namespace Services {
       const recordType = this.resolveRecordTypeName(recordTypeModel);
       const records = body['records'] as AnyRecord[];
       const recordResponses: APIHarvestResponse[] = [];
+      const writePolicyError = this.harvestWritePolicyError(recordTypeModel);
       for (const record of records) {
         const harvestId = String(record['harvestId'] ?? '');
         if (_.isEmpty(harvestId)) {
           recordResponses.push(new APIHarvestResponse(harvestId, '', false, 'HarvestId was not specified'));
+          continue;
+        }
+        if (writePolicyError) {
+          recordResponses.push(new APIHarvestResponse(harvestId, '', false, writePolicyError));
           continue;
         }
 
@@ -1423,10 +1473,15 @@ export namespace Services {
       const recordType = this.resolveRecordTypeName(recordTypeModel);
       const records = body['records'] as AnyRecord[];
       const responses: APIHarvestResponse[] = [];
+      const writePolicyError = this.harvestWritePolicyError(recordTypeModel);
       for (const record of records) {
         const harvestId = String(record['harvest_id'] ?? '');
         if (_.isEmpty(harvestId)) {
           responses.push(new APIHarvestResponse(harvestId, '', false, 'HarvestId was not specified'));
+          continue;
+        }
+        if (writePolicyError) {
+          responses.push(new APIHarvestResponse(harvestId, '', false, writePolicyError));
           continue;
         }
 
@@ -1547,7 +1602,6 @@ export namespace Services {
       const brandId = this.resolveBrandId(brand);
       const recordTypeName = this.resolveRecordTypeName(recordTypeModel);
       const run = await this.findOrCreateRun(brand, recordTypeModel, request, user);
-      const contentHash = this.buildChunkContentHash(brandId, recordTypeName, request);
 
       const history = this.input.repository.history;
       if (run.historyRetention || !(await history.adjustSubmissions(run, 1, this.nowIso()))) {
@@ -1563,7 +1617,6 @@ export namespace Services {
         response = await this.submitReservedChunk(
           run,
           request,
-          contentHash,
           brandId,
           recordTypeName,
           brand,
@@ -1588,7 +1641,6 @@ export namespace Services {
     private async submitReservedChunk(
       run: HarvestRunRow,
       request: HarvestTrackedChunkRequest,
-      contentHash: string,
       brandId: string,
       recordTypeName: string,
       brand: BrandingModel,
@@ -1596,6 +1648,10 @@ export namespace Services {
       user: UserModel,
       saveContext: RecordSaveContext | undefined
     ): Promise<HarvestTrackedChunkResponse> {
+      const writePolicyError = this.harvestWritePolicyError(recordTypeModel);
+      // A chunk processed before the type opted in cannot satisfy this submission.
+      const contentHash = this.buildChunkContentHash(brandId, recordTypeName, request, Boolean(writePolicyError));
+
       const existingChunks = await this.findMatchingChunks(run.id, contentHash);
       const processedChunk = existingChunks.find(chunk => chunk.status === HarvestChunkStatus.processed);
       if (processedChunk) {
@@ -1659,14 +1715,17 @@ export namespace Services {
       const counters = this.buildCountersFromTrackedEvents(checkpointedEvents);
       try {
         const duplicateHarvestIds = this.getDuplicateHarvestIds(request.records);
-        const existingByHarvestId = await this.findExistingTrackedHarvestRecordsBatch(
-          brandId,
-          request.records.map(record => String(record.harvestId ?? '').trim()),
-          recordTypeName
-        );
+        const existingByHarvestId = writePolicyError
+          ? new Map<string, AnyRecord[]>()
+          : await this.findExistingTrackedHarvestRecordsBatch(
+              brandId,
+              request.records.map(record => String(record.harvestId ?? '').trim()),
+              recordTypeName
+            );
         const context: ProcessingContext = {
           duplicateHarvestIds,
           existingByHarvestId,
+          writePolicyError,
           events: [],
         };
         for (const record of request.records.slice(checkpointedEvents.length)) {

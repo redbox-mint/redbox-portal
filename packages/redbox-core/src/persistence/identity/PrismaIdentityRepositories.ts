@@ -113,6 +113,8 @@ function prepare(entity: IdentityCollection, values: Values, patch = false): Val
 }
 function decode<K extends IdentityCollection>(row: Values, entity: K): IdentityRows[K] {
   const { _id, ...rest } = row;
+  // Both providers can materialize absent optional fields as null.
+  if (entity === 'role' && rest.description == null) delete rest.description;
   return safeIdentityRow({ id: String(_id), ...rest }, entity) as IdentityRows[K];
 }
 
@@ -166,7 +168,10 @@ export function prismaIdentityRepositories(
     },
     create: (table, values) => model(table).create(values),
     update: (table, where, patch) => updates[table](prismaModelFilter(where), patch),
-    delete: (table, where) => model(table).where(prismaModelFilter(where)).deleteAndCount(),
+    async delete(table, where, many) {
+      const query = model(table).where(prismaModelFilter(where));
+      return many ? query.deleteAndCount() : query.delete();
+    },
   };
   return identityRepositories(documents, pendingAccess, branding);
 }
@@ -300,6 +305,48 @@ export function identityRepositories(
     addMemberships: (side, identity, members) => identityOperation(() => add(side, identity, members)),
     removeMemberships: (side, identity, members) => identityOperation(() => remove(side, identity, members)),
     replaceMemberships: (side, identity, members) => identityOperation(() => replace(side, identity, members)),
+    listBrandUsers: (brandId, linkedIds, signIn) =>
+      identityOperation(async () => {
+        const roles = await list('role', { branding: brandId });
+        const memberships = new Map<string, Set<string>>();
+        const roleIds = roles.map(role => role.id);
+        // Bound both the junction and user predicates for PostgreSQL and MongoDB.
+        for (let offset = 0; offset < roleIds.length; offset += 5000) {
+          const edges = await documents.list('role_users__user_roles', {
+            role_users: { $in: roleIds.slice(offset, offset + 5000) },
+          });
+          for (const edge of edges) {
+            const userId = String(edge.user_roles);
+            const ids = memberships.get(userId) ?? new Set<string>();
+            ids.add(String(edge.role_users));
+            memberships.set(userId, ids);
+          }
+        }
+        const ids = [...new Set([...memberships.keys(), ...linkedIds])];
+        const users: IdentityRows['user'][] = [];
+        for (let offset = 0; offset < ids.length; offset += 5000) {
+          const batch = await list('user', {
+            id: ids.slice(offset, offset + 5000),
+            ...(signIn ? { type: signIn } : {}),
+          });
+          for (const user of batch) {
+            const assigned = memberships.get(user.id);
+            user.roles = roles.filter(role => assigned?.has(role.id));
+            users.push(user);
+          }
+        }
+        return users;
+      }),
+    removeRoleMembership: (userId, roleId, replacementId) =>
+      identityOperation(async () => {
+        // Match the membership at write time. A sole role must never be deleted and reinserted.
+        const where = { user_roles: id(userId), role_users: id(roleId) };
+        const changed =
+          replacementId === undefined
+            ? await documents.delete('role_users__user_roles', where, false)
+            : await documents.update('role_users__user_roles', where, { role_users: id(replacementId) });
+        return changed != null;
+      }),
     assignBrandRoles: (brand, roles) =>
       identityOperation(async () => {
         for (const role of roles)

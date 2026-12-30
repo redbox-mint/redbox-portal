@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { dashboardRecordsApiRoutes } from '../../../src/api-routes/groups/dashboard-records.js';
 import { listRecordsRoute } from '../../../src/api-routes/groups/records.js';
 import { executeReferenceRead, type ReferenceRequest } from '../../../src/http/actions/reference.js';
-import { listRecords, recordReadFailure, type RecordReadInput } from '../../../src/http/actions/recordReads.js';
+import {
+  getRecordList,
+  listRecords,
+  recordReadFailure,
+  type RecordReadInput,
+} from '../../../src/http/actions/recordReads.js';
 import { BrandingModel } from '../../../src/model/storage/BrandingModel.js';
 import { RecordLists } from '../../../src/records/RecordLists.js';
 import { StorageServiceResponse } from '../../../src/StorageServiceResponse.js';
@@ -319,6 +325,60 @@ describe('Record list query golden contract', () => {
       { ...actual, calls: expectedHttpCall(undefined, undefined, 0, 11) },
     ]) {
       assert.throws(() => assertExchange(changed, 200, body, calls), { name: 'AssertionError' });
+    }
+  });
+});
+
+describe('Dashboard record list filters', () => {
+  async function dashboard(query: Record<string, string>) {
+    const { calls, input } = fixture();
+    const request: ReferenceRequest = {
+      context: { brand, portal: 'rdmp', actor: { ...user, roles: [] } },
+      params: {},
+      query,
+    };
+    const result = await executeReferenceRead(
+      request,
+      dashboardRecordsApiRoutes[0],
+      valid => getRecordList(input, request, valid),
+      error => recordReadFailure(input, request, error)
+    );
+    return { ...result, calls };
+  }
+
+  it('passes literal search, mode, fields and paging through to the storage provider', async () => {
+    for (const mode of ['', 'all', 'any', 'regex', 'equal']) {
+      const result = await dashboard({
+        filterMode: mode,
+        filterFields: 'metadata.full-name,metadata.email',
+        filter: 'print.*',
+        rows: '25',
+        start: '25',
+      });
+      assert.equal(result.status, 200, result.json);
+      assert.deepEqual(result.calls[0].slice(2, 4), [25, 25]);
+      assert.deepEqual(result.calls[0].slice(10, 13), [
+        ['metadata.full-name', 'metadata.email'],
+        'print.*',
+        mode || undefined,
+      ]);
+    }
+  });
+
+  it('rejects invalid filter inputs before calling storage', async () => {
+    for (const query of [
+      { filterMode: 'invalid' },
+      { filter: 'a'.repeat(1025) },
+      { filterFields: 'a'.repeat(2049) },
+      { filterFields: Array(21).fill('metadata.name').join(',') },
+      { filterFields: 'a..b' },
+      { filterFields: 'metadata.$where' },
+      { filterFields: 'metadata.constructor' },
+      { filterFields: '__proto__.x' },
+    ] as Record<string, string>[]) {
+      const result = await dashboard(query);
+      assert.equal(result.status, 400, result.json);
+      assert.deepEqual(result.calls, []);
     }
   });
 });

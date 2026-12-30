@@ -12,10 +12,22 @@ export function portalHttpPolicies(): PoliciesConfig {
     controller[route.action] = true;
     config[route.controller] = controller;
   }
+  config.McpController = {
+    handle: true, // The resource server verifies its own per-request OAuth access token.
+    status: ['noCache', 'brandingAndPortal', 'browserActor', 'browserAuthenticated', 'brandActor', 'checkAuth'],
+  };
   config.DynamicAssetController = { '*': true };
   config.BrandingController = { '*': true, createPreview: [...pilotPolicyChain] };
+  config.SavedGridController = ['noCache', 'brandingAndPortal', 'browserActor', 'brandActor', 'checkAuth'];
+  for (const controller of ['GenerationController', 'GenerationModelAdminController', 'GenerationProfileAdminController'])
+    config[controller] = ['noCache', 'brandingAndPortal', 'browserActor', 'brandActor', 'checkAuth'];
+  config.TranslationAdminController = ['noCache', 'brandingAndPortal', 'browserActor', 'brandActor', 'checkAuth'];
   config.TranslationController = {
     getNamespace: ['noCache', 'brandingAndPortal', 'browserActor', 'checkAuth'],
+  };
+  config['webservice/FigshareAdminController'] = { '*': true };
+  config['webservice/RecordGraphqlController'] = {
+    '*': [...pilotPolicyChain].map(name => (name === 'checkAuth' ? 'checkRecordGraphqlAuth' : name)),
   };
   config['webservice/RecordSchemaController'] = {
     '*': [...pilotPolicyChain].map(name => (name === 'checkAuth' ? 'checkRecordSchemaAuth' : name)),

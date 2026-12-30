@@ -18,11 +18,15 @@
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 import { type Observable, firstValueFrom, from, of } from 'rxjs';
-import _ from 'lodash';
+import {
+  collapseDuplicateDefinitions,
+  createRefreshManagedDefinition,
+  reviseIfChanged,
+} from '../persistence/reference/DefinitionRefresh.js';
 import { defer } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { ReferenceRepositories } from '../persistence/reference/ReferenceRepositories.js';
-import type { WorkflowStageDefinition } from '../config/workflow.config.js';
+import type { WorkflowDefinition } from '../persistence/reference/ReferenceRepositories.js';
 import type { RecordTypeModel } from '../model/storage/RecordTypeModel.js';
 import type { WorkflowStepModel } from '../model/storage/WorkflowStepModel.js';
 
@@ -31,7 +35,8 @@ type RecordTypeLike = Partial<RecordTypeModel> & { id?: string; name?: string; b
 export interface WorkflowStepsInput {
   readonly references: Pick<ReferenceRepositories, 'workflows'>;
   readonly config: {
-    appmode: { bootstrapAlways?: boolean };
+    appmode: { bootstrapAlways?: boolean; refreshConfiguredDefinitions?: boolean };
+    recordtype?: Readonly<Record<string, unknown>>;
     workflow: import('../config/workflow.config.js').WorkflowConfig;
   };
   readonly log: ILogger;
@@ -48,67 +53,61 @@ export namespace Services {
   export class WorkflowSteps {
     public constructor(protected readonly input: WorkflowStepsInput) {}
 
-    public async bootstrap(recordTypes: RecordTypeLike[]): Promise<unknown[]> {
-      let workflows = (await this.input.references.workflows.listAll()) as unknown as unknown[];
-      if (this.input.config.appmode.bootstrapAlways) {
-        await this.input.references.workflows.removeAllForBootstrap();
-        workflows = [];
-      }
+    public async bootstrap(recordTypes: RecordTypeLike[]): Promise<WorkflowDefinition[]> {
+      const store = this.input.references.workflows;
+      const { appmode, workflow, recordtype } = this.input.config;
+      const refresh = appmode.refreshConfiguredDefinitions;
+      const ids = new Set(recordTypes.flatMap(type => (type.id ? [type.id] : [])));
+      if (!ids.size) return [];
+      let rows = (await Promise.all([...ids].map(id => store.listForRecordType(id)))).flat();
+      const key = (row: Pick<WorkflowDefinition, 'name' | 'recordType'>) => JSON.stringify([row.recordType, row.name]);
+      if (refresh) {
+        rows = await collapseDuplicateDefinitions(rows, key, store.consolidate);
+      } else if (appmode.bootstrapAlways) {
+        await store.removeAllForBootstrap();
+        rows = [];
+      } else if (rows.length) return rows;
 
-      this.input.log.debug(
-        `WorkflowSteps found: ${workflows} and boostrapAlways set to: ${this.input.config.appmode.bootstrapAlways}`
-      );
-      if (_.isEmpty(workflows)) {
-        this.input.log.verbose('Bootstrapping workflow definitions... ');
-        const wfSteps: Record<string, Array<{ recordType: RecordTypeLike; workflow: string }>> = {};
-        _.forEach(recordTypes, (recordType: RecordTypeLike) => {
-          const recordTypeName = recordType.name;
-          if (!recordTypeName) {
-            return;
-          }
-          this.input.log.verbose('Processing recordType: ' + recordTypeName);
-          wfSteps[recordTypeName] = [];
-          _.forOwn(this.input.config.workflow[recordTypeName], (_workflowConf: unknown, workflowName: string) => {
-            if (workflowName != null) {
-              this.input.log.verbose('workflow step added to list: ' + workflowName);
-              wfSteps[recordTypeName].push({ recordType: recordType, workflow: workflowName });
-            }
-          });
-        });
-
-        this.input.log.verbose(`wfSteps: `);
-        this.input.log.verbose(JSON.stringify(wfSteps));
-        const workflowSteps: unknown[] = [];
-        for (const recordTypeName in wfSteps) {
-          const workflowStepsObject = wfSteps[recordTypeName] as Array<{
-            recordType: RecordTypeLike;
-            workflow: string;
-          }>;
-          for (const workflowStep of workflowStepsObject) {
-            const workflowConf = this.input.config.workflow[recordTypeName][
-              workflowStep['workflow']
-            ] as WorkflowStageDefinition & { hidden?: boolean };
-            const stageConfig = _.cloneDeep(workflowConf.config);
-            const form = _.get(stageConfig, 'form', '');
-            if (form == '') {
-              _.set(stageConfig, 'form', 'generated-view-only');
-            }
-            const obs = await firstValueFrom(
-              this.create(
-                workflowStep['recordType'],
-                workflowStep['workflow'],
-                stageConfig,
-                workflowConf.starting == true,
-                workflowConf.hidden
+      const existing = new Map(rows.map(row => [key(row), row]));
+      const result: WorkflowDefinition[] = [];
+      const startingTypes = new Set<string>();
+      for (const type of recordTypes) {
+        if (!type.id || !type.name || (refresh && recordtype && !Object.hasOwn(recordtype, type.name))) continue;
+        const recordType = type.id;
+        for (const [name, stage] of Object.entries(workflow[type.name] ?? {})) {
+          const config = { ...stage.config, form: stage.config.form || 'generated-view-only' };
+          const starting = stage.starting === true;
+          const hidden = stage.hidden === true;
+          if (starting) startingTypes.add(recordType);
+          const identity = key({ recordType, name });
+          const row = existing.get(identity);
+          if (row) {
+            result.push(await reviseIfChanged(row, { config, starting, hidden }, store.reviseDefinition));
+            existing.delete(identity);
+          } else if (refresh) {
+            result.push(
+              await createRefreshManagedDefinition(
+                'workflowstep',
+                recordType,
+                name,
+                { recordType, config, starting, hidden },
+                store.createDefinition,
+                () => store.findByName(recordType, name)
               )
             );
-            workflowSteps.push(obs);
+          } else {
+            result.push(await firstValueFrom(this.create(type, name, config, starting, hidden)));
           }
         }
-
-        return workflowSteps;
       }
-      return workflows;
+      for (const step of existing.values()) {
+        result.push(
+          step.starting && step.recordType && startingTypes.has(step.recordType)
+            ? await reviseIfChanged(step, { starting: false }, store.reviseDefinition)
+            : step
+        );
+      }
+      return result;
     }
 
     public create(

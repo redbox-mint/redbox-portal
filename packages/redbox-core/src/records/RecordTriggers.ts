@@ -29,7 +29,7 @@ import {
   firstValueFrom,
   defer,
 } from 'rxjs';
-import { mergeMap as flatMap } from 'rxjs/operators';
+import { map, mergeMap as flatMap } from 'rxjs/operators';
 import _ from 'lodash';
 import { logAtLevel, type ILogger } from '@researchdatabox/sails-ng-common';
 import type { IdentityRepositories } from '../persistence/identity/IdentityRepositories.js';
@@ -651,7 +651,8 @@ export class RecordTriggers {
         viewContributorEmails
       );
 
-      return this.assignContributorRecordPermissions(
+      const submitted = optionsObj.preserveSubmittedGrants === true ? { ...record.authorization } : undefined;
+      const assigned = this.assignContributorRecordPermissions(
         oid,
         record,
         recordCreatorPermissions,
@@ -660,6 +661,19 @@ export class RecordTriggers {
         viewContributorEmails,
         viewContributorObs,
         user
+      );
+      if (!submitted) return assigned;
+
+      const grantList = (value: unknown): unknown[] =>
+        Array.isArray(value) ? value : typeof value === 'string' ? [value] : [];
+      return assigned.pipe(
+        map(result => {
+          const authorization = (result.authorization ??= {});
+          for (const key of ['view', 'edit', 'viewPending', 'editPending']) {
+            authorization[key] = [...new Set([...grantList(submitted[key]), ...grantList(authorization[key])])];
+          }
+          return result;
+        })
       );
     }
     return of(record);

@@ -314,6 +314,11 @@
       "_id": "deletedrecord:deleted-record",
       "brandId": "000000000000000000000011",
       "dateDeleted": "<time>",
+      "deletedBy": {
+        "brandId": "000000000000000000000011",
+        "id": "000000000000000000000015",
+        "username": "pilot-admin"
+      },
       "deletedRecordMetadata": {
         "$ref": "v000012"
       },
@@ -3194,6 +3199,11 @@
       "_id": "deletedrecord:reference-record",
       "brandId": "000000000000000000000011",
       "dateDeleted": "<time>",
+      "deletedBy": {
+        "brandId": "000000000000000000000011",
+        "id": "000000000000000000000015",
+        "username": "pilot-admin"
+      },
       "deletedRecordMetadata": {
         "$ref": "v000085"
       },

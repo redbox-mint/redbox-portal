@@ -73,7 +73,14 @@ interface FilterableItem {
 
 export interface NavigationInput {
   context: ResolutionContext;
-  configuration: { menu?: MenuConfigData; homePanels?: HomePanelConfigData; adminSidebar?: AdminSidebarConfigData };
+  configuration: {
+    menu?: MenuConfigData;
+    homePanels?: HomePanelConfigData;
+    adminSidebar?: AdminSidebarConfigData;
+    figsharePublishing?: { administrationEnabled?: boolean };
+  };
+  readonly mcpEnabled?: boolean;
+  readonly figshareAdminSession?: boolean;
   appmode: Record<string, unknown>;
   log: ILogger;
   translate(key: string): string;
@@ -529,6 +536,14 @@ export namespace Services {
       item: AdminSidebarItem,
       context: ResolutionContext
     ): Promise<ResolvedAdminSidebarItem | null> {
+      if ((item.id === 'mcp-connect' || item.href === '/admin/mcp') && !this.input.mcpEnabled) return null;
+      if (
+        (item.id === 'figshare-sync' || item.href === '/admin/integrations/figshare/sync') &&
+        (!this.input.figshareAdminSession ||
+          this.input.configuration.figsharePublishing?.administrationEnabled !== true)
+      )
+        return null;
+
       // Check visibility rules (shared logic)
       const visibilityResult = this.checkItemVisibility(item, context);
       if (!visibilityResult.visible) {
@@ -542,11 +557,18 @@ export namespace Services {
       // URL building
       href = this.resolveUrl(href, context.brandPortalPath, external);
 
-      // Build resolved item
+      const partyPaths = [context.brandPortalPath + '/admin/parties', context.brandPortalPath + '/dashboard/party'];
+      const currentPath = context.currentPath.replace(/\/$/, '');
       const resolved: ResolvedAdminSidebarItem = {
         label: visibilityResult.resolvedLabel,
         href,
         external,
+        active:
+          !external &&
+          (this.isActive(href, currentPath) ||
+            (partyPaths.includes(href) && partyPaths.includes(currentPath)) ||
+            (href === context.brandPortalPath + '/admin/reports' &&
+              currentPath.startsWith(context.brandPortalPath + '/admin/report/'))),
       };
 
       if (external) {

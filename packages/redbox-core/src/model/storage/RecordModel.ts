@@ -1,8 +1,11 @@
+import type { RelatedMetadata } from '@researchdatabox/sails-ng-common';
 import type { FigshareSourceIntent } from './FigshareSyncModel.js';
 
 export interface RecordModel {
   [key: string]: unknown;
   redboxOid: string;
+  /** Runtime-only detached enrichment. */
+  relatedMetadata?: RelatedMetadata;
   figshareSyncIntent?: FigshareSourceIntent;
   recordVersion?: number;
   /** Server-owned monotonic aggregate revision. */

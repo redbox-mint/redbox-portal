@@ -1,3 +1,15 @@
+import { isDeepStrictEqual } from 'node:util';
+import { collapseDuplicateDefinitions, createRefreshManagedDefinition } from '../persistence/reference/DefinitionRefresh.js';
+import { brandRoleNames } from '../BrandRoleAuthorization.js';
+import {
+  compileRelatedDisplayContract,
+  bindRelatedDisplayContract,
+  relatedFormDescriptors,
+  prepareRelatedViewForm,
+  pruneRelatedViewValues,
+  pruneRelatedFormSources,
+} from '../related-records/display-descriptors.js';
+import { populateRelatedViewContent } from '../related-records/related-view-content.js';
 import { routeFormContractName } from '../RecordRouteForm.js';
 import { formEditorOverride, type ReferenceRepositories } from '../persistence/reference/ReferenceRepositories.js';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
@@ -31,7 +43,7 @@ import type { UserModel } from '../model/storage/UserModel.js';
 import type { FormAttributes } from '../persistence/rows/index.js';
 import { createSchema } from 'genson-js';
 import { previewBehaviours, restrictRecordFormPreview, type PreviewLimitations } from './record-form-preview-policy.js';
-import { VocabInlineFormConfigVisitor } from './VocabInlineFormConfigVisitor.js';
+import { checkboxPresentationLookupFallback,VocabInlineFormConfigVisitor } from './VocabInlineFormConfigVisitor.js';
 import {
   FormConstructionError,
   type FormConfigFrame,
@@ -62,6 +74,7 @@ import {
 } from '../record-contract/core-contributors.js';
 
 type WorkflowStepLike = {
+  form?: string | null;
   id: string;
   config: { form: string };
   starting?: boolean;
@@ -123,6 +136,10 @@ function snapshotFormConfiguration(input: unknown): JsonValue {
   return visit(input);
 }
 
+function isFormDefinition(raw: unknown): boolean {
+  return _.isPlainObject(raw) && Array.isArray((raw as Record<string, unknown>).componentDefinitions);
+}
+
 function registeredFormConfiguration(name: string, formConfigRaw: Record<string, unknown>): FormConfigFrame {
   return {
     name,
@@ -140,6 +157,8 @@ function registeredFormConfiguration(name: string, formConfigRaw: Record<string,
     behaviours: formConfigRaw.behaviours as FormConfigFrame['behaviours'],
     defaultLayoutComponent: formConfigRaw.defaultLayoutComponent as FormConfigFrame['defaultLayoutComponent'],
     componentDefinitions: formConfigRaw.componentDefinitions as FormConfigFrame['componentDefinitions'],
+    metadataWritePolicy: formConfigRaw.metadataWritePolicy as FormConfigFrame['metadataWritePolicy'],
+    readMetadata: formConfigRaw.readMetadata as FormConfigFrame['readMetadata'],
     debugValue: formConfigRaw.debugValue as FormConfigFrame['debugValue'],
     attachmentFields: (formConfigRaw.attachmentFields ?? []) as FormConfigFrame['attachmentFields'],
     serverSyncOnSave: formConfigRaw.serverSyncOnSave as FormConfigFrame['serverSyncOnSave'],
@@ -178,6 +197,8 @@ type FormComponentNodeLike = {
   };
 };
 export interface FormRecordAccessContext {
+  /** Trusted root identity/workflow; current candidate metadata is supplied separately. */
+  readonly record?: Readonly<import('../model/index.js').RecordModel>;
   readonly user: FormRecordAccessUser;
   readonly brand: BrandingModel;
 }
@@ -228,13 +249,17 @@ export interface FormsInput {
   readonly repository: Pick<ReferenceRepositories, 'forms' | 'workflows' | 'recordTypes'>;
   readonly log: ILogger;
   readonly config: {
-    readonly appmode: { readonly bootstrapAlways?: boolean };
+    readonly appmode: { readonly bootstrapAlways?: boolean; readonly refreshConfiguredDefinitions?: boolean };
+    readonly workflow?: import('../config/workflow.config.js').WorkflowConfig;
+    readonly recordtype?: import('../config/recordtype.config.js').RecordTypeConfig;
+    readonly record?: { readonly calendarTimeZone?: string };
     readonly reusableFormDefinitions?: ReusableFormDefinitions;
   };
   readonly records: Pick<
     RecordsService,
     'getMeta' | 'hasViewAccess' | 'hasEditAccess' | 'hasTransitionRoleAuthorization'
-  >;
+  > &
+    Partial<Pick<RecordsService, 'resolveRelatedMetadata'>>;
   readonly validation: RecordValidationDiscoveryService;
   readonly recordTypes: Pick<import('../recordTypes/index.js').RecordTypes, 'get'>;
   readonly workflowSteps: {
@@ -267,93 +292,89 @@ export class Forms {
   private readonly generatedViewOnlyMetadataComponentName = 'generated_view_only_metadata_display';
 
   public async bootstrap(workflowStep: WorkflowStepLike, brandingId: string): Promise<unknown> {
-    this.logger.verbose(
-      `Bootstrapping form for workflow step: ${workflowStep.id} with form config: ${workflowStep.config.form}`
-    );
-    let form = await this.input.repository.forms.listByName(workflowStep.config.form, brandingId);
-    const override = form.find(definition => definition[formEditorOverride]);
-    if (override) return this.input.repository.workflows.attachForm(workflowStep.id, override.id);
-    if (this.input.config.appmode.bootstrapAlways) {
-      this.logger.verbose(`Destroying existing form definitions: ${workflowStep.config.form}`);
-      await this.input.repository.forms.removeByName(workflowStep.config.form, brandingId);
-      form = [];
+    const name = workflowStep.config.form;
+    const form = await this.bootstrapForm(name, brandingId);
+    if (form && workflowStep.form !== form.id) {
+      return this.input.repository.workflows.attachForm(workflowStep.id, form.id);
     }
-    let formDefs: string[] = [];
-    let formName: string | null = null;
-    const formRegistry = this.getFormConfigRegistry();
-    this.logger.verbose('Form registry: ');
-    this.logger.verbose(JSON.stringify(formRegistry));
-    this.logger.verbose('Found : ');
-    this.logger.verbose(form);
-    if (!form.length) {
-      this.logger.verbose('Bootstrapping form definitions..');
-      // only bootstrap the form for this workflow step
-      _.forOwn(formRegistry, (_formDef: unknown, formName: string) => {
-        if (formName == workflowStep.config.form) {
-          formDefs.push(formName);
-        }
-      });
-      formDefs = _.uniq(formDefs);
-      this.logger.verbose(JSON.stringify(formDefs));
-      const firstFormDef = _.isArray(formDefs) ? formDefs[0] : null;
-      formName = firstFormDef ?? null;
-    } else {
-      this.logger.verbose('Not Bootstrapping form definitions... ');
-    }
-    // check now if the form already exists, if it does, ignore...
-    const existingFormDef = (await this.input.repository.forms.listByName(
-      formName,
-      brandingId
-    )) as unknown as FormAttributes[];
-    const existCheck: { formName: string | null; existingFormDef: FormAttributes[] } = {
-      formName: formName,
-      existingFormDef: existingFormDef,
-    };
-
-    this.logger.verbose(`Existing form check: ${existCheck.formName}`);
-    this.logger.verbose(JSON.stringify(existCheck));
-    formName = null;
-    if (_.isUndefined(existCheck.existingFormDef) || _.isEmpty(existCheck.existingFormDef)) {
-      formName = existCheck.formName;
-    } else {
-      this.logger.verbose(
-        `Existing form definition for form name: ${existCheck.existingFormDef[0]?.name}, ignoring bootstrap.`
-      );
-    }
-
-    this.logger.verbose('FormName is:');
-    this.logger.verbose(formName);
-    let result = null;
-    if (formName) {
-      this.logger.verbose(`Preparing to create form...`);
-      const formConfigRaw = formRegistry[formName] as Record<string, unknown> | undefined;
-      if (!formConfigRaw) {
-        this.logger.warn(`No form config found for ${formName}, skipping bootstrap.`);
-        return null;
+    if (!form && this.input.config.appmode.refreshConfiguredDefinitions) {
+      if (this.configuredWorkflowFormNames().has(name)) {
+        throw new Error("Form '" + name + "' is unavailable for workflow step '" + workflowStep.id + "'.");
       }
-
-      // TODO: Make the typing stronger here by removing the Record type here
-      // once we remove the legacy forms config
-      const formConfig = registeredFormConfiguration(formName, formConfigRaw);
-
-      const formObj = {
-        name: formName,
-        branding: brandingId,
-        configuration: snapshotFormConfiguration(formConfig),
-      };
-
-      result = (await this.input.repository.forms.createDefinition(formObj)) as unknown as FormAttributes;
-      this.logger.verbose('Created form record: ');
-      this.logger.verbose(result);
+      this.logger.warn("Historical workflow step '" + workflowStep.id + "' has no stored form '" + name + "'.");
     }
-
-    if (result) {
-      this.logger.verbose(`Updating workflowstep ${workflowStep.id} to form: ${result.id}`);
-      // update the workflow step to reference the form
-      return await this.input.repository.workflows.attachForm(workflowStep.id, result.id);
-    }
-
     return null;
+  }
+
+  private configuredWorkflowFormNames(): Set<string> {
+    const { recordtype, workflow } = this.input.config;
+    const names = new Set<string>();
+    for (const type of Object.keys(recordtype ?? {})) {
+      for (const step of Object.values(workflow?.[type] ?? {})) names.add(step.config.form || 'generated-view-only');
+    }
+    return names;
+  }
+
+  /** Validate the registry before refreshing any linked or standalone form. */
+  public async bootstrapConfiguredForms(branding: string, linkedNames: readonly string[]): Promise<void> {
+    const registry = this.getFormConfigRegistry();
+    if (this.input.config.appmode.refreshConfiguredDefinitions) {
+      const missing = [...this.configuredWorkflowFormNames()].filter(
+        name => !Object.hasOwn(registry, name) || !isFormDefinition(registry[name])
+      );
+      if (missing.length)
+        throw new Error(
+          'Configured workflow forms are missing or invalid in the form-config registry: ' +
+            missing.sort().join(', ') +
+            '.'
+        );
+      const forms = this.input.repository.forms;
+      await collapseDuplicateDefinitions(await forms.list(branding), row => row.name, forms.consolidate);
+    }
+    const linked = new Set(linkedNames);
+    for (const name of Object.keys(registry)) {
+      if (!linked.has(name)) await this.bootstrapForm(name, branding);
+    }
+  }
+
+  private async bootstrapForm(name: string, branding: string) {
+    const forms = this.input.repository.forms;
+    const { bootstrapAlways, refreshConfiguredDefinitions: refresh } = this.input.config.appmode;
+    const rows = await forms.listByName(name, branding);
+    const override = rows.find(row => row[formEditorOverride]);
+    if (override) return override;
+    let existing = rows.at(0);
+    if (existing && bootstrapAlways && !refresh) {
+      await forms.removeByName(name, branding);
+      existing = undefined;
+    }
+    if (existing && !refresh) return existing;
+    const registry = this.getFormConfigRegistry();
+    const raw = Object.hasOwn(registry, name) ? registry[name] : undefined;
+    if (!raw) return existing;
+    if (refresh && !isFormDefinition(raw)) {
+      this.logger.warn("Ignoring malformed form-config registry entry '" + name + "'.");
+      return existing;
+    }
+    const configuration = snapshotFormConfiguration(
+      registeredFormConfiguration(name, raw as Record<string, unknown>)
+    ) as Record<string, JsonValue>;
+    if (existing) {
+      if (isDeepStrictEqual(existing.configuration, configuration)) return existing;
+      const updated = await forms.replaceConfiguration(existing, configuration, false);
+      if (updated) return updated;
+      // Another instance or the form editor may have won the revision check.
+      const winner = await forms.findByName(name, branding);
+      if (winner && (winner[formEditorOverride] || isDeepStrictEqual(winner.configuration, configuration)))
+        return winner;
+      throw new Error("Form '" + name + "' changed during definition refresh.");
+    }
+    const values = { branding, name, configuration };
+    return refresh
+      ? createRefreshManagedDefinition('form', branding, name, values, forms.createDefinition, () =>
+          forms.findByName(name, branding)
+        )
+      : forms.createDefinition(values);
   }
 
   private getFormConfigRegistry(): Record<string, unknown> {
@@ -495,15 +516,7 @@ export class Forms {
       }
 
       const actorRoles = Array.isArray(user.roles) ? user.roles : [];
-      const normalizedActorRoles = [
-        ...new Set(
-          actorRoles
-            .map(role =>
-              typeof role === 'string' ? role.trim() : String((role as Record<string, unknown>)?.name ?? '').trim()
-            )
-            .filter(Boolean)
-        ),
-      ].sort(compareRecordValidationIdentifiers);
+      const normalizedActorRoles = [...new Set(brandRoleNames(options.brand, user))].sort(compareRecordValidationIdentifiers);
       const record = options.record ?? null;
       const canEdit = record
         ? recordsService.hasEditAccess(options.brand, user, actorRoles as Record<string, unknown>[], record)
@@ -539,7 +552,7 @@ export class Forms {
         if (!contextFormName || contextFormName !== formName) return [];
       }
       const authorizedTargetSteps = (workflowSteps ?? [])
-        .filter(step => recordsService.hasTransitionRoleAuthorization(step, user))
+        .filter(step => recordsService.hasTransitionRoleAuthorization(step, user, options.brand))
         .map(step => String(step?.name ?? '').trim())
         .filter(step => RECORD_VALIDATION_REFERENCE_PATTERN.test(step))
         .sort(compareRecordValidationIdentifiers);
@@ -942,9 +955,24 @@ export class Forms {
     formMode: FormModesConfig,
     userRoles?: string[],
     recordMetadata?: Record<string, unknown> | null,
-    reusableFormDefs?: ReusableFormDefinitions
+    reusableFormDefs?: ReusableFormDefinitions,
+    recordAccessContext?: FormRecordAccessContext
   ): Promise<TemplateCompileInput[]> {
-    const constructor = new ConstructFormConfigVisitor(this.logger);
+    if (formMode === 'view' && recordAccessContext && compileRelatedDisplayContract(item, reusableFormDefs)) {
+      const form = await this.buildClientFormConfig(
+        item,
+        formMode,
+        userRoles,
+        recordMetadata,
+        reusableFormDefs,
+        undefined,
+        undefined,
+        recordAccessContext
+      );
+      form.behaviours = _.cloneDeep(item.behaviours);
+      return new TemplateFormConfigVisitor(this.logger).start({ form });
+    }
+    const constructor = new ConstructFormConfigVisitor(this.logger, this.input.config.record?.calendarTimeZone);
     const constructedForm = await constructor.start({ data: item, reusableFormDefs, formMode, record: recordMetadata });
     const vocabVisitor = new VocabInlineFormConfigVisitor(this.logger, this.input.vocabulary);
     await vocabVisitor.resolveVocabs(constructedForm, undefined, {
@@ -979,6 +1007,7 @@ export class Forms {
    * @param reusableFormDefs The reusable form definitions.
    * @param branding The branding override.
    * @param contextVariablesMap A mapping of context variable name to value.
+   * @param options Set existingRecordPresentation only for authorized record pages, including PDF rendering.
    */
   public async buildClientFormConfig(
     item: FormConfigFrame,
@@ -991,6 +1020,8 @@ export class Forms {
     recordAccessContext?: FormRecordAccessContext,
     preserveDefaultValues = false,
     options: {
+      suppressRelatedResolution?: boolean;
+      hydrateVocabulary?: boolean; existingRecordPresentation?:boolean;
       captureTemplates?: (entries: RuleTemplateCompileInput[]) => void;
       captureAuthoredTemplates?: (form: FormConfigOutline, entries: RuleTemplateCompileInput[]) => void;
       captureRuleBindings?: Parameters<ClientFormConfigVisitor['start']>[0]['captureRuleBindings'];
@@ -999,10 +1030,25 @@ export class Forms {
       capturePreviewLimitations?: (limitations: PreviewLimitations) => void;
     } = {}
   ): Promise<FormConfigOutline> {
-    const { captureTemplates, preview } = options;
-    const constructor = new ConstructFormConfigVisitor(this.logger);
+    const { captureTemplates, preview, suppressRelatedResolution } = options;
+    // Compile canonical persistence declarations before construction transforms/pruning.
+    const declarations = preview ? undefined : compileRelatedDisplayContract(item, reusableFormDefs);
+    let relatedRecordType: import('../model/storage/RecordTypeModel.js').RecordTypeModel | undefined;
+    let relatedRecords: import('@researchdatabox/sails-ng-common').RelatedFormDescriptors | undefined;
+    if (declarations) {
+      if (!recordAccessContext || !item.type)
+        throw new Error('Related form descriptors require trusted brand and record type context');
+      const recordType = await firstValueFrom(this.input.recordTypes.get(recordAccessContext.brand, item.type));
+      relatedRecordType = recordType;
+      const contract = bindRelatedDisplayContract(declarations, item.type, recordType?.relatedTo ?? []);
+      relatedRecords = relatedFormDescriptors(contract!);
+    }
+
+    const constructor = new ConstructFormConfigVisitor(this.logger, this.input.config.record?.calendarTimeZone);
     const constructed = await constructor.start({
-      data: item,
+      data:
+        formMode === 'view' && relatedRecords ? prepareRelatedViewForm(item, relatedRecords, reusableFormDefs) : item,
+      relatedViewPrepared: formMode === 'view' && !!relatedRecords,
       reusableFormDefs,
       formMode,
       record: recordMetadata,
@@ -1010,18 +1056,25 @@ export class Forms {
       translate: this.buildFormConfigTranslator(branding),
       preview: preview || options.locateConstruction,
     });
-    const vocabVisitor = new VocabInlineFormConfigVisitor(this.logger, this.input.vocabulary);
-    await vocabVisitor.resolveVocabs(constructed, branding, {
-      resolveReferences: preview ? 'flat' : undefined,
-      includeHistoricalValues: recordMetadata !== null && recordMetadata !== undefined,
-    });
-    const contextVariablesVisitor = new ContextVariablesFormConfigVisitor(this.logger);
-    await contextVariablesVisitor.applyContextVariables(constructed, contextVariablesMap);
-    if (!preview && recordMetadata && recordAccessContext) {
-      const recordsService = this.input.records;
-      const relatedVisitor = new RelatedObjectDataInlineFormConfigVisitor(this.logger, recordsService);
-      await relatedVisitor.resolve(constructed, recordMetadata, recordAccessContext);
+    if (relatedRecords) constructed.relatedRecords = relatedRecords;
+    if (options.hydrateVocabulary !== false) {
+      const existingRecordPresentation =
+        options.existingRecordPresentation &&
+        recordAccessContext?.record?.redboxOid &&
+        recordMetadata != null &&
+        (formMode === 'edit' || formMode === 'view');
+      const vocabVisitor = new VocabInlineFormConfigVisitor(this.logger, this.input.vocabulary);
+      await vocabVisitor.resolveVocabs(constructed, branding, {
+        resolveReferences: preview ? 'flat' : undefined,
+        includeHistoricalValues: recordMetadata !== null && recordMetadata !== undefined,
+        resolveDeferredCheckboxDetails: formMode === 'view' || options.suppressRelatedResolution,
+        checkboxLookupFallback: existingRecordPresentation
+          ? checkboxPresentationLookupFallback(this.logger)
+          : undefined,
+      });
     }
+    const contextVariablesVisitor = new ContextVariablesFormConfigVisitor(this.logger);
+    await contextVariablesVisitor.applyContextVariables(constructed, contextVariablesMap, recordMetadata == null);
     const limitations: PreviewLimitations = { components: [], operations: 0, behaviours: 0 };
     if (preview) constructed.behaviours = previewBehaviours(constructed.behaviours, limitations);
     if (options.captureAuthoredTemplates) {
@@ -1037,10 +1090,17 @@ export class Forms {
     const rawBehaviours = captureTemplates ? _.cloneDeep(constructed.behaviours) : undefined;
     const visitor = new ClientFormConfigVisitor(this.logger);
     const result = await visitor.start({
-      form: constructed, formMode, userRoles, reusableFormDefs, captureRuleBindings: options.captureRuleBindings,
-      beforeViewTransforms: preview ? form => {
-        if (form.componentDefinitions?.length) restrictRecordFormPreview(form, limitations);
-      } : undefined,
+      deferRelatedViewTransforms: formMode === 'view' && !!relatedRecords,
+      form: constructed,
+      formMode,
+      userRoles,
+      reusableFormDefs,
+      captureRuleBindings: options.captureRuleBindings,
+      beforeViewTransforms: preview
+        ? form => {
+            if (form.componentDefinitions?.length) restrictRecordFormPreview(form, limitations);
+          }
+        : undefined,
     });
     if ((preview || options.locateConstruction) && !result?.componentDefinitions?.length) {
       const mode = formMode === 'edit' ? 'Edit' : 'View';
@@ -1061,6 +1121,43 @@ export class Forms {
       );
     }
 
+    pruneRelatedFormSources(result);
+    if (formMode === 'view' && relatedRecords) pruneRelatedViewValues(result);
+
+    if (!preview && recordAccessContext && !suppressRelatedResolution && (recordMetadata || relatedRecords)) {
+      const recordsService = this.input.records;
+      const relatedVisitor = new RelatedObjectDataInlineFormConfigVisitor(this.logger, recordsService);
+      let accessContext = recordAccessContext;
+      if (relatedRecords?.sources.length && !recordAccessContext.record?.redboxOid) {
+        // A new record has no stored workflow. Derive its starting stage from
+        // trusted configuration, just as the starting-form lookup does.
+        const startingStep = (
+          await firstValueFrom(this.input.workflowSteps.getAllForRecordType(relatedRecordType!))
+        ).find(step => step.starting);
+        const stage = String(startingStep?.name ?? '').trim();
+        if (!stage) throw new Error('Related form resolution requires a starting workflow stage');
+        accessContext = {
+          ...recordAccessContext,
+          record: {
+            ...recordAccessContext.record,
+            workflow: { stage },
+          } as import('../model/index.js').RecordModel,
+        };
+      }
+      await relatedVisitor.resolve(result, recordMetadata ?? {}, accessContext);
+    }
+
+    if (formMode === 'view' && relatedRecords) {
+      await populateRelatedViewContent(result, recordMetadata ?? {}, {
+        ...contextVariablesMap,
+        user: { ...recordAccessContext?.user, roles: userRoles ?? [] },
+      });
+      // References cannot change in view mode. After authorized hydration,
+      // use the same content presentation as every other view field.
+      visitor.completeRelatedViewTransforms();
+      pruneRelatedFormSources(result);
+    }
+
     if (preview) options.capturePreviewLimitations?.(limitations);
 
     if (captureTemplates) {
@@ -1069,7 +1166,12 @@ export class Forms {
       const projectedBehaviours = result.behaviours;
       try {
         result.behaviours = rawBehaviours;
-        captureTemplates(await new TemplateFormConfigVisitor(this.logger).start({ form: result, captureRuleLocations: preview || options.locateConstruction }));
+        captureTemplates(
+          await new TemplateFormConfigVisitor(this.logger).start({
+            form: result,
+            captureRuleLocations: preview || options.locateConstruction,
+          })
+        );
       } finally {
         result.behaviours = projectedBehaviours;
       }
@@ -1122,7 +1224,16 @@ export class Forms {
       reusableFormDefinitions,
       context.publicContext.brand,
       _.cloneDeep(resolution.contextVariables),
-      recordAccessContext,
+      recordAccessContext
+        ? {
+            ...recordAccessContext,
+            record:
+              context.publicContext.kind === 'update'
+                ? ((context.resolution.existingRecord ??
+                    recordAccessContext.record) as import('../model/index.js').RecordModel)
+                : recordAccessContext.record,
+          }
+        : undefined,
       true
     );
     effectiveForm.componentDefinitions = this.retainSubmittableContractComponents(
@@ -1141,6 +1252,7 @@ export class Forms {
   ): AvailableFormComponentDefinitionOutlines[] {
     const nestedKeys = ['componentDefinitions', 'tabs', 'panels', 'headerActions'] as const;
     return componentDefinitions.filter(componentDefinition => {
+      if (!componentDefinition?.component) return false;
       const componentType = componentDefinition.component.class;
       const classification = Object.prototype.hasOwnProperty.call(
         CORE_RECORD_CONTRACT_COMPONENT_INVENTORY,

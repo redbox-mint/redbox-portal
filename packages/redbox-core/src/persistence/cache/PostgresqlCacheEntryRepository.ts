@@ -1,5 +1,5 @@
 import { ObjectId } from 'mongodb';
-import type { PostgresqlPrismaClient } from '@researchdatabox/redbox-prisma-postgres';
+import { postgresqlAffectedRows, type PostgresqlPrismaClient } from '@researchdatabox/redbox-prisma-postgres';
 import type { CacheEntryRecord, CacheEntryRepository, CacheEntryWrite } from './CacheEntryRepository.js';
 import { CachePersistenceError, DuplicateCacheEntryError } from './errors.js';
 import { assertCacheEntryRecord, assertCacheEntryWrite, InvalidCacheEntryError } from './validation.js';
@@ -52,6 +52,31 @@ export class PostgresqlCacheEntryRepository implements CacheEntryRepository {
         ...(Object.hasOwn(entry, 'data') ? { data: entry.data } : {}),
       })
       .catch(operationFailure);
+  }
+
+  async consumePartyImport(token: string, hash: string): Promise<boolean> {
+    const removed = await postgresqlAffectedRows(
+      this.client,
+      "DELETE FROM redbox.cacheentry WHERE name = $1 AND data ->> 'hash' = $2",
+      [`party-import:${token}`, hash]
+    ).catch(operationFailure);
+    return removed === 1;
+  }
+
+  async expirePartyImports(before: number): Promise<void> {
+    await postgresqlAffectedRows(
+      this.client,
+      "DELETE FROM redbox.cacheentry WHERE name LIKE 'party-import:%' AND ts_added < $1",
+      [before]
+    ).catch(operationFailure);
+  }
+
+  async expireBrandingPreviewImages(before: number): Promise<void> {
+    await postgresqlAffectedRows(
+      this.client,
+      "DELETE FROM redbox.cacheentry WHERE name LIKE 'branding-preview-images:%' AND ts_added < $1",
+      [before]
+    ).catch(operationFailure);
   }
 
   async deleteById(id: string): Promise<void> {

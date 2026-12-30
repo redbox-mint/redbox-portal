@@ -22,5 +22,6 @@ export { SolrDocument } from './SolrDocument.js';
 export * from './BrandingTypeface.js';
 export * from './record-contract.js';
 export * from './storage/index.js';
+export type * from './generation/types.js';
 export * from './api/index.js';
 export * from './config/index.js';

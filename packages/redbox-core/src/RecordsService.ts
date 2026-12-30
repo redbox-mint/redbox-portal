@@ -1,8 +1,10 @@
+import type { RelatedMetadata, RelatedMetadataRequest } from '@researchdatabox/sails-ng-common';
+import type { RelatedRecordReadContext } from './related-records/types.js';
 import type { RecordFieldWriteResult } from './RecordWriteOptions.js';
 import type StorageServiceResponse from './StorageServiceResponse.js';
 import lodash from 'lodash';
 import type { DatastreamRequestContext } from './DatastreamService.js';
-import type { DeletedRecordModel, RecordModel, UserModel } from './model/index.js';
+import type { BrandingModel, DeletedRecordModel, RecordModel, UserModel } from './model/index.js';
 import type { FormAttributes } from './persistence/rows/index.js';
 import type { NormalizedRecordRelation } from './config/recordtype.config.js';
 import type { RecordSaveContext, RecordSaveResponse } from './RecordSaveResponse.js';
@@ -34,6 +36,10 @@ export interface InternalRecordSnapshotSaveOptions {
   readonly targetStep?: unknown;
   /** Internal integration write-back must not schedule a fresh source intent. */
   readonly maintenance?: boolean;
+  /** Enforce save guards for service writes on behalf of the actor. */
+  readonly enforceWorkflowGuards?: boolean;
+  /** Only protected paths configured for this role can be transferred. */
+  readonly transferResponsibilityRole?: string;
   readonly metadata?: AnyRecord;
   readonly metadataMode?: 'merge' | 'replace' | 'pre-applied';
   readonly operation?: 'update' | 'transition';
@@ -186,7 +192,35 @@ export function createRecordMetadataDelta(
  * Note: This interface uses `unknown` types extensively for backward compatibility.
  * Type safety will be improved incrementally in future phases.
  */
+/** Trusted server lifecycle facts; never populated from HTTP request parameters. */
+export interface RelatedMetadataOperationOptions {
+  /** Previously loaded authoritative root; its ACL is checked again during resolution. */
+  readonly loadedRoot?: RecordModel;
+  /** Shared operation start, including root/configuration lookups before resolution. */
+  readonly startedAt?: number;
+}
+
 export interface RecordsService {
+  /** Explicit fresh resolution from the supplied candidate, including unsaved references. */
+  resolveRelatedMetadata(
+    record: Readonly<RecordModel>,
+    context: RelatedRecordReadContext,
+    request: RelatedMetadataRequest,
+    options?: RelatedMetadataOperationOptions
+  ): Promise<RelatedMetadata>;
+  /** Return a detached enriched view without mutating the candidate. */
+  enrichWithRelatedMetadata(
+    record: Readonly<RecordModel>,
+    context: RelatedRecordReadContext,
+    request: RelatedMetadataRequest
+  ): Promise<RecordModel>;
+  /** Load the root once and explicitly enrich it; ordinary getMeta remains raw. */
+  getMetaWithRelatedMetadata(
+    oid: string,
+    context: RelatedRecordReadContext,
+    request: RelatedMetadataRequest
+  ): Promise<RecordModel>;
+
   provideUserAccessAndRemovePendingAccess(
     oid: string,
     userid: unknown,
@@ -222,7 +256,7 @@ export interface RecordsService {
     workflowStepName: string
   ): Promise<boolean>;
   hasEditAccess(brand: unknown, user: UserInput, roles: AnyRecord[], record: RecordInput): boolean;
-  hasTransitionRoleAuthorization(step: unknown, user: UserInput): boolean;
+  hasTransitionRoleAuthorization(step: unknown, user: UserInput, brand: BrandingModel): boolean;
   hasViewAccess(brand: unknown, user: UserInput, roles: object[], record: RecordInput): boolean;
   appendToRecord(
     targetRecordOid: string,
@@ -280,8 +314,12 @@ export interface RecordsService {
     sort: unknown,
     fieldNames?: unknown,
     filterString?: unknown,
-    filterMode?: unknown
+    filterMode?: unknown,
+    deletionFilters?: import('./StorageService.js').DeletionFilters
   ): Promise<StorageServiceResponse>;
+  /** Detached, authorized consumer presentation only; never use for persistence. */
+  getConsumerView(record: AnyRecord, brand: unknown, user: unknown): Promise<AnyRecord>;
+  getRecordsForDisplay(...args: Parameters<RecordsService['getRecords']>): Promise<StorageServiceResponse>;
   getRecords(
     workflowState: unknown,
     recordType: unknown,

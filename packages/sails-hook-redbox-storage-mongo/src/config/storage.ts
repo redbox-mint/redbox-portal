@@ -26,6 +26,8 @@ export const storage = {
       { key: { redboxOid: 1 }, unique: true },
       { key: { lifecycleState: 1, 'lifecycleOperation.requestId': 1 } },
       { key: { 'deletedRecordMetadata.metaMetadata.brandId': 1, redboxOid: 1 } },
+      { key: { 'deletedRecordMetadata.metaMetadata.brandId': 1, dateDeleted: -1 } },
+      { key: { 'deletedRecordMetadata.metaMetadata.brandId': 1, 'deletedBy.username': 1, dateDeleted: -1 } },
       { key: { brandId: 1, redboxOid: 1 } },
     ],
     // A committed incarnation is intentionally never purged. The only safe

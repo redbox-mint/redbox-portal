@@ -1,3 +1,10 @@
+import { brandRoleNames } from '../../BrandRoleAuthorization.js';
+import {
+  formRowSigner,
+  FormRowSave,
+  FormSaveInputError,
+  mergeFormSaveMetadata,
+} from '../../utilities/FormSaveMetadata.js';
 import type { RouteFormSession } from '../../forms/FormDelivery.js';
 import { isRouteFormFingerprint, readRouteForm } from '../../RecordRouteForm.js';
 import { recordMetadataActorPrelude } from './recordMetadata.js';
@@ -111,6 +118,7 @@ export function recordMutationFailure(
   req: ReferenceRequest,
   error: unknown
 ): ReferenceResult {
+  if (error instanceof FormSaveInputError) return referenceErrors(req, 400, [{ detail: error.message }]);
   if (!(error instanceof RecordMutationError)) input.log.error('Record mutation failed');
   return referenceErrors(req, error instanceof RecordMutationError ? error.status : 500, [
     { detail: error instanceof RecordMutationError ? error.message : 'Record mutation failed' },
@@ -187,6 +195,9 @@ async function mutate(
   if (schemaIfMatch !== undefined && typeof schemaIfMatch !== 'string')
     throw new RecordMutationError(400, 'record-schema.invalid-request');
   const browserUpdate = browser && (action === 'updateMeta' || action === 'transitionWorkflow');
+  const formSave = browserUpdate && scalar(req.query.formSave) === 'true';
+  let rows: FormRowSave | undefined;
+  let expected: Record<string, unknown> | undefined;
   const fingerprint = concurrency.context?.formFingerprint;
   const routeForm =
     browserUpdate && session?.store && isRouteFormFingerprint(fingerprint)
@@ -208,8 +219,7 @@ async function mutate(
     const record = deleted ? await input.records.getDeletedRecordMeta(id, brand) : await input.records.getMeta(id);
     return record && String(record.metaMetadata?.brandId ?? '') === brand.id ? record : null;
   };
-  const browserMetadata = async (record: RecordModel): Promise<Record<string, unknown> | null> => {
-    if (!record.metaMetadata.form) return null;
+  const browserForm = async (record: RecordModel, formName: string) => {
     const edit = input.records.hasEditAccess(
       brand,
       user,
@@ -217,12 +227,18 @@ async function mutate(
       record
     );
     const mode = edit ? 'edit' : 'view';
-    const form = await singleHttpResult(input.forms.getFormByName(record.metaMetadata.form, edit, brand.id));
+    const form = await singleHttpResult(input.forms.getFormByName(formName, edit, brand.id));
     if (!form?.configuration) return null;
+    if (
+      formName !== record.metaMetadata.form &&
+      form.configuration.type &&
+      form.configuration.type !== record.metaMetadata.type
+    )
+      throw new FormSaveInputError('This edit form belongs to a different record type.');
     const client = await input.forms.buildClientFormConfig(
       form.configuration,
       mode,
-      user.roles.map(r => r.name).filter(Boolean),
+      brandRoleNames(brand, user),
       record.metadata,
       input.reusableFormDefinitions,
       brand.name,
@@ -236,9 +252,20 @@ async function mutate(
         },
         record
       ),
-      { user, brand }
+      { user, brand, record }
     );
-    return projection.projectMetadataClientFormConfig(record.metadata, client, mode, input.reusableFormDefinitions);
+    return { client, mode } as const;
+  };
+  const browserMetadata = async (record: RecordModel): Promise<Record<string, unknown> | null> => {
+    if (!record.metaMetadata.form) return null;
+    const form = await browserForm(record, record.metaMetadata.form);
+    if (!form) return null;
+    return projection.projectMetadataClientFormConfig(
+      record.metadata,
+      form.client,
+      form.mode,
+      input.reusableFormDefinitions
+    );
   };
   let current: RecordModel | null = null;
   const lifecycle = ['deleteRecord', 'restoreRecord', 'destroyDeletedRecord'].includes(action);
@@ -319,7 +346,23 @@ async function mutate(
         change(roles ? field + 'Roles' : field, body[roles ? 'roles' : 'users']);
         if (!roles) change(field + 'Pending', body.pendingUsers);
       } else if (action === 'updateObjectMeta') current.metaMetadata = body as unknown as RecordModel['metaMetadata'];
-      else if (action !== 'transitionWorkflow' || browser)
+      else if (formSave) {
+        const formName = routeForm?.formName ?? current.metaMetadata.form;
+        if (!formName) throw new RecordMutationError(409, 'Form definition changed.');
+        const form = await browserForm(current, formName);
+        if (!form || form.mode !== 'edit') throw new RecordMutationError(409, 'Form definition changed.');
+        let metadata = body;
+        if (scalar(req.query.rowEdits) === 'true') {
+          const key = session?.rowKey?.();
+          if (!key) throw new RecordMutationError(403, 'A session is required to edit repeatable rows.');
+          rows = new FormRowSave(object(body.rowEdits), formRowSigner(key, oid));
+          metadata = object(body.metadata);
+        }
+        const schema = await projection.buildEditSaveSchema(form.client, input.reusableFormDefinitions);
+        const merged = mergeFormSaveMetadata(current.metadata, metadata, schema, rows);
+        if (rows) expected = _.cloneDeep(merged);
+        submission = { metadata: merged, mode: 'replace' };
+      } else if (action !== 'transitionWorkflow' || browser)
         submission = {
           metadata: body,
           mode: query.merge === true || query.merge === 'true' ? 'merge' : 'replace',
@@ -437,6 +480,7 @@ async function mutate(
   }
   let data: unknown = lifecycle ? (result.data ?? result) : result;
   let legacy: unknown = legacySaveBody(result);
+  let formSaveResult: Record<string, unknown> | undefined;
   if (permission) {
     const saved = await load(result.oid);
     data =
@@ -450,11 +494,22 @@ async function mutate(
         ? saved.authorization
         : null;
     legacy = data;
-  } else if (browser && action !== 'transitionWorkflow' && !lifecycle) {
+  } else if (browser && (formSave || action !== 'transitionWorkflow') && !lifecycle) {
     data = null;
     try {
       const saved = await load(result.oid);
-      data = saved;
+      data = formSave
+        ? {
+            redboxOid: oid,
+            metaMetadata: { form: saved?.metaMetadata.form },
+            workflow: { stage: saved?.workflow?.stage },
+          }
+        : saved;
+      if (formSave)
+        formSaveResult = {
+          ...(rows && expected && saved ? rows.savedConfirmation(expected, saved.metadata) : {}),
+          ...(targetStep && saved?.metaMetadata.form !== current?.metaMetadata.form ? { reloadEditForm: true } : {}),
+        };
       if (saved && !targetStep && input.returnMetadataOnSave !== false && saved.metaMetadata.form)
         result.setProjectedMetadata(await browserMetadata(saved));
     } catch {
@@ -464,7 +519,7 @@ async function mutate(
       );
       input.log.error('Failed to project post-save record metadata');
     }
-    legacy = legacySaveBody(result);
+    legacy = { ...legacySaveBody(result), ...formSaveResult };
   }
   const status = action === 'create' && !browser ? 201 : 200;
   if (status === 201)
@@ -477,7 +532,10 @@ async function mutate(
       portal +
       '/api/records/metadata/' +
       encodeURIComponent(result.oid);
-  return jsonResult(v1 ? legacy : { data, meta: { ...result } }, status, { ...apiNoCacheHeaders, ...headers });
+  return jsonResult(v1 ? legacy : { data, meta: { ...result, ...formSaveResult } }, status, {
+    ...apiNoCacheHeaders,
+    ...headers,
+  });
 }
 export function create(
   input: RecordMutationInput,

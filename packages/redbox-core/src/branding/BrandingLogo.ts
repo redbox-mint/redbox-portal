@@ -22,7 +22,12 @@ export namespace Services {
         disk(): Disks.IDisk;
         legacyDatabase(): Promise<Db | null>;
         sanitize: Sanitizer.DomSanitizer['sanitize'];
-        config: { logoCacheTtlMs?: number; logoMaxBytes?: number; faviconMaxBytes?: number };
+        config: {
+          logoCacheTtlMs?: number;
+          logoMaxBytes?: number;
+          faviconMaxBytes?: number;
+          typefaceOrphanGraceMs?: number;
+        };
         log: ILogger;
       }
     ) {}
@@ -328,12 +333,91 @@ export namespace Services {
       };
     }
 
+    async storeDraftImage(brandId: string, kind: 'logo' | 'favicon', fileBuffer: Buffer, contentType: string) {
+      const result = await this.sanitizeAndValidate(
+        fileBuffer,
+        contentType,
+        kind === 'favicon'
+          ? { allowed: this.faviconAllowedContentTypes, maxBytes: this.getFaviconMaxBytes() }
+          : undefined
+      );
+      if (!result.ok) throw new Error(kind + '-invalid: ' + (result.errors ?? []).join(','));
+      const resolvedContentType = result.finalContentType ?? contentType;
+      const storageKey = `branding-images/${brandId}/${kind}/${crypto.randomUUID()}.${this.extForContentType(resolvedContentType)}`;
+      await this.input.disk().put(storageKey, result.sanitizedBuffer!, {
+        contentType: resolvedContentType,
+      });
+      return {
+        storageKey,
+        gridFsId: storageKey,
+        sha256: result.sha256!,
+        contentType: resolvedContentType,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    /** Reclaim abandoned uploads and objects pruned out of history after the same
+     * grace period as fonts. A fresh reference read precedes each deletion. */
+    async reconcileAssets(options?: {
+      now?: number;
+      graceMs?: number;
+    }): Promise<{ deleted: number; failures: number }> {
+      const disk = this.input.disk();
+      const now = options?.now ?? Date.now();
+      const grace = options?.graceMs ?? this.input.config.typefaceOrphanGraceMs ?? 86400000;
+      const keys: string[] = [];
+      let paginationToken: string | undefined;
+      do {
+        const page = await disk.listAll('branding-images/', {
+          recursive: true,
+          ...(paginationToken ? { paginationToken } : {}),
+        });
+        for (const entry of page.objects)
+          keys.push(typeof entry === 'string' ? entry : String((entry as { key?: string }).key ?? ''));
+        paginationToken = page.paginationToken;
+      } while (paginationToken);
+      const result = { deleted: 0, failures: 0 };
+      for (const key of keys) {
+        const match = /^branding-images\/([^/]+)\/(logo|favicon)\/[a-f0-9-]+\.(png|jpg|svg|ico)$/.exec(key);
+        if (!match) continue;
+        try {
+          const metadata = await disk.getMetaData(key);
+          if (now - metadata.lastModified.getTime() < grace) continue;
+          const brand = await this.input.repository.getBrand({ id: match[1] });
+          const histories = await this.input.repository.listHistories(match[1]);
+          const images = [
+            brand?.logo,
+            brand?.favicon,
+            ...Object.values(brand?.draftImages ?? {}),
+            ...histories.flatMap(row => Object.values(row.images ?? {})),
+          ];
+          if (images.some(image => image?.storageKey === key)) continue;
+          await disk.delete(key);
+          result.deleted += 1;
+        } catch (error) {
+          if (this.isStorageNotFoundError(error)) continue;
+          result.failures += 1;
+          this.input.log.warn('Branding image reconciliation failed');
+        }
+      }
+      return result;
+    }
+
+    async deleteDraftImage(key: string): Promise<void> {
+      try {
+        await this.input.disk().delete(key);
+        delete this._binaryById[key];
+      } catch (error) {
+        if (!this.isStorageNotFoundError(error)) throw error;
+      }
+    }
+
     getBinary(id: string): Buffer | null {
       return this.getFromCache(id);
     }
 
-    async getBinaryAsync(id: string, expectedSha256?: string): Promise<Buffer | null> {
-      const mem = this.getFromCache(id, expectedSha256);
+    async getBinaryAsync(id: string, expectedSha256?: string, fresh = false): Promise<Buffer | null> {
+      const mem = fresh ? null : this.getFromCache(id, expectedSha256);
       if (mem) return mem;
 
       try {

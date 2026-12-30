@@ -35,6 +35,9 @@ module.exports = {
   },
   bootstrap: { bootstrapDataPath: 'bootstrap-data' },
   brandingConfigurationDefaults: {
+    ...(process.env.RBPORTAL_PLAYWRIGHT_MODE
+      ? require('../../test/resources/config/playwright-mcp.js').brandingConfigurationDefaults
+      : {}),
     auth: {
       ...fixtures.auth,
       local: { default: { token: 'd077835a-696b-4728-85cf-3ffd57152b1e' } },

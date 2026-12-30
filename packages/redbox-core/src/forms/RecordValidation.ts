@@ -1,6 +1,11 @@
+import type { RelatedMetadata, RelatedMetadataRequest } from '@researchdatabox/sails-ng-common';
+import type { RelatedRecordReadContext } from '../related-records/types.js';
+import { freezeDeep } from '../record-contract/deep-freeze.js';
 import { resolvePersistedWorkflowStep, routeFormContractName } from '../RecordRouteForm.js';
 import type { RequiredConditionResult } from '@researchdatabox/sails-ng-common';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
+import { CheckboxWithDetailsComponentName } from '@researchdatabox/sails-ng-common';
+import { VocabInlineFormConfigVisitor } from './VocabInlineFormConfigVisitor.js';
 import { performance } from 'node:perf_hooks';
 import _ from 'lodash';
 import { metrics, type Attributes } from '@opentelemetry/api';
@@ -48,6 +53,7 @@ import type { WorkflowStageConfig } from '../config/workflow.config.js';
 import type { RecordMetaMetadata, RecordWorkflow } from '../model/storage/RecordModel.js';
 import { formatRecordFormFingerprint } from '../RecordFormFingerprint.js';
 import { RecordContractContextResolutionError } from '../record-contract/record-contract-context.js';
+import { isPinoLogger } from '../utilities/PinoLoggerUtils.js';
 import type {
   RecordContractContext,
   RecordContractContextActor,
@@ -95,6 +101,8 @@ export const RECORD_VALIDATION_DIAGNOSTIC_CODES = {
   requiredConditionInvalid: 'record-validation-required-condition-invalid',
   transformationInapplicable: 'record-validation-transformation-inapplicable',
   validationGroupUnknown: 'record-validation-group-unknown',
+  checkboxVocabularyMissing: 'record-validation-checkbox-vocabulary-missing',
+  checkboxVocabularyUnavailable: 'record-validation-checkbox-vocabulary-unavailable',
   requestParameterDropped: 'record-validation-request-parameter-dropped',
   resolutionFailed: 'record-validation-resolution-failed',
   advisoryConfigurationMalformed: 'record-validation-advisory-configuration-malformed',
@@ -136,7 +144,11 @@ export interface RecordValidationActor {
 }
 
 export interface RecordValidationRequest {
+  /** Server-owned effective source-read authority; roles alone never supply it. */
+  readonly relatedReadContext?: RelatedRecordReadContext;
   readonly candidate: RecordValidationCandidate;
+  /** Authoritative pre-write metadata for preserving retired option values. */
+  readonly previousMetadata?: Readonly<Record<string, unknown>>;
   /** Process-local source-contract capability; never populated from request parameters. */
   readonly routeFormContract?: unknown;
   readonly writeKind: RecordValidationWriteKind;
@@ -183,7 +195,11 @@ export interface RecordValidationOperationDiscoveryRequest {
   readonly authorizedTargetSteps?: readonly string[];
 }
 
+type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
+type ReadonlyRelatedMetadata = DeepReadonly<RelatedMetadata>;
+
 export interface RecordValidationExpressionContext {
+  readonly relatedMetadata?: ReadonlyRelatedMetadata;
   readonly formData: Readonly<Record<string, unknown>>;
   readonly operation?: string;
   readonly recordType: string;
@@ -202,6 +218,7 @@ export interface RecordValidationExpressionContext {
 }
 
 export interface EffectiveValidationOperationPolicy {
+  readonly relatedMetadata?: RelatedMetadataRequest;
   readonly name: string;
   readonly enabledValidationGroups: readonly string[];
   readonly label?: string;
@@ -358,6 +375,11 @@ interface WorkflowStepLike {
 }
 
 export interface RecordValidationServiceDependencies {
+  resolveRelatedMetadata?(
+    candidate: RecordValidationCandidate,
+    context: RelatedRecordReadContext,
+    request: RelatedMetadataRequest
+  ): Promise<RelatedMetadata>;
   loadRecord(oid: string): Promise<Readonly<Record<string, unknown>> | null>;
   loadRecordType(brand: string, recordType: string): Promise<RecordTypeLike | null>;
   loadStartingWorkflowStep(recordType: RecordTypeLike): Promise<WorkflowStepLike | null>;
@@ -381,7 +403,8 @@ export interface RecordValidationServiceDependencies {
     excludedOnlyValidationGroups?: readonly string[],
     checkDeadline?: () => void,
     isDisabledVocabularyChoice?: (reference: string, value: string) => Promise<boolean>,
-    requiredConditionContext?: { roles: ReadonlySet<string>; metadata: Readonly<Record<string, unknown>> }
+    requiredConditionContext?: { roles: ReadonlySet<string>; metadata: Readonly<Record<string, unknown>> },
+    previousMetadata?: Readonly<Record<string, unknown>>
   ): Promise<ValidatorFormConfigResult>;
 }
 
@@ -538,6 +561,86 @@ interface LoadedFormDefinition {
 
 interface ValidationDeadline {
   readonly expiresAt: number;
+}
+
+type ValidationPerformanceStep =
+  | 'authoritative_context'
+  | 'form_definition_clone'
+  | 'form_construction'
+  | 'transformation_form_clone'
+  | 'transformation_collection'
+  | 'transformation_application'
+  | 'related_metadata_resolution'
+  | 'expression_context'
+  | 'transformed_form_construction'
+  | 'group_resolution'
+  | 'blocking_validators'
+  | 'blocking_validator_transformations'
+  | 'blocking_issue_mapping'
+  | 'advisory_validators'
+  | 'advisory_validator_transformations'
+  | 'advisory_issue_mapping';
+
+/** Created only when the validation namespace emits verbose logs. */
+class ValidationPerformance {
+  readonly stepDurationsMs: Partial<Record<ValidationPerformanceStep, number>> = {};
+  budgetMs?: number;
+  deadlineOverrunMs = 0;
+  timeout?: {
+    readonly lastCompletedStep?: ValidationPerformanceStep;
+    readonly safePersistenceCandidate: boolean;
+    readonly timerDriftMs: number | Promise<number> | null;
+  };
+
+  private deadline?: ValidationDeadline;
+  private activeStep?: ValidationPerformanceStep;
+  private activeSince = 0;
+  private lastCompletedStep?: ValidationPerformanceStep;
+
+  constructor(readonly sanitizerStateAtStart: 'cold' | 'warm') {}
+
+  setDeadline(deadline: ValidationDeadline, budgetMs: number): void {
+    this.deadline = deadline;
+    this.budgetMs = budgetMs;
+  }
+
+  begin(step: ValidationPerformanceStep): void {
+    if (this.timeout) return;
+    const now = performance.now();
+    this.recordStep(now);
+    this.activeStep = step;
+    this.activeSince = now;
+  }
+
+  complete(): void {
+    if (this.timeout || !this.activeStep) return;
+    const now = performance.now();
+    if (!this.deadline || now < this.deadline.expiresAt) {
+      this.lastCompletedStep = this.activeStep;
+    }
+    this.recordStep(now);
+  }
+
+  recordTimeout(timerDriftMs: number | Promise<number> | null, safePersistenceCandidate: boolean): void {
+    if (this.timeout) return;
+    this.recordStep(performance.now());
+    this.timeout = {
+      lastCompletedStep: this.lastCompletedStep,
+      safePersistenceCandidate,
+      timerDriftMs,
+    };
+  }
+
+  finish(now: number): void {
+    this.recordStep(now);
+    if (this.deadline) this.deadlineOverrunMs = Math.max(0, now - this.deadline.expiresAt);
+  }
+
+  private recordStep(now: number): void {
+    if (!this.activeStep) return;
+    this.stepDurationsMs[this.activeStep] = (this.stepDurationsMs[this.activeStep] ?? 0) + (now - this.activeSince);
+    this.activeStep = undefined;
+  }
 }
 
 interface CandidateTransformationApplication {
@@ -711,6 +814,7 @@ function applyPolicyLayer(
   }
   return {
     name: policy.name,
+    relatedMetadata: layer.relatedMetadata ?? policy.relatedMetadata,
     enabledValidationGroups: groups,
     label: layer.label ?? policy.label,
     description: layer.description ?? policy.description,
@@ -815,13 +919,25 @@ export interface RecordValidationInput {
   };
   readonly readers: Pick<
     RecordValidationServiceDependencies,
-    'loadRecord' | 'loadRecordType' | 'loadStartingWorkflowStep' | 'loadWorkflowStep' | 'loadWorkflowSteps' | 'loadForm'
+    | 'resolveRelatedMetadata'
+    | 'loadRecord'
+    | 'loadRecordType'
+    | 'loadStartingWorkflowStep'
+    | 'loadWorkflowStep'
+    | 'loadWorkflowSteps'
+    | 'loadForm'
   >;
+  readonly sanitizerState?: () => 'cold' | 'warm';
+  readonly vocabulary?: import('./VocabInlineFormConfigVisitor.js').InlineVocabularyInput;
   readonly html: import('./ValidatorFormConfigVisitor.js').HtmlValidationInput;
   readonly isDisabledVocabularyChoice?: (brand: string, reference: string, value: string) => Promise<boolean>;
 }
 
-type CaptureEditorValidationText = (issue: RecordSaveIssue, text: string, kind: 'pattern-description' | 'form-validator-message') => void;
+type CaptureEditorValidationText = (
+  issue: RecordSaveIssue,
+  text: string,
+  kind: 'pattern-description' | 'form-validator-message'
+) => void;
 
 /**
  * Resolves and executes authoritative record validation while exposing only
@@ -866,11 +982,12 @@ export class RecordValidation {
     captureEditorText?: CaptureEditorValidationText
   ): Promise<RecordValidationResult> {
     const startedAt = performance.now();
+    const timing = this.startPerformanceDiagnostics();
     const diagnostics: RecordValidationDiagnostic[] = [];
     const progress: ResolutionProgress = { mode: 'shadow' };
     let result: RecordValidationResult;
     try {
-      result = await this.resolveRequest(request, diagnostics, progress, draft, captureEditorText);
+      result = await this.resolveRequest(request, diagnostics, progress, draft, captureEditorText, timing);
     } catch (error: unknown) {
       this.logger.warn(
         `Record validation resolution could not be completed` +
@@ -893,7 +1010,9 @@ export class RecordValidation {
     }
     if (draft) return result;
     try {
-      this.observeResolution(request, result, progress, performance.now() - startedAt);
+      const finishedAt = performance.now();
+      timing?.finish(finishedAt);
+      this.observeResolution(request, result, progress, finishedAt - startedAt, timing);
     } catch {
       // Observability must never change the validation decision or save path.
       try {
@@ -1251,7 +1370,8 @@ export class RecordValidation {
     diagnostics: RecordValidationDiagnostic[],
     progress: ResolutionProgress,
     validateCandidateFormReference: boolean,
-    draft?: FormAttributes
+    draft?: FormAttributes,
+    timing?: ValidationPerformance
   ): Promise<AuthoritativeValidationContextResolution> {
     const globalConfig = this.input.config.recordValidation;
     const normalized = this.normalizeRequest(request, diagnostics);
@@ -1324,7 +1444,7 @@ export class RecordValidation {
       }
     }
 
-    const form = await this.loadFormDefinition(selection.formName, brand, draft);
+    const form = await this.loadFormDefinition(selection.formName, brand, draft, timing);
     if (!form) {
       diagnostics.push(
         createDiagnostic(
@@ -1348,7 +1468,9 @@ export class RecordValidation {
 
     let constructedForm: FormConfigOutline;
     try {
+      timing?.begin('form_construction');
       constructedForm = await this.constructForm(form, request.candidate.metadata);
+      timing?.complete();
     } catch {
       diagnostics.push(
         createDiagnostic(
@@ -1360,6 +1482,7 @@ export class RecordValidation {
       return { status: 'unresolved', mode };
     }
 
+    timing?.begin('authoritative_context');
     const operationPolicy = this.resolveOperationPolicy(
       operation,
       constructedForm.validationOperations,
@@ -1371,6 +1494,7 @@ export class RecordValidation {
     if (operationPolicy && !this.authorizeOperation(operationPolicy, normalized, diagnostics)) {
       return { status: 'unresolved', mode, contractFailure: true };
     }
+    timing?.complete();
 
     return {
       status: 'resolved',
@@ -1392,9 +1516,11 @@ export class RecordValidation {
     diagnostics: RecordValidationDiagnostic[],
     progress: ResolutionProgress,
     draft?: FormAttributes,
-    captureEditorText?: CaptureEditorValidationText
+    captureEditorText?: CaptureEditorValidationText,
+    timing?: ValidationPerformance
   ): Promise<RecordValidationResult> {
-    const authoritative = await this.resolveAuthoritativeContext(request, diagnostics, progress, true, draft);
+    timing?.begin('authoritative_context');
+    const authoritative = await this.resolveAuthoritativeContext(request, diagnostics, progress, true, draft, timing);
     if (authoritative.status !== 'resolved') {
       return this.buildResult(authoritative.mode, diagnostics, {
         outcome: 'unresolved',
@@ -1441,92 +1567,192 @@ export class RecordValidation {
     }
     const timeoutMs = this.timeoutMs(globalConfig?.timeoutMs);
     const deadline = this.createDeadline(timeoutMs);
+    timing?.setDeadline(deadline, timeoutMs);
+    let relatedMetadata: ReadonlyRelatedMetadata | undefined;
+    // Opted-in operations must finish their selected validation even in shadow mode.
+    const requiresRelatedValidation = policy?.relatedMetadata !== undefined;
     let persistenceCandidate: RecordValidationCandidate | undefined;
     // Until the schema-owned transformation pass completes, shadow mode must
     // not treat the raw submitted candidate as safe for persistence.
     let transformationContractFailed = true;
-    const blockingRun = await this.withDeadline(async () => {
-      const transformations = await this.collectCandidateTransformations(_.cloneDeep(constructedForm), deadline);
-      const transformationApplication = this.applyCandidateTransformations(
-        request.candidate,
-        transformations,
-        diagnostics
-      );
-      let transformedCandidate = transformationApplication.candidate;
-      const appliedTransformations = [...transformationApplication.applied];
-      persistenceCandidate = transformedCandidate;
-      if (transformationApplication.inapplicable) {
-        return undefined;
-      }
-      transformationContractFailed = false;
-      this.checkDeadline(deadline);
-      const normalizedForContext: NormalizedRecordValidationRequest = {
-        ...normalized,
-        source: { ...normalized.source, candidate: transformedCandidate },
-      };
-      const context = this.buildExpressionContext(
-        normalizedForContext,
-        recordTypeName,
-        selection.formName,
-        brand,
-        globalConfig?.allowedRequestParameters,
-        diagnostics
-      );
-      if (!context) return undefined;
-      const validationForm =
-        transformationApplication.applied.length > 0
-          ? await this.constructForm(form, transformedCandidate.metadata)
-          : constructedForm;
-      const groupResolution = await this.resolveValidationGroups(
-        validationForm,
-        policy,
-        context,
-        diagnostics,
-        deadline
-      );
-      if (!groupResolution) return undefined;
-      const advisoryGroups = this.discoverAdvisoryGroups(validationForm, groupResolution.effectiveGroups, diagnostics);
-      const validatorDefinitionsMap = this.validatorDefinitions(validationForm, diagnostics);
-      if (!validatorDefinitionsMap) return undefined;
-      const requiredConditionContext = { roles: new Set(normalized.actorRoles), metadata: transformedCandidate.metadata };
-      const validation = await this.executeValidators(
-        validationForm,
-        groupResolution.effectiveGroups,
-        validatorDefinitionsMap,
-        advisoryGroups,
-        deadline,
-        brand,
-        requiredConditionContext
-      );
-      const validatorTransformationApplication = this.applyCandidateTransformations(
-        transformedCandidate,
-        validation.transformations,
-        diagnostics
-      );
-      transformedCandidate = validatorTransformationApplication.candidate;
-      persistenceCandidate = transformedCandidate;
-      appliedTransformations.push(...validatorTransformationApplication.applied);
-      if (validatorTransformationApplication.inapplicable) {
-        transformationContractFailed = true;
-        return undefined;
-      }
-      this.checkDeadline(deadline);
-      const mappedIssues = this.mapValidatorSummaries(validation.summaries, captureEditorText);
-      const transformationAdvisories = this.mapTransformationAdvisories(appliedTransformations);
-      this.checkDeadline(deadline);
-      return {
-        context,
-        validationForm,
-        groupResolution,
-        advisoryGroups,
-        validatorDefinitionsMap,
-        mappedIssues,
-        transformationAdvisories,
-        requiredConditionContext,
-        requiredConditions: this.requiredConditionResults(validation, 'blocking', diagnostics),
-        transformedCandidate,
-      };
-    }, deadline);
+    const observeTimeout = timing
+      ? (timerDriftMs: number | Promise<number> | null) => {
+          try {
+            timing.recordTimeout(timerDriftMs, !transformationContractFailed && persistenceCandidate !== undefined);
+          } catch {
+            this.warnObservabilityFailure('Record validation timeout diagnostics could not be captured.');
+          }
+        }
+      : undefined;
+    const blockingRun = await this.withDeadline(
+      async () => {
+        timing?.begin('transformation_form_clone');
+        const formForTransformations = _.cloneDeep(constructedForm);
+        timing?.complete();
+        timing?.begin('transformation_collection');
+        const transformations = await this.collectCandidateTransformations(formForTransformations, deadline);
+        timing?.complete();
+        timing?.begin('transformation_application');
+        const transformationApplication = this.applyCandidateTransformations(
+          request.candidate,
+          transformations,
+          diagnostics
+        );
+        let transformedCandidate = transformationApplication.candidate;
+        const appliedTransformations = [...transformationApplication.applied];
+        persistenceCandidate = transformedCandidate;
+        timing?.complete();
+        if (transformationApplication.inapplicable) {
+          return undefined;
+        }
+        transformationContractFailed = false;
+        this.checkDeadline(deadline);
+        if (policy?.relatedMetadata !== undefined) {
+          timing?.begin('related_metadata_resolution');
+          const readContext = request.relatedReadContext;
+          const resolve = this.dependencies().resolveRelatedMetadata;
+          if (!readContext || !resolve || String(readContext.brand.id) !== brand) {
+            throw new Error('Effective related read authority is required.');
+          }
+          const resolved = await resolve(transformedCandidate, readContext, policy.relatedMetadata);
+          // Freeze a detached runtime view; never attach it to the candidate.
+          relatedMetadata = freezeDeep(_.cloneDeep(resolved));
+          timing?.complete();
+        }
+        timing?.begin('expression_context');
+        const normalizedForContext: NormalizedRecordValidationRequest = {
+          ...normalized,
+          source: { ...normalized.source, candidate: transformedCandidate },
+        };
+        const context = this.buildExpressionContext(
+          normalizedForContext,
+          recordTypeName,
+          selection.formName,
+          brand,
+          globalConfig?.allowedRequestParameters,
+          diagnostics
+        );
+        if (!context) return undefined;
+        const validatorContext = relatedMetadata === undefined ? context : { ...context, relatedMetadata };
+        timing?.complete();
+        let validationForm = constructedForm;
+        if (transformationApplication.applied.length > 0) {
+          timing?.begin('transformed_form_construction');
+          validationForm = await this.constructForm(form, transformedCandidate.metadata);
+          timing?.complete();
+        }
+        timing?.begin('group_resolution');
+        const groupResolution = await this.resolveValidationGroups(
+          validationForm,
+          policy,
+          validatorContext,
+          diagnostics,
+          deadline
+        );
+        if (!groupResolution) return undefined;
+        const advisoryGroups = this.discoverAdvisoryGroups(
+          validationForm,
+          groupResolution.effectiveGroups,
+          diagnostics
+        );
+        const validatorDefinitionsMap = this.validatorDefinitions(validationForm, diagnostics);
+        timing?.complete();
+        if (!validatorDefinitionsMap) return undefined;
+        const requiredConditionContext = {
+          roles: new Set(normalized.actorRoles),
+          metadata: transformedCandidate.metadata,
+        };
+        timing?.begin('blocking_validators');
+        const checkboxVocabularies = new Set(
+          schemaOwnedFormNodes(validationForm).flatMap(({ value }) =>
+            isRecord(value.component) &&
+            value.component.class === CheckboxWithDetailsComponentName &&
+            isRecord(value.component.config) &&
+            typeof value.component.config.vocabRef === 'string'
+              ? [value.component.config.vocabRef]
+              : []
+          )
+        );
+        let advisoryCheckboxVocabularies = new Set<string>();
+        if (checkboxVocabularies.size > 0) {
+          const canPreserve = !!policy && !normalized.targetStep && request.writeKind !== 'transition';
+          const required = canPreserve
+            ? await new ValidatorFormConfigVisitor(this.logger, this.input.html).requiredCheckboxVocabularies({
+                form: validationForm,
+                enabledValidationGroups: [...groupResolution.effectiveGroups],
+                excludedOnlyValidationGroups: [...advisoryGroups],
+                checkDeadline: () => this.checkDeadline(deadline),
+                previousMetadata: request.previousMetadata,
+              })
+            : checkboxVocabularies;
+          advisoryCheckboxVocabularies = new Set([...checkboxVocabularies].filter(ref => !required.has(ref)));
+          if (required.size > 0) {
+            const canPreserveMissing = request.writeKind === 'update' && isRecord(request.previousMetadata);
+            await this.checkboxLookup().resolveVocabs(validationForm, brand, {
+              checkboxDetailsOnly: true,
+              resolveDeferredCheckboxDetails: true,
+              checkboxVocabFilter: ref => required.has(ref),
+              checkboxLookupFallback: canPreserve
+                ? {
+                    onMissingVocabulary: canPreserveMissing
+                      ? field => {
+                          diagnostics.push(this.checkboxVocabularyMissing(field));
+                        }
+                      : undefined,
+                  }
+                : undefined,
+            });
+          }
+        }
+        const validation = await this.executeValidators(
+          validationForm,
+          groupResolution.effectiveGroups,
+          validatorDefinitionsMap,
+          advisoryGroups,
+          deadline,
+          brand,
+          requiredConditionContext,
+          relatedMetadata,
+          request.previousMetadata
+        );
+        timing?.complete();
+        timing?.begin('blocking_validator_transformations');
+        const validatorTransformationApplication = this.applyCandidateTransformations(
+          transformedCandidate,
+          validation.transformations,
+          diagnostics
+        );
+        transformedCandidate = validatorTransformationApplication.candidate;
+        persistenceCandidate = transformedCandidate;
+        appliedTransformations.push(...validatorTransformationApplication.applied);
+        timing?.complete();
+        if (validatorTransformationApplication.inapplicable) {
+          transformationContractFailed = true;
+          return undefined;
+        }
+        this.checkDeadline(deadline);
+        timing?.begin('blocking_issue_mapping');
+        const mappedIssues = this.mapValidatorSummaries(validation.summaries, captureEditorText);
+        const transformationAdvisories = this.mapTransformationAdvisories(appliedTransformations);
+        timing?.complete();
+        this.checkDeadline(deadline);
+        return {
+          context: validatorContext,
+          validationForm,
+          groupResolution,
+          advisoryGroups,
+          advisoryCheckboxVocabularies,
+          validatorDefinitionsMap,
+          mappedIssues,
+          transformationAdvisories,
+          requiredConditionContext,
+          requiredConditions: this.requiredConditionResults(validation, 'blocking', diagnostics),
+          transformedCandidate,
+        };
+      },
+      deadline,
+      observeTimeout
+    );
     if (blockingRun.status === 'timed-out') {
       diagnostics.push(
         createDiagnostic(RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout, 'Blocking record validation timed out.')
@@ -1536,7 +1762,7 @@ export class RecordValidation {
         operation,
         recordType: recordTypeName,
         formName: selection.formName,
-        contractFailure: transformationContractFailed,
+        contractFailure: transformationContractFailed || requiresRelatedValidation,
         ...(persistenceCandidate ? { transformedCandidate: persistenceCandidate } : {}),
       });
     }
@@ -1552,7 +1778,7 @@ export class RecordValidation {
         operation,
         recordType: recordTypeName,
         formName: selection.formName,
-        contractFailure: transformationContractFailed,
+        contractFailure: transformationContractFailed || requiresRelatedValidation,
         ...(persistenceCandidate ? { transformedCandidate: persistenceCandidate } : {}),
       });
     }
@@ -1562,15 +1788,15 @@ export class RecordValidation {
         operation,
         recordType: recordTypeName,
         formName: selection.formName,
-        contractFailure: transformationContractFailed,
+        contractFailure: transformationContractFailed || requiresRelatedValidation,
         ...(persistenceCandidate ? { transformedCandidate: persistenceCandidate } : {}),
       });
     }
     const {
       context,
-      validationForm,
       groupResolution,
       advisoryGroups,
+      advisoryCheckboxVocabularies,
       validatorDefinitionsMap,
       mappedIssues,
       transformationAdvisories,
@@ -1578,43 +1804,88 @@ export class RecordValidation {
       requiredConditions,
       transformedCandidate: blockingTransformedCandidate,
     } = blockingRun.value;
+    let validationForm = blockingRun.value.validationForm;
     const blockingErrors = mappedIssues.blocking;
+    if (advisoryCheckboxVocabularies.size > 0) {
+      // A delayed lookup must not mutate the validated form or diagnostics
+      // after its time budget expires.
+      const advisoryForm = _.cloneDeep(validationForm);
+      const lookupDiagnostics: RecordValidationDiagnostic[] = [];
+      const lookup = await this.withDeadline(async () => {
+        await this.checkboxLookup().resolveVocabs(advisoryForm, brand, {
+          checkboxDetailsOnly: true,
+          resolveDeferredCheckboxDetails: true,
+          checkboxVocabFilter: ref => advisoryCheckboxVocabularies.has(ref),
+          checkboxLookupFallback: {
+            onMissingVocabulary: field => lookupDiagnostics.push(this.checkboxVocabularyMissing(field)),
+            onReadFailure: field => lookupDiagnostics.push(this.checkboxVocabularyUnavailable(field)),
+          },
+        });
+      }, deadline);
+      if (lookup.status === 'completed') {
+        validationForm = advisoryForm;
+        diagnostics.push(...lookupDiagnostics);
+      } else if (lookup.status === 'timed-out') {
+        diagnostics.push(this.checkboxVocabularyUnavailable());
+      } else {
+        // Only missing references and backend read failures are advisory.
+        // A vocabulary that resolves to malformed options is still a configuration error.
+        diagnostics.push(
+          createDiagnostic(
+            RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingExecutionFailed,
+            'Blocking record validation could not be completed.'
+          )
+        );
+      }
+    }
     let advisoryErrors: RecordSaveIssue[] = [...transformationAdvisories];
     let transformedCandidate = blockingTransformedCandidate;
     if (advisoryGroups.length > 0) {
-      const advisoryRun = await this.withDeadline(async () => {
-        const validation = await this.executeValidators(
-          validationForm,
-          advisoryGroups,
-          validatorDefinitionsMap,
-          [],
-          deadline,
-          brand,
-          requiredConditionContext
-        );
-        requiredConditions.push(...this.requiredConditionResults(validation, 'advisory', diagnostics));
-        const advisoryTransformationApplication = this.applyCandidateTransformations(
-          transformedCandidate,
-          validation.transformations,
-          diagnostics
-        );
-        transformedCandidate = advisoryTransformationApplication.candidate;
-        persistenceCandidate = transformedCandidate;
-        if (advisoryTransformationApplication.inapplicable) {
-          transformationContractFailed = true;
-          return undefined;
-        }
-        advisoryErrors = [
-          ...advisoryErrors,
-          ...this.mapTransformationAdvisories(advisoryTransformationApplication.applied),
-        ];
-        this.checkDeadline(deadline);
-        const issues = this.mapValidatorSummaries(validation.summaries, captureEditorText);
-        this.checkDeadline(deadline);
-        return {
-          issues: issues.blocking,
-        };
-      }, deadline);
+      const advisoryRun = await this.withDeadline(
+        async () => {
+          timing?.begin('advisory_validators');
+          const validation = await this.executeValidators(
+            validationForm,
+            advisoryGroups,
+            validatorDefinitionsMap,
+            [],
+            deadline,
+            brand,
+            requiredConditionContext,
+            relatedMetadata,
+            request.previousMetadata
+          );
+          timing?.complete();
+          requiredConditions.push(...this.requiredConditionResults(validation, 'advisory', diagnostics));
+          timing?.begin('advisory_validator_transformations');
+          const advisoryTransformationApplication = this.applyCandidateTransformations(
+            transformedCandidate,
+            validation.transformations,
+            diagnostics
+          );
+          transformedCandidate = advisoryTransformationApplication.candidate;
+          persistenceCandidate = transformedCandidate;
+          timing?.complete();
+          if (advisoryTransformationApplication.inapplicable) {
+            transformationContractFailed = true;
+            return undefined;
+          }
+          timing?.begin('advisory_issue_mapping');
+          advisoryErrors = [
+            ...advisoryErrors,
+            ...this.mapTransformationAdvisories(advisoryTransformationApplication.applied),
+          ];
+          this.checkDeadline(deadline);
+          const issues = this.mapValidatorSummaries(validation.summaries, captureEditorText);
+          timing?.complete();
+          this.checkDeadline(deadline);
+          return {
+            issues: issues.blocking,
+          };
+        },
+        deadline,
+        observeTimeout
+      );
       if (advisoryRun.status === 'timed-out') {
         diagnostics.push(
           createDiagnostic(
@@ -1637,7 +1908,7 @@ export class RecordValidation {
           operation,
           recordType: recordTypeName,
           formName: selection.formName,
-          contractFailure: transformationContractFailed,
+          contractFailure: transformationContractFailed || requiresRelatedValidation,
           ...(persistenceCandidate ? { transformedCandidate: persistenceCandidate } : {}),
         });
       } else {
@@ -1666,6 +1937,27 @@ export class RecordValidation {
       requiredConditions,
       transformedCandidate,
     });
+  }
+
+  private checkboxLookup() {
+    if (!this.input.vocabulary) throw new Error('Checkbox vocabulary reader unavailable.');
+    return new VocabInlineFormConfigVisitor(this.logger, this.input.vocabulary);
+  }
+
+  private checkboxVocabularyMissing(field: string): RecordValidationDiagnostic {
+    return createDiagnostic(
+      RECORD_VALIDATION_DIAGNOSTIC_CODES.checkboxVocabularyMissing,
+      'The checkbox vocabulary is missing. Retained answers must match the stored record.',
+      { severity: 'warning', field }
+    );
+  }
+
+  private checkboxVocabularyUnavailable(field?: string): RecordValidationDiagnostic {
+    return createDiagnostic(
+      RECORD_VALIDATION_DIAGNOSTIC_CODES.checkboxVocabularyUnavailable,
+      'The checkbox vocabulary could not be read. Retained answers must match the stored record.',
+      field === undefined ? { severity: 'warning' } : { severity: 'warning', field }
+    );
   }
 
   private contractReference(value: string, _kind: 'brand' | 'portal' | 'oid'): string {
@@ -1808,7 +2100,8 @@ export class RecordValidation {
         excludedOnlyValidationGroups,
         checkDeadline,
         isDisabledVocabularyChoice,
-        requiredConditionContext
+        requiredConditionContext,
+        previousMetadata
       ) =>
         await new ValidatorFormConfigVisitor(this.logger, this.input.html).startWithResult({
           form,
@@ -1819,6 +2112,7 @@ export class RecordValidation {
           checkDeadline,
           isDisabledVocabularyChoice,
           requiredConditionContext,
+          previousMetadata,
         }),
     };
     this.resolvedDependencies = { ...defaults, ...this.dependencyOverrides };
@@ -2124,6 +2418,7 @@ export class RecordValidation {
     }
     let policy: EffectiveValidationOperationPolicy = {
       name: operation,
+      relatedMetadata: formPolicy.relatedMetadata,
       enabledValidationGroups: groups,
       label: formPolicy.label,
       description: formPolicy.description,
@@ -2418,20 +2713,22 @@ export class RecordValidation {
   private async loadFormDefinition(
     formName: string,
     brand: string,
-    draft?: FormAttributes
+    draft?: FormAttributes,
+    timing?: ValidationPerformance
   ): Promise<LoadedFormDefinition | null> {
     const form =
       draft?.name === formName && draft.branding === brand
         ? draft
         : await this.dependencies().loadForm(formName, brand);
-    return form
-      ? {
-          form: _.cloneDeep(form),
-          reusableFormDefinitions: _.cloneDeep(
-            this.input.config.reusableFormDefinitions ?? {}
-          ) as ReusableFormDefinitions,
-        }
-      : null;
+    if (!form) return null;
+    timing?.begin('form_definition_clone');
+    const definition = {
+      form: _.cloneDeep(form),
+      reusableFormDefinitions: _.cloneDeep(this.input.config.reusableFormDefinitions ?? {}) as ReusableFormDefinitions,
+    };
+    timing?.complete();
+    timing?.begin('authoritative_context');
+    return definition;
   }
 
   private async constructForm(
@@ -2534,7 +2831,9 @@ export class RecordValidation {
     excludedOnlyGroups: readonly string[],
     deadline: ValidationDeadline,
     brand: string,
-    requiredConditionContext: Parameters<NonNullable<RecordValidationServiceDependencies['executeValidators']>>[7]
+    requiredConditionContext: Parameters<NonNullable<RecordValidationServiceDependencies['executeValidators']>>[7],
+    relatedMetadata?: ReadonlyRelatedMetadata,
+    previousMetadata?: Readonly<Record<string, unknown>>
   ): Promise<ValidatorFormConfigResult> {
     const execute = this.dependencies().executeValidators;
     if (!execute) throw new Error('Record validation executor is unavailable.');
@@ -2544,26 +2843,45 @@ export class RecordValidation {
       form,
       groups,
       mapping,
-      expression => this.jsonataEvaluator(expression, deadline),
+      expression => this.jsonataEvaluator(expression, deadline, relatedMetadata),
       excludedOnlyGroups,
       () => this.checkDeadline(deadline),
       isDisabledVocabularyChoice
         ? (reference, value) => isDisabledVocabularyChoice(brand, reference, value)
         : undefined,
-      requiredConditionContext
+      requiredConditionContext,
+      previousMetadata
     );
     return result;
   }
 
   private requiredConditionResults(
-    validation: ValidatorFormConfigResult, pass: RequiredConditionResult['pass'], diagnostics: RecordValidationDiagnostic[]
+    validation: ValidatorFormConfigResult,
+    pass: RequiredConditionResult['pass'],
+    diagnostics: RecordValidationDiagnostic[]
   ): RequiredConditionResult[] {
     return (validation.requiredConditions ?? []).map(result => {
       if (result.status === 'invalid') {
-        const pointer = getJSONPointerByArrayPaths([...result.lineagePaths.formConfig, 'model', 'config', 'validators', String(result.index)]);
-        if (!diagnostics.some(issue => issue.code === RECORD_VALIDATION_DIAGNOSTIC_CODES.requiredConditionInvalid && issue.pointer === pointer))
-          diagnostics.push(createDiagnostic(RECORD_VALIDATION_DIAGNOSTIC_CODES.requiredConditionInvalid,
-            'A Required condition could not be evaluated. Required still applies.', { severity: 'warning', pointer }));
+        const pointer = getJSONPointerByArrayPaths([
+          ...result.lineagePaths.formConfig,
+          'model',
+          'config',
+          'validators',
+          String(result.index),
+        ]);
+        if (
+          !diagnostics.some(
+            issue =>
+              issue.code === RECORD_VALIDATION_DIAGNOSTIC_CODES.requiredConditionInvalid && issue.pointer === pointer
+          )
+        )
+          diagnostics.push(
+            createDiagnostic(
+              RECORD_VALIDATION_DIAGNOSTIC_CODES.requiredConditionInvalid,
+              'A Required condition could not be evaluated. Required still applies.',
+              { severity: 'warning', pointer }
+            )
+          );
       }
       return { ...result, pass };
     });
@@ -2660,13 +2978,24 @@ export class RecordValidation {
     return true;
   }
 
-  private jsonataEvaluator(expression: string, deadline: ValidationDeadline): JSONataEvaluate {
+  private jsonataEvaluator(
+    expression: string,
+    deadline: ValidationDeadline,
+    relatedMetadata?: ReadonlyRelatedMetadata
+  ): JSONataEvaluate {
     this.checkDeadline(deadline);
     const compiled = this.compiledExpression(expression);
     this.checkDeadline(deadline);
     return async (value: unknown) => {
       this.checkDeadline(deadline);
-      const result = await jsonataEvaluate(compiled, value);
+      // Keep the control value ($), record and metadata meanings unchanged.
+      // JSONata validators opt in through the separate $relatedMetadata binding,
+      // including validators on scalar and array controls.
+      const result = await jsonataEvaluate(
+        compiled,
+        value,
+        relatedMetadata === undefined ? undefined : { relatedMetadata }
+      );
       this.checkDeadline(deadline);
       return result;
     };
@@ -2721,8 +3050,12 @@ export class RecordValidation {
           const description = error.params?.['description'];
           if (typeof description === 'string') captureEditorText(safe, description, 'pattern-description');
         }
-        if (captureEditorText && safe.message === '@validator-error-record-validation' &&
-            error.class === 'jsonata-expression' && recogniseFormValidatorTemplate(error.params?.['expression'])) {
+        if (
+          captureEditorText &&
+          safe.message === '@validator-error-record-validation' &&
+          error.class === 'jsonata-expression' &&
+          recogniseFormValidatorTemplate(error.params?.['expression'])
+        ) {
           const message = sanitizeRecordSaveIssue({ message: error.message }).message;
           if (message) captureEditorText(safe, message, 'form-validator-message');
         }
@@ -2756,10 +3089,19 @@ export class RecordValidation {
     return Math.max(0, deadline.expiresAt - performance.now());
   }
 
-  private async withDeadline<T>(work: () => Promise<T>, deadline: ValidationDeadline): Promise<TimeoutResult<T>> {
+  private async withDeadline<T>(
+    work: () => Promise<T>,
+    deadline: ValidationDeadline,
+    observeTimeout?: (timerDriftMs: number | Promise<number> | null) => void
+  ): Promise<TimeoutResult<T>> {
     const remainingBudgetMs = this.remainingBudgetMs(deadline);
-    if (remainingBudgetMs <= 0) return { status: 'timed-out' };
+    if (remainingBudgetMs <= 0) {
+      observeTimeout?.(null);
+      return { status: 'timed-out' };
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let timerDriftMs: number | undefined;
+    let resolveTimerDrift: ((value: number) => void) | undefined;
     // Install the timer before invoking work. Promise.resolve() defers the
     // first unit until after the timer exists, and explicit elapsed checks
     // still classify synchronous event-loop blocking as a timeout.
@@ -2771,16 +3113,36 @@ export class RecordValidation {
         this.checkDeadline(deadline);
         return { status: 'completed', value };
       } catch (error) {
-        return error instanceof ValidationDeadlineExceeded ? { status: 'timed-out' } : { status: 'failed' };
+        if (error instanceof ValidationDeadlineExceeded) {
+          if (observeTimeout) {
+            // The elapsed check can win while the event loop is still blocked.
+            // Let the scheduled timer measure its drift for the log.
+            const drift =
+              timerDriftMs ??
+              new Promise<number>(resolve => {
+                resolveTimerDrift = resolve;
+              });
+            observeTimeout(drift);
+          }
+          return { status: 'timed-out' };
+        }
+        return { status: 'failed' };
       }
     })();
     const timeout = new Promise<TimedOut>(resolve => {
-      timer = setTimeout(() => resolve({ status: 'timed-out' }), remainingBudgetMs);
+      timer = setTimeout(() => {
+        if (observeTimeout) {
+          timerDriftMs = Math.max(0, performance.now() - deadline.expiresAt);
+          resolveTimerDrift?.(timerDriftMs);
+          observeTimeout(timerDriftMs);
+        }
+        resolve({ status: 'timed-out' });
+      }, remainingBudgetMs);
     });
     try {
       return await Promise.race([settledWork, timeout]);
     } finally {
-      if (timer) clearTimeout(timer);
+      if (timer && !resolveTimerDrift) clearTimeout(timer);
     }
   }
 
@@ -2877,7 +3239,8 @@ export class RecordValidation {
     request: RecordValidationRequest,
     result: RecordValidationResult,
     progress: ResolutionProgress,
-    rawDurationMs: number
+    rawDurationMs: number,
+    timing?: ValidationPerformance
   ): void {
     const requestId = safeRequestId(request.requestId);
     const diagnosticCodes = result.diagnostics
@@ -2975,6 +3338,7 @@ export class RecordValidation {
       diagnosticIdentities: Object.freeze(diagnosticIdentities.map(identity => Object.freeze(identity))),
     });
     this.emitOpenTelemetry(metric);
+    if (timing) this.emitPerformanceDiagnostics(metric, timing);
     this.logger.info('record_validation_completed', {
       event: 'record_validation_completed',
       request_id: metric.requestId ?? 'unavailable',
@@ -2996,6 +3360,61 @@ export class RecordValidation {
       diagnostic_identities: metric.diagnosticIdentities,
       duration_ms: metric.durationMs,
     });
+  }
+
+  private startPerformanceDiagnostics(): ValidationPerformance | undefined {
+    try {
+      const logger = this.logger;
+      const level = logger.level;
+      const verboseEnabled =
+        isPinoLogger(logger) && typeof logger.isLevelEnabled === 'function'
+          ? logger.isLevelEnabled('verbose')
+          : level === 'verbose' || level === 'trace' || level === 'silly';
+      if (verboseEnabled) return new ValidationPerformance(this.input.sanitizerState?.() ?? 'cold');
+    } catch {
+      // Diagnostic setup must never affect validation.
+    }
+    return undefined;
+  }
+
+  private emitPerformanceDiagnostics(metric: RecordValidationResolutionMetric, timing: ValidationPerformance): void {
+    const timeout = timing.timeout;
+    const emit = (timerDriftMs: number | null): void => {
+      try {
+        this.logger.verbose('record_validation_performance', {
+          event: 'record_validation_performance',
+          request_id: metric.requestId ?? 'unavailable',
+          record_type: metric.recordType ?? UNRESOLVED_DIMENSION,
+          form: metric.formName ?? UNRESOLVED_DIMENSION,
+          validation_operation: metric.operation ?? STRICT_ALL_OPERATION,
+          write_kind: metric.writeKind,
+          mode: metric.mode,
+          blocking_error_count: metric.blockingErrorCount,
+          advisory_error_count: metric.advisoryErrorCount,
+          duration_ms: metric.durationMs,
+          step_durations_ms: timing.stepDurationsMs,
+          validation_budget_ms: timing.budgetMs ?? null,
+          deadline_overrun_ms: timing.deadlineOverrunMs,
+          ...(timeout
+            ? {
+                last_completed_step: timeout.lastCompletedStep ?? 'none',
+                safe_persistence_candidate: timeout.safePersistenceCandidate,
+                // The shared DOM window can be ready before a module creates its local purifier.
+                sanitizer_state_at_start: timing.sanitizerStateAtStart,
+                event_loop_delay_estimate_ms: timerDriftMs,
+              }
+            : {}),
+        });
+      } catch {
+        this.warnObservabilityFailure('Record validation performance logging failed.');
+      }
+    };
+    const timerDrift = timeout?.timerDriftMs;
+    if (timerDrift instanceof Promise) {
+      void timerDrift.then(emit);
+    } else {
+      emit(timerDrift ?? null);
+    }
   }
 
   private warnObservabilityFailure(message: string): void {

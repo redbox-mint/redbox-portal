@@ -1,22 +1,33 @@
+import { generationModelAdminRoutes } from './groups/ai-models.js';
+import { generationProfileAdminRoutes } from './groups/ai-profiles.js';
 import { formConfigApiRoutes } from './groups/form-config.js';
 import { buildApiBlueprint } from './apib.js';
-import { buildOpenApiDocument } from './openapi.js';
+import { buildOpenApiDocument, type OpenApiBuildOptions } from './openapi.js';
 import { getRedboxRoleExtension, type AuthRuleLike, ensureUniqueApiRoutes, toRouteMap } from './helpers.js';
 import type { ApiRouteDefinition, ApiRouteProvider } from './types.js';
 import { appConfigApiRoutes } from './groups/appconfig.js';
+import { adminUsersApiRoutes } from './groups/admin-users.js';
 import { adminApiRoutes } from './groups/admin.js';
 import { brandingApiRoutes } from './groups/branding.js';
+import { dashboardRecordsApiRoutes } from './groups/dashboard-records.js';
 import { dashboardConfigApiRoutes } from './groups/dashboard-config.js';
 import { cancelExportJobRoute, exportApiRoutes } from './groups/export.js';
 import { figshareCrosswalkApiRoutes } from './groups/figshare-crosswalks.js';
+import { adminTranslationApiRoutes } from './groups/admin-translation.js';
+import { figshareAdminApiRoutes } from './groups/figshare-admin.js';
+import { partyImportApiRoutes } from './groups/party-import.js';
 import { figshareVocabularyApiRoutes } from './groups/figshare-vocabulary.js';
 import { formApiRoutes } from './groups/forms.js';
 import { harvestRunApiRoutes } from './groups/harvest-runs.js';
 import { integrationAuditApiRoutes } from './groups/integration-audit.js';
 import { notificationApiRoutes } from './groups/notifications.js';
+import { deletedRecordsApiRoutes } from './groups/deleted-records.js';
+import { relatedRecordsApiRoutes } from './groups/related-records.js';
 import { recordApiRoutes } from './groups/records.js';
+import { recordGraphqlApiRoutes } from './groups/record-graphql.js';
 import { recordSchemaApiRoutes } from './groups/record-schemas.js';
 import { recordTypeApiRoutes } from './groups/recordtypes.js';
+import { reportingApiRoutes } from './groups/reporting.js';
 import { reportsApiRoutes } from './groups/reports.js';
 import { searchApiRoutes } from './groups/search.js';
 import { translationApiRoutes } from './groups/translation.js';
@@ -33,21 +44,32 @@ const apiDocumentInfo = {
 
 const coreApiRouteGroups = [
   recordApiRoutes,
+  relatedRecordsApiRoutes,
+  deletedRecordsApiRoutes,
   recordSchemaApiRoutes,
+  recordGraphqlApiRoutes,
   userApiRoutes,
   searchApiRoutes,
   formApiRoutes,
   harvestRunApiRoutes,
   vocabularyApiRoutes,
   figshareVocabularyApiRoutes,
+  figshareAdminApiRoutes,
+  partyImportApiRoutes,
   figshareCrosswalkApiRoutes,
   recordTypeApiRoutes,
   adminApiRoutes,
+  adminUsersApiRoutes,
   appConfigApiRoutes,
   brandingApiRoutes,
   dashboardConfigApiRoutes,
+  dashboardRecordsApiRoutes,
   formConfigApiRoutes,
   translationApiRoutes,
+  adminTranslationApiRoutes,
+  generationModelAdminRoutes,
+  generationProfileAdminRoutes,
+  reportingApiRoutes,
   reportsApiRoutes,
   integrationAuditApiRoutes,
   exportApiRoutes,
@@ -61,6 +83,7 @@ export function registerCoreApiRoutes(): ApiRouteDefinition[] {
 }
 
 export interface ApiRouteConfiguration {
+  readonly redboxSession?: { readonly name?: string };
   readonly auth?: { readonly rules?: readonly AuthRuleLike[] };
   readonly apiRoutesHooks?: readonly ApiRouteProvider[];
 }
@@ -92,8 +115,15 @@ export function getMergedApiRoutes(configuration?: ApiRouteConfiguration): ApiRo
   const rules = configuration?.auth?.rules;
   if (!rules) return routes;
   return routes.map(route => {
-    // A broad export path grant does not give librarians permission to cancel jobs.
-    if (route === cancelExportJobRoute) return route;
+    // Broad path grants cannot relax the explicit Admin checks on these operations.
+    if (
+      route === cancelExportJobRoute ||
+      deletedRecordsApiRoutes.includes(route) ||
+      adminTranslationApiRoutes.includes(route) ||
+      generationModelAdminRoutes.includes(route) ||
+      generationProfileAdminRoutes.includes(route)
+    )
+      return route;
     const { ['x-redbox-roles']: _oldRoles, ...extensions } = route.extensions ?? {};
     return { ...route, extensions: { ...extensions, ...getRedboxRoleExtension(route.path, rules) } };
   });
@@ -105,7 +135,7 @@ export function getCoreApiRouteMap() {
 
 function buildApiOpenApiDocumentForRoutes(
   routes: readonly ApiRouteDefinition[],
-  options: { branding?: string; portal?: string } = {}
+  options: OpenApiBuildOptions = {}
 ) {
   return buildOpenApiDocument(routes, apiDocumentInfo, options);
 }
@@ -125,7 +155,10 @@ export function buildMergedApiOpenApiDocument(
   options: { branding?: string; portal?: string } = {},
   configuration?: ApiRouteConfiguration
 ) {
-  return buildApiOpenApiDocumentForRoutes(getMergedApiRoutes(configuration), options);
+  return buildApiOpenApiDocumentForRoutes(getMergedApiRoutes(configuration), {
+    ...options,
+    sessionCookieName: configuration?.redboxSession?.name,
+  });
 }
 
 export function buildCoreApiBlueprint(options: { branding?: string; portal?: string } = {}) {

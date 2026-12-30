@@ -1,3 +1,13 @@
+import { mongoPreviews } from './previews.js';
+import { MongoAndExpr, MongoExprFilter } from '@prisma/orm-mongo/query-ast';
+import {
+  bindingKeys,
+  canonicalArticleId,
+  canonicalNamespace,
+  invalidArticleReason,
+} from '../../services/figshare-v2/binding-identity.js';
+import { FigshareRepairRequired } from '../../services/figshare-v2/execution.js';
+import { FigshareBindingConflict } from '../../services/figshare-v2/sync-store.js';
 import type { CorePrismaClient } from '../prisma/client.js';
 import { prismaCommand } from '../prisma/documents.js';
 import { prismaModelValues } from '../prisma/modelValues.js';
@@ -15,6 +25,41 @@ import type { FigshareSyncRepository } from './FigshareSyncRepository.js';
 import { FigshareLeaseLost, nextAction } from '../../services/figshare-v2/sync-store.js';
 import { assertJsonValue } from '../cache/validation.js';
 import { PersistenceError } from '../errors.js';
+function blockedBinding(duplicate = false) {
+  const now = new Date().toISOString();
+  return {
+    bindingConflict: true,
+    status: 'repair_required' as const,
+    waitingReason: duplicate ? 'duplicate_binding' : 'invalid_article_id',
+    error: {
+      category: 'repair',
+      message: duplicate ? new FigshareBindingConflict().message : invalidArticleReason,
+      count: 1,
+      firstAt: now,
+      lastAt: now,
+      terminal: true,
+    },
+  };
+}
+
+/** Present safe historical numbers to the worker and admin as canonical strings. */
+function readState<T extends FigshareSyncModel | null>(row: T): T {
+  if (row?.articleId != null) row.articleId = canonicalArticleId(row.articleId) ?? row.articleId;
+  if (row?.binding?.articleId != null)
+    row.binding.articleId = canonicalArticleId(row.binding.articleId) ?? row.binding.articleId;
+  return row;
+}
+
+/** Restore the exact BSON values for unchanged IDs, including the admin's full-document CAS. */
+function storedState(row: FigshareSyncModel, original: FigshareSyncModel | null) {
+  if (!original) return row;
+  const stored = { ...row };
+  if (row.articleId && canonicalArticleId(original.articleId) === row.articleId) stored.articleId = original.articleId;
+  if (row.binding?.articleId && canonicalArticleId(original.binding?.articleId) === row.binding.articleId)
+    stored.binding = { ...row.binding, articleId: original.binding?.articleId };
+  return stored;
+}
+const usable = { bindingConflict: { $ne: true } };
 const emptyWork = (): FigshareWork => ({
   requested: 0,
   processed: 0,
@@ -25,9 +70,11 @@ const emptyWork = (): FigshareWork => ({
 });
 type Values = Record<string, unknown>;
 interface FigshareDocuments {
+  previews: FigshareSyncRepository['previews'];
+  insert(initial: FigshareSyncModel): Promise<unknown>;
   initialise(oid: string, initial: FigshareSyncModel): Promise<unknown>;
   get(oid: string): Promise<FigshareSyncModel | null>;
-  replace(where: Values, state: FigshareSyncModel): Promise<unknown>;
+  replace(where: Values, state: FigshareSyncModel, reviewed?: FigshareSyncModel): Promise<unknown>;
   update(where: Values, values: Partial<FigshareSyncModel>): Promise<Values | null>;
   list(
     where: Values,
@@ -37,6 +84,8 @@ interface FigshareDocuments {
 export function prismaFigshareRepository(client: CorePrismaClient): FigshareSyncRepository {
   const model = client.orm.figsharesync;
   return figshareRepository({
+    previews: mongoPreviews(client),
+    insert: initial => model.create({ ...prismaModelValues({ ...initial }), revision: initial.revision }),
     initialise: (oid, initial) =>
       model.where({ oid }).upsert({
         create: { ...prismaModelValues({ ...initial }), revision: initial.revision },
@@ -59,12 +108,25 @@ export function prismaFigshareRepository(client: CorePrismaClient): FigshareSync
       );
       return row ? (row.state as FigshareSyncModel) : null;
     },
-    replace: (where, state) =>
+    replace: (where, state, reviewed) =>
       prismaCommand<Record<string, unknown> | null>(
         client,
         client.query
           .from('figsharesync')
-          .match(prismaModelFilter(where))
+          .match(
+            reviewed
+              ? MongoAndExpr.of([
+                  prismaModelFilter(where),
+                  MongoExprFilter.of(
+                    Op.of('$eq', [
+                      Op.of('$unsetField', { field: Lit.of('_id'), input: Ref.of('$ROOT') }),
+                      Lit.of(reviewed),
+                    ])
+                  ),
+                  MongoExprFilter.of(Op.of('$gt', [Ref.of('leaseUntil'), Op.of('$toLong', Ref.of('$NOW'))])),
+                ])
+              : prismaModelFilter(where)
+          )
           .findOneAndUpdate(f => [
             f.stage.replaceRoot(
               Op.of('$setField', { field: Lit.of('_id'), input: Lit.of(state), value: Ref.of('_id') })
@@ -178,24 +240,107 @@ export function figshareRepository(documents: FigshareDocuments): FigshareSyncRe
         'Figshare lease and dispatch durations require positive milliseconds.'
       );
   };
+  const emptyState = (oid: string, brandId: string) => {
+    const initial: FigshareSyncModel = {
+      oid,
+      brandId,
+      revision: 0,
+      importedGeneration: 0,
+      work: { sync: emptyWork(), cleanup: emptyWork(), observe: emptyWork() },
+      nextActionAt: null,
+      dispatchUntil: 0,
+      leaseOwner: null,
+      leaseUntil: 0,
+      receipts: [],
+      checkpoints: {},
+      status: 'queued',
+    };
+    validateState(initial);
+    return initial;
+  };
+  const unique = (error: unknown) => error instanceof PersistenceError && error.code === 'E_UNIQUE';
+  const block = async (state: FigshareSyncModel, duplicate: boolean, namespaceKey?: string) => {
+    if (namespaceKey) state.namespaceKey = namespaceKey;
+    const revision = state.revision++;
+    Object.assign(state, blockedBinding(duplicate));
+    await operation(() => documents.replace({ oid: state.oid, revision }, state));
+  };
+  const needsKeys = {
+    namespaceKey: null,
+    bindingConflict: null,
+    $or: [{ articleId: { $ne: null } }, { 'binding.articleId': { $ne: null } }],
+  };
   const repository: FigshareSyncRepository = {
-    async assertReady() {},
+    previews: documents.previews,
+    async indexBindings() {
+      // One bounded page at a time. Run before accepting work. Keep the incumbent reservation on duplicate rows.
+      let after = '';
+      for (;;) {
+        const rows = await operation(() =>
+          documents.list({ oid: { $gt: after }, ...needsKeys }, { rows: 100, sort: { oid: 1 }, select: ['oid'] })
+        );
+        for (const row of rows) {
+          after = String(row.oid);
+          const state = await operation(() => documents.get(after));
+          if (!state || state.namespaceKey || state.bindingConflict) continue;
+          const keys = bindingKeys(state);
+          if (!keys.articleKey && !keys.bindingConflict) continue;
+          const revision = state.revision;
+          const updated = {
+            ...state,
+            ...keys,
+            ...(keys.bindingConflict ? blockedBinding() : {}),
+            revision: revision + 1,
+          };
+          try {
+            await operation(() => documents.replace({ oid: after, revision }, updated));
+          } catch (error) {
+            if (!unique(error) || !keys.namespaceKey || !keys.articleKey) throw error;
+            const other = await repository.findOtherBinding(keys.namespaceKey, keys.articleKey, after);
+            const incumbent = other && (await operation(() => documents.get(other.oid)));
+            if (!incumbent) throw error;
+            if (!incumbent.bindingConflict) await block(incumbent, true);
+            await block(state, true, keys.namespaceKey);
+          }
+        }
+        if (rows.length < 100) break;
+      }
+    },
+    async claimAdmin(oid, brandId, revision, owner, leaseMs) {
+      identity(oid);
+      identity(brandId);
+      identity(owner);
+      duration(leaseMs);
+      const now = Date.now();
+      const lease = { leaseOwner: owner, leaseUntil: now + leaseMs };
+      if (revision === null) {
+        const state = { ...emptyState(oid, brandId), ...lease, revision: 1 };
+        try {
+          await operation(() => documents.insert(state));
+          return state;
+        } catch (error) {
+          if (unique(error)) return null;
+          throw error;
+        }
+      }
+      const result = await operation(() =>
+        documents.update({ ...usable, oid, brandId, revision, leaseUntil: { $lte: now } }, lease)
+      );
+      if (!result) return null;
+      const locked = await repository.get(oid);
+      if (!locked || locked.leaseOwner !== owner || locked.revision !== revision + 1) return null;
+      return locked;
+    },
+    async assertReady() {
+      const rows = await operation(() => documents.list(needsKeys, { rows: 1, select: ['oid'] }));
+      if (rows.length)
+        throw new PersistenceError(
+          'index-readiness',
+          'Run indexes:ensure with Figshare writers stopped to reserve existing article IDs.'
+        );
+    },
     async initialise(oid: string, brandId: string): Promise<void> {
-      const initial: FigshareSyncModel = {
-        oid,
-        brandId,
-        revision: 0,
-        importedGeneration: 0,
-        work: { sync: emptyWork(), cleanup: emptyWork(), observe: emptyWork() },
-        nextActionAt: null,
-        dispatchUntil: 0,
-        leaseOwner: null,
-        leaseUntil: 0,
-        receipts: [],
-        checkpoints: {},
-        status: 'queued',
-      };
-      validateState(initial);
+      const initial = emptyState(oid, brandId);
       try {
         await operation(() => documents.initialise(oid, initial));
       } catch (e) {
@@ -209,17 +354,47 @@ export function figshareRepository(documents: FigshareDocuments): FigshareSyncRe
       identity(oid);
       const state = await operation(() => documents.get(oid));
       if (state) validateState(state);
-      return state;
+      return readState(state);
     },
-    async change(oid: string, fn: (state: FigshareSyncModel) => void, owner?: string): Promise<FigshareSyncModel> {
+    async change(
+      oid: string,
+      fn: (state: FigshareSyncModel) => void | Promise<void>,
+      owner?: string,
+      reviewed?: FigshareSyncModel
+    ): Promise<FigshareSyncModel> {
       if (owner !== undefined) identity(owner);
       for (let attempt = 0; attempt < 30; attempt++) {
-        const state = await repository.get(oid);
+        const original = await operation(() => documents.get(oid));
+        if (original) validateState(original);
+        const state = readState(structuredClone(original));
+        if (state?.bindingConflict) throw new FigshareBindingConflict();
         if (!state) throw new Error(`Missing Figshare state for ${oid}`);
         if (owner && (state.leaseOwner !== owner || state.leaseUntil <= Date.now())) throw new FigshareLeaseLost();
         const revision = state.revision;
         const brand = state.brandId;
-        fn(state);
+        const prior = bindingKeys(state);
+        if (prior.bindingConflict) throw new FigshareRepairRequired(invalidArticleReason);
+        await fn(state);
+        delete state.namespaceKey;
+        delete state.articleKey;
+        const keys = bindingKeys(state);
+        if (keys.bindingConflict) throw new FigshareRepairRequired(invalidArticleReason);
+        if (keys.articleKey && (keys.namespaceKey !== prior.namespaceKey || keys.articleKey !== prior.articleKey)) {
+          const ambiguous = await operation(() =>
+            documents.list(
+              {
+                oid: { $ne: oid },
+                bindingConflict: true,
+                waitingReason: 'invalid_article_id',
+                articleKey: null,
+                $or: [{ namespaceKey: keys.namespaceKey }, { namespaceKey: null }],
+              },
+              { rows: 1, select: ['oid'] }
+            )
+          );
+          if (ambiguous.length) throw new FigshareRepairRequired(invalidArticleReason);
+        }
+        Object.assign(state, keys);
         if (state.oid !== oid || state.brandId !== brand || state.revision !== revision)
           throw new PersistenceError(
             'invalid-figshare',
@@ -233,8 +408,18 @@ export function figshareRepository(documents: FigshareDocuments): FigshareSyncRe
           filter.leaseUntil = { $gt: Date.now() };
         }
         validateState(state);
-        const result = await operation(() => documents.replace(filter, state));
+        const result = await operation(() =>
+          documents.replace(
+            filter,
+            storedState(state, original),
+            reviewed ? storedState(reviewed, original) : undefined
+          )
+        ).catch(error => {
+          if (unique(error)) throw new FigshareBindingConflict();
+          throw error;
+        });
         if (result) return state;
+        if (reviewed) throw new FigshareLeaseLost();
       }
       throw new Error('Figshare state contention; retry the operation');
     },
@@ -279,7 +464,7 @@ export function figshareRepository(documents: FigshareDocuments): FigshareSyncRe
       const now = Date.now();
       const row = await operation(() =>
         documents.update(
-          { oid, brandId, leaseUntil: { $lte: now }, nextActionAt: { $ne: null, $lte: now } },
+          { ...usable, oid, brandId, leaseUntil: { $lte: now }, nextActionAt: { $ne: null, $lte: now } },
           {
             leaseOwner: owner,
             leaseUntil: now + leaseMs,
@@ -288,9 +473,9 @@ export function figshareRepository(documents: FigshareDocuments): FigshareSyncRe
         )
       );
       if (!row) return null;
-      const { _id, ...state } = row;
-      validateState(state as unknown as FigshareSyncModel);
-      return state as unknown as FigshareSyncModel;
+      // Read the physical row so absent JSON fields stay absent for worker evidence comparisons.
+      const state = await repository.get(oid);
+      return state?.leaseOwner === owner ? state : null;
     },
     async renew(oid: string, owner: string, leaseMs: number): Promise<void> {
       identity(oid);
@@ -322,6 +507,7 @@ export function figshareRepository(documents: FigshareDocuments): FigshareSyncRe
       const rows = await operation(() =>
         documents.list(
           {
+            ...usable,
             oid: { $nin: [...excludeOids] },
             nextActionAt: { $ne: null, $lte: now },
             dispatchUntil: { $lte: now },
@@ -366,7 +552,16 @@ export function figshareRepository(documents: FigshareDocuments): FigshareSyncRe
     },
     async findOtherBinding(namespace: string, articleId: string, exceptOid: string): Promise<{ oid: string } | null> {
       const [row] = await operation(() =>
-        documents.list({ namespace, articleId, oid: { $ne: exceptOid } }, { select: ['oid'], rows: 1 })
+        documents.list(
+          {
+            $or: [
+              { namespace, articleId },
+              { namespaceKey: canonicalNamespace(namespace), articleKey: articleId },
+            ],
+            oid: { $ne: exceptOid },
+          },
+          { select: ['oid'], rows: 1 }
+        )
       );
       if (row) identity(row.oid);
       return row ? { oid: String(row.oid) } : null;

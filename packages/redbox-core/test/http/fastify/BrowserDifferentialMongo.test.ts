@@ -1,3 +1,4 @@
+import { assertPageContract } from './pageContracts.js';
 import { createRequire } from 'node:module';
 import { authorizationWitness } from './authorizationRequests.js';
 import { goldenControls } from './goldenContracts.js';
@@ -547,12 +548,11 @@ describe(browserSuiteTitle, function () {
                 const account = { username: 'pilot-admin' };
                 const before = await users.findOne(account);
                 assert(before);
-                // Valid local credentials refresh the timestamp before brand
-                // admission. The refusal cannot issue a session or business audit.
+                // Rejected brand admission must not record a successful sign-in.
                 await captureDeniedMutation(name, () => postLocal(extra, '', credentials, body), account.username);
                 const after = await users.findOne(account);
                 assert(after);
-                assert(new Date(after.lastLogin).getTime() > new Date(before.lastLogin).getTime());
+                assert.equal(after.lastLogin, before.lastLogin);
               } else capture(name, await postLocal(extra, '', undefined, body));
             }
             const absoluteState = await getToken();
@@ -757,7 +757,7 @@ describe(browserSuiteTitle, function () {
         if (effects) assertNoObservedEffects(effects);
         const values = captures.get(profile + ':' + scenario.name)!;
         assert.equal(values.length, 1);
-        assertProductionContract('browser', profile + ':' + scenario.name, values[0]);
+        assertPageContract('browser', profile, scenario.name, values[0]);
 
         if (scenario.expectedStatus) assert.equal(values[0].status, scenario.expectedStatus);
         if (scenario.name === 'AAF initiation link') {
@@ -796,8 +796,13 @@ describe(browserSuiteTitle, function () {
           assert.equal(transitions.length, 1);
           assertProductionContract('browser-flow', profile + ':' + scenario.name, transitions[0]);
         }
-        if (scenario.name.endsWith(' admin'))
+        if (scenario.name.endsWith('/admin/mcp admin')) {
+          // This deployment has no MCP adapter or enabled brand.
+          assert.equal(values[0].status, 404);
+          assert(!values[0].text.includes('<mcp-connect'));
+        } else if (scenario.name.endsWith(' admin')) {
           assert.equal(values[0].status, scenario.name.includes('/dashboard/consolidated') ? 302 : 200);
+        }
         if (scenario.name.includes('missing csrf') || scenario.name.includes('cross origin'))
           assert.equal(values[0].status, 403);
         if (

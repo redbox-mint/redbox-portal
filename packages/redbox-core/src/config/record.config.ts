@@ -91,6 +91,7 @@ export interface RecordFormConfig {
 }
 
 export interface RecordConfig {
+  calendarTimeZone?: string;
   auditing: RecordAuditingConfig;
   baseUrl: RecordBaseUrlConfig;
   maxUploadSize: number;

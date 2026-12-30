@@ -1,5 +1,5 @@
 import type { DoiProfile } from '../../configmodels/DoiPublishing.js';
-import type { DoiRecordModel, DoiRunContext } from './types.js';
+import type { DoiRecordModel, DoiRunContext, DoiRelatedOptions } from './types.js';
 
 export function createRunContext(
   record: DoiRecordModel,
@@ -45,4 +45,31 @@ export function createBindingContext(record: DoiRecordModel, oid: string, profil
       },
     },
   };
+}
+
+/** Resolve once per operation against the supplied candidate, including unsaved references. */
+export async function createDoiMappingRecord(
+  record: DoiRecordModel,
+  options: DoiRelatedOptions,
+  input: import('../../integrations/doi/input.js').DoiInput
+): Promise<DoiRecordModel> {
+  if (options.relatedMetadata == null) {
+    return record;
+  }
+  if (!options.user?.username) {
+    throw new Error('DOI related metadata requires an effective source-read user');
+  }
+  const brand = input.configuration.brandById?.(String(record.metaMetadata?.brandId ?? record.branding ?? ''));
+  if (!brand || !input.records.enrichWithRelatedMetadata)
+    throw new Error('DOI related metadata requires a configured record brand and resolver');
+  return input.records.enrichWithRelatedMetadata(
+    record as unknown as import('../../model/storage/RecordModel.js').RecordModel,
+    {
+      brand,
+      user: options.user,
+      audience: 'service',
+      serviceId: 'DoiService',
+    },
+    options.relatedMetadata
+  ) as unknown as Promise<DoiRecordModel>;
 }

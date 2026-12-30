@@ -23,7 +23,7 @@ export async function csrfToken(context: BrowserContext): Promise<string> {
   ).filter(Boolean);
   const statuses: string[] = [];
   for (const path of paths) {
-    const response = await context.request.get(path);
+    const response = await context.request.get(path, { params: { branding: 'default', portal: 'rdmp' } });
     statuses.push(`${path}=${response.status()}`);
     if (response.ok()) {
       const body = (await response.json().catch(() => ({}))) as { _csrf?: string; csrfToken?: string };
@@ -37,7 +37,7 @@ export async function loginWithCsrf(page: Page, persona: Persona = adminPersona)
   const context = page.context();
   const token = await csrfToken(context);
   const response = await context.request.post('/user/login_local', {
-    form: { username: persona.username, password: persona.password, _csrf: token },
+    form: { username: persona.username, password: persona.password, _csrf: token, branding: 'default', portal: 'rdmp' },
     headers: { 'X-CSRF-Token': token, 'x-source': 'jsclient' },
   });
   if (!response.ok()) throw new Error(`Login failed (${response.status()} ${response.statusText()}).`);
@@ -50,6 +50,9 @@ export async function loginWithCsrf(page: Page, persona: Persona = adminPersona)
 export async function assertAuthenticated(page: Page): Promise<void> {
   await page.goto('/default/rdmp/admin', { waitUntil: 'domcontentloaded' });
   await page.locator('.admin-main-content').waitFor({ state: 'visible' });
+  // The next test navigation must not abort a still-loading landing-page font.
+  await page.waitForLoadState('load');
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
 
 export async function createAuthenticatedContext(

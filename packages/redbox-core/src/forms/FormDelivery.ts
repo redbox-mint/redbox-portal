@@ -1,3 +1,6 @@
+import { brandRoleNames } from '../BrandRoleAuthorization.js';
+import type { FormProjection } from './FormProjection.js';
+import { editableFormRowPaths, loadedFormRowProofs, formRowSigner } from '../utilities/FormSaveMetadata.js';
 import { projectViewMetadata } from '../ViewFormMetadata.js';
 import _ from 'lodash';
 import {
@@ -22,16 +25,21 @@ import type { BrandingModel } from '../model/storage/BrandingModel.js';
 import type { RecordModel } from '../model/storage/RecordModel.js';
 import type { UserModel } from '../model/storage/UserModel.js';
 import type { FormAttributes } from '../persistence/rows/index.js';
-import type { ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
+import { formGenerationMeta, type FormGenerationInput } from './FormGeneration.js';
+import type { FormRuntimeRequestContext, ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
 import { recordRepresentationConcurrency } from '../RecordHttpConcurrency.js';
 
 type FingerprintRecord = Record<string, unknown>;
 export interface RouteFormSession {
   readonly sessionId: string;
   readonly store: RouteFormStore;
+  readonly rowKey?: () => Buffer | undefined;
 }
 export interface FormDeliveryInput {
+  readonly projection?: Pick<FormProjection,'buildEditSaveSchema'>;
+  figshareAdministrationEnabled?(name: string): boolean;
   readonly routeForms?: RouteFormInputs;
+  readonly generation?: FormGenerationInput;
   readonly forms: Pick<
     Forms,
     'getFormByStartingWorkflowStep' | 'getForm' | 'buildClientFormConfig' | 'discoverValidationOperations'
@@ -45,13 +53,16 @@ export interface FormDeliveryInput {
   canEdit(brand: BrandingModel, user: UserModel | undefined, record: RecordModel): Promise<boolean>;
   fingerprint(record: FingerprintRecord, type: FingerprintRecord, form: FormAttributes): Promise<string | undefined>;
 }
-export interface FormDeliveryRequest {
+export interface FormDeliveryRequest extends FormRuntimeRequestContext {
+  readonly adminSessionRoles?: readonly string[];
+  readonly portal?: string;
   readonly routeSession?: RouteFormSession;
   readonly brand: BrandingModel;
   readonly user?: UserModel;
   readonly recordType?: string;
   readonly oid?: string | null;
   readonly edit: boolean;
+  readonly rowEdits?: boolean;
   readonly formName?: string;
   readonly targetStep?: string;
   contextVariables(record: RecordModel | null): Record<string, string>;
@@ -103,7 +114,7 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
       const policy = input.routeForms;
       if (
         !policy ||
-        !(await routeFormAllowed(policy, record, requested, step => hasTransitionRoleAuthorization(step, { ...user })))
+        !(await routeFormAllowed(policy, record, requested, step => hasTransitionRoleAuthorization(step, { ...user }, brand)))
       )
         throw new FormDeliveryError(409, 'form-definition-changed', 'form-definition-changed');
     }
@@ -117,7 +128,7 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
       `Form configuration not found for form ${formName}, record type ${recordType}, oid ${oid}`
     );
   const contextVariables = request.contextVariables(record);
-  const userRoles = (user?.roles ?? []).map(role => String(role.name ?? '')).filter(Boolean);
+  const userRoles = brandRoleNames(brand, user);
   const data = await input.forms.buildClientFormConfig(
     configuration,
     edit ? 'edit' : 'view',
@@ -126,7 +137,7 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
     input.reusableFormDefinitions,
     String(brand.name ?? ''),
     contextVariables,
-    user ? { user, brand } : undefined
+    user ? { user, brand, record: record ?? undefined } : undefined, false, {existingRecordPresentation:!!record}
   );
   const name = String(record?.metaMetadata?.type ?? configuration.type ?? recordType ?? '').trim();
   const validationOperations = await input.forms.discoverValidationOperations({
@@ -140,6 +151,8 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
     targetStep,
   });
   const prehydrate = await input.prehydrate.build({ branding: brand, formConfig: data });
+  const resolvedFormName = String(form.name ?? record?.metaMetadata?.form ?? formName ?? '');
+  const runtimeMeta = await formGenerationMeta(input.generation, request, record, name, resolvedFormName, userRoles);
   const type = await firstValueFrom(input.recordTypes.get(brand, name));
   let fingerprintRecord: FingerprintRecord;
   if (record)
@@ -172,12 +185,44 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
       throw new FormDeliveryError(500, 'Error getting form definition');
     }
   }
+  // Display only. Each administration operation rechecks the session, brand and current record ACL.
+  let figshareAdministration = false;
+  const allowed = type?.integrationStatus?.roles;
+  if (
+    record &&
+    type &&
+    hasEditAccess &&
+    !type.integrationStatus?.action &&
+    request.adminSessionRoles?.includes('Admin') &&
+    (allowed == null || (Array.isArray(allowed) && allowed.some(role => request.adminSessionRoles?.includes(role))))
+  ) {
+    try {
+      figshareAdministration =
+        input.figshareAdministrationEnabled?.(brand.name) === true &&
+        (!edit || (await input.canView(brand, user, record)));
+    } catch {
+      // An unavailable optional integration cannot block the record form.
+    }
+  }
   const viewMetadata = !edit && record?.metadata ? projectViewMetadata(record.metadata, data) : undefined;
+  let rowMetadata;
+  if (edit && request.rowEdits) {
+    const key = session?.rowKey?.();
+    if (record && !key) throw new FormDeliveryError(403,'A session is required to edit repeatable rows.');
+    if (!input.projection) throw new FormDeliveryError(500,'Form projection unavailable.');
+    const schema=await input.projection.buildEditSaveSchema(data,input.reusableFormDefinitions);
+    rowMetadata={
+      editableRowPaths: editableFormRowPaths(schema),
+      rowProofs: record && key ? loadedFormRowProofs(record.metadata,schema,formRowSigner(key,record.redboxOid)) : {},
+    };
+  }
   const representation = record ? recordRepresentationConcurrency(record) : undefined;
   return {
     data,
     meta: {
-      formName: String(form.name ?? record?.metaMetadata?.form ?? formName ?? ''),
+      formName: resolvedFormName,
+      ...rowMetadata,
+      ...(figshareAdministration ? { figshareAdministration: true } : {}),
       recordType: name,
       runtimeContext: {
         user: { roles: userRoles },
@@ -189,6 +234,7 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
       validationOperations,
       formFingerprint,
       ...representation?.metadata,
+      ...runtimeMeta,
     },
     prehydrate,
     headers: representation?.headers,

@@ -121,7 +121,9 @@ async function differential(run: (f: Fixture, native: boolean) => Promise<unknow
         assert.notEqual(active, old);
         const result = [await observe(login)];
         assert.equal(result[0].status, 200);
-        assert.equal((await f.identities.one('user', { id: f.user.id }))?.lastLogin != null, true);
+        const lastLogin = (await f.identities.one('user', { id: f.user.id }))?.lastLogin;
+        assert(typeof lastLogin === 'string');
+        assert.equal(new Date(lastLogin).toISOString(), lastLogin);
         assert.equal(await f.native.db().collection('authSessions').countDocuments(), 1);
         result.push(await observe(await info(f, old)));
         assert.equal(result.at(-1)!.status, 403);
@@ -151,6 +153,7 @@ async function differential(run: (f: Fixture, native: boolean) => Promise<unknow
       it('local denial: ' + name, async () =>
         differential(async f => {
           const result = await observe(await local(f, body));
+          assert(!(await f.identities.one('user', { id: f.user.id }))?.lastLogin);
           assert.equal(result.status, status);
           if (status === 200) assert.deepEqual(result.body, { message: 'Incorrect username/password', user: false });
           assert.equal(await f.native.db().collection('authSessions').countDocuments(), 0);
@@ -186,6 +189,8 @@ async function differential(run: (f: Fixture, native: boolean) => Promise<unknow
           };
           assert.equal(!!body.user, state === 'linked');
           if (body.user) assert.equal(body.user.id, f.user.id);
+          assert.equal(Boolean((await f.identities.one('user', { id: alias.id }))?.lastLogin), state === 'linked');
+          assert(!(await f.identities.one('user', { id: f.user.id }))?.lastLogin);
           return { result, effects: await effects(f) };
         })
       );
@@ -530,6 +535,7 @@ async function differential(run: (f: Fixture, native: boolean) => Promise<unknow
             assert(user);
             assert.equal(user.email, 'aaf@example.invalid');
             assert.equal(user.displayname, 'AAF Fixture');
+            assert(user.lastLogin);
             profile = await observe(await info(f, active));
             assert.equal(
               (
@@ -567,6 +573,8 @@ async function differential(run: (f: Fixture, native: boolean) => Promise<unknow
             await f.identities.update('user', { id: f.user.id }, { linkedPrimaryUserId: alias.id });
           const result = await observe(await aaf(f));
           assert.equal(result.status, state === 'linked' ? 302 : 403);
+          assert.equal(Boolean((await f.identities.one('user', { id: alias.id }))?.lastLogin), state === 'linked');
+          assert(!(await f.identities.one('user', { id: f.user.id }))?.lastLogin);
           return { result, effects: await effects(f) };
         })
       );
@@ -617,6 +625,7 @@ async function differential(run: (f: Fixture, native: boolean) => Promise<unknow
           const result = await observe(response);
           assert.equal(result.status, 500);
           assert(!JSON.stringify(result).includes('private-audit-detail'));
+          assert(!(await f.identities.one('user', { id: f.user.id }))?.lastLogin);
           assert.equal(await f.native.db().collection('authSessions').countDocuments(), 0);
           assert.equal(f.events.filter(event => event.eventType === 'authentication.login.failure').length, 1);
           assert(!JSON.stringify(f.events).includes('pilot-password'));
@@ -906,6 +915,8 @@ async function differential(run: (f: Fixture, native: boolean) => Promise<unknow
               const account = await f.identities.one('user', { username: 'allowed' });
               assert(account);
               assert.equal(account.email, 'allowed@example.invalid');
+              assert(account.lastLogin);
+              if (scenario === 'linked') assert(!(await f.identities.one('user', { id: f.user.id }))?.lastLogin);
               assert.deepEqual(account.additionalAttributes, { 'department.name': 'Research' });
               result.push(await observe(await info(f, active)));
               assert.equal(result.at(-1)!.status, 200);

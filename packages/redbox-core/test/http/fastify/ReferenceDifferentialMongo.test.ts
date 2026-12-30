@@ -455,6 +455,7 @@ function assertReferenceResponse(route: Route, scenario: Scenario, actual: Wire)
           },
         },
         ...metadata,
+        generationEnabled: false,
       };
       const text = JSON.stringify(body);
       const headers = { ...original.headers, 'content-length': String(Buffer.byteLength(text)) };

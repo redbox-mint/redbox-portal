@@ -16,9 +16,11 @@ export const postgresqlRepositoryGroups = [
   'attachment',
   'vocabulary',
   'harvest',
+  'emailTemplates',
   'exports',
   'siem',
   'figshare',
+  'generation',
 ] as const;
 export type PostgresqlRepositoryGroup = (typeof postgresqlRepositoryGroups)[number];
 

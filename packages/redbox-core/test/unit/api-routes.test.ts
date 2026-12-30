@@ -310,7 +310,10 @@ describe('API routes contract layer', function () {
     }
   });
 
-  it('should document bearer auth only in OpenAPI', function () {
+  it('should leave bearer-only documents and operations free of session auth', function () {
+    const subset = buildOpenApiDocument([searchRecordsRoute], { title: 'Records', version: '1' });
+    expect(subset.components.securitySchemes).to.have.keys('bearerAuth');
+
     const document = buildCoreApiOpenApiDocument();
 
     expect(document.components.securitySchemes).to.have.property('bearerAuth');
@@ -318,6 +321,18 @@ describe('API routes contract layer', function () {
 
     const operation = document.paths['/{branding}/{portal}/api/users']?.get as Record<string, unknown>;
     expect(operation.security).to.deep.equal([{ bearerAuth: [] }]);
+  });
+
+  it('should declare the configured session cookie for routes using sessionAuth', function () {
+    const document = buildMergedApiOpenApiDocument({}, { redboxSession: { name: 'custom.sid' } });
+    expect(document.components.securitySchemes.sessionAuth).to.deep.equal({
+      type: 'apiKey',
+      in: 'cookie',
+      name: 'custom.sid',
+    });
+    const operation = document.paths['/{branding}/{portal}/record/relatedMetadata/resolve'].post as OpenApiOperation;
+    expect(operation.security).to.deep.equal([{ sessionAuth: [] }]);
+    expect(buildCoreApiOpenApiDocument().components.securitySchemes.sessionAuth?.name).to.equal('redbox.sid');
   });
 
   it('should include hook-contributed routes in merged docs', function () {
@@ -614,7 +629,11 @@ describe('API routes contract layer', function () {
       if (route.controller === 'webservice/RecordSchemaController') continue;
 
       const controllerPolicies = policies[route.controller] as Record<string, unknown>;
-      expect(controllerPolicies[route.action], `${route.controller}.${route.action}`).to.deep.equal(expectedPolicies);
+      const expected =
+        route.controller === 'webservice/RecordGraphqlController'
+          ? expectedPolicies.map(policy => (policy === 'checkAuth' ? 'checkRecordGraphqlAuth' : policy))
+          : expectedPolicies;
+      expect(controllerPolicies[route.action], `${route.controller}.${route.action}`).to.deep.equal(expected);
     }
   });
 
@@ -1383,7 +1402,10 @@ describe('API routes contract layer', function () {
 
     const reportRoute = asOpenApiOperation(document.paths['/{branding}/{portal}/api/report/namedQuery']?.get);
     const reportSchema = asOpenApiSchema(reportRoute.responses?.['200']?.content?.['application/json']?.schema);
-    expect(asOpenApiSchema(reportSchema.properties?.records).items?.properties).to.have.property('metadata');
+    const namedQueryVariants = (reportSchema.anyOf ?? reportSchema.oneOf ?? []) as OpenApiSchema[];
+    expect(namedQueryVariants).to.have.length(2);
+    for (const variant of namedQueryVariants)
+      expect(asOpenApiSchema(variant.properties?.records).items?.properties).to.have.property('metadata');
 
     const integrationAuditRoute = asOpenApiOperation(
       document.paths['/{branding}/{portal}/api/integration-audit/{oid}']?.get
@@ -1590,7 +1612,7 @@ describe('API routes contract layer', function () {
     expect(responseStatuses(getFormRoute)).to.deep.equal([200, 400, 404, 500]);
     expect(responseStatuses(listFormsRoute)).to.deep.equal([200, 400, 500]);
     expect(responseStatuses(sendNotificationRoute)).to.deep.equal([200, 400, 500]);
-    expect(responseStatuses(executeNamedQueryRoute)).to.deep.equal([200, 400, 500]);
+    expect(responseStatuses(executeNamedQueryRoute)).to.deep.equal([200, 400, 401, 413, 422, 500, 503]);
     expect(responseStatuses(downloadRecsRoute)).to.deep.equal([200, 400, 500]);
     expect(responseStatuses(getRecordTypeRoute)).to.deep.equal([200, 400, 500]);
     expect(responseStatuses(listRecordTypesRoute)).to.deep.equal([200, 400, 500]);

@@ -5,7 +5,7 @@ import { namedQueryCriteria, namedQueryFieldType, namedQueryScalar } from '../re
 import type { DefinitionValues } from '../reference/ReferenceRepositories.js';
 import { persistenceObjectId } from '../mongodb/identity.js';
 import { ObjectId } from 'mongodb';
-import { prismaDatabase, persistenceOperation } from '../runtime.js';
+import { mongoDatabase, prismaDatabase, persistenceOperation } from '../runtime.js';
 import { getStorageRepositories } from './runtime.js';
 import { prismaModelFilter } from '../prisma/modelFilter.js';
 import { PersistenceError } from '../errors.js';
@@ -20,6 +20,8 @@ import {
 import { extractRecordDates } from './recordDateFilters.js';
 import { recordFields } from '../prisma/storage-contract.js';
 import { postgresqlRepositoryUrl } from '../prisma/postgresqlSelection.js';
+import { previewMilliseconds, recordPreviewRuntime } from './recordPreview.js';
+import { NAMED_QUERY_PREVIEW_LIMITS, NamedQueryAssistanceError } from '../../utilities/NamedQueryPreview.js';
 
 const counterFields = {
   name: { type: 'string' },
@@ -97,6 +99,17 @@ export async function executeStorageQuery(
 ): Promise<NamedQueryPage> {
   if (!['record', 'counter'].includes(request.target))
     throw new PersistenceError('named-query-compatibility', 'Unsupported storage named-query target.');
+  const { previewBudget, rows = 0 } = request;
+  if (previewBudget) {
+    if (
+      request.target !== 'record' ||
+      !Number.isSafeInteger(rows) ||
+      rows < 1 ||
+      rows > NAMED_QUERY_PREVIEW_LIMITS.rows
+    )
+      throw new NamedQueryAssistanceError('PREVIEW_DEADLINE_UNSUPPORTED', 400);
+    previewMilliseconds(previewBudget);
+  }
   getStorageRepositories(app);
   const where = namedQueryCriteria(request.expression, request.target === 'record' ? 'record' : true);
   const sort: Record<string, 1 | -1> = Object.assign(
@@ -114,6 +127,8 @@ export async function executeStorageQuery(
     };
     const check = (value: Record<string, unknown>) => {
       for (const [key, item] of Object.entries(value)) {
+        if (key.split('.')[0] === 'savedRevisionHookIntent')
+          throw new PersistenceError('named-query-compatibility', 'Internal hook state is unavailable to record queries.');
         if (['id', '_id'].includes(key.split('.')[0])) refuse();
         if ((key === '$and' || key === '$or') && Array.isArray(item)) item.forEach(check);
       }
@@ -121,7 +136,9 @@ export async function executeStorageQuery(
     check(where);
     if ([...(request.select ?? []), ...Object.keys(sort)].some(field => ['id', '_id'].includes(field.split('.')[0])))
       refuse();
-    const fields = Object.keys(recordFields);
+    if (Object.keys(sort).some(field => field.split('.')[0] === 'savedRevisionHookIntent'))
+      throw new PersistenceError('named-query-compatibility', 'Internal hook state is unavailable to record queries.');
+    const fields = Object.keys(recordFields).filter(field => field !== 'savedRevisionHookIntent');
     for (const path of request.select ?? [])
       if (!fields.includes(path.split('.')[0]))
         throw new PersistenceError(
@@ -132,7 +149,7 @@ export async function executeStorageQuery(
     if (postgresqlRepositoryUrl(app, 'record')) {
       const sql = await (await import('./postgresqlRecords.js')).postgresqlRecords(app);
       return persistenceOperation(app, async () => {
-        const total = count ? await sql!.active.count(where, dates) : 0;
+        const total = count ? await sql!.active.count(where, dates, previewBudget) : 0;
         const rows =
           count && !total
             ? []
@@ -142,13 +159,16 @@ export async function executeStorageQuery(
                 limit: request.rows,
                 snapshot: true,
                 dates,
+                previewBudget,
               });
         return { total, records: rows.map(row => projectPostgresqlRecord(row, request.select ?? fields)) };
       });
     }
     const client = await prismaDatabase(app, 'redboxStorage');
     return persistenceOperation(app, async () => {
-      const runtime = await client.runtime();
+      const runtime = previewBudget
+        ? await recordPreviewRuntime(client, await mongoDatabase(app, 'redboxStorage'), previewBudget)
+        : await client.runtime();
       const filters = [prismaModelFilter(where, ['_id'])];
       for (const { field, operator, instant } of dates) {
         const stored = Op.of('$convert', {

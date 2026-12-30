@@ -1,6 +1,3 @@
-import { Services as Logos } from '../../branding/BrandingLogo.js';
-import * as persistence from '../../persistence/runtime.js';
-import { getBrandingRepository } from '../../persistence/branding/runtime.js';
 import { firstValueFrom } from 'rxjs';
 import { BrandingModel } from '../../model/storage/BrandingModel.js';
 import { ResumableUploads } from '../../http/actions/resumableUploads.js';
@@ -25,9 +22,9 @@ export const portalCompanion = (raw: PortalRawHttp | undefined): CompanionUpload
 /** Selected raw transports borrow the production domains and the host's one server. */
 export class PortalRawHttp implements ApplicationModule {
   multipart!: StreamingMultipart;
+  generationMultipart!: StreamingMultipart;
   sockets!: ProgressSockets;
   resumable!: ResumableUploads;
-  logos!: Logos.BrandingLogo;
   private isReady = () => false;
   private authenticate?: (credential: ProgressCredential) => Promise<AuthenticatedActor | false>;
   constructor(
@@ -35,25 +32,23 @@ export class PortalRawHttp implements ApplicationModule {
     readonly upload: boolean,
     readonly progress: boolean,
     readonly tus: boolean,
-    readonly brandingUpload: boolean
+    readonly generationUpload = false
   ) {}
   async initialize(): Promise<void> {
     const { data, config, owner } = this.portal;
+    if (this.generationUpload && config.generation.enabled)
+      this.generationMultipart = new StreamingMultipart(data.disks.get().stagingDisk(), {
+        files: 1,
+        fileSize: config.generation.documents.maxFileBytes,
+        fields: 0,
+        fieldSize: 0,
+      });
     if (this.upload)
       this.multipart = new StreamingMultipart(data.disks.get().stagingDisk(), {
         files: 100,
         fileSize: config.record.maxUploadSize,
         fields: 100,
         fieldSize: 1024 * 1024,
-      });
-    if (this.brandingUpload)
-      this.logos = new Logos.BrandingLogo({
-        repository: getBrandingRepository(owner),
-        disk: () => data.disks.get().primaryDisk(),
-        legacyDatabase: () => persistence.mongoGridFSDatabase(owner, 'mongodb'),
-        sanitize: (...args) => data.reference.sanitizer.get().sanitize(...args),
-        config: config.branding,
-        log: this.portal.log,
       });
     if (this.tus) {
       const stagingConfiguration = data.disks.get().getStagingDiskConfig();
@@ -140,14 +135,15 @@ export class PortalRawHttp implements ApplicationModule {
   }
   quiesce(): void {
     this.multipart?.quiesce();
+    this.generationMultipart?.quiesce();
     this.resumable?.quiesce();
-    this.logos?.quiesce();
     this.sockets?.quiesce();
     companions.get(this)?.quiesce();
   }
   async drain(options: { deadline?: number } = {}): Promise<void> {
     await Promise.all([
       this.multipart?.drain(),
+      this.generationMultipart?.drain(),
       this.resumable?.drain(),
       this.sockets?.drain(),
       companions.get(this)?.drain(options),
@@ -155,8 +151,8 @@ export class PortalRawHttp implements ApplicationModule {
   }
   async close(): Promise<void> {
     await this.multipart?.close();
+    await this.generationMultipart?.close();
     await this.resumable?.close();
-    await this.logos?.close();
     await this.sockets?.close();
     await companions.get(this)?.close();
   }

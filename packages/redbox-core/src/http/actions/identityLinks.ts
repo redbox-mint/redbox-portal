@@ -1,3 +1,5 @@
+import { adminUserListQuery } from '../../api-routes/groups/admin-users.js';
+import type { Services as Roles } from '../../identity/Roles.js';
 import { UserAccountLinkError, type Services as Users } from '../../identity/Users.js';
 import type { UserAttributes } from '../../persistence/rows/index.js';
 import { BrandingModel } from '../../model/storage/BrandingModel.js';
@@ -26,6 +28,7 @@ export interface IdentityLinksInput {
     | 'searchLinkCandidates'
     | 'linkAccounts'
   >;
+  readonly roles: Pick<Roles.Roles, 'getSignInMethods'>;
   readonly hiddenUsers?: readonly string[];
   readonly log: ILogger;
 }
@@ -150,7 +153,7 @@ async function readUsers(
   input: IdentityLinksInput,
   request: ReferenceRequest,
   contract: Contract,
-  mode: 'list' | 'find' | 'browser'
+  mode: 'list' | 'find'
 ) {
   return links(input, request, contract, async ({ query }) => {
     const { brand } = request.context,
@@ -174,12 +177,10 @@ async function readUsers(
     const enriched = await input.users.enrichUsersWithEffectiveDisabledState(
       await input.users.enrichUsersWithLinkMetadata(all, brand.id)
     );
-    // The REST contract converts query booleans. Browser actions retain raw query strings.
-    const includeDisabled = mode === 'list' ? query.includeDisabled === true : query.includeDisabled === 'true';
+    const includeDisabled = query.includeDisabled === true;
     const users = enriched
       .filter(
         u =>
-          (mode !== 'browser' || !(input.hiddenUsers ?? []).includes(String(u.name))) &&
           (find || includeDisabled || u.effectiveLoginDisabled !== true) &&
           (!field || String(Reflect.get(u, field) ?? '') === search)
       )
@@ -190,11 +191,6 @@ async function readUsers(
         : referenceErrors(request, 404, [
             { title: 'No user found with given criteria', detail: `Searchby: ${field} and Query: ${search}` },
           ]);
-    if (mode === 'browser')
-      return referenceData(
-        request,
-        users.map(u => ({ ...u, token: u.hasApiKey ? 'user-has-token-but-is-suppressed' : null }))
-      );
     const page = query.page === undefined ? 1 : Number(query.page),
       size = query.pageSize === undefined ? 10 : Number(query.pageSize);
     if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(size) || size < 1 || size > 1000)
@@ -209,5 +205,94 @@ export const listUsers = (input: IdentityLinksInput, request: ReferenceRequest, 
   readUsers(input, request, contract, 'list');
 export const getUser = (input: IdentityLinksInput, request: ReferenceRequest, contract: Contract) =>
   readUsers(input, request, contract, 'find');
-export const getUsers = (input: IdentityLinksInput, request: ReferenceRequest, contract: Contract) =>
-  readUsers(input, request, contract, 'browser');
+export function getUserOptions(input: IdentityLinksInput, request: ReferenceRequest, contract: Contract) {
+  return links(input, request, contract, async () =>
+    referenceData(request, { signInMethods: input.roles.getSignInMethods(request.context.brand.name ?? '') })
+  );
+}
+
+type AdminUser = Record<string, unknown> & { roles: { name: string }[] };
+
+export function getUsers(input: IdentityLinksInput, request: ReferenceRequest, contract: Contract) {
+  return links(input, request, contract, async () => {
+    // Parse the raw values before any integer coercion can truncate a fractional page.
+    const parsed = adminUserListQuery.safeParse(request.query);
+    if (!parsed.success) throw new IdentityLinkError(400, 'Invalid user list query');
+    const options = parsed.data;
+    const brand = Object.assign(new BrandingModel(), request.context.brand);
+    if (options.signIn && !input.roles.getSignInMethods(brand.name).includes(options.signIn))
+      throw new IdentityLinkError(400, 'Invalid sign-in method');
+    const enriched = await referenceValue(
+      input.users.getUsersForBrand(brand, options.signIn, { includeAccountState: true })
+    );
+    const hidden = new Set(input.hiddenUsers);
+    const users: AdminUser[] = enriched
+      .filter(user => !hidden.has(user.name) && !hidden.has(user.username))
+      .map(user => {
+        const safe = sanitize(user, brand.id);
+        return {
+          ...safe,
+          roles: (safe.roles ?? []) as AdminUser['roles'],
+          token: safe.hasApiKey ? 'user-has-token-but-is-suppressed' : null,
+        };
+      });
+    const includeDisabled = options.includeDisabled === 'true';
+    if (options.page === undefined && options.pageSize === undefined) {
+      // Existing native callers can still request an exact field match on the legacy array.
+      const field = text(request.query.searchBy, false);
+      if (field && !['id', 'username', 'name', 'email', 'type'].includes(field))
+        throw new IdentityLinkError(400, 'Invalid user search field');
+      return referenceData(
+        request,
+        users.filter(
+          user => (includeDisabled || !user.effectiveLoginDisabled) && (!field || user[field] === options.query)
+        )
+      );
+    }
+    return referenceData(request, adminUserPage(users, options));
+  });
+}
+
+function adminUserPage(users: AdminUser[], options: ReturnType<typeof adminUserListQuery.parse>) {
+  const roleCounts: Record<string, { active: number; disabled: number; removableActive: number }> = Object.create(null);
+  for (const user of users) {
+    for (const role of user.roles) {
+      const counts = (roleCounts[role.name] ??= { active: 0, disabled: 0, removableActive: 0 });
+      if (user.effectiveLoginDisabled) ++counts.disabled;
+      else {
+        ++counts.active;
+        if (user.accountLinkState !== 'linked-alias') ++counts.removableActive;
+      }
+    }
+  }
+  const query = options.query?.toLowerCase();
+  const filtered = users.filter(
+    user =>
+      (options.includeDisabled === 'true' || !user.effectiveLoginDisabled) &&
+      (!options.role || user.roles.some(role => role.name === options.role)) &&
+      (!options.excludeRole || !user.roles.some(role => role.name === options.excludeRole)) &&
+      (options.candidates !== 'true' || (!user.effectiveLoginDisabled && user.accountLinkState !== 'linked-alias')) &&
+      (!query ||
+        [user.name, user.username, user.email].some(value =>
+          String(value ?? '')
+            .toLowerCase()
+            .includes(query)
+        ))
+  );
+  const field = options.sort ?? 'name';
+  const direction = options.order === 'desc' ? -1 : 1;
+  const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+  filtered.sort(
+    (a, b) =>
+      direction *
+      (collator.compare(String(a[field] ?? ''), String(b[field] ?? '')) || String(a.id).localeCompare(String(b.id)))
+  );
+  const size = options.pageSize ?? 25;
+  const page = Math.min(options.page ?? 1, Math.max(1, Math.ceil(filtered.length / size)));
+  const start = (page - 1) * size;
+  return {
+    records: filtered.slice(start, start + size),
+    summary: { numFound: filtered.length, page, start },
+    roleCounts,
+  };
+}

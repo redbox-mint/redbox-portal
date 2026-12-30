@@ -14,6 +14,7 @@ export function postgresqlReferenceDocuments(prisma: PostgresqlPrismaClient) {
       workflowstep: row => models.WorkflowStep.create(row),
       dashboardtype: row => models.DashboardType.create(row),
       report: row => models.RBReport.create(row),
+      savedgrid: row => models.SavedGrid.create(row),
       namedquery: row => models.NamedQuery.create(row),
       workspacetype: row => models.WorkspaceType.create(row),
     },

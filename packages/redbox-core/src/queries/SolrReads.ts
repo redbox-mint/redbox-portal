@@ -1,3 +1,5 @@
+import { assertReportingPrincipal, recordRoleNames, solrLiteral } from '../reporting/authorization.js';
+import { ReportingError, type ReportingPrincipal } from '../reporting/types.js';
 import { SOLR_EXACT_ACL_VERSION } from '../config/solr.config.js';
 import _ from 'lodash';
 import axios = require('axios');
@@ -21,6 +23,7 @@ export interface SolrReadsInput {
 }
 type SearchField = { name: string; value: string | number | null | undefined };
 type SolrResponse = {
+  responseHeader?: { partialResults?: boolean | string };
   response: { numFound: number; docs: Array<Record<string, unknown>> };
   facet_counts?: { facet_fields?: Record<string, Array<string | number>> };
 };
@@ -48,6 +51,64 @@ export class SolrReads {
       .get(url, { params })
       .then((response: { data: Record<string, unknown> }) => response.data);
     return response;
+  }
+
+  /** Literal full-text discovery for reporting. No query syntax or caller filters. */
+  public async searchReportingText(
+    principal: ReportingPrincipal,
+    coreId: string,
+    recordType: string,
+    text: string,
+    start: number,
+    rows: number
+  ): Promise<string[]> {
+    assertReportingPrincipal(principal);
+    if (
+      typeof text !== 'string' ||
+      !text.trim() ||
+      text.length > 500 ||
+      !Number.isInteger(start) ||
+      start < 0 ||
+      start > 10000 ||
+      !Number.isInteger(rows) ||
+      rows < 1 ||
+      rows > 101
+    )
+      throw new ReportingError('INVALID_QUERY');
+    if (!this.input.exactAclSchemaReady.has(coreId)) {
+      throw new ReportingError('UNAVAILABLE');
+    }
+    const core = this.input.config.cores[coreId];
+    if (!core) throw new ReportingError('UNAVAILABLE');
+    const params = new URLSearchParams({
+      q: `full_text:${solrLiteral(text)}`,
+      fl: 'redboxOid',
+      start: String(start),
+      rows: String(rows),
+      wt: 'json',
+      sort: 'date_object_modified desc,storage_id asc',
+      timeAllowed: '5000',
+    });
+    params.append('fq', `metaMetadata_brandId:${solrLiteral(principal.brand.id)}`);
+    params.append('fq', `metaMetadata_type:${solrLiteral(recordType)}`);
+    const names = recordRoleNames(principal.brand, principal.roles);
+    const roles = principal.brand.roles.filter(role => names.includes(role.name));
+    this.addAuthParams(params, principal.user.username, roles, principal.brand);
+    const response = await axios
+      .get(`${this.getBaseUrl(core.options)}${core.options.core}/select`, {
+        params,
+        timeout: 6000,
+      })
+      .then((response: { data: SolrResponse }) => response.data);
+    // A time-limited page cannot establish either its contents or pagination safely.
+    if (response.responseHeader?.partialResults && response.responseHeader.partialResults !== 'false') {
+      throw new ReportingError('UNAVAILABLE');
+    }
+    return response.response.docs.flatMap((doc: Record<string, unknown>) => {
+      // storage_id is Mongo's internal document ID; RecordsService resolves the public ReDBox OID.
+      const oid = Array.isArray(doc.redboxOid) ? doc.redboxOid[0] : doc.redboxOid;
+      return typeof oid === 'string' ? [oid] : [];
+    });
   }
 
   public async searchFuzzy(

@@ -23,7 +23,7 @@ import type {
 } from '@prisma/orm-postgres/contract/types';
 
 export type StorageHash =
-  StorageHashBase<'5a337195e96547749d8f0b49c4946c62c0e8fdcfa6c04fe8d35148fa46556df3'>;
+  StorageHashBase<'537210e1da74d25872c8a44c8668f3eb8abc7ba5c89c40c80729ddda6d37446c'>;
 export type ExecutionHash = ExecutionHashBase<string>;
 export type ProfileHash =
   ProfileHashBase<'3916f444a8a17ad749191acf9e08dad97d1a327b88c2f1d45d12f240296aa8b2'>;
@@ -352,11 +352,13 @@ export namespace Models {
   export type redbox_BrandingConfig = {
     createdAt: FieldOutputTypes['redbox']['BrandingConfig']['createdAt'];
     css: FieldOutputTypes['redbox']['BrandingConfig']['css'];
+    draftImages: FieldOutputTypes['redbox']['BrandingConfig']['draftImages'];
     draftRevision: FieldOutputTypes['redbox']['BrandingConfig']['draftRevision'];
     draftTypeface: FieldOutputTypes['redbox']['BrandingConfig']['draftTypeface'];
     favicon: FieldOutputTypes['redbox']['BrandingConfig']['favicon'];
     hash: FieldOutputTypes['redbox']['BrandingConfig']['hash'];
     id: FieldOutputTypes['redbox']['BrandingConfig']['id'];
+    imageCleanup: FieldOutputTypes['redbox']['BrandingConfig']['imageCleanup'];
     logo: FieldOutputTypes['redbox']['BrandingConfig']['logo'];
     name: FieldOutputTypes['redbox']['BrandingConfig']['name'];
     typeface: FieldOutputTypes['redbox']['BrandingConfig']['typeface'];
@@ -374,6 +376,7 @@ export namespace Models {
     dateCreated: FieldOutputTypes['redbox']['BrandingConfigHistory']['dateCreated'];
     hash: FieldOutputTypes['redbox']['BrandingConfigHistory']['hash'];
     id: FieldOutputTypes['redbox']['BrandingConfigHistory']['id'];
+    images: FieldOutputTypes['redbox']['BrandingConfigHistory']['images'];
     restoredFromVersion: FieldOutputTypes['redbox']['BrandingConfigHistory']['restoredFromVersion'];
     typeface: FieldOutputTypes['redbox']['BrandingConfigHistory']['typeface'];
     updatedAt: FieldOutputTypes['redbox']['BrandingConfigHistory']['updatedAt'];
@@ -427,6 +430,7 @@ export namespace Models {
     brandId: FieldOutputTypes['redbox']['DeletedRecord']['brandId'];
     createdAt: FieldOutputTypes['redbox']['DeletedRecord']['createdAt'];
     dateDeleted: FieldOutputTypes['redbox']['DeletedRecord']['dateDeleted'];
+    deletedBy: FieldOutputTypes['redbox']['DeletedRecord']['deletedBy'];
     deletedRecordMetadata: FieldOutputTypes['redbox']['DeletedRecord']['deletedRecordMetadata'];
     id: FieldOutputTypes['redbox']['DeletedRecord']['id'];
     incarnationId: FieldOutputTypes['redbox']['DeletedRecord']['incarnationId'];
@@ -438,6 +442,84 @@ export namespace Models {
     updatedAt: FieldOutputTypes['redbox']['DeletedRecord']['updatedAt'];
     identity: redbox_RecordIdentity;
     readonly [RelationKeys]?: 'identity';
+  };
+  export type redbox_EmailTemplate = {
+    body: FieldOutputTypes['redbox']['EmailTemplate']['body'];
+    brandId: FieldOutputTypes['redbox']['EmailTemplate']['brandId'];
+    createdAt: FieldOutputTypes['redbox']['EmailTemplate']['createdAt'];
+    defaultHash: FieldOutputTypes['redbox']['EmailTemplate']['defaultHash'];
+    format: FieldOutputTypes['redbox']['EmailTemplate']['format'];
+    id: FieldOutputTypes['redbox']['EmailTemplate']['id'];
+    revision: FieldOutputTypes['redbox']['EmailTemplate']['revision'];
+    subject: FieldOutputTypes['redbox']['EmailTemplate']['subject'];
+    templateId: FieldOutputTypes['redbox']['EmailTemplate']['templateId'];
+    uid: FieldOutputTypes['redbox']['EmailTemplate']['uid'];
+    updatedAt: FieldOutputTypes['redbox']['EmailTemplate']['updatedAt'];
+    updatedBy: FieldOutputTypes['redbox']['EmailTemplate']['updatedBy'];
+    updatedByName: FieldOutputTypes['redbox']['EmailTemplate']['updatedByName'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_EmailTemplateDraft = {
+    baseVersion: FieldOutputTypes['redbox']['EmailTemplateDraft']['baseVersion'];
+    body: FieldOutputTypes['redbox']['EmailTemplateDraft']['body'];
+    brandId: FieldOutputTypes['redbox']['EmailTemplateDraft']['brandId'];
+    createdAt: FieldOutputTypes['redbox']['EmailTemplateDraft']['createdAt'];
+    draftRevision: FieldOutputTypes['redbox']['EmailTemplateDraft']['draftRevision'];
+    format: FieldOutputTypes['redbox']['EmailTemplateDraft']['format'];
+    id: FieldOutputTypes['redbox']['EmailTemplateDraft']['id'];
+    restoredFromVersion: FieldOutputTypes['redbox']['EmailTemplateDraft']['restoredFromVersion'];
+    subject: FieldOutputTypes['redbox']['EmailTemplateDraft']['subject'];
+    templateId: FieldOutputTypes['redbox']['EmailTemplateDraft']['templateId'];
+    uid: FieldOutputTypes['redbox']['EmailTemplateDraft']['uid'];
+    updatedAt: FieldOutputTypes['redbox']['EmailTemplateDraft']['updatedAt'];
+    updatedBy: FieldOutputTypes['redbox']['EmailTemplateDraft']['updatedBy'];
+    updatedByName: FieldOutputTypes['redbox']['EmailTemplateDraft']['updatedByName'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_EmailTemplateDraftRevision = {
+    id: FieldOutputTypes['redbox']['EmailTemplateDraftRevision']['id'];
+    revision: FieldOutputTypes['redbox']['EmailTemplateDraftRevision']['revision'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_EmailTemplateHistory = {
+    actorDisplayName: FieldOutputTypes['redbox']['EmailTemplateHistory']['actorDisplayName'];
+    actorId: FieldOutputTypes['redbox']['EmailTemplateHistory']['actorId'];
+    body: FieldOutputTypes['redbox']['EmailTemplateHistory']['body'];
+    brandId: FieldOutputTypes['redbox']['EmailTemplateHistory']['brandId'];
+    createdAt: FieldOutputTypes['redbox']['EmailTemplateHistory']['createdAt'];
+    defaultHash: FieldOutputTypes['redbox']['EmailTemplateHistory']['defaultHash'];
+    draftRevision: FieldOutputTypes['redbox']['EmailTemplateHistory']['draftRevision'];
+    event: FieldOutputTypes['redbox']['EmailTemplateHistory']['event'];
+    format: FieldOutputTypes['redbox']['EmailTemplateHistory']['format'];
+    id: FieldOutputTypes['redbox']['EmailTemplateHistory']['id'];
+    liveId: FieldOutputTypes['redbox']['EmailTemplateHistory']['liveId'];
+    previousLiveToken: FieldOutputTypes['redbox']['EmailTemplateHistory']['previousLiveToken'];
+    restoredFromVersion: FieldOutputTypes['redbox']['EmailTemplateHistory']['restoredFromVersion'];
+    subject: FieldOutputTypes['redbox']['EmailTemplateHistory']['subject'];
+    templateId: FieldOutputTypes['redbox']['EmailTemplateHistory']['templateId'];
+    version: FieldOutputTypes['redbox']['EmailTemplateHistory']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_EmailTemplateLifecycleHead = {
+    brandId: FieldOutputTypes['redbox']['EmailTemplateLifecycleHead']['brandId'];
+    committedVersion: FieldOutputTypes['redbox']['EmailTemplateLifecycleHead']['committedVersion'];
+    id: FieldOutputTypes['redbox']['EmailTemplateLifecycleHead']['id'];
+    liveToken: FieldOutputTypes['redbox']['EmailTemplateLifecycleHead']['liveToken'];
+    reservation: FieldOutputTypes['redbox']['EmailTemplateLifecycleHead']['reservation'];
+    templateId: FieldOutputTypes['redbox']['EmailTemplateLifecycleHead']['templateId'];
+    version: FieldOutputTypes['redbox']['EmailTemplateLifecycleHead']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_EmailTemplateReconciliation = {
+    actorDisplayName: FieldOutputTypes['redbox']['EmailTemplateReconciliation']['actorDisplayName'];
+    actorId: FieldOutputTypes['redbox']['EmailTemplateReconciliation']['actorId'];
+    brandId: FieldOutputTypes['redbox']['EmailTemplateReconciliation']['brandId'];
+    createdAt: FieldOutputTypes['redbox']['EmailTemplateReconciliation']['createdAt'];
+    id: FieldOutputTypes['redbox']['EmailTemplateReconciliation']['id'];
+    outcome: FieldOutputTypes['redbox']['EmailTemplateReconciliation']['outcome'];
+    templateId: FieldOutputTypes['redbox']['EmailTemplateReconciliation']['templateId'];
+    version: FieldOutputTypes['redbox']['EmailTemplateReconciliation']['version'];
+    readonly [RelationKeys]?: never;
   };
   export type redbox_ExportJob = {
     attemptId: FieldOutputTypes['redbox']['ExportJob']['attemptId'];
@@ -469,13 +551,30 @@ export namespace Models {
     status: FieldOutputTypes['redbox']['ExportJob']['status'];
     readonly [RelationKeys]?: never;
   };
+  export type redbox_FigshareAdminPreview = {
+    action: FieldOutputTypes['redbox']['FigshareAdminPreview']['action'];
+    brandId: FieldOutputTypes['redbox']['FigshareAdminPreview']['brandId'];
+    claimedAt: FieldOutputTypes['redbox']['FigshareAdminPreview']['claimedAt'];
+    expiresAt: FieldOutputTypes['redbox']['FigshareAdminPreview']['expiresAt'];
+    id: FieldOutputTypes['redbox']['FigshareAdminPreview']['id'];
+    nonce: FieldOutputTypes['redbox']['FigshareAdminPreview']['nonce'];
+    oid: FieldOutputTypes['redbox']['FigshareAdminPreview']['oid'];
+    outcome: FieldOutputTypes['redbox']['FigshareAdminPreview']['outcome'];
+    retainUntil: FieldOutputTypes['redbox']['FigshareAdminPreview']['retainUntil'];
+    review: FieldOutputTypes['redbox']['FigshareAdminPreview']['review'];
+    state: FieldOutputTypes['redbox']['FigshareAdminPreview']['state'];
+    userId: FieldOutputTypes['redbox']['FigshareAdminPreview']['userId'];
+    readonly [RelationKeys]?: never;
+  };
   export type redbox_FigshareSync = {
     _present: FieldOutputTypes['redbox']['FigshareSync']['_present'];
     accessible: FieldOutputTypes['redbox']['FigshareSync']['accessible'];
     articleId: FieldOutputTypes['redbox']['FigshareSync']['articleId'];
+    articleKey: FieldOutputTypes['redbox']['FigshareSync']['articleKey'];
     audit: FieldOutputTypes['redbox']['FigshareSync']['audit'];
     auditClosed: FieldOutputTypes['redbox']['FigshareSync']['auditClosed'];
     binding: FieldOutputTypes['redbox']['FigshareSync']['binding'];
+    bindingConflict: FieldOutputTypes['redbox']['FigshareSync']['bindingConflict'];
     brandId: FieldOutputTypes['redbox']['FigshareSync']['brandId'];
     checkpoints: FieldOutputTypes['redbox']['FigshareSync']['checkpoints'];
     corrections: FieldOutputTypes['redbox']['FigshareSync']['corrections'];
@@ -491,9 +590,11 @@ export namespace Models {
     leaseOwner: FieldOutputTypes['redbox']['FigshareSync']['leaseOwner'];
     leaseUntil: FieldOutputTypes['redbox']['FigshareSync']['leaseUntil'];
     namespace: FieldOutputTypes['redbox']['FigshareSync']['namespace'];
+    namespaceKey: FieldOutputTypes['redbox']['FigshareSync']['namespaceKey'];
     nextActionAt: FieldOutputTypes['redbox']['FigshareSync']['nextActionAt'];
     observedAt: FieldOutputTypes['redbox']['FigshareSync']['observedAt'];
     oid: FieldOutputTypes['redbox']['FigshareSync']['oid'];
+    pendingMetadata: FieldOutputTypes['redbox']['FigshareSync']['pendingMetadata'];
     publication: FieldOutputTypes['redbox']['FigshareSync']['publication'];
     publicationAuditKey: FieldOutputTypes['redbox']['FigshareSync']['publicationAuditKey'];
     publish: FieldOutputTypes['redbox']['FigshareSync']['publish'];
@@ -566,10 +667,15 @@ export namespace Models {
     createdBy: FieldOutputTypes['redbox']['FigshareVocabularySource']['createdBy'];
     displayName: FieldOutputTypes['redbox']['FigshareVocabularySource']['displayName'];
     id: FieldOutputTypes['redbox']['FigshareVocabularySource']['id'];
+    lastScheduleAttemptAt: FieldOutputTypes['redbox']['FigshareVocabularySource']['lastScheduleAttemptAt'];
+    lastScheduleStatus: FieldOutputTypes['redbox']['FigshareVocabularySource']['lastScheduleStatus'];
     lastSyncRun: FieldOutputTypes['redbox']['FigshareVocabularySource']['lastSyncRun'];
     lastSyncedAt: FieldOutputTypes['redbox']['FigshareVocabularySource']['lastSyncedAt'];
+    nextSyncAt: FieldOutputTypes['redbox']['FigshareVocabularySource']['nextSyncAt'];
     remoteHash: FieldOutputTypes['redbox']['FigshareVocabularySource']['remoteHash'];
     scope: FieldOutputTypes['redbox']['FigshareVocabularySource']['scope'];
+    settingsRevision: FieldOutputTypes['redbox']['FigshareVocabularySource']['settingsRevision'];
+    syncSchedule: FieldOutputTypes['redbox']['FigshareVocabularySource']['syncSchedule'];
     taxonomyId: FieldOutputTypes['redbox']['FigshareVocabularySource']['taxonomyId'];
     updatedAt: FieldOutputTypes['redbox']['FigshareVocabularySource']['updatedAt'];
     updatedBy: FieldOutputTypes['redbox']['FigshareVocabularySource']['updatedBy'];
@@ -615,7 +721,197 @@ export namespace Models {
     createdAt: FieldOutputTypes['redbox']['Form']['createdAt'];
     id: FieldOutputTypes['redbox']['Form']['id'];
     name: FieldOutputTypes['redbox']['Form']['name'];
+    refreshManaged: FieldOutputTypes['redbox']['Form']['refreshManaged'];
     updatedAt: FieldOutputTypes['redbox']['Form']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_GenerationBinding = {
+    action: FieldOutputTypes['redbox']['GenerationBinding']['action'];
+    allowMultipleTargetsPerSource: FieldOutputTypes['redbox']['GenerationBinding']['allowMultipleTargetsPerSource'];
+    allowedRoles: FieldOutputTypes['redbox']['GenerationBinding']['allowedRoles'];
+    brandId: FieldOutputTypes['redbox']['GenerationBinding']['brandId'];
+    createdAt: FieldOutputTypes['redbox']['GenerationBinding']['createdAt'];
+    createdBy: FieldOutputTypes['redbox']['GenerationBinding']['createdBy'];
+    description: FieldOutputTypes['redbox']['GenerationBinding']['description'];
+    enabled: FieldOutputTypes['redbox']['GenerationBinding']['enabled'];
+    id: FieldOutputTypes['redbox']['GenerationBinding']['id'];
+    key: FieldOutputTypes['redbox']['GenerationBinding']['key'];
+    maxSuccessfulRunsPerIntent: FieldOutputTypes['redbox']['GenerationBinding']['maxSuccessfulRunsPerIntent'];
+    name: FieldOutputTypes['redbox']['GenerationBinding']['name'];
+    nameLower: FieldOutputTypes['redbox']['GenerationBinding']['nameLower'];
+    profileId: FieldOutputTypes['redbox']['GenerationBinding']['profileId'];
+    sourceModes: FieldOutputTypes['redbox']['GenerationBinding']['sourceModes'];
+    sourceRecordType: FieldOutputTypes['redbox']['GenerationBinding']['sourceRecordType'];
+    sourceRelationship: FieldOutputTypes['redbox']['GenerationBinding']['sourceRelationship'];
+    sourceValueMappings: FieldOutputTypes['redbox']['GenerationBinding']['sourceValueMappings'];
+    sourceWorkflowStages: FieldOutputTypes['redbox']['GenerationBinding']['sourceWorkflowStages'];
+    targetFormName: FieldOutputTypes['redbox']['GenerationBinding']['targetFormName'];
+    targetMode: FieldOutputTypes['redbox']['GenerationBinding']['targetMode'];
+    targetRecordType: FieldOutputTypes['redbox']['GenerationBinding']['targetRecordType'];
+    targetStartingWorkflowStage: FieldOutputTypes['redbox']['GenerationBinding']['targetStartingWorkflowStage'];
+    updatedAt: FieldOutputTypes['redbox']['GenerationBinding']['updatedAt'];
+    updatedBy: FieldOutputTypes['redbox']['GenerationBinding']['updatedBy'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_GenerationFieldProvenance = {
+    brandId: FieldOutputTypes['redbox']['GenerationFieldProvenance']['brandId'];
+    candidateDigest: FieldOutputTypes['redbox']['GenerationFieldProvenance']['candidateDigest'];
+    committedAt: FieldOutputTypes['redbox']['GenerationFieldProvenance']['committedAt'];
+    createdAt: FieldOutputTypes['redbox']['GenerationFieldProvenance']['createdAt'];
+    evidenceRefs: FieldOutputTypes['redbox']['GenerationFieldProvenance']['evidenceRefs'];
+    generatedAt: FieldOutputTypes['redbox']['GenerationFieldProvenance']['generatedAt'];
+    generatedValueHash: FieldOutputTypes['redbox']['GenerationFieldProvenance']['generatedValueHash'];
+    groundingState: FieldOutputTypes['redbox']['GenerationFieldProvenance']['groundingState'];
+    id: FieldOutputTypes['redbox']['GenerationFieldProvenance']['id'];
+    metadataPointer: FieldOutputTypes['redbox']['GenerationFieldProvenance']['metadataPointer'];
+    profileFieldId: FieldOutputTypes['redbox']['GenerationFieldProvenance']['profileFieldId'];
+    rationale: FieldOutputTypes['redbox']['GenerationFieldProvenance']['rationale'];
+    reviewReasonCode: FieldOutputTypes['redbox']['GenerationFieldProvenance']['reviewReasonCode'];
+    reviewRequired: FieldOutputTypes['redbox']['GenerationFieldProvenance']['reviewRequired'];
+    reviewedAt: FieldOutputTypes['redbox']['GenerationFieldProvenance']['reviewedAt'];
+    reviewedBy: FieldOutputTypes['redbox']['GenerationFieldProvenance']['reviewedBy'];
+    runId: FieldOutputTypes['redbox']['GenerationFieldProvenance']['runId'];
+    targetRecordOid: FieldOutputTypes['redbox']['GenerationFieldProvenance']['targetRecordOid'];
+    updatedAt: FieldOutputTypes['redbox']['GenerationFieldProvenance']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_GenerationModelConnection = {
+    adapterId: FieldOutputTypes['redbox']['GenerationModelConnection']['adapterId'];
+    authStrategy: FieldOutputTypes['redbox']['GenerationModelConnection']['authStrategy'];
+    brandId: FieldOutputTypes['redbox']['GenerationModelConnection']['brandId'];
+    createdAt: FieldOutputTypes['redbox']['GenerationModelConnection']['createdAt'];
+    createdBy: FieldOutputTypes['redbox']['GenerationModelConnection']['createdBy'];
+    dataPolicy: FieldOutputTypes['redbox']['GenerationModelConnection']['dataPolicy'];
+    deletionClaim: FieldOutputTypes['redbox']['GenerationModelConnection']['deletionClaim'];
+    enabled: FieldOutputTypes['redbox']['GenerationModelConnection']['enabled'];
+    endpoint: FieldOutputTypes['redbox']['GenerationModelConnection']['endpoint'];
+    id: FieldOutputTypes['redbox']['GenerationModelConnection']['id'];
+    key: FieldOutputTypes['redbox']['GenerationModelConnection']['key'];
+    lastHealthCheckedAt: FieldOutputTypes['redbox']['GenerationModelConnection']['lastHealthCheckedAt'];
+    lastHealthStatus: FieldOutputTypes['redbox']['GenerationModelConnection']['lastHealthStatus'];
+    name: FieldOutputTypes['redbox']['GenerationModelConnection']['name'];
+    nameLower: FieldOutputTypes['redbox']['GenerationModelConnection']['nameLower'];
+    nonSecretHeaders: FieldOutputTypes['redbox']['GenerationModelConnection']['nonSecretHeaders'];
+    secretRef: FieldOutputTypes['redbox']['GenerationModelConnection']['secretRef'];
+    timeoutMs: FieldOutputTypes['redbox']['GenerationModelConnection']['timeoutMs'];
+    updatedAt: FieldOutputTypes['redbox']['GenerationModelConnection']['updatedAt'];
+    updatedBy: FieldOutputTypes['redbox']['GenerationModelConnection']['updatedBy'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_GenerationModelDeployment = {
+    brandId: FieldOutputTypes['redbox']['GenerationModelDeployment']['brandId'];
+    capabilitySnapshot: FieldOutputTypes['redbox']['GenerationModelDeployment']['capabilitySnapshot'];
+    connectionId: FieldOutputTypes['redbox']['GenerationModelDeployment']['connectionId'];
+    contentHash: FieldOutputTypes['redbox']['GenerationModelDeployment']['contentHash'];
+    createdAt: FieldOutputTypes['redbox']['GenerationModelDeployment']['createdAt'];
+    createdBy: FieldOutputTypes['redbox']['GenerationModelDeployment']['createdBy'];
+    id: FieldOutputTypes['redbox']['GenerationModelDeployment']['id'];
+    key: FieldOutputTypes['redbox']['GenerationModelDeployment']['key'];
+    modelId: FieldOutputTypes['redbox']['GenerationModelDeployment']['modelId'];
+    name: FieldOutputTypes['redbox']['GenerationModelDeployment']['name'];
+    parameters: FieldOutputTypes['redbox']['GenerationModelDeployment']['parameters'];
+    publishedAt: FieldOutputTypes['redbox']['GenerationModelDeployment']['publishedAt'];
+    publishedBy: FieldOutputTypes['redbox']['GenerationModelDeployment']['publishedBy'];
+    requiredCapabilities: FieldOutputTypes['redbox']['GenerationModelDeployment']['requiredCapabilities'];
+    routingPolicy: FieldOutputTypes['redbox']['GenerationModelDeployment']['routingPolicy'];
+    status: FieldOutputTypes['redbox']['GenerationModelDeployment']['status'];
+    updatedAt: FieldOutputTypes['redbox']['GenerationModelDeployment']['updatedAt'];
+    version: FieldOutputTypes['redbox']['GenerationModelDeployment']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_GenerationProfile = {
+    brandId: FieldOutputTypes['redbox']['GenerationProfile']['brandId'];
+    createdAt: FieldOutputTypes['redbox']['GenerationProfile']['createdAt'];
+    createdBy: FieldOutputTypes['redbox']['GenerationProfile']['createdBy'];
+    description: FieldOutputTypes['redbox']['GenerationProfile']['description'];
+    enabled: FieldOutputTypes['redbox']['GenerationProfile']['enabled'];
+    id: FieldOutputTypes['redbox']['GenerationProfile']['id'];
+    key: FieldOutputTypes['redbox']['GenerationProfile']['key'];
+    latestVersionId: FieldOutputTypes['redbox']['GenerationProfile']['latestVersionId'];
+    name: FieldOutputTypes['redbox']['GenerationProfile']['name'];
+    nameLower: FieldOutputTypes['redbox']['GenerationProfile']['nameLower'];
+    publishedVersionId: FieldOutputTypes['redbox']['GenerationProfile']['publishedVersionId'];
+    updatedAt: FieldOutputTypes['redbox']['GenerationProfile']['updatedAt'];
+    updatedBy: FieldOutputTypes['redbox']['GenerationProfile']['updatedBy'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_GenerationProfileVersion = {
+    brandId: FieldOutputTypes['redbox']['GenerationProfileVersion']['brandId'];
+    contentHash: FieldOutputTypes['redbox']['GenerationProfileVersion']['contentHash'];
+    createdAt: FieldOutputTypes['redbox']['GenerationProfileVersion']['createdAt'];
+    createdBy: FieldOutputTypes['redbox']['GenerationProfileVersion']['createdBy'];
+    definition: FieldOutputTypes['redbox']['GenerationProfileVersion']['definition'];
+    id: FieldOutputTypes['redbox']['GenerationProfileVersion']['id'];
+    profileId: FieldOutputTypes['redbox']['GenerationProfileVersion']['profileId'];
+    publishedAt: FieldOutputTypes['redbox']['GenerationProfileVersion']['publishedAt'];
+    publishedBy: FieldOutputTypes['redbox']['GenerationProfileVersion']['publishedBy'];
+    retiredAt: FieldOutputTypes['redbox']['GenerationProfileVersion']['retiredAt'];
+    retiredBy: FieldOutputTypes['redbox']['GenerationProfileVersion']['retiredBy'];
+    schemaVersion: FieldOutputTypes['redbox']['GenerationProfileVersion']['schemaVersion'];
+    status: FieldOutputTypes['redbox']['GenerationProfileVersion']['status'];
+    updatedAt: FieldOutputTypes['redbox']['GenerationProfileVersion']['updatedAt'];
+    version: FieldOutputTypes['redbox']['GenerationProfileVersion']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_GenerationRun = {
+    actualModel: FieldOutputTypes['redbox']['GenerationRun']['actualModel'];
+    actualProvider: FieldOutputTypes['redbox']['GenerationRun']['actualProvider'];
+    admissionPending: FieldOutputTypes['redbox']['GenerationRun']['admissionPending'];
+    artifactExpiresAt: FieldOutputTypes['redbox']['GenerationRun']['artifactExpiresAt'];
+    attemptCount: FieldOutputTypes['redbox']['GenerationRun']['attemptCount'];
+    bindingId: FieldOutputTypes['redbox']['GenerationRun']['bindingId'];
+    brandId: FieldOutputTypes['redbox']['GenerationRun']['brandId'];
+    cancelRequestedAt: FieldOutputTypes['redbox']['GenerationRun']['cancelRequestedAt'];
+    candidateDigest: FieldOutputTypes['redbox']['GenerationRun']['candidateDigest'];
+    candidateSummary: FieldOutputTypes['redbox']['GenerationRun']['candidateSummary'];
+    commitAppliedFieldIds: FieldOutputTypes['redbox']['GenerationRun']['commitAppliedFieldIds'];
+    commitLeaseExpiresAt: FieldOutputTypes['redbox']['GenerationRun']['commitLeaseExpiresAt'];
+    commitReviewedFieldIds: FieldOutputTypes['redbox']['GenerationRun']['commitReviewedFieldIds'];
+    commitStartedAt: FieldOutputTypes['redbox']['GenerationRun']['commitStartedAt'];
+    commitToken: FieldOutputTypes['redbox']['GenerationRun']['commitToken'];
+    committedAt: FieldOutputTypes['redbox']['GenerationRun']['committedAt'];
+    completedAt: FieldOutputTypes['redbox']['GenerationRun']['completedAt'];
+    createdAt: FieldOutputTypes['redbox']['GenerationRun']['createdAt'];
+    diagnosticRetentionDays: FieldOutputTypes['redbox']['GenerationRun']['diagnosticRetentionDays'];
+    errorCode: FieldOutputTypes['redbox']['GenerationRun']['errorCode'];
+    errorSummary: FieldOutputTypes['redbox']['GenerationRun']['errorSummary'];
+    id: FieldOutputTypes['redbox']['GenerationRun']['id'];
+    initiatedByUserId: FieldOutputTypes['redbox']['GenerationRun']['initiatedByUserId'];
+    initiatedByUsername: FieldOutputTypes['redbox']['GenerationRun']['initiatedByUsername'];
+    inputDigest: FieldOutputTypes['redbox']['GenerationRun']['inputDigest'];
+    knowledgeCollectionVersionIds: FieldOutputTypes['redbox']['GenerationRun']['knowledgeCollectionVersionIds'];
+    lastHeartbeatAt: FieldOutputTypes['redbox']['GenerationRun']['lastHeartbeatAt'];
+    modelDeploymentId: FieldOutputTypes['redbox']['GenerationRun']['modelDeploymentId'];
+    phase: FieldOutputTypes['redbox']['GenerationRun']['phase'];
+    profileVersionId: FieldOutputTypes['redbox']['GenerationRun']['profileVersionId'];
+    queueJobId: FieldOutputTypes['redbox']['GenerationRun']['queueJobId'];
+    queuedAt: FieldOutputTypes['redbox']['GenerationRun']['queuedAt'];
+    requestedModel: FieldOutputTypes['redbox']['GenerationRun']['requestedModel'];
+    requestedProvider: FieldOutputTypes['redbox']['GenerationRun']['requestedProvider'];
+    retryable: FieldOutputTypes['redbox']['GenerationRun']['retryable'];
+    routerMetadata: FieldOutputTypes['redbox']['GenerationRun']['routerMetadata'];
+    sourceRefs: FieldOutputTypes['redbox']['GenerationRun']['sourceRefs'];
+    startedAt: FieldOutputTypes['redbox']['GenerationRun']['startedAt'];
+    status: FieldOutputTypes['redbox']['GenerationRun']['status'];
+    targetDescriptor: FieldOutputTypes['redbox']['GenerationRun']['targetDescriptor'];
+    updatedAt: FieldOutputTypes['redbox']['GenerationRun']['updatedAt'];
+    usage: FieldOutputTypes['redbox']['GenerationRun']['usage'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_GenerationRunArtifact = {
+    authTag: FieldOutputTypes['redbox']['GenerationRunArtifact']['authTag'];
+    brandId: FieldOutputTypes['redbox']['GenerationRunArtifact']['brandId'];
+    ciphertext: FieldOutputTypes['redbox']['GenerationRunArtifact']['ciphertext'];
+    contentKinds: FieldOutputTypes['redbox']['GenerationRunArtifact']['contentKinds'];
+    createdAt: FieldOutputTypes['redbox']['GenerationRunArtifact']['createdAt'];
+    encryptionKeyId: FieldOutputTypes['redbox']['GenerationRunArtifact']['encryptionKeyId'];
+    expiresAt: FieldOutputTypes['redbox']['GenerationRunArtifact']['expiresAt'];
+    expiresAtDate: FieldOutputTypes['redbox']['GenerationRunArtifact']['expiresAtDate'];
+    id: FieldOutputTypes['redbox']['GenerationRunArtifact']['id'];
+    iv: FieldOutputTypes['redbox']['GenerationRunArtifact']['iv'];
+    payloadVersion: FieldOutputTypes['redbox']['GenerationRunArtifact']['payloadVersion'];
+    runId: FieldOutputTypes['redbox']['GenerationRunArtifact']['runId'];
+    updatedAt: FieldOutputTypes['redbox']['GenerationRunArtifact']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
   export type redbox_HarvestRecordEvent = {
@@ -746,6 +1042,77 @@ export namespace Models {
     updatedAt: FieldOutputTypes['redbox']['IntegrationAudit']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
+  export type redbox_KnowledgeChunk = {
+    brandId: FieldOutputTypes['redbox']['KnowledgeChunk']['brandId'];
+    chunkKey: FieldOutputTypes['redbox']['KnowledgeChunk']['chunkKey'];
+    collectionVersionId: FieldOutputTypes['redbox']['KnowledgeChunk']['collectionVersionId'];
+    content: FieldOutputTypes['redbox']['KnowledgeChunk']['content'];
+    contentHash: FieldOutputTypes['redbox']['KnowledgeChunk']['contentHash'];
+    createdAt: FieldOutputTypes['redbox']['KnowledgeChunk']['createdAt'];
+    documentId: FieldOutputTypes['redbox']['KnowledgeChunk']['documentId'];
+    heading: FieldOutputTypes['redbox']['KnowledgeChunk']['heading'];
+    id: FieldOutputTypes['redbox']['KnowledgeChunk']['id'];
+    ordinal: FieldOutputTypes['redbox']['KnowledgeChunk']['ordinal'];
+    retrievalMetadata: FieldOutputTypes['redbox']['KnowledgeChunk']['retrievalMetadata'];
+    tags: FieldOutputTypes['redbox']['KnowledgeChunk']['tags'];
+    updatedAt: FieldOutputTypes['redbox']['KnowledgeChunk']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_KnowledgeCollection = {
+    brandId: FieldOutputTypes['redbox']['KnowledgeCollection']['brandId'];
+    createdAt: FieldOutputTypes['redbox']['KnowledgeCollection']['createdAt'];
+    createdBy: FieldOutputTypes['redbox']['KnowledgeCollection']['createdBy'];
+    description: FieldOutputTypes['redbox']['KnowledgeCollection']['description'];
+    enabled: FieldOutputTypes['redbox']['KnowledgeCollection']['enabled'];
+    id: FieldOutputTypes['redbox']['KnowledgeCollection']['id'];
+    key: FieldOutputTypes['redbox']['KnowledgeCollection']['key'];
+    latestVersionId: FieldOutputTypes['redbox']['KnowledgeCollection']['latestVersionId'];
+    name: FieldOutputTypes['redbox']['KnowledgeCollection']['name'];
+    nameLower: FieldOutputTypes['redbox']['KnowledgeCollection']['nameLower'];
+    publishedVersionId: FieldOutputTypes['redbox']['KnowledgeCollection']['publishedVersionId'];
+    updatedAt: FieldOutputTypes['redbox']['KnowledgeCollection']['updatedAt'];
+    updatedBy: FieldOutputTypes['redbox']['KnowledgeCollection']['updatedBy'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_KnowledgeCollectionVersion = {
+    brandId: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['brandId'];
+    collectionId: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['collectionId'];
+    contentHash: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['contentHash'];
+    createdAt: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['createdAt'];
+    createdBy: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['createdBy'];
+    id: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['id'];
+    manifest: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['manifest'];
+    publishedAt: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['publishedAt'];
+    publishedBy: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['publishedBy'];
+    retiredAt: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['retiredAt'];
+    retiredBy: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['retiredBy'];
+    retrievalStrategy: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['retrievalStrategy'];
+    status: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['status'];
+    updatedAt: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['updatedAt'];
+    version: FieldOutputTypes['redbox']['KnowledgeCollectionVersion']['version'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_KnowledgeDocument = {
+    authority: FieldOutputTypes['redbox']['KnowledgeDocument']['authority'];
+    brandId: FieldOutputTypes['redbox']['KnowledgeDocument']['brandId'];
+    classification: FieldOutputTypes['redbox']['KnowledgeDocument']['classification'];
+    collectionVersionId: FieldOutputTypes['redbox']['KnowledgeDocument']['collectionVersionId'];
+    content: FieldOutputTypes['redbox']['KnowledgeDocument']['content'];
+    contentHash: FieldOutputTypes['redbox']['KnowledgeDocument']['contentHash'];
+    createdAt: FieldOutputTypes['redbox']['KnowledgeDocument']['createdAt'];
+    documentKey: FieldOutputTypes['redbox']['KnowledgeDocument']['documentKey'];
+    effectiveFrom: FieldOutputTypes['redbox']['KnowledgeDocument']['effectiveFrom'];
+    effectiveTo: FieldOutputTypes['redbox']['KnowledgeDocument']['effectiveTo'];
+    id: FieldOutputTypes['redbox']['KnowledgeDocument']['id'];
+    mediaType: FieldOutputTypes['redbox']['KnowledgeDocument']['mediaType'];
+    ordinal: FieldOutputTypes['redbox']['KnowledgeDocument']['ordinal'];
+    owner: FieldOutputTypes['redbox']['KnowledgeDocument']['owner'];
+    sourceUri: FieldOutputTypes['redbox']['KnowledgeDocument']['sourceUri'];
+    tags: FieldOutputTypes['redbox']['KnowledgeDocument']['tags'];
+    title: FieldOutputTypes['redbox']['KnowledgeDocument']['title'];
+    updatedAt: FieldOutputTypes['redbox']['KnowledgeDocument']['updatedAt'];
+    readonly [RelationKeys]?: never;
+  };
   export type redbox_Migration = {
     appVersion: FieldOutputTypes['redbox']['Migration']['appVersion'];
     createdAt: FieldOutputTypes['redbox']['Migration']['createdAt'];
@@ -763,7 +1130,9 @@ export namespace Models {
     branding: FieldOutputTypes['redbox']['NamedQuery']['branding'];
     collectionName: FieldOutputTypes['redbox']['NamedQuery']['collectionName'];
     createdAt: FieldOutputTypes['redbox']['NamedQuery']['createdAt'];
+    description: FieldOutputTypes['redbox']['NamedQuery']['description'];
     expandRelations: FieldOutputTypes['redbox']['NamedQuery']['expandRelations'];
+    graphql: FieldOutputTypes['redbox']['NamedQuery']['graphql'];
     id: FieldOutputTypes['redbox']['NamedQuery']['id'];
     key: FieldOutputTypes['redbox']['NamedQuery']['key'];
     mongoQuery: FieldOutputTypes['redbox']['NamedQuery']['mongoQuery'];
@@ -772,6 +1141,7 @@ export namespace Models {
     relatedRecordFilters: FieldOutputTypes['redbox']['NamedQuery']['relatedRecordFilters'];
     resultObjectMapping: FieldOutputTypes['redbox']['NamedQuery']['resultObjectMapping'];
     sort: FieldOutputTypes['redbox']['NamedQuery']['sort'];
+    source: FieldOutputTypes['redbox']['NamedQuery']['source'];
     updatedAt: FieldOutputTypes['redbox']['NamedQuery']['updatedAt'];
     readonly [RelationKeys]?: never;
   };
@@ -839,6 +1209,7 @@ export namespace Models {
     recordVersion: FieldOutputTypes['redbox']['Record']['recordVersion'];
     redboxOid: FieldOutputTypes['redbox']['Record']['redboxOid'];
     revision: FieldOutputTypes['redbox']['Record']['revision'];
+    savedRevisionHookIntent: FieldOutputTypes['redbox']['Record']['savedRevisionHookIntent'];
     updatedAt: FieldOutputTypes['redbox']['Record']['updatedAt'];
     workflow_extra: FieldOutputTypes['redbox']['Record']['workflow_extra'];
     workflow_stage: FieldOutputTypes['redbox']['Record']['workflow_stage'];
@@ -866,6 +1237,22 @@ export namespace Models {
     incarnationId: FieldOutputTypes['redbox']['RecordIdentity']['incarnationId'];
     present: FieldOutputTypes['redbox']['RecordIdentity']['present'];
     redboxOid: FieldOutputTypes['redbox']['RecordIdentity']['redboxOid'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_RecordRenditionJob = {
+    artifactId: FieldOutputTypes['redbox']['RecordRenditionJob']['artifactId'];
+    attempts: FieldOutputTypes['redbox']['RecordRenditionJob']['attempts'];
+    brandId: FieldOutputTypes['redbox']['RecordRenditionJob']['brandId'];
+    fileId: FieldOutputTypes['redbox']['RecordRenditionJob']['fileId'];
+    id: FieldOutputTypes['redbox']['RecordRenditionJob']['id'];
+    leaseId: FieldOutputTypes['redbox']['RecordRenditionJob']['leaseId'];
+    leaseUntil: FieldOutputTypes['redbox']['RecordRenditionJob']['leaseUntil'];
+    oid: FieldOutputTypes['redbox']['RecordRenditionJob']['oid'];
+    renderOptions: FieldOutputTypes['redbox']['RecordRenditionJob']['renderOptions'];
+    rendition: FieldOutputTypes['redbox']['RecordRenditionJob']['rendition'];
+    retiredArtifactIds: FieldOutputTypes['redbox']['RecordRenditionJob']['retiredArtifactIds'];
+    revision: FieldOutputTypes['redbox']['RecordRenditionJob']['revision'];
+    status: FieldOutputTypes['redbox']['RecordRenditionJob']['status'];
     readonly [RelationKeys]?: never;
   };
   export type redbox_RecordSchemaArtifact = {
@@ -903,24 +1290,31 @@ export namespace Models {
     concurrentModification: FieldOutputTypes['redbox']['RecordType']['concurrentModification'];
     createdAt: FieldOutputTypes['redbox']['RecordType']['createdAt'];
     dashboard: FieldOutputTypes['redbox']['RecordType']['dashboard'];
+    definitionSettings: FieldOutputTypes['redbox']['RecordType']['definitionSettings'];
+    deleteRoles: FieldOutputTypes['redbox']['RecordType']['deleteRoles'];
     hooks: FieldOutputTypes['redbox']['RecordType']['hooks'];
     id: FieldOutputTypes['redbox']['RecordType']['id'];
+    integrationStatus: FieldOutputTypes['redbox']['RecordType']['integrationStatus'];
     key: FieldOutputTypes['redbox']['RecordType']['key'];
     name: FieldOutputTypes['redbox']['RecordType']['name'];
+    packageName: FieldOutputTypes['redbox']['RecordType']['packageName'];
     packageType: FieldOutputTypes['redbox']['RecordType']['packageType'];
     recordSchema: FieldOutputTypes['redbox']['RecordType']['recordSchema'];
     recordValidation: FieldOutputTypes['redbox']['RecordType']['recordValidation'];
+    refreshManaged: FieldOutputTypes['redbox']['RecordType']['refreshManaged'];
     relatedTo: FieldOutputTypes['redbox']['RecordType']['relatedTo'];
     searchCore: FieldOutputTypes['redbox']['RecordType']['searchCore'];
     searchFilters: FieldOutputTypes['redbox']['RecordType']['searchFilters'];
     searchable: FieldOutputTypes['redbox']['RecordType']['searchable'];
     transferResponsibility: FieldOutputTypes['redbox']['RecordType']['transferResponsibility'];
     updatedAt: FieldOutputTypes['redbox']['RecordType']['updatedAt'];
+    workflowGuards: FieldOutputTypes['redbox']['RecordType']['workflowGuards'];
     readonly [RelationKeys]?: never;
   };
   export type redbox_Role = {
     branding: FieldOutputTypes['redbox']['Role']['branding'];
     createdAt: FieldOutputTypes['redbox']['Role']['createdAt'];
+    description: FieldOutputTypes['redbox']['Role']['description'];
     id: FieldOutputTypes['redbox']['Role']['id'];
     name: FieldOutputTypes['redbox']['Role']['name'];
     updatedAt: FieldOutputTypes['redbox']['Role']['updatedAt'];
@@ -930,6 +1324,17 @@ export namespace Models {
     id: FieldOutputTypes['redbox']['RoleMembership']['id'];
     role_users: FieldOutputTypes['redbox']['RoleMembership']['role_users'];
     user_roles: FieldOutputTypes['redbox']['RoleMembership']['user_roles'];
+    readonly [RelationKeys]?: never;
+  };
+  export type redbox_SavedGrid = {
+    brandId: FieldOutputTypes['redbox']['SavedGrid']['brandId'];
+    createdAt: FieldOutputTypes['redbox']['SavedGrid']['createdAt'];
+    definition: FieldOutputTypes['redbox']['SavedGrid']['definition'];
+    id: FieldOutputTypes['redbox']['SavedGrid']['id'];
+    portal: FieldOutputTypes['redbox']['SavedGrid']['portal'];
+    revision: FieldOutputTypes['redbox']['SavedGrid']['revision'];
+    updatedAt: FieldOutputTypes['redbox']['SavedGrid']['updatedAt'];
+    updatedBy: FieldOutputTypes['redbox']['SavedGrid']['updatedBy'];
     readonly [RelationKeys]?: never;
   };
   export type redbox_SecurityEvent = {
@@ -1076,6 +1481,7 @@ export namespace Models {
     id: FieldOutputTypes['redbox']['WorkflowStep']['id'];
     name: FieldOutputTypes['redbox']['WorkflowStep']['name'];
     recordType: FieldOutputTypes['redbox']['WorkflowStep']['recordType'];
+    refreshManaged: FieldOutputTypes['redbox']['WorkflowStep']['refreshManaged'];
     starting: FieldOutputTypes['redbox']['WorkflowStep']['starting'];
     updatedAt: FieldOutputTypes['redbox']['WorkflowStep']['updatedAt'];
     readonly [RelationKeys]?: never;
@@ -1134,7 +1540,14 @@ export declare const models: {
     DashboardConfiguration: Models.redbox_DashboardConfiguration;
     DashboardType: Models.redbox_DashboardType;
     DeletedRecord: Models.redbox_DeletedRecord;
+    EmailTemplate: Models.redbox_EmailTemplate;
+    EmailTemplateDraft: Models.redbox_EmailTemplateDraft;
+    EmailTemplateDraftRevision: Models.redbox_EmailTemplateDraftRevision;
+    EmailTemplateHistory: Models.redbox_EmailTemplateHistory;
+    EmailTemplateLifecycleHead: Models.redbox_EmailTemplateLifecycleHead;
+    EmailTemplateReconciliation: Models.redbox_EmailTemplateReconciliation;
     ExportJob: Models.redbox_ExportJob;
+    FigshareAdminPreview: Models.redbox_FigshareAdminPreview;
     FigshareSync: Models.redbox_FigshareSync;
     FigshareVocabularyCategory: Models.redbox_FigshareVocabularyCategory;
     FigshareVocabularyCrosswalk: Models.redbox_FigshareVocabularyCrosswalk;
@@ -1142,12 +1555,24 @@ export declare const models: {
     FigshareVocabularySource: Models.redbox_FigshareVocabularySource;
     FigshareVocabularySyncRun: Models.redbox_FigshareVocabularySyncRun;
     Form: Models.redbox_Form;
+    GenerationBinding: Models.redbox_GenerationBinding;
+    GenerationFieldProvenance: Models.redbox_GenerationFieldProvenance;
+    GenerationModelConnection: Models.redbox_GenerationModelConnection;
+    GenerationModelDeployment: Models.redbox_GenerationModelDeployment;
+    GenerationProfile: Models.redbox_GenerationProfile;
+    GenerationProfileVersion: Models.redbox_GenerationProfileVersion;
+    GenerationRun: Models.redbox_GenerationRun;
+    GenerationRunArtifact: Models.redbox_GenerationRunArtifact;
     HarvestRecordEvent: Models.redbox_HarvestRecordEvent;
     HarvestRun: Models.redbox_HarvestRun;
     HarvestRunChunk: Models.redbox_HarvestRunChunk;
     I18nBundle: Models.redbox_I18nBundle;
     I18nTranslation: Models.redbox_I18nTranslation;
     IntegrationAudit: Models.redbox_IntegrationAudit;
+    KnowledgeChunk: Models.redbox_KnowledgeChunk;
+    KnowledgeCollection: Models.redbox_KnowledgeCollection;
+    KnowledgeCollectionVersion: Models.redbox_KnowledgeCollectionVersion;
+    KnowledgeDocument: Models.redbox_KnowledgeDocument;
     Migration: Models.redbox_Migration;
     NamedQuery: Models.redbox_NamedQuery;
     PathRule: Models.redbox_PathRule;
@@ -1155,11 +1580,13 @@ export declare const models: {
     Record: Models.redbox_Record;
     RecordAudit: Models.redbox_RecordAudit;
     RecordIdentity: Models.redbox_RecordIdentity;
+    RecordRenditionJob: Models.redbox_RecordRenditionJob;
     RecordSchemaArtifact: Models.redbox_RecordSchemaArtifact;
     RecordSchemaReference: Models.redbox_RecordSchemaReference;
     RecordType: Models.redbox_RecordType;
     Role: Models.redbox_Role;
     RoleMembership: Models.redbox_RoleMembership;
+    SavedGrid: Models.redbox_SavedGrid;
     SecurityEvent: Models.redbox_SecurityEvent;
     SiemDeliveryAttempt: Models.redbox_SiemDeliveryAttempt;
     ThemeConfig: Models.redbox_ThemeConfig;
@@ -1648,6 +2075,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly draftImages: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly draftRevision: {
                   readonly dataType: 'pg/float8';
                   readonly codecId: 'pg/float8@1';
@@ -1669,6 +2102,12 @@ type ContractBase = Omit<
                 readonly hash: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly imageCleanup: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -1761,6 +2200,12 @@ type ContractBase = Omit<
                 readonly hash: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly images: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -2044,6 +2489,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly deletedBy: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly deletedRecordMetadata: {
                   readonly dataType: 'pg/jsonb';
                   readonly codecId: 'pg/jsonb@1';
@@ -2105,6 +2556,414 @@ type ContractBase = Omit<
                   readonly name: 'deletedrecord_redboxOid_fkey';
                 },
               ];
+            };
+            readonly emailtemplate: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly body: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly defaultHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly format: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly revision: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly subject: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly templateId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly uid: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedByName: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly emailtemplatedraft: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly baseVersion: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly body: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly draftRevision: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly format: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly restoredFromVersion: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly subject: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly templateId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly uid: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedByName: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly emailtemplatedraftrevision: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly revision: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly emailtemplatehistory: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly actorDisplayName: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly actorId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly body: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly defaultHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly draftRevision: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly event: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly format: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly liveId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly previousLiveToken: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly restoredFromVersion: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly subject: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly templateId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly version: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly emailtemplatelifecyclehead: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly committedVersion: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly liveToken: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reservation: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly templateId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly version: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly emailtemplatereconciliation: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly actorDisplayName: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly actorId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly outcome: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly templateId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly version: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
             };
             readonly exportjob: {
               columns: {
@@ -2276,6 +3135,86 @@ type ContractBase = Omit<
               indexes: readonly [];
               foreignKeys: readonly [];
             };
+            readonly figshareadminpreview: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly action: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly claimedAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly expiresAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly nonce: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly oid: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly outcome: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly retainUntil: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly review: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly state: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly userId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
             readonly figsharesync: {
               columns: {
                 readonly _id: {
@@ -2302,6 +3241,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly articleKey: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly audit: {
                   readonly dataType: 'pg/jsonb';
                   readonly codecId: 'pg/jsonb@1';
@@ -2317,6 +3262,12 @@ type ContractBase = Omit<
                 readonly binding: {
                   readonly dataType: 'pg/jsonb';
                   readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly bindingConflict: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -2404,6 +3355,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly namespaceKey: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly nextActionAt: {
                   readonly dataType: 'pg/float8';
                   readonly codecId: 'pg/float8@1';
@@ -2419,6 +3376,12 @@ type ContractBase = Omit<
                 readonly oid: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly pendingMetadata: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -2814,6 +3777,18 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly lastScheduleAttemptAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly lastScheduleStatus: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly lastSyncRun: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -2826,6 +3801,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly nextSyncAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly remoteHash: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -2833,6 +3814,18 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly scope: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly settingsRevision: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly syncSchedule: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
@@ -3083,6 +4076,1066 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly refreshManaged: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly generationbinding: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly action: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly allowMultipleTargetsPerSource: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly allowedRoles: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly description: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly enabled: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly key: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly maxSuccessfulRunsPerIntent: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly nameLower: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly profileId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly sourceModes: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly sourceRecordType: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly sourceRelationship: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly sourceValueMappings: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly sourceWorkflowStages: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly targetFormName: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly targetMode: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly targetRecordType: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly targetStartingWorkflowStage: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly generationfieldprovenance: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly candidateDigest: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly committedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly evidenceRefs: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly generatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly generatedValueHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly groundingState: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly metadataPointer: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly profileFieldId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly rationale: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reviewReasonCode: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reviewRequired: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reviewedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly reviewedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly runId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly targetRecordOid: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly generationmodelconnection: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly adapterId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly authStrategy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly dataPolicy: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly deletionClaim: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly enabled: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly endpoint: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly key: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly lastHealthCheckedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly lastHealthStatus: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly nameLower: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly nonSecretHeaders: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly secretRef: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly timeoutMs: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly generationmodeldeployment: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly capabilitySnapshot: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly connectionId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly contentHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly key: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly modelId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly parameters: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly publishedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly publishedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly requiredCapabilities: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly routingPolicy: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly version: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly generationprofile: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly description: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly enabled: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly key: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly latestVersionId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly nameLower: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly publishedVersionId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly generationprofileversion: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly contentHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly definition: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly profileId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly publishedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly publishedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly retiredAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly retiredBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly schemaVersion: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly version: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly generationrun: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly actualModel: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly actualProvider: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly admissionPending: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly artifactExpiresAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly attemptCount: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly bindingId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly cancelRequestedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly candidateDigest: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly candidateSummary: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly commitAppliedFieldIds: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly commitLeaseExpiresAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly commitReviewedFieldIds: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly commitStartedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly commitToken: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly committedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly completedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly diagnosticRetentionDays: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly errorCode: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly errorSummary: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly initiatedByUserId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly initiatedByUsername: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly inputDigest: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly knowledgeCollectionVersionIds: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly lastHeartbeatAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly modelDeploymentId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly phase: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly profileVersionId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly queueJobId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly queuedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly requestedModel: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly requestedProvider: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly retryable: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly routerMetadata: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly sourceRefs: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly startedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly targetDescriptor: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly usage: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly generationrunartifact: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly authTag: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly ciphertext: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly contentKinds: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly encryptionKeyId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly expiresAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly expiresAtDate: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly iv: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly payloadVersion: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly runId: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
@@ -3808,6 +5861,392 @@ type ContractBase = Omit<
               indexes: readonly [];
               foreignKeys: readonly [];
             };
+            readonly knowledgechunk: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly chunkKey: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly collectionVersionId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly content: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly contentHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly documentId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly heading: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly ordinal: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly retrievalMetadata: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly tags: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly knowledgecollection: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly description: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly enabled: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly key: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly latestVersionId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly nameLower: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly publishedVersionId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly knowledgecollectionversion: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly collectionId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly contentHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly manifest: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly publishedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly publishedBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly retiredAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly retiredBy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly retrievalStrategy: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly version: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly knowledgedocument: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly authority: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly classification: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly collectionVersionId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly content: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly contentHash: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly documentKey: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly effectiveFrom: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly effectiveTo: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly mediaType: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly ordinal: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly owner: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly sourceUri: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly tags: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly title: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
             readonly migration: {
               columns: {
                 readonly _id: {
@@ -3902,9 +6341,21 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly description: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly expandRelations: {
                   readonly dataType: 'pg/bool';
                   readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly graphql: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -3945,6 +6396,12 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly sort: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly source: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
@@ -4242,6 +6699,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly savedRevisionHookIntent: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly updatedAt: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -4395,6 +6858,92 @@ type ContractBase = Omit<
               };
               primaryKey: { readonly columns: readonly ['_id'] };
               uniques: readonly [{ readonly columns: readonly ['redboxOid'] }];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly recordrenditionjob: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly artifactId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly attempts: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly fileId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly leaseId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly leaseUntil: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly oid: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly renderOptions: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly rendition: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly retiredArtifactIds: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly revision: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly status: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
               indexes: readonly [];
               foreignKeys: readonly [];
             };
@@ -4590,7 +7139,25 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly definitionSettings: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly deleteRoles: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly hooks: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly integrationStatus: {
                   readonly dataType: 'pg/jsonb';
                   readonly codecId: 'pg/jsonb@1';
                   readonly nullable: true;
@@ -4603,6 +7170,12 @@ type ContractBase = Omit<
                   readonly many: false;
                 };
                 readonly name: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly packageName: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: true;
@@ -4623,6 +7196,12 @@ type ContractBase = Omit<
                 readonly recordValidation: {
                   readonly dataType: 'pg/jsonb';
                   readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly refreshManaged: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -4659,6 +7238,12 @@ type ContractBase = Omit<
                 readonly updatedAt: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly workflowGuards: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -4768,6 +7353,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly description: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly name: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -4803,6 +7394,62 @@ type ContractBase = Omit<
                 readonly user_roles: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+              };
+              primaryKey: { readonly columns: readonly ['_id'] };
+              uniques: readonly [];
+              indexes: readonly [];
+              foreignKeys: readonly [];
+            };
+            readonly savedgrid: {
+              columns: {
+                readonly _id: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly brandId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly createdAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly definition: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly portal: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly revision: {
+                  readonly dataType: 'pg/float8';
+                  readonly codecId: 'pg/float8@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedAt: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
+                readonly updatedBy: {
+                  readonly dataType: 'pg/jsonb';
+                  readonly codecId: 'pg/jsonb@1';
                   readonly nullable: true;
                   readonly many: false;
                 };
@@ -5592,6 +8239,12 @@ type ContractBase = Omit<
                   readonly nullable: true;
                   readonly many: false;
                 };
+                readonly refreshManaged: {
+                  readonly dataType: 'pg/bool';
+                  readonly codecId: 'pg/bool@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly starting: {
                   readonly dataType: 'pg/bool';
                   readonly codecId: 'pg/bool@1';
@@ -5861,7 +8514,35 @@ type ContractBase = Omit<
       readonly namespace: 'redbox' & NamespaceId;
       readonly model: 'DeletedRecord';
     };
+    readonly emailtemplate: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'EmailTemplate';
+    };
+    readonly emailtemplatedraft: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'EmailTemplateDraft';
+    };
+    readonly emailtemplatedraftrevision: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'EmailTemplateDraftRevision';
+    };
+    readonly emailtemplatehistory: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'EmailTemplateHistory';
+    };
+    readonly emailtemplatelifecyclehead: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'EmailTemplateLifecycleHead';
+    };
+    readonly emailtemplatereconciliation: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'EmailTemplateReconciliation';
+    };
     readonly exportjob: { readonly namespace: 'redbox' & NamespaceId; readonly model: 'ExportJob' };
+    readonly figshareadminpreview: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'FigshareAdminPreview';
+    };
     readonly figsharesync: {
       readonly namespace: 'redbox' & NamespaceId;
       readonly model: 'FigshareSync';
@@ -5887,6 +8568,38 @@ type ContractBase = Omit<
       readonly model: 'FigshareVocabularySyncRun';
     };
     readonly form: { readonly namespace: 'redbox' & NamespaceId; readonly model: 'Form' };
+    readonly generationbinding: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'GenerationBinding';
+    };
+    readonly generationfieldprovenance: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'GenerationFieldProvenance';
+    };
+    readonly generationmodelconnection: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'GenerationModelConnection';
+    };
+    readonly generationmodeldeployment: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'GenerationModelDeployment';
+    };
+    readonly generationprofile: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'GenerationProfile';
+    };
+    readonly generationprofileversion: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'GenerationProfileVersion';
+    };
+    readonly generationrun: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'GenerationRun';
+    };
+    readonly generationrunartifact: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'GenerationRunArtifact';
+    };
     readonly harvestrecordevent: {
       readonly namespace: 'redbox' & NamespaceId;
       readonly model: 'HarvestRecordEvent';
@@ -5911,6 +8624,22 @@ type ContractBase = Omit<
       readonly namespace: 'redbox' & NamespaceId;
       readonly model: 'IntegrationAudit';
     };
+    readonly knowledgechunk: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'KnowledgeChunk';
+    };
+    readonly knowledgecollection: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'KnowledgeCollection';
+    };
+    readonly knowledgecollectionversion: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'KnowledgeCollectionVersion';
+    };
+    readonly knowledgedocument: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'KnowledgeDocument';
+    };
     readonly migration: { readonly namespace: 'redbox' & NamespaceId; readonly model: 'Migration' };
     readonly namedquery: {
       readonly namespace: 'redbox' & NamespaceId;
@@ -5925,6 +8654,10 @@ type ContractBase = Omit<
     readonly recordidentity: {
       readonly namespace: 'redbox' & NamespaceId;
       readonly model: 'RecordIdentity';
+    };
+    readonly recordrenditionjob: {
+      readonly namespace: 'redbox' & NamespaceId;
+      readonly model: 'RecordRenditionJob';
     };
     readonly recordschemaartifact: {
       readonly namespace: 'redbox' & NamespaceId;
@@ -5944,6 +8677,7 @@ type ContractBase = Omit<
       readonly namespace: 'redbox' & NamespaceId;
       readonly model: 'RoleMembership';
     };
+    readonly savedgrid: { readonly namespace: 'redbox' & NamespaceId; readonly model: 'SavedGrid' };
     readonly securityevent: {
       readonly namespace: 'redbox' & NamespaceId;
       readonly model: 'SecurityEvent';
@@ -6383,6 +9117,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly draftImages: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly draftRevision: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
@@ -6402,6 +9140,10 @@ type ContractBase = Omit<
               readonly id: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly imageCleanup: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
               };
               readonly logo: {
                 readonly nullable: true;
@@ -6435,11 +9177,13 @@ type ContractBase = Omit<
               readonly fields: {
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly css: { readonly column: 'css' };
+                readonly draftImages: { readonly column: 'draftImages' };
                 readonly draftRevision: { readonly column: 'draftRevision' };
                 readonly draftTypeface: { readonly column: 'draftTypeface' };
                 readonly favicon: { readonly column: 'favicon' };
                 readonly hash: { readonly column: 'hash' };
                 readonly id: { readonly column: '_id' };
+                readonly imageCleanup: { readonly column: 'imageCleanup' };
                 readonly logo: { readonly column: 'logo' };
                 readonly name: { readonly column: 'name' };
                 readonly typeface: { readonly column: 'typeface' };
@@ -6483,6 +9227,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly images: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly restoredFromVersion: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
@@ -6517,6 +9265,7 @@ type ContractBase = Omit<
                 readonly dateCreated: { readonly column: 'dateCreated' };
                 readonly hash: { readonly column: 'hash' };
                 readonly id: { readonly column: '_id' };
+                readonly images: { readonly column: 'images' };
                 readonly restoredFromVersion: { readonly column: 'restoredFromVersion' };
                 readonly typeface: { readonly column: 'typeface' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
@@ -6733,6 +9482,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly deletedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly deletedRecordMetadata: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
@@ -6791,6 +9544,7 @@ type ContractBase = Omit<
                 readonly brandId: { readonly column: 'brandId' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly dateDeleted: { readonly column: 'dateDeleted' };
+                readonly deletedBy: { readonly column: 'deletedBy' };
                 readonly deletedRecordMetadata: { readonly column: 'deletedRecordMetadata' };
                 readonly id: { readonly column: '_id' };
                 readonly incarnationId: { readonly column: 'incarnationId' };
@@ -6800,6 +9554,372 @@ type ContractBase = Omit<
                 readonly redboxOid: { readonly column: 'redboxOid' };
                 readonly revision: { readonly column: 'revision' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
+              };
+            };
+          };
+          readonly EmailTemplate: {
+            readonly fields: {
+              readonly body: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly defaultHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly format: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly revision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly subject: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly uid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedByName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'emailtemplate';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly body: { readonly column: 'body' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly defaultHash: { readonly column: 'defaultHash' };
+                readonly format: { readonly column: 'format' };
+                readonly id: { readonly column: '_id' };
+                readonly revision: { readonly column: 'revision' };
+                readonly subject: { readonly column: 'subject' };
+                readonly templateId: { readonly column: 'templateId' };
+                readonly uid: { readonly column: 'uid' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly updatedBy: { readonly column: 'updatedBy' };
+                readonly updatedByName: { readonly column: 'updatedByName' };
+              };
+            };
+          };
+          readonly EmailTemplateDraft: {
+            readonly fields: {
+              readonly baseVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly body: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly draftRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly format: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly restoredFromVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly subject: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly uid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedByName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'emailtemplatedraft';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly baseVersion: { readonly column: 'baseVersion' };
+                readonly body: { readonly column: 'body' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly draftRevision: { readonly column: 'draftRevision' };
+                readonly format: { readonly column: 'format' };
+                readonly id: { readonly column: '_id' };
+                readonly restoredFromVersion: { readonly column: 'restoredFromVersion' };
+                readonly subject: { readonly column: 'subject' };
+                readonly templateId: { readonly column: 'templateId' };
+                readonly uid: { readonly column: 'uid' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly updatedBy: { readonly column: 'updatedBy' };
+                readonly updatedByName: { readonly column: 'updatedByName' };
+              };
+            };
+          };
+          readonly EmailTemplateDraftRevision: {
+            readonly fields: {
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly revision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'emailtemplatedraftrevision';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly id: { readonly column: '_id' };
+                readonly revision: { readonly column: 'revision' };
+              };
+            };
+          };
+          readonly EmailTemplateHistory: {
+            readonly fields: {
+              readonly actorDisplayName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly actorId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly body: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly defaultHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly draftRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly event: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly format: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly liveId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly previousLiveToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly restoredFromVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly subject: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'emailtemplatehistory';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly actorDisplayName: { readonly column: 'actorDisplayName' };
+                readonly actorId: { readonly column: 'actorId' };
+                readonly body: { readonly column: 'body' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly defaultHash: { readonly column: 'defaultHash' };
+                readonly draftRevision: { readonly column: 'draftRevision' };
+                readonly event: { readonly column: 'event' };
+                readonly format: { readonly column: 'format' };
+                readonly id: { readonly column: '_id' };
+                readonly liveId: { readonly column: 'liveId' };
+                readonly previousLiveToken: { readonly column: 'previousLiveToken' };
+                readonly restoredFromVersion: { readonly column: 'restoredFromVersion' };
+                readonly subject: { readonly column: 'subject' };
+                readonly templateId: { readonly column: 'templateId' };
+                readonly version: { readonly column: 'version' };
+              };
+            };
+          };
+          readonly EmailTemplateLifecycleHead: {
+            readonly fields: {
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly committedVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly liveToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly reservation: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'emailtemplatelifecyclehead';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly brandId: { readonly column: 'brandId' };
+                readonly committedVersion: { readonly column: 'committedVersion' };
+                readonly id: { readonly column: '_id' };
+                readonly liveToken: { readonly column: 'liveToken' };
+                readonly reservation: { readonly column: 'reservation' };
+                readonly templateId: { readonly column: 'templateId' };
+                readonly version: { readonly column: 'version' };
+              };
+            };
+          };
+          readonly EmailTemplateReconciliation: {
+            readonly fields: {
+              readonly actorDisplayName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly actorId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly outcome: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly templateId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'emailtemplatereconciliation';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly actorDisplayName: { readonly column: 'actorDisplayName' };
+                readonly actorId: { readonly column: 'actorId' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly id: { readonly column: '_id' };
+                readonly outcome: { readonly column: 'outcome' };
+                readonly templateId: { readonly column: 'templateId' };
+                readonly version: { readonly column: 'version' };
               };
             };
           };
@@ -6949,6 +10069,86 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly FigshareAdminPreview: {
+            readonly fields: {
+              readonly action: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly brandId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly claimedAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                };
+              };
+              readonly expiresAt: {
+                readonly nullable: false;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly nonce: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly oid: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly outcome: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly retainUntil: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                };
+              };
+              readonly review: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly state: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly userId: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'figshareadminpreview';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly action: { readonly column: 'action' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly claimedAt: { readonly column: 'claimedAt' };
+                readonly expiresAt: { readonly column: 'expiresAt' };
+                readonly id: { readonly column: '_id' };
+                readonly nonce: { readonly column: 'nonce' };
+                readonly oid: { readonly column: 'oid' };
+                readonly outcome: { readonly column: 'outcome' };
+                readonly retainUntil: { readonly column: 'retainUntil' };
+                readonly review: { readonly column: 'review' };
+                readonly state: { readonly column: 'state' };
+                readonly userId: { readonly column: 'userId' };
+              };
+            };
+          };
           readonly FigshareSync: {
             readonly fields: {
               readonly _present: {
@@ -6963,6 +10163,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly articleKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly audit: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
@@ -6974,6 +10178,10 @@ type ContractBase = Omit<
               readonly binding: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly bindingConflict: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
               readonly brandId: {
                 readonly nullable: true;
@@ -7035,6 +10243,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly namespaceKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly nextActionAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
@@ -7046,6 +10258,10 @@ type ContractBase = Omit<
               readonly oid: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly pendingMetadata: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
               };
               readonly publication: {
                 readonly nullable: true;
@@ -7092,9 +10308,11 @@ type ContractBase = Omit<
                 readonly _present: { readonly column: '_present' };
                 readonly accessible: { readonly column: 'accessible' };
                 readonly articleId: { readonly column: 'articleId' };
+                readonly articleKey: { readonly column: 'articleKey' };
                 readonly audit: { readonly column: 'audit' };
                 readonly auditClosed: { readonly column: 'auditClosed' };
                 readonly binding: { readonly column: 'binding' };
+                readonly bindingConflict: { readonly column: 'bindingConflict' };
                 readonly brandId: { readonly column: 'brandId' };
                 readonly checkpoints: { readonly column: 'checkpoints' };
                 readonly corrections: { readonly column: 'corrections' };
@@ -7110,9 +10328,11 @@ type ContractBase = Omit<
                 readonly leaseOwner: { readonly column: 'leaseOwner' };
                 readonly leaseUntil: { readonly column: 'leaseUntil' };
                 readonly namespace: { readonly column: 'namespace' };
+                readonly namespaceKey: { readonly column: 'namespaceKey' };
                 readonly nextActionAt: { readonly column: 'nextActionAt' };
                 readonly observedAt: { readonly column: 'observedAt' };
                 readonly oid: { readonly column: 'oid' };
+                readonly pendingMetadata: { readonly column: 'pendingMetadata' };
                 readonly publication: { readonly column: 'publication' };
                 readonly publicationAuditKey: { readonly column: 'publicationAuditKey' };
                 readonly publish: { readonly column: 'publish' };
@@ -7407,6 +10627,14 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly lastScheduleAttemptAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly lastScheduleStatus: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly lastSyncRun: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -7415,11 +10643,23 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly nextSyncAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly remoteHash: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly scope: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly settingsRevision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly syncSchedule: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
@@ -7453,10 +10693,15 @@ type ContractBase = Omit<
                 readonly createdBy: { readonly column: 'createdBy' };
                 readonly displayName: { readonly column: 'displayName' };
                 readonly id: { readonly column: '_id' };
+                readonly lastScheduleAttemptAt: { readonly column: 'lastScheduleAttemptAt' };
+                readonly lastScheduleStatus: { readonly column: 'lastScheduleStatus' };
                 readonly lastSyncRun: { readonly column: 'lastSyncRun' };
                 readonly lastSyncedAt: { readonly column: 'lastSyncedAt' };
+                readonly nextSyncAt: { readonly column: 'nextSyncAt' };
                 readonly remoteHash: { readonly column: 'remoteHash' };
                 readonly scope: { readonly column: 'scope' };
+                readonly settingsRevision: { readonly column: 'settingsRevision' };
+                readonly syncSchedule: { readonly column: 'syncSchedule' };
                 readonly taxonomyId: { readonly column: 'taxonomyId' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly updatedBy: { readonly column: 'updatedBy' };
@@ -7646,6 +10891,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly refreshManaged: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -7662,6 +10911,931 @@ type ContractBase = Omit<
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly id: { readonly column: '_id' };
                 readonly name: { readonly column: 'name' };
+                readonly refreshManaged: { readonly column: 'refreshManaged' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+              };
+            };
+          };
+          readonly GenerationBinding: {
+            readonly fields: {
+              readonly action: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly allowMultipleTargetsPerSource: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly allowedRoles: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly enabled: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly maxSuccessfulRunsPerIntent: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly nameLower: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly profileId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly sourceModes: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly sourceRecordType: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly sourceRelationship: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly sourceValueMappings: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly sourceWorkflowStages: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly targetFormName: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly targetMode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly targetRecordType: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly targetStartingWorkflowStage: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'generationbinding';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly action: { readonly column: 'action' };
+                readonly allowMultipleTargetsPerSource: {
+                  readonly column: 'allowMultipleTargetsPerSource';
+                };
+                readonly allowedRoles: { readonly column: 'allowedRoles' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly createdBy: { readonly column: 'createdBy' };
+                readonly description: { readonly column: 'description' };
+                readonly enabled: { readonly column: 'enabled' };
+                readonly id: { readonly column: '_id' };
+                readonly key: { readonly column: 'key' };
+                readonly maxSuccessfulRunsPerIntent: {
+                  readonly column: 'maxSuccessfulRunsPerIntent';
+                };
+                readonly name: { readonly column: 'name' };
+                readonly nameLower: { readonly column: 'nameLower' };
+                readonly profileId: { readonly column: 'profileId' };
+                readonly sourceModes: { readonly column: 'sourceModes' };
+                readonly sourceRecordType: { readonly column: 'sourceRecordType' };
+                readonly sourceRelationship: { readonly column: 'sourceRelationship' };
+                readonly sourceValueMappings: { readonly column: 'sourceValueMappings' };
+                readonly sourceWorkflowStages: { readonly column: 'sourceWorkflowStages' };
+                readonly targetFormName: { readonly column: 'targetFormName' };
+                readonly targetMode: { readonly column: 'targetMode' };
+                readonly targetRecordType: { readonly column: 'targetRecordType' };
+                readonly targetStartingWorkflowStage: {
+                  readonly column: 'targetStartingWorkflowStage';
+                };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly updatedBy: { readonly column: 'updatedBy' };
+              };
+            };
+          };
+          readonly GenerationFieldProvenance: {
+            readonly fields: {
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly candidateDigest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly committedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly evidenceRefs: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly generatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly generatedValueHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly groundingState: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly metadataPointer: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly profileFieldId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly rationale: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly reviewReasonCode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly reviewRequired: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly reviewedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly reviewedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly runId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly targetRecordOid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'generationfieldprovenance';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly brandId: { readonly column: 'brandId' };
+                readonly candidateDigest: { readonly column: 'candidateDigest' };
+                readonly committedAt: { readonly column: 'committedAt' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly evidenceRefs: { readonly column: 'evidenceRefs' };
+                readonly generatedAt: { readonly column: 'generatedAt' };
+                readonly generatedValueHash: { readonly column: 'generatedValueHash' };
+                readonly groundingState: { readonly column: 'groundingState' };
+                readonly id: { readonly column: '_id' };
+                readonly metadataPointer: { readonly column: 'metadataPointer' };
+                readonly profileFieldId: { readonly column: 'profileFieldId' };
+                readonly rationale: { readonly column: 'rationale' };
+                readonly reviewReasonCode: { readonly column: 'reviewReasonCode' };
+                readonly reviewRequired: { readonly column: 'reviewRequired' };
+                readonly reviewedAt: { readonly column: 'reviewedAt' };
+                readonly reviewedBy: { readonly column: 'reviewedBy' };
+                readonly runId: { readonly column: 'runId' };
+                readonly targetRecordOid: { readonly column: 'targetRecordOid' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+              };
+            };
+          };
+          readonly GenerationModelConnection: {
+            readonly fields: {
+              readonly adapterId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly authStrategy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly dataPolicy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly deletionClaim: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly enabled: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly endpoint: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly lastHealthCheckedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly lastHealthStatus: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly nameLower: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly nonSecretHeaders: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly secretRef: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly timeoutMs: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'generationmodelconnection';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly adapterId: { readonly column: 'adapterId' };
+                readonly authStrategy: { readonly column: 'authStrategy' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly createdBy: { readonly column: 'createdBy' };
+                readonly dataPolicy: { readonly column: 'dataPolicy' };
+                readonly deletionClaim: { readonly column: 'deletionClaim' };
+                readonly enabled: { readonly column: 'enabled' };
+                readonly endpoint: { readonly column: 'endpoint' };
+                readonly id: { readonly column: '_id' };
+                readonly key: { readonly column: 'key' };
+                readonly lastHealthCheckedAt: { readonly column: 'lastHealthCheckedAt' };
+                readonly lastHealthStatus: { readonly column: 'lastHealthStatus' };
+                readonly name: { readonly column: 'name' };
+                readonly nameLower: { readonly column: 'nameLower' };
+                readonly nonSecretHeaders: { readonly column: 'nonSecretHeaders' };
+                readonly secretRef: { readonly column: 'secretRef' };
+                readonly timeoutMs: { readonly column: 'timeoutMs' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly updatedBy: { readonly column: 'updatedBy' };
+              };
+            };
+          };
+          readonly GenerationModelDeployment: {
+            readonly fields: {
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly capabilitySnapshot: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly connectionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly modelId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly parameters: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly publishedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly publishedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly requiredCapabilities: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly routingPolicy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly status: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'generationmodeldeployment';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly brandId: { readonly column: 'brandId' };
+                readonly capabilitySnapshot: { readonly column: 'capabilitySnapshot' };
+                readonly connectionId: { readonly column: 'connectionId' };
+                readonly contentHash: { readonly column: 'contentHash' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly createdBy: { readonly column: 'createdBy' };
+                readonly id: { readonly column: '_id' };
+                readonly key: { readonly column: 'key' };
+                readonly modelId: { readonly column: 'modelId' };
+                readonly name: { readonly column: 'name' };
+                readonly parameters: { readonly column: 'parameters' };
+                readonly publishedAt: { readonly column: 'publishedAt' };
+                readonly publishedBy: { readonly column: 'publishedBy' };
+                readonly requiredCapabilities: { readonly column: 'requiredCapabilities' };
+                readonly routingPolicy: { readonly column: 'routingPolicy' };
+                readonly status: { readonly column: 'status' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly version: { readonly column: 'version' };
+              };
+            };
+          };
+          readonly GenerationProfile: {
+            readonly fields: {
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly enabled: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly latestVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly nameLower: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly publishedVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'generationprofile';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly brandId: { readonly column: 'brandId' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly createdBy: { readonly column: 'createdBy' };
+                readonly description: { readonly column: 'description' };
+                readonly enabled: { readonly column: 'enabled' };
+                readonly id: { readonly column: '_id' };
+                readonly key: { readonly column: 'key' };
+                readonly latestVersionId: { readonly column: 'latestVersionId' };
+                readonly name: { readonly column: 'name' };
+                readonly nameLower: { readonly column: 'nameLower' };
+                readonly publishedVersionId: { readonly column: 'publishedVersionId' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly updatedBy: { readonly column: 'updatedBy' };
+              };
+            };
+          };
+          readonly GenerationProfileVersion: {
+            readonly fields: {
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly definition: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly profileId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly publishedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly publishedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly retiredAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly retiredBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly schemaVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly status: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'generationprofileversion';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly brandId: { readonly column: 'brandId' };
+                readonly contentHash: { readonly column: 'contentHash' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly createdBy: { readonly column: 'createdBy' };
+                readonly definition: { readonly column: 'definition' };
+                readonly id: { readonly column: '_id' };
+                readonly profileId: { readonly column: 'profileId' };
+                readonly publishedAt: { readonly column: 'publishedAt' };
+                readonly publishedBy: { readonly column: 'publishedBy' };
+                readonly retiredAt: { readonly column: 'retiredAt' };
+                readonly retiredBy: { readonly column: 'retiredBy' };
+                readonly schemaVersion: { readonly column: 'schemaVersion' };
+                readonly status: { readonly column: 'status' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly version: { readonly column: 'version' };
+              };
+            };
+          };
+          readonly GenerationRun: {
+            readonly fields: {
+              readonly actualModel: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly actualProvider: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly admissionPending: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly artifactExpiresAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly attemptCount: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly bindingId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly cancelRequestedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly candidateDigest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly candidateSummary: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly commitAppliedFieldIds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly commitLeaseExpiresAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly commitReviewedFieldIds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly commitStartedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly commitToken: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly committedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly completedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly diagnosticRetentionDays: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly errorCode: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly errorSummary: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly initiatedByUserId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly initiatedByUsername: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly inputDigest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly knowledgeCollectionVersionIds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly lastHeartbeatAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly modelDeploymentId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly phase: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly profileVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly queueJobId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly queuedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly requestedModel: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly requestedProvider: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly retryable: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly routerMetadata: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly sourceRefs: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly startedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly status: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly targetDescriptor: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly usage: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'generationrun';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly actualModel: { readonly column: 'actualModel' };
+                readonly actualProvider: { readonly column: 'actualProvider' };
+                readonly admissionPending: { readonly column: 'admissionPending' };
+                readonly artifactExpiresAt: { readonly column: 'artifactExpiresAt' };
+                readonly attemptCount: { readonly column: 'attemptCount' };
+                readonly bindingId: { readonly column: 'bindingId' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly cancelRequestedAt: { readonly column: 'cancelRequestedAt' };
+                readonly candidateDigest: { readonly column: 'candidateDigest' };
+                readonly candidateSummary: { readonly column: 'candidateSummary' };
+                readonly commitAppliedFieldIds: { readonly column: 'commitAppliedFieldIds' };
+                readonly commitLeaseExpiresAt: { readonly column: 'commitLeaseExpiresAt' };
+                readonly commitReviewedFieldIds: { readonly column: 'commitReviewedFieldIds' };
+                readonly commitStartedAt: { readonly column: 'commitStartedAt' };
+                readonly commitToken: { readonly column: 'commitToken' };
+                readonly committedAt: { readonly column: 'committedAt' };
+                readonly completedAt: { readonly column: 'completedAt' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly diagnosticRetentionDays: { readonly column: 'diagnosticRetentionDays' };
+                readonly errorCode: { readonly column: 'errorCode' };
+                readonly errorSummary: { readonly column: 'errorSummary' };
+                readonly id: { readonly column: '_id' };
+                readonly initiatedByUserId: { readonly column: 'initiatedByUserId' };
+                readonly initiatedByUsername: { readonly column: 'initiatedByUsername' };
+                readonly inputDigest: { readonly column: 'inputDigest' };
+                readonly knowledgeCollectionVersionIds: {
+                  readonly column: 'knowledgeCollectionVersionIds';
+                };
+                readonly lastHeartbeatAt: { readonly column: 'lastHeartbeatAt' };
+                readonly modelDeploymentId: { readonly column: 'modelDeploymentId' };
+                readonly phase: { readonly column: 'phase' };
+                readonly profileVersionId: { readonly column: 'profileVersionId' };
+                readonly queueJobId: { readonly column: 'queueJobId' };
+                readonly queuedAt: { readonly column: 'queuedAt' };
+                readonly requestedModel: { readonly column: 'requestedModel' };
+                readonly requestedProvider: { readonly column: 'requestedProvider' };
+                readonly retryable: { readonly column: 'retryable' };
+                readonly routerMetadata: { readonly column: 'routerMetadata' };
+                readonly sourceRefs: { readonly column: 'sourceRefs' };
+                readonly startedAt: { readonly column: 'startedAt' };
+                readonly status: { readonly column: 'status' };
+                readonly targetDescriptor: { readonly column: 'targetDescriptor' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly usage: { readonly column: 'usage' };
+              };
+            };
+          };
+          readonly GenerationRunArtifact: {
+            readonly fields: {
+              readonly authTag: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly ciphertext: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly contentKinds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly encryptionKeyId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly expiresAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly expiresAtDate: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly iv: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly payloadVersion: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly runId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'generationrunartifact';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly authTag: { readonly column: 'authTag' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly ciphertext: { readonly column: 'ciphertext' };
+                readonly contentKinds: { readonly column: 'contentKinds' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly encryptionKeyId: { readonly column: 'encryptionKeyId' };
+                readonly expiresAt: { readonly column: 'expiresAt' };
+                readonly expiresAtDate: { readonly column: 'expiresAtDate' };
+                readonly id: { readonly column: '_id' };
+                readonly iv: { readonly column: 'iv' };
+                readonly payloadVersion: { readonly column: 'payloadVersion' };
+                readonly runId: { readonly column: 'runId' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };
             };
@@ -8282,6 +12456,345 @@ type ContractBase = Omit<
               };
             };
           };
+          readonly KnowledgeChunk: {
+            readonly fields: {
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly chunkKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly collectionVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly content: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly documentId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly heading: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly ordinal: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly retrievalMetadata: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly tags: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'knowledgechunk';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly brandId: { readonly column: 'brandId' };
+                readonly chunkKey: { readonly column: 'chunkKey' };
+                readonly collectionVersionId: { readonly column: 'collectionVersionId' };
+                readonly content: { readonly column: 'content' };
+                readonly contentHash: { readonly column: 'contentHash' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly documentId: { readonly column: 'documentId' };
+                readonly heading: { readonly column: 'heading' };
+                readonly id: { readonly column: '_id' };
+                readonly ordinal: { readonly column: 'ordinal' };
+                readonly retrievalMetadata: { readonly column: 'retrievalMetadata' };
+                readonly tags: { readonly column: 'tags' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+              };
+            };
+          };
+          readonly KnowledgeCollection: {
+            readonly fields: {
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly enabled: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly key: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly latestVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly nameLower: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly publishedVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'knowledgecollection';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly brandId: { readonly column: 'brandId' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly createdBy: { readonly column: 'createdBy' };
+                readonly description: { readonly column: 'description' };
+                readonly enabled: { readonly column: 'enabled' };
+                readonly id: { readonly column: '_id' };
+                readonly key: { readonly column: 'key' };
+                readonly latestVersionId: { readonly column: 'latestVersionId' };
+                readonly name: { readonly column: 'name' };
+                readonly nameLower: { readonly column: 'nameLower' };
+                readonly publishedVersionId: { readonly column: 'publishedVersionId' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly updatedBy: { readonly column: 'updatedBy' };
+              };
+            };
+          };
+          readonly KnowledgeCollectionVersion: {
+            readonly fields: {
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly collectionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly manifest: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly publishedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly publishedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly retiredAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly retiredBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly retrievalStrategy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly status: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly version: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'knowledgecollectionversion';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly brandId: { readonly column: 'brandId' };
+                readonly collectionId: { readonly column: 'collectionId' };
+                readonly contentHash: { readonly column: 'contentHash' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly createdBy: { readonly column: 'createdBy' };
+                readonly id: { readonly column: '_id' };
+                readonly manifest: { readonly column: 'manifest' };
+                readonly publishedAt: { readonly column: 'publishedAt' };
+                readonly publishedBy: { readonly column: 'publishedBy' };
+                readonly retiredAt: { readonly column: 'retiredAt' };
+                readonly retiredBy: { readonly column: 'retiredBy' };
+                readonly retrievalStrategy: { readonly column: 'retrievalStrategy' };
+                readonly status: { readonly column: 'status' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly version: { readonly column: 'version' };
+              };
+            };
+          };
+          readonly KnowledgeDocument: {
+            readonly fields: {
+              readonly authority: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly classification: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly collectionVersionId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly content: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly contentHash: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly documentKey: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly effectiveFrom: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly effectiveTo: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly mediaType: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly ordinal: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly owner: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly sourceUri: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly tags: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly title: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'knowledgedocument';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly authority: { readonly column: 'authority' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly classification: { readonly column: 'classification' };
+                readonly collectionVersionId: { readonly column: 'collectionVersionId' };
+                readonly content: { readonly column: 'content' };
+                readonly contentHash: { readonly column: 'contentHash' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly documentKey: { readonly column: 'documentKey' };
+                readonly effectiveFrom: { readonly column: 'effectiveFrom' };
+                readonly effectiveTo: { readonly column: 'effectiveTo' };
+                readonly id: { readonly column: '_id' };
+                readonly mediaType: { readonly column: 'mediaType' };
+                readonly ordinal: { readonly column: 'ordinal' };
+                readonly owner: { readonly column: 'owner' };
+                readonly sourceUri: { readonly column: 'sourceUri' };
+                readonly tags: { readonly column: 'tags' };
+                readonly title: { readonly column: 'title' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+              };
+            };
+          };
           readonly Migration: {
             readonly fields: {
               readonly appVersion: {
@@ -8356,9 +12869,17 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly description: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly expandRelations: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
+              readonly graphql: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly id: {
                 readonly nullable: false;
@@ -8392,6 +12913,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly source: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -8406,7 +12931,9 @@ type ContractBase = Omit<
                 readonly branding: { readonly column: 'branding' };
                 readonly collectionName: { readonly column: 'collectionName' };
                 readonly createdAt: { readonly column: 'createdAt' };
+                readonly description: { readonly column: 'description' };
                 readonly expandRelations: { readonly column: 'expandRelations' };
+                readonly graphql: { readonly column: 'graphql' };
                 readonly id: { readonly column: '_id' };
                 readonly key: { readonly column: 'key' };
                 readonly mongoQuery: { readonly column: 'mongoQuery' };
@@ -8415,6 +12942,7 @@ type ContractBase = Omit<
                 readonly relatedRecordFilters: { readonly column: 'relatedRecordFilters' };
                 readonly resultObjectMapping: { readonly column: 'resultObjectMapping' };
                 readonly sort: { readonly column: 'sort' };
+                readonly source: { readonly column: 'source' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };
             };
@@ -8700,6 +13228,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
               };
+              readonly savedRevisionHookIntent: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly updatedAt: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -8770,6 +13302,7 @@ type ContractBase = Omit<
                 readonly recordVersion: { readonly column: 'recordVersion' };
                 readonly redboxOid: { readonly column: 'redboxOid' };
                 readonly revision: { readonly column: 'revision' };
+                readonly savedRevisionHookIntent: { readonly column: 'savedRevisionHookIntent' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly workflow_extra: { readonly column: 'workflow_extra' };
                 readonly workflow_stage: { readonly column: 'workflow_stage' };
@@ -8876,6 +13409,82 @@ type ContractBase = Omit<
                 readonly incarnationId: { readonly column: 'incarnationId' };
                 readonly present: { readonly column: '_present' };
                 readonly redboxOid: { readonly column: 'redboxOid' };
+              };
+            };
+          };
+          readonly RecordRenditionJob: {
+            readonly fields: {
+              readonly artifactId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly attempts: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly fileId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly leaseId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly leaseUntil: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly oid: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly renderOptions: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly rendition: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly retiredArtifactIds: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly revision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly status: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'recordrenditionjob';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly artifactId: { readonly column: 'artifactId' };
+                readonly attempts: { readonly column: 'attempts' };
+                readonly brandId: { readonly column: 'brandId' };
+                readonly fileId: { readonly column: 'fileId' };
+                readonly id: { readonly column: '_id' };
+                readonly leaseId: { readonly column: 'leaseId' };
+                readonly leaseUntil: { readonly column: 'leaseUntil' };
+                readonly oid: { readonly column: 'oid' };
+                readonly renderOptions: { readonly column: 'renderOptions' };
+                readonly rendition: { readonly column: 'rendition' };
+                readonly retiredArtifactIds: { readonly column: 'retiredArtifactIds' };
+                readonly revision: { readonly column: 'revision' };
+                readonly status: { readonly column: 'status' };
               };
             };
           };
@@ -9057,6 +13666,14 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
               };
+              readonly definitionSettings: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly deleteRoles: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly hooks: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
@@ -9065,11 +13682,19 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly integrationStatus: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
               readonly key: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly name: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly packageName: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
@@ -9084,6 +13709,10 @@ type ContractBase = Omit<
               readonly recordValidation: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly refreshManaged: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
               readonly relatedTo: {
                 readonly nullable: true;
@@ -9109,6 +13738,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly workflowGuards: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
             };
             readonly relations: Record<string, never>;
             readonly storage: {
@@ -9119,19 +13752,25 @@ type ContractBase = Omit<
                 readonly concurrentModification: { readonly column: 'concurrentModification' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly dashboard: { readonly column: 'dashboard' };
+                readonly definitionSettings: { readonly column: 'definitionSettings' };
+                readonly deleteRoles: { readonly column: 'deleteRoles' };
                 readonly hooks: { readonly column: 'hooks' };
                 readonly id: { readonly column: '_id' };
+                readonly integrationStatus: { readonly column: 'integrationStatus' };
                 readonly key: { readonly column: 'key' };
                 readonly name: { readonly column: 'name' };
+                readonly packageName: { readonly column: 'packageName' };
                 readonly packageType: { readonly column: 'packageType' };
                 readonly recordSchema: { readonly column: 'recordSchema' };
                 readonly recordValidation: { readonly column: 'recordValidation' };
+                readonly refreshManaged: { readonly column: 'refreshManaged' };
                 readonly relatedTo: { readonly column: 'relatedTo' };
                 readonly searchCore: { readonly column: 'searchCore' };
                 readonly searchFilters: { readonly column: 'searchFilters' };
                 readonly searchable: { readonly column: 'searchable' };
                 readonly transferResponsibility: { readonly column: 'transferResponsibility' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly workflowGuards: { readonly column: 'workflowGuards' };
               };
             };
           };
@@ -9142,6 +13781,10 @@ type ContractBase = Omit<
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly description: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
@@ -9165,6 +13808,7 @@ type ContractBase = Omit<
               readonly fields: {
                 readonly branding: { readonly column: 'branding' };
                 readonly createdAt: { readonly column: 'createdAt' };
+                readonly description: { readonly column: 'description' };
                 readonly id: { readonly column: '_id' };
                 readonly name: { readonly column: 'name' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
@@ -9194,6 +13838,57 @@ type ContractBase = Omit<
                 readonly id: { readonly column: '_id' };
                 readonly role_users: { readonly column: 'role_users' };
                 readonly user_roles: { readonly column: 'user_roles' };
+              };
+            };
+          };
+          readonly SavedGrid: {
+            readonly fields: {
+              readonly brandId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly createdAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly definition: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+              readonly id: {
+                readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly portal: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly revision: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/float8@1' };
+              };
+              readonly updatedAt: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly updatedBy: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/jsonb@1' };
+              };
+            };
+            readonly relations: Record<string, never>;
+            readonly storage: {
+              readonly table: 'savedgrid';
+              readonly namespaceId: 'redbox';
+              readonly fields: {
+                readonly brandId: { readonly column: 'brandId' };
+                readonly createdAt: { readonly column: 'createdAt' };
+                readonly definition: { readonly column: 'definition' };
+                readonly id: { readonly column: '_id' };
+                readonly portal: { readonly column: 'portal' };
+                readonly revision: { readonly column: 'revision' };
+                readonly updatedAt: { readonly column: 'updatedAt' };
+                readonly updatedBy: { readonly column: 'updatedBy' };
               };
             };
           };
@@ -9877,6 +14572,10 @@ type ContractBase = Omit<
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly refreshManaged: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
+              };
               readonly starting: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
@@ -9898,6 +14597,7 @@ type ContractBase = Omit<
                 readonly id: { readonly column: '_id' };
                 readonly name: { readonly column: 'name' };
                 readonly recordType: { readonly column: 'recordType' };
+                readonly refreshManaged: { readonly column: 'refreshManaged' };
                 readonly starting: { readonly column: 'starting' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
               };

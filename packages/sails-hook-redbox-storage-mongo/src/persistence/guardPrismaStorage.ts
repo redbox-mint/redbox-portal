@@ -24,6 +24,7 @@ export function guardPrismaStorage<T extends PrismaStorage>(app: PersistenceOwne
     'getDeletedRecordMeta',
     'exists',
     'findHarvestRecords',
+    'executeRecordCollection',
   ]);
   for (const name of storageOperations.filter(name => name !== 'init')) {
     const method = Reflect.get(repository, name);
@@ -55,6 +56,7 @@ export function guardPrismaStorage<T extends PrismaStorage>(app: PersistenceOwne
         persistenceOperation(app, () => Reflect.apply(method, repository, args)).catch((error: unknown) => {
           if (
             error instanceof PersistenceError ||
+            (name === 'executeRecordCollection' && error instanceof Error && error.name === 'GraphQLError') ||
             error instanceof RecordSchemaPersistenceError ||
             error instanceof RBValidationError
           )

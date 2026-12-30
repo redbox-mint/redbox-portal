@@ -237,6 +237,18 @@ const VALID_SCOPES = new Set<string>(FIGSHARE_VOCABULARY_SCOPES);
 export const normalizeSource = (record: Record<string, unknown>, isCreate: boolean): void => {
   requireTrimmed(record, 'taxonomyId', isCreate, 'FigshareVocabularySource');
   requireTrimmed(record, 'displayName', isCreate, 'FigshareVocabularySource');
+  if (record.syncSchedule !== undefined && !['manual', 'daily', 'weekly'].includes(String(record.syncSchedule)))
+    throw new Error('FigshareVocabularySource.syncSchedule must be manual, daily or weekly');
+  if (
+    record.lastScheduleStatus != null &&
+    !['running', 'succeeded', 'failed'].includes(String(record.lastScheduleStatus))
+  )
+    throw new Error('FigshareVocabularySource.lastScheduleStatus must be running, succeeded or failed');
+  if (
+    record.settingsRevision !== undefined &&
+    (!Number.isSafeInteger(record.settingsRevision) || Number(record.settingsRevision) < 0)
+  )
+    throw new Error('FigshareVocabularySource.settingsRevision must be a nonnegative integer');
   requireTrimmed(record, 'createdBy', isCreate, 'FigshareVocabularySource');
   requireTrimmed(record, 'updatedBy', isCreate, 'FigshareVocabularySource');
 

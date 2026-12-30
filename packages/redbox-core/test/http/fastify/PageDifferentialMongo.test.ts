@@ -1,5 +1,5 @@
-import { goldenControls } from './goldenContracts.js';
-import { assertProductionContract } from './productionContracts.js';
+import { golden, goldenControls } from './goldenContracts.js';
+import { assertPageContract } from './pageContracts.js';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
@@ -359,13 +359,18 @@ describe('FM-029 production pages: retained Express / shared Express / Fastify r
                     if (method === 'GET') assert.deepEqual(JSON.parse(denied.text), { error: 'not-found' }, pathname);
                   } else {
                     const key = profile + ':' + method + ':' + pathname;
-                    assertProductionContract('page-misses', key, normalized(denied));
+                    // Static misses use the same no-store rule as the FM-031 asset contracts.
+                    const archived = golden('page-misses', key) as Wire;
+                    assert.deepEqual(normalized(denied), {
+                      ...archived,
+                      headers: { ...archived.headers, 'cache-control': 'no-cache, no-store, must-revalidate' },
+                    });
                     assert.deepEqual(
                       normalized(denied),
                       {
                         status: 404,
                         headers: {
-                          'cache-control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+                          'cache-control': 'no-cache, no-store, must-revalidate',
                           expires: '0',
                           ...(profile === 'http-canonical'
                             ? {}
@@ -513,7 +518,7 @@ describe('FM-029 production pages: retained Express / shared Express / Fastify r
       it(profile + ' ' + scenario.name, () => {
         const values = snapshots.get(profile + ':' + scenario.name)!;
         assert.equal(values.length, 1);
-        assertProductionContract('page', profile + ':' + scenario.name, values[0]);
+        assertPageContract('page', profile, scenario.name, values[0]);
 
         assert(!values[0].text.includes('private '));
         assert.equal(values[0].headers['content-encoding'], undefined);

@@ -13,6 +13,11 @@ import { createFigshareEmbargo } from './embargo.js';
 import { createFigshareRuntime } from './runtime.js';
 import { createFigshareManagedAssets } from './managed-assets.js';
 import { createFigshareWorker } from './worker.js';
+import { createFigshareRecord } from './admin-record.js';
+import { createFigshareInspection } from './admin-inspection.js';
+import { createFigshareQueue } from './admin-queue.js';
+import { createFigsharePreview } from './admin-preview.js';
+import { createFigshareCommit } from './admin-commit.js';
 import { createFigshareAdministration } from './admin.js';
 import { createFigshareAudit } from './audit.js';
 import { FigshareWorkers } from './Workers.js';
@@ -28,6 +33,8 @@ export interface FigshareProviderInput extends Pick<
   readonly crosswalk: CrosswalkResolver;
   readonly audit: Pick<Audits.IntegrationAuditService, 'startAudit' | 'completeAudit' | 'failAudit'>;
   readonly queue: Pick<AgendaQueue, 'scheduleUnique'>;
+  readonly userById?: FigshareAdminInput['userById'];
+  readonly brands?: FigshareAdminInput['brands'];
   readonly administrator: FigshareAdminInput['administrator'];
   readonly log: ILogger;
   translate(key: string): string;
@@ -81,10 +88,30 @@ export function createFigshareProvider(input: FigshareProviderInput) {
     embargo: embargo.syncEmbargoPhase,
     audit: createFigshareAudit(input.audit),
   });
-  const administration = createFigshareAdministration({
+  const admin: FigshareAdminInput = {
     ...shared,
+    userById: input.userById,
+    brands: input.brands,
+    brandByName: name => input.configuration.brandByName(name),
+    publishing: name =>
+      (
+        input.configuration.configuration(name) as
+          | { figsharePublishing?: import('../../configmodels/FigsharePublishing.js').FigsharePublishingConfigData }
+          | undefined
+      )?.figsharePublishing,
     administrator: roles => input.administrator(roles),
-  });
+  };
+  const record = createFigshareRecord(admin);
+  const inspection = createFigshareInspection(admin, record);
+  const preview = createFigsharePreview(admin, inspection, record);
+  const administration = {
+    ...createFigshareAdministration(admin, record),
+    ...createFigshareCommit(admin, inspection, preview, record),
+    ...createFigshareQueue(admin, inspection, record),
+    currentFigshareAdmin: record.currentFigshareAdmin,
+    reconcileFigshareDraft: inspection.reconcileFigshareDraft,
+    inspectFigshareAdmin: inspection.inspectFigshareAdmin,
+  };
   const service = new Figshare.FigshareService({
     ...shared,
     translate: key => input.translate(key),

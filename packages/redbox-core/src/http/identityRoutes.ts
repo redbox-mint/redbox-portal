@@ -1,3 +1,4 @@
+import { adminUsersApiRoutes } from '../api-routes/groups/admin-users.js';
 import { userApiRoutes } from '../api-routes/groups/users.js';
 import { adminApiRoutes } from '../api-routes/groups/admin.js';
 import { siemApiRoutes } from '../api-routes/groups/siem.js';
@@ -19,14 +20,13 @@ const administrationAliases = [
   ['post', '/admin/users/revokeKey', 'AdminController', 'revokeUserKey'],
   ['post', '/admin/users/newUser', 'AdminController', 'addLocalUser'],
   ['post', '/admin/users/update', 'AdminController', 'updateUserDetails'],
-  ['post', '/admin/roles/user', 'AdminController', 'updateUserRoles'],
-  ['get', '/admin/roles/get', 'AdminController', 'getBrandRoles'],
   ['post', '/user/genKey', 'UserController', 'generateUserKey'],
   ['post', '/user/revokeKey', 'UserController', 'revokeUserKey'],
   ['post', '/user/update', 'UserController', 'update'],
 ] as const;
 export const identityAdministrationRoutes = [
   ...userApiRoutes.filter(route => administrationActions.has(route.action)),
+  ...adminUsersApiRoutes.filter(route => route.action !== 'getUsers'),
   ...administrationAliases.map(([method, path, controller, action]) => ({
     method,
     path: '/:branding/:portal' + path,
@@ -44,7 +44,6 @@ const linkActions = new Set([
   'linkAccounts',
 ]);
 const linkAliases = [
-  ['get', '/admin/users/get', 'getUsers'],
   ['get', '/admin/users/link/candidates', 'searchLinkCandidates'],
   ['get', '/admin/users/:id/links', 'getUserLinks'],
   ['get', '/admin/users/:id/audit', 'getUserAudit'],
@@ -52,6 +51,7 @@ const linkAliases = [
 ] as const;
 export const identityLinkRoutes = [
   ...userApiRoutes.filter(route => linkActions.has(route.action)),
+  ...adminUsersApiRoutes.filter(route => route.action === 'getUsers'),
   ...linkAliases.map(([method, path, action]) => ({
     method,
     path: '/:branding/:portal' + path,

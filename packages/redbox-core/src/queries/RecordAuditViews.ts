@@ -1,3 +1,4 @@
+import { hasBrandRole } from '../BrandRoleAuthorization.js';
 import _ from 'lodash';
 import { firstValueFrom } from 'rxjs';
 import type { diffRecordValues } from '@researchdatabox/sails-ng-common';
@@ -42,6 +43,10 @@ export class AuditReadError extends Error {
   }
 }
 export interface RecordAuditViewsInput {
+  integrationScope(
+    brand: BrandingModel,
+    type: string
+  ): Promise<import('../config/recordtype.config.js').RecordTypeIntegrationStatusConfig | undefined>;
   readonly records: Pick<RecordsService, 'getMeta' | 'getRecordAudit' | 'getResolvedPermissionsSummary'>;
   compareRecords(
     original: unknown,
@@ -354,6 +359,13 @@ export class RecordAuditViews {
     const record = await this.record(brand, user, oid);
     const integrationName = String(filters['integrationName'] ?? '').trim();
     const params = new IntegrationAuditParams();
+    const type = String(_.get(record, 'metaMetadata.type') ?? '').trim();
+    const scope = type ? await this.input.integrationScope(brand, type) : undefined;
+    if (scope) {
+      if (!hasBrandRole(brand, user, scope.roles)) throw new AuditReadError(403, 'view-error-no-permissions');
+      params.brandId = brand.id;
+      if (scope.action) params.integrationAction = scope.action;
+    }
     params.oid = oid;
     if (!_.isEmpty(integrationName)) {
       params.integrationName = integrationName;
@@ -378,11 +390,12 @@ export class RecordAuditViews {
 
     const integrations = await this.input.integrations.getStatusSummaryWithOutcomes(params, recordContext);
     if (
-      !integrationName ||
-      integrationName
-        .split(',')
-        .map(name => name.trim().toLowerCase())
-        .includes('figshare')
+      !params.integrationAction &&
+      (!integrationName ||
+        integrationName
+          .split(',')
+          .map(name => name.trim().toLowerCase())
+          .includes('figshare'))
     ) {
       const live = await this.input.figshareStatus(oid, record);
       if (live) {

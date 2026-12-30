@@ -128,6 +128,8 @@ export function configurationFixtures(): any {
       listForBrand: (branding: string, order?: boolean) => rows(bundles, { branding }, order ? { sort: 'locale' } : {}),
       createBundle: (v: unknown) => add(bundles, v),
       reviseBundle: (id: string, v: unknown) => patch(bundles, { id }, v),
+      setDisplayName: (branding: string, locale: string, namespace: string, displayName: string) =>
+        patch(bundles, { branding, locale, namespace }, { displayName }),
       setEnabled: (branding: string, locale: string, namespace: string, enabled: boolean) =>
         patch(bundles, { branding, locale, namespace }, { enabled }),
     },

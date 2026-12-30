@@ -9,6 +9,8 @@ export interface NamedQueryTargetMetadata {
   scope: { type: 'field'; fieldPath: string } | { type: 'userRoles'; fieldPath: '' };
 }
 export interface NamedQueryRequest {
+  /** Server-owned deadline for unsaved, read-only record queries. */
+  previewBudget?: { remaining(): number };
   target: string;
   tenant: string;
   expression: DefinitionValues;
@@ -304,6 +306,7 @@ export async function executeNamedQuery(
   );
   // Scope is mandatory for the primary target AND every related-filter target.
   if (metadata.scope.type === 'field') expression[metadata.scope.fieldPath] = request.tenant;
+  if (request.previewBudget && (request.target !== 'record' || custom)) refusal();
   if (custom) return custom.execute(Object.freeze({ ...request, expression }));
   if (['user', 'role', 'pathrule'].includes(request.target)) {
     const { executeIdentityQuery } = await import('../identity/NamedQueryTargets.js');

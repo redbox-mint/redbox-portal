@@ -38,6 +38,8 @@ export function installIdentityRepositoryMock() {
         .members(members)
     );
   const repository = {
+    listBrandUsers: async (_brand: string, _linked: string[], signIn?: string) =>
+      safeIdentityValue(await read('user', signIn ? { type: signIn } : {}, { populate: ['roles'] }, false)),
     list: async (entity: string, criteria = {}, options?: unknown) =>
       safeIdentityValue(await read(entity, criteria, options, false)),
     one: (entity: string, criteria: object, options?: unknown) => read(entity, criteria, options, true),

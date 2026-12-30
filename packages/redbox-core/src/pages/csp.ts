@@ -63,7 +63,7 @@ export function pageCsp(input: {
 
   // Merge settings: shallow for top-level, replace arrays for directives keys if provided
   const preview = isFormPreviewPage(input.pathname);
-  const enabled = preview || ( cfg.enabled != null ? !!cfg.enabled : defaults.enabled);
+  const enabled = preview || (cfg.enabled != null ? !!cfg.enabled : defaults.enabled);
   const reportOnly = !preview && (cfg.reportOnly != null ? !!cfg.reportOnly : defaults.reportOnly);
   let addNonceTo = Array.isArray(cfg.addNonceTo) ? cfg.addNonceTo : defaults.addNonceTo;
   // Browsers upgrade every HTTP request when this directive is present.
@@ -88,7 +88,9 @@ export function pageCsp(input: {
     addNonceTo = ['script-src', 'style-src'];
   }
 
-  if (/\/admin\/api-docs(?:\/|$)/.test(input.pathname)) {
+  // Redoc runs in a same-origin frame. Keep the parent admin shell on the ordinary nonce policy.
+  if (input.pathname.replace(/\/+$/, '').endsWith('/admin/api-docs/reference')) {
+    directives['frame-ancestors'] = ["'self'"];
     addNonceTo = [];
 
     const styleSrc = new Set([...(directives['style-src'] ?? [])]);

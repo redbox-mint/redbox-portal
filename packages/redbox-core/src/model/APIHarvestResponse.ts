@@ -4,6 +4,7 @@ export class APIHarvestResponse {
   message: string;
   details: string;
   status: boolean;
+  declare errorCode?: string;
 
   constructor(
     harvestId: string,

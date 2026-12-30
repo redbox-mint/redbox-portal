@@ -5,6 +5,7 @@ import {
   type RouteFormSession,
 } from '../../forms/FormDelivery.js';
 import type { ContextVariables } from '../../forms/ContextVariables.js';
+import { GenerationError } from '../../model/generation/errors.js';
 import { BrandingModel } from '../../model/storage/BrandingModel.js';
 import { UserModel } from '../../model/storage/UserModel.js';
 import { requestString } from '../requestValues.js';
@@ -20,7 +21,14 @@ export async function getForm(
   routeSession?: RouteFormSession
 ): Promise<ReferenceResult> {
   const { actor, brand } = req.context;
-  for (const value of [req.query.edit, req.query.formName, req.query.targetStep, req.query.oid]) {
+  for (const value of [
+    req.query.edit,
+    req.query.rowEdits,
+    req.query.formName,
+    req.query.targetStep,
+    req.query.oid,
+    req.query.generationRunId,
+  ]) {
     if (value !== undefined && typeof value !== 'string') {
       return referenceErrors(req, 400, [{ detail: 'Invalid form parameter' }]);
     }
@@ -30,12 +38,21 @@ export async function getForm(
     : undefined;
   try {
     const result = await deliverForm(input.delivery, {
+      adminSessionRoles:
+        actor?.id &&
+        !req.headers?.authorization &&
+        (req.session as { passport?: { user?: string } } | undefined)?.passport?.user === actor.id
+          ? actor.roles.filter(role => role.brandId === brand.id).map(role => role.name ?? '')
+          : undefined,
       brand: Object.assign(new BrandingModel(), brand),
       user,
       routeSession,
+      portal: req.context.portal,
+      generationRunId: requestString(req.query.generationRunId),
       recordType: requestString(req.params.name) ?? '',
       oid: requestString(req.params.oid ?? req.query.oid)?.trim() ?? null,
       edit: req.query.edit === 'true',
+      rowEdits: req.query.rowEdits === 'true',
       formName: req.query.formName as string | undefined,
       targetStep: req.query.targetStep as string | undefined,
       contextVariables: record =>
@@ -59,6 +76,12 @@ export async function getForm(
       { ...apiNoCacheHeaders, ...result.headers }
     );
   } catch (error) {
+    if (error instanceof GenerationError) {
+      const safe = error.toSafeJSON();
+      return safeApiVersion(req) === '2.0'
+        ? referenceErrors(req, error.status, [{ code: error.code, detail: String(safe.messageKey) }])
+        : jsonResult({ error: safe }, error.status, apiNoCacheHeaders);
+    }
     if (!(error instanceof FormDeliveryError)) throw error;
     if (error.code && safeApiVersion(req) === '2.0')
       return jsonResult({ errors: [{ code: error.code }], meta: {} }, error.status, apiNoCacheHeaders);

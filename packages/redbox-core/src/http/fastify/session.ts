@@ -357,6 +357,16 @@ interface RequestSessionState {
   automaticFailed?: boolean;
 }
 const requests = new WeakMap<FastifyRequest, RequestSessionState>();
+// Derive independently scoped keys so a restarted worker can verify an open editor's rows.
+const formRowKeys = new WeakMap<NativeSessionStore, Buffer>();
+export function sessionFormRowKey(view: FastifyRequest): Buffer | undefined {
+  const request = requestViews.get(view) ?? view;
+  const store = requests.get(request)?.store;
+  const session = request.session;
+  if (!store || !session?.sessionId || store.isRevoked(session)) return undefined;
+  const key = formRowKeys.get(store);
+  return key && createHmac('sha256', key).update(session.sessionId).digest();
+}
 const requestViews = new WeakMap<object, FastifyRequest>();
 /** Bind the controller's restricted request view without exposing the native store. */
 export function bindSessionRequestView(request: FastifyRequest, view: object): void {
@@ -645,6 +655,12 @@ export async function prepareNativeSessions(
     sameSite: config.cookie?.sameSite ?? ('lax' as const),
     secure: config.cookie?.secure ?? true,
   };
+  formRowKeys.set(
+    store,
+    createHmac('sha256', secrets[0])
+      .update(nativeSessionNamespace + 'form-row-proof-v1')
+      .digest()
+  );
   app.register(cookiePlugin);
   app.register(sessionPlugin, {
     store,

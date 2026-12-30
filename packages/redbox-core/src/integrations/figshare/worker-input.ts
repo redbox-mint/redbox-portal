@@ -16,7 +16,12 @@ import type { createFigshareAudit } from './audit.js';
 export interface FigshareWorkerInput {
   readonly records: Pick<
     Records.Records,
-    'getMeta' | 'getFigshareIntentStorage' | 'hasEditAccess' | 'setRecordFields' | 'updateMetaInternal'
+    | 'getMeta'
+    | 'hasViewAccess'
+    | 'getFigshareIntentStorage'
+    | 'hasEditAccess'
+    | 'setRecordFields'
+    | 'updateMetaInternal'
   >;
   brandById(id: string): BrandingModel | undefined;
   user(name: string): Promise<UserModel | null | undefined>;
@@ -38,5 +43,11 @@ export interface FigshareAdminInput extends Pick<
   FigshareWorkerInput,
   'records' | 'brandById' | 'user' | 'configuration' | 'context' | 'log' | 'store' | 'work'
 > {
+  userById?(id: string): Promise<UserModel | null | undefined>;
+  brands?(): string[];
+  brandByName?(name: string): BrandingModel | undefined;
+  publishing?(
+    name: string
+  ): import('../../configmodels/FigsharePublishing.js').FigsharePublishingConfigData | undefined;
   administrator(roles: UserModel['roles']): unknown;
 }

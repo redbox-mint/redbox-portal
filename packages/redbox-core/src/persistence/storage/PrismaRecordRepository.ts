@@ -12,16 +12,21 @@ export function prismaRecordRepository(client: StoragePrismaClient): RecordRepos
           .sort(options.sort);
         const skipped = options.skip ? sorted.skip(options.skip) : sorted;
         const bounded = options.limit ? skipped.limit(options.limit) : skipped;
-        return (await (await client.runtime()).query(bounded.build()).toArray()).map(({ _id, ...row }) => ({
-          ...row,
-          id: _id,
-        }));
+        return (await (await client.runtime()).query(bounded.build()).toArray()).map(
+          ({ _id, savedRevisionHookIntent: _intent, ...row }) => ({
+            ...row,
+            id: _id,
+          })
+        );
       }
       let query = client.orm.record.where(prismaModelFilter(where));
       if (options.sort) query = query.orderBy(options.sort);
       if (options.skip) query = query.offset(options.skip);
       if (options.limit) query = query.limit(options.limit);
-      return (await query.all().toArray()).map(({ _id, ...row }) => ({ ...row, id: _id }));
+      return (await query.all().toArray()).map(({ _id, savedRevisionHookIntent: _intent, ...row }) => ({
+        ...row,
+        id: _id,
+      }));
     },
     async count(where) {
       const plan = client.query

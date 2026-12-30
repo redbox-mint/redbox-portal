@@ -92,6 +92,8 @@ export type IntegrationStatusSummary = {
   integrationAction?: string;
   startedAt: string;
   completedAt?: string;
+  updatedAt?: string;
+  startedBy?: string;
   durationMs?: number;
   message?: string;
   keyResult?: Record<string, unknown>;
@@ -660,7 +662,7 @@ export namespace Services {
             queryParams.integrationName = params.integrationName;
           }
           queryParams.page = page;
-          queryParams.pageSize = Math.min(MAX_BATCH, totalRows - rows.length);
+          queryParams.pageSize = MAX_BATCH;
 
           const pageRows = (await this.input.storage.getIntegrationAudit(queryParams)) as Record<string, unknown>[];
           if (pageRows.length === 0) {
@@ -811,7 +813,11 @@ export namespace Services {
         queryParams.integrationName = params.integrationName;
       }
 
-      const allRows = await this.getAllIntegrationAuditRows(queryParams);
+      const allRows = (await this.getAllIntegrationAuditRows(queryParams)).filter(
+        row =>
+          (!params.brandId || this.getString(row['brandId']) === params.brandId) &&
+          (!params.integrationAction || this.getString(row['integrationAction']) === params.integrationAction)
+      );
       if (allRows.length === 0) {
         return [];
       }
@@ -841,6 +847,15 @@ export namespace Services {
               this.getTimestampValue(left, 'completedAt', 'updatedAt', 'dateCreated', 'createdAt')
             );
           })[0] ?? {};
+        const startedBy = params.integrationAction
+          ? rows.map(row => this.getString(_.get(row, 'requestSummary.startedBy'))).find(Boolean)
+          : undefined;
+        const updatedAt = params.integrationAction
+          ? (this.getString(newestRow['updatedAt']) ??
+            this.getString(newestRow['dateCreated']) ??
+            built.completedAt ??
+            built.startedAt)
+          : undefined;
         return {
           traceId,
           integrationName: built.integrationName ?? this.getString(newestRow['integrationName']) ?? '',
@@ -848,6 +863,8 @@ export namespace Services {
           integrationAction: this.getString(newestRow['integrationAction']),
           startedAt: built.startedAt,
           completedAt: built.completedAt,
+          ...(updatedAt ? { updatedAt } : {}),
+          ...(startedBy ? { startedBy } : {}),
           durationMs: built.durationMs,
           message: this.getString(newestRow['message']),
           keyResult: this.extractKeyResult(newestRow),
@@ -866,6 +883,18 @@ export namespace Services {
         }
       }
 
+      if (params.integrationAction) {
+        // Retain ten recent attempts and the current trace of each less active integration.
+        const seen = new Set<string>();
+        return filteredTraces
+          .sort((left, right) => this.getRowSortTimestamp(right) - this.getRowSortTimestamp(left))
+          .filter((trace, index) => {
+            const key = trace.integrationName.toLowerCase();
+            const current = !seen.has(key);
+            seen.add(key);
+            return current || index < 10;
+          });
+      }
       const grouped = new Map<string, IntegrationStatusSummary>();
       filteredTraces.forEach(trace => {
         const name = trace.integrationName;
@@ -1038,7 +1067,7 @@ export namespace Services {
       });
 
       // Synthesis: add rows for requested integration names with zero audit rows
-      if (requestedNames.length > 0) {
+      if (!params.integrationAction && requestedNames.length > 0) {
         const existingNames = new Set(summaries.map(s => s.integrationName.toLowerCase()));
         for (const name of requestedNames) {
           if (!existingNames.has(name) && this.outcomeMappers[name]) {

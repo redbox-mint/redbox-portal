@@ -73,7 +73,8 @@ export async function brandingUploadAction(
   input: BrandingUploadInput,
   action: string,
   request: FastifyRequest,
-  reply: FastifyReply
+  reply: FastifyReply,
+  adminState = false
 ) {
   const upload = validatedMultipart(request);
   return executeBrandingUpload(
@@ -87,6 +88,7 @@ export async function brandingUploadAction(
       } finally {
         await upload.close();
       }
-    }
+    },
+    adminState
   );
 }

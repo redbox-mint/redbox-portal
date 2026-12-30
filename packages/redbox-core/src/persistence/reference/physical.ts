@@ -6,17 +6,21 @@ import { normalizePersistenceField } from '../scalars.js';
 import { ObjectId } from 'mongodb';
 import { assertJsonValue } from '../cache/validation.js';
 import { PersistenceError } from '../errors.js';
-import {
-  formEditorOverride,
-  formEditorOverrideKey,
-  type DefinitionValues,
-  type Definition,
-} from './ReferenceRepositories.js';
+import { formEditorOverride, formEditorOverrideKey, type DefinitionValues } from './ReferenceRepositories.js';
 export type ReferenceCollection =
-  'themeconfig' | 'form' | 'recordtype' | 'workflowstep' | 'dashboardtype' | 'report' | 'namedquery' | 'workspacetype';
+  | 'themeconfig'
+  | 'form'
+  | 'recordtype'
+  | 'workflowstep'
+  | 'dashboardtype'
+  | 'report'
+  | 'namedquery'
+  | 'savedgrid'
+  | 'workspacetype';
 interface Field {
-  type: 'string' | 'boolean' | 'json' | 'id';
+  type: 'string' | 'boolean' | 'json' | 'id' | 'number';
   required?: boolean;
+  nullable?: boolean;
   default?: unknown;
   /** Known stored extension: no implicit Waterline create default or loaded attribute. */
   extension?: boolean;
@@ -32,6 +36,7 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
     },
   },
   form: {
+    refreshManaged: { type: 'boolean', extension: true },
     attachmentFields: { type: 'json', extension: true },
     name: {
       type: 'string',
@@ -46,6 +51,7 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
     },
   },
   recordtype: {
+    refreshManaged: { type: 'boolean', extension: true },
     key: {
       type: 'string',
     },
@@ -57,6 +63,8 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
       type: 'id',
       required: true,
     },
+    packageName: { type: 'string', extension: true },
+    definitionSettings: { type: 'json', extension: true },
     packageType: {
       type: 'string',
     },
@@ -89,11 +97,15 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
     concurrentModification: {
       type: 'json',
     },
+    deleteRoles: { type: 'json' },
+    workflowGuards: { type: 'json' },
+    integrationStatus: { type: 'json' },
     recordSchema: {
       type: 'json',
     },
   },
   workflowstep: {
+    refreshManaged: { type: 'boolean', extension: true },
     name: {
       type: 'string',
       required: true,
@@ -183,6 +195,13 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
       required: true,
     },
   },
+  savedgrid: {
+    brandId: { type: 'string', required: true },
+    portal: { type: 'string', required: true },
+    definition: { type: 'json', required: true },
+    revision: { type: 'number', required: true },
+    updatedBy: { type: 'json', extension: true },
+  },
   namedquery: {
     key: {
       type: 'string',
@@ -195,34 +214,37 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
       type: 'id',
       required: true,
     },
+    source: { type: 'string', nullable: true, extension: true },
+    description: { type: 'string', nullable: true, extension: true },
+    graphql: { type: 'string', nullable: true, extension: true },
     mongoQuery: {
       type: 'string',
-      required: true,
+      nullable: true,
     },
     queryParams: {
       type: 'string',
-      required: true,
+      nullable: true,
     },
     collectionName: {
       type: 'string',
-      required: true,
+      nullable: true,
     },
     resultObjectMapping: {
       type: 'string',
-      required: true,
+      nullable: true,
     },
     brandIdFieldPath: {
-      type: 'string',
+      type: 'string', nullable: true,
     },
     sort: {
-      type: 'string',
+      type: 'string', nullable: true,
     },
     expandRelations: {
       type: 'boolean',
       default: false,
     },
     relatedRecordFilters: {
-      type: 'string',
+      type: 'string', nullable: true,
     },
   },
   workspacetype: {
@@ -275,6 +297,15 @@ export function encodeReference(
       `Invalid reference field: ${field}.`
     );
   };
+  if (collection === 'namedquery') {
+    if (values.source != null && values.source !== 'database' && values.source !== 'graphql') invalid('source');
+    if (!update && values.source !== 'graphql') {
+      for (const field of ['mongoQuery', 'queryParams', 'collectionName', 'resultObjectMapping']) {
+        const value = values[field];
+        if (typeof value !== 'string' || !value.length) invalid(field);
+      }
+    }
+  }
   for (const [field, spec] of Object.entries(referenceFields[collection])) {
     if (spec.extension && values[field] === undefined) continue;
     let value: unknown;
@@ -331,7 +362,7 @@ function assertPlainReferenceData(value: unknown): void {
     );
   }
 }
-export function decodeReference<T extends Definition>(
+export function decodeReference<T extends DefinitionValues>(
   collection: ReferenceCollection,
   row: DefinitionValues | null,
   fromModel = false

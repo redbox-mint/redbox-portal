@@ -45,7 +45,31 @@ describe('BrandingLogoService', function () {
 
   afterEach(function () {
     delete repositoryFixtures.BrandingConfig;
+    delete repositoryFixtures.BrandingConfigHistory;
     sinon.restore();
+  });
+
+  it('only prunes expired unreferenced immutable images across listing pages', async function () {
+    const prefix = 'branding-images/brand1/logo/';
+    const [active, draft, history, recent, orphan] = ['1', '2', '3', '4', '5'].map(id => prefix + id + '.png');
+    repositoryFixtures.BrandingConfig.findOne.resolves({
+      id: 'brand1',
+      logo: { storageKey: active },
+      draftImages: { logo: { storageKey: draft } },
+    });
+    repositoryFixtures.BrandingConfigHistory = {
+      find: sinon.stub().resolves([{ images: { logo: { storageKey: history } } }]),
+    };
+    mockPrimaryDisk.listAll = sinon.stub();
+    mockPrimaryDisk.listAll.onFirstCall().resolves({ objects: [active, draft, history], paginationToken: 'next' });
+    mockPrimaryDisk.listAll
+      .onSecondCall()
+      .resolves({ objects: [{ key: orphan }, recent, 'default/rdmp/images/logo.png'] });
+    mockPrimaryDisk.getMetaData = sinon.stub().resolves({ lastModified: new Date(1) });
+    mockPrimaryDisk.getMetaData.withArgs(recent).resolves({ lastModified: new Date(995) });
+    expect(await service.reconcileAssets({ now: 1000, graceMs: 10 })).to.deep.equal({ deleted: 1, failures: 0 });
+    expect(mockPrimaryDisk.delete.calledOnceWithExactly(orphan)).to.equal(true);
+    expect(mockPrimaryDisk.listAll.secondCall.args[1].paginationToken).to.equal('next');
   });
 
   describe('sanitizeAndValidate', function () {

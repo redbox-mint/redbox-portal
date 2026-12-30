@@ -1,3 +1,9 @@
+import { brandRoleNames } from '../../BrandRoleAuthorization.js';
+import { relatedRefreshBodySchema, relatedMetadataSchema } from '../../api-routes/groups/related-records.js';
+import { relatedHttpCandidate, RelatedHttpError } from '../../related-records/http.js';
+import { withinRelatedResolutionDeadline } from '../../related-records/resolver.js';
+import { deletionFiltersSchema } from '../../api-routes/groups/deleted-records.js';
+import { dashboardRecordFilters } from '../../api-routes/groups/dashboard-records.js';
 import { create as attachment } from 'content-disposition';
 import _ from 'lodash';
 import type { ILogger, ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
@@ -18,7 +24,7 @@ import { ListAPIResponse } from '../../model/ListAPIResponse.js';
 import { recordRepresentationConcurrency } from '../../RecordHttpConcurrency.js';
 import { recordSchemaImmutableUrl, recordSchemaDescribedByLink } from '../../api-routes/record-schema-response.js';
 import { normalizeSearchQuery } from '../../api-routes/groups/search-query.js';
-import { userFromActor } from '../actors.js';
+import { administratorRefusal, userFromActor } from '../actors.js';
 import { safeApiVersion as apiVersion, apiNoCacheHeaders } from '../apiResponses.js';
 import {
   jsonResult,
@@ -40,6 +46,13 @@ export interface RecordReadInput extends RecordSchemaReadInput {
     | 'getRelatedRecords'
     | 'exportAllPlans'
   >;
+  readonly related?: {
+    readonly records: Pick<
+      import('../../RecordsService.js').RecordsService,
+      'getMeta' | 'hasViewAccess' | 'hasCreateAccess' | 'resolveRelatedMetadata'
+    >;
+    readonly workflows: Pick<import('../../workflows/WorkflowSteps.js').Services.WorkflowSteps, 'getFirst'>;
+  };
   readonly audit: Pick<RecordAuditReader, 'getRecordAudit' | 'getResolvedPermissionsSummary'>;
   readonly forms: Pick<Forms, 'getFormByName' | 'getFormByStartingWorkflowStep' | 'buildClientFormConfig'>;
   readonly contextVariables: Pick<ContextVariables, 'evaluateContextVariables'>;
@@ -95,6 +108,7 @@ function prepare(
       hasEditAccess,
     },
     log: input.log,
+    translate: key => input.translate(key, brand.name ?? (request.params.branding as string)),
   });
   const deleted = new DeletedRecordReader(input.storage);
   const scalar = (name: string, fallback = '') => {
@@ -131,7 +145,7 @@ function prepare(
     const client = await input.forms.buildClientFormConfig(
       form.configuration,
       mode,
-      user.roles.map(r => r.name),
+      brandRoleNames(brand, user),
       record.metadata,
       input.reusableFormDefinitions,
       brand.name,
@@ -145,7 +159,7 @@ function prepare(
         },
         record
       ),
-      { brand, user }
+      { brand, user, record }
     );
     return projection.projectMetadataClientFormConfig(
       record.metadata as Record<string, unknown>,
@@ -176,10 +190,14 @@ async function list(
       'You have reached the maximum of request available; Max rows per request ' + maxListRows
     );
   const fields = (scalar('filterFields') || undefined)?.split(',');
-  if (fields?.some(field => !/^[_A-Za-z]\w*(?:\.[_A-Za-z]\w*)*$/.test(field)))
+  if (kind === 'browser') {
+    const parsed = dashboardRecordFilters.safeParse(query);
+    if (!parsed.success) throw new RecordReadError(400, parsed.error.issues[0].message);
+  } else if (fields?.some(field => !/^[_A-Za-z]\w*(?:\.[_A-Za-z]\w*)*$/.test(field)))
     throw new RecordReadError(400, 'Invalid filter field.');
   const mode = scalar('filterMode') || undefined;
-  if (mode && !['regex', 'equal'].includes(mode)) throw new RecordReadError(400, 'Invalid filter mode.');
+  if (kind !== 'browser' && mode && !['regex', 'equal'].includes(mode))
+    throw new RecordReadError(400, 'Invalid filter mode.');
   const workflowState = scalar('state') || undefined;
   const recordType = scalar('recordType') || undefined;
   const editAccessOnly = query.editOnly === true || query.editOnly === 'true';
@@ -218,12 +236,17 @@ async function list(
     fields,
     filterString,
   ] as const;
+  if (kind === 'browser') return send(await lists.browser(...args, mode, scalar('secondarySort') || undefined));
+  if (kind === 'browserDeleted') {
+    const refusal = administratorRefusal(request.context.actor, brand.id);
+    if (refusal) return referenceErrors(request, refusal.status, [{ detail: refusal.detail }]);
+  }
+  const filters = deletionFiltersSchema.safeParse(query);
+  if (!filters.success) throw new RecordReadError(400, 'Invalid deletion filters.');
   const result =
     kind === 'apiDeleted'
-      ? await lists.apiDeleted(...args)
-      : kind === 'browser'
-        ? await lists.browser(...args, mode, scalar('secondarySort') || undefined)
-        : await lists.browserDeleted(...args, mode);
+      ? await lists.apiDeleted(...args, mode, filters.data)
+      : await lists.browserDeleted(...args, mode, filters.data);
   return send(result);
 }
 export const listRecords = (input: RecordReadInput, request: ReferenceRequest, valid: ValidatedApiRouteRequest) =>
@@ -482,4 +505,70 @@ export async function listWorkspaces(
     },
     body: undefined,
   };
+}
+
+export async function relatedRead(
+  input: RecordReadInput,
+  request: ReferenceRequest,
+  valid: ValidatedApiRouteRequest,
+  browser: boolean
+): Promise<ReferenceResult> {
+  const startedAt = Date.now();
+  const headers = { 'Cache-Control': 'private, no-store' };
+  try {
+    if (!request.context.actor) throw new RelatedHttpError(401);
+    if (!input.related) throw new RelatedHttpError(500);
+    const { brand, user, send } = prepare(input, request, valid, browser);
+    const context = {
+      brand,
+      user: user as unknown as import('../../model/storage/UserModel.js').UserModel,
+      audience: browser ? ('browser' as const) : ('api' as const),
+    };
+    if (browser && Buffer.byteLength(JSON.stringify(request.body ?? {}), 'utf8') > 65536)
+      throw new RelatedHttpError(400);
+    const value = browser
+      ? request.body
+      : { oid: request.params.oid, relations: String(valid.query.relations).split(',') };
+    const parsed = relatedRefreshBodySchema.safeParse(value);
+    if (!parsed.success) throw new RelatedHttpError(400);
+    const { records, workflows } = input.related;
+    const { root, options } = await relatedHttpCandidate(
+      parsed.data,
+      context,
+      records,
+      { forms: input.forms, recordTypes: input.recordTypes, workflows },
+      startedAt
+    );
+    const relatedMetadata = relatedMetadataSchema.parse(
+      await withinRelatedResolutionDeadline(
+        () =>
+          records.resolveRelatedMetadata(
+            root,
+            context,
+            { relations: parsed.data.relations.map(relationId => ({ relationId })) },
+            options
+          ),
+        startedAt
+      )
+    );
+    if (Object.values(relatedMetadata).some(entry => entry.issues.some(issue => issue.code === 'configuration-error')))
+      throw new RelatedHttpError(500);
+    return send(
+      browser
+        ? { relatedMetadata }
+        : {
+            redboxOid: root.redboxOid,
+            metadata: root.metadata,
+            metaMetadata: { type: String(root.metaMetadata.type), brandId: String(root.metaMetadata.brandId) },
+            relatedMetadata,
+          },
+      {},
+      headers
+    );
+  } catch (error) {
+    const failure = referenceErrors(request, error instanceof RelatedHttpError ? error.status : 500, [
+      { detail: 'Related metadata could not be resolved.' },
+    ]);
+    return { ...failure, headers: { ...failure.headers, ...headers } };
+  }
 }

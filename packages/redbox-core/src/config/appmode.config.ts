@@ -7,6 +7,8 @@ export interface AppModeConfig {
   /** Navigation featureFlag paths can name institution-defined flags. */
   [feature: string]: unknown;
   bootstrapAlways: boolean;
+  /** Reconcile configured definitions in place and retain historical definitions. */
+  refreshConfiguredDefinitions?: boolean;
   hidePlaceholderPages: boolean;
   features?: Record<string, unknown>;
   flags?: Record<string, unknown>;

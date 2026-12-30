@@ -31,7 +31,9 @@ const group = definePersistenceGroup<StorageRepositories>(
           await (await import('../postgresqlRuntime.js')).postgresqlPrismaDatabase(app, attachmentUrl)
         ).documents
       : await prismaDatabase(app, 'mongodb');
+    const { recordRenditions } = await import('./RecordRenditions.js');
     const repository: StorageRepositories = {
+      renditions: await recordRenditions(app),
       attachments: new Native.PrismaAttachmentRepository(
         attachmentClient,
         audits.get(app) ?? { log: { error: message => app.log.warn(message) } }
@@ -40,7 +42,9 @@ const group = definePersistenceGroup<StorageRepositories>(
       records: records
         ? {
             async find(where, options) {
-              return (await records.active.list(where, options)).map(({ _id, ...row }) => ({ ...row, id: _id }));
+              return (await records.active.list(where, options)).map(
+                ({ _id, savedRevisionHookIntent: _intent, ...row }) => ({ ...row, id: _id })
+              );
             },
             count: records.active.count,
           }

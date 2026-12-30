@@ -43,6 +43,30 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
     await client.db(database).dropDatabase();
     await client.close();
   });
+  it('commits a revision intent alongside Figshare and protects the newer save from a stale acknowledgement', async () => {
+    const save = (token: string) => service.updateMeta(brand, 'record', { metadata: { title: token } }, undefined, {
+      ...request(token), savedRevisionHookIntent: { token, modes: ['onUpdate'], actor: { username: 'researcher' } },
+    });
+    assert.equal((await save('first')).committedRevision, 1);
+    assert.deepEqual(await service.pendingSavedRevisionHooks(50, ''), []);
+    assert.equal(await service.markSavedRevisionHooksReady('record', 'first', 1), true);
+    const [old] = await service.pendingSavedRevisionHooks(50, '');
+    assert.equal(old.revision, 1);
+    assert.equal((await save('next')).committedRevision, 2);
+    assert.equal(await service.markSavedRevisionHooksReady('record', 'first', 2), false);
+    await service.acknowledgeSavedRevisionHooks(old);
+    // Simulate recovery after a process exited before the release call.
+    await service.recordCol.updateOne({ redboxOid: 'record' }, { $set: { 'savedRevisionHookIntent.dispatchAfter': 1 } });
+    const [pending] = await service.pendingSavedRevisionHooks(50, '');
+    assert.equal(pending.revision, 2);
+    assert.equal(pending.intent.token, 'next');
+    const record = await service.getMeta('record');
+    assert.equal(record.savedRevisionHookIntent, undefined);
+    assert.equal(record.figshareSyncIntent?.saveToken, 'next');
+    await service.acknowledgeSavedRevisionHooks(pending);
+    assert.deepEqual(await service.pendingSavedRevisionHooks(50, ''), []);
+  });
+
   it('commits source content and obligation together and atomically increments concurrent generations', async () => {
     await Promise.all(
       Array.from({ length: 15 }, (_, n) =>

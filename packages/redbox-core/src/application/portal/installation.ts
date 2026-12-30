@@ -1,3 +1,4 @@
+import { generationUploadRoute } from '../../http/generationRoutes.js';
 import { brandingUploadRoutes, resumableUploadRoutes, uploadDeclarations } from '../../http/uploadRoutes.js';
 import { datastreamReadRoutes } from '../../http/datastreamRoutes.js';
 import { brandingDeliveryRoutes, fontDeliveryRoute, dynamicAssetRoutes } from '../../http/assetRoutes.js';
@@ -81,6 +82,9 @@ export async function resolvePortalInstallation(
   const upload = input.declarations.some(
     route => route.controller === addDataStreamsRoute.controller && route.action === addDataStreamsRoute.action
   );
+  const generationUpload = input.declarations.some(
+    route => route.controller === generationUploadRoute.controller && route.action === generationUploadRoute.action
+  );
   const brandingUpload = input.declarations.some(route =>
     brandingUploadRoutes.some(item => item.controller === route.controller && item.action === route.action)
   );
@@ -98,9 +102,6 @@ export async function resolvePortalInstallation(
     faceMaxBytes: context.config.branding.typefaceFaceMaxBytes,
     get branding() {
       return context.data.reference.branding.get();
-    },
-    get logos() {
-      return raw!.logos;
     },
     get staging() {
       return context.data.disks.get().stagingDisk();
@@ -153,7 +154,7 @@ export async function resolvePortalInstallation(
       }
     : undefined;
   const rawDeclaration =
-    upload || brandingUpload || tusUpload || progress || context.config.companion.enabled
+    upload || brandingUpload || generationUpload || tusUpload || progress || context.config.companion.enabled
       ? {
           name: 'portal-raw-http',
           requires: [
@@ -268,7 +269,13 @@ export async function resolvePortalInstallation(
           },
         }
       : undefined,
-    brandingUpload ? brandingUploadInput : undefined
+    brandingUpload ? brandingUploadInput : undefined,
+    generationUpload
+      ? () => ({
+          multipart: raw!.generationMultipart,
+          read: key => context.data.disks.get().stagingDisk().getBytes(key),
+        })
+      : undefined
   );
   const reads = portalReadControllers(
     context,
@@ -442,26 +449,24 @@ export async function resolvePortalInstallation(
         ]
       : []),
   ];
-  // Browser pages precede crossed parameterized API aliases in retained Express.
-  // Order the selected declarations by the frozen, source-derived precedence
-  // graph; the router still proves each named overlap against find-my-way.
-  if (input.pages) {
-    const remaining = [...coreRoutes];
-    const ordered: typeof coreRoutes = [];
-    while (remaining.length) {
-      const index = remaining.findIndex(
-        route =>
-          !coreRoutePrecedence.some(
-            edge =>
-              edge.over === route.declaration.name &&
-              remaining.some(candidate => candidate.declaration.name === edge.winner)
-          )
-      );
-      if (index < 0) throw new TypeError('Core browser precedence contains a cycle.');
-      ordered.push(...remaining.splice(index, 1));
-    }
-    coreRoutes.splice(0, coreRoutes.length, ...ordered);
+  // API-only installations also cross route families (for example, generation
+  // provenance and record search). Order every selection by the same named
+  // precedence graph before the router verifies ownership with find-my-way.
+  const remaining = [...coreRoutes];
+  const ordered: typeof coreRoutes = [];
+  while (remaining.length) {
+    const index = remaining.findIndex(
+      route =>
+        !coreRoutePrecedence.some(
+          edge =>
+            edge.over === route.declaration.name &&
+            remaining.some(candidate => candidate.declaration.name === edge.winner)
+        )
+    );
+    if (index < 0) throw new TypeError('Core route precedence contains a cycle.');
+    ordered.push(...remaining.splice(index, 1));
   }
+  coreRoutes.splice(0, coreRoutes.length, ...ordered);
   const bindings = Object.freeze([
     ...(metadataOnly
       ? [
@@ -591,6 +596,7 @@ export async function resolvePortalInstallation(
       [...new Set(datastreamReadRoutes.flatMap(routesFor))].filter(route => route.declaration.method !== 'all')
     ),
     uploads: routesFor(addDataStreamsRoute),
+    generationUploads: routesFor(generationUploadRoute),
     brandingUploads: Object.freeze([...new Set(brandingUploadRoutes.flatMap(routesFor))]),
     resumableUploads: Object.freeze(
       [...new Set(resumableUploadRoutes.flatMap(routesFor))].filter(route => route.declaration.method === 'all')
@@ -617,7 +623,7 @@ export async function resolvePortalInstallation(
       httpOwners.uploads.length > 0 || httpOwners.brandingUploads.length > 0,
       httpOwners.progress.length > 0,
       httpOwners.resumableUploads.length > 0,
-      httpOwners.brandingUploads.length > 0
+      httpOwners.generationUploads.length > 0
     );
   // Seal declaration/plan data in place to retain exact factory identities.
   // Class instances (Zod schemas and the request registry) own their runtime state;

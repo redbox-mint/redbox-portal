@@ -1,3 +1,4 @@
+import { brandRoleNames } from '../BrandRoleAuthorization.js';
 import { createHash } from 'node:crypto';
 import { metrics, type Attributes } from '@opentelemetry/api';
 import { VALIDATION_OPERATION_NAME_PATTERN, type FormComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
@@ -1847,12 +1848,7 @@ function updateContextWithPublicBrand(
 
 function callerActor(caller: FormRecordAccessContext): RecordContractContextActor {
   const username = typeof caller.user?.username === 'string' ? caller.user.username.trim() : '';
-  const rawRoles = Array.isArray(caller.user?.roles) ? caller.user.roles : [];
-  const roles = [
-    ...new Set(
-      rawRoles.map(role => (typeof role?.name === 'string' ? role.name.trim() : '')).filter(role => role.length > 0)
-    ),
-  ].sort(compareText);
+  const roles = [...new Set(brandRoleNames(caller.brand, caller.user).map(name => name.trim()).filter(Boolean))].sort(compareText);
   return Object.freeze({
     authenticated: username.length > 0,
     roles: Object.freeze(roles),

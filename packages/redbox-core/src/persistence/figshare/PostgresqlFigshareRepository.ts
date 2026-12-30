@@ -1,3 +1,4 @@
+import { postgresqlPreviews } from './previews.js';
 import type { PostgresqlPrismaClient } from '@researchdatabox/redbox-prisma-postgres';
 import { postgresqlDocuments } from '../prisma/postgresqlDocuments.js';
 import { figshareRepository } from './PrismaFigshareRepository.js';
@@ -19,6 +20,10 @@ const fields = {
   binding: { type: 'json' },
   namespace: { type: 'string' },
   articleId: { type: 'string' },
+  namespaceKey: { type: 'string' },
+  articleKey: { type: 'string' },
+  pendingMetadata: { type: 'json' },
+  bindingConflict: { type: 'boolean' },
   create: { type: 'json' },
   createGeneration: { type: 'number' },
   createRequest: { type: 'number' },
@@ -46,7 +51,13 @@ export function postgresqlFigshareRepository(prisma: PostgresqlPrismaClient) {
     prisma,
     { [model]: fields },
     { [model]: row => prisma.orm.redbox.FigshareSync.create({ ...row, revision: Number(row.revision) }) },
-    { [model]: ['figsharesync_oid_1', 'figsharesync_namespace_1_articleId_1'] },
+    {
+      [model]: [
+        'figsharesync_oid_1',
+        'figsharesync_namespace_1_articleId_1',
+        'figsharesync_namespaceKey_1_articleKey_1',
+      ],
+    },
     'Figshare duplicate key: OID or exclusive namespace/article binding conflict.'
   );
   const encode = (state: FigshareSyncModel, replace: boolean) => {
@@ -67,6 +78,8 @@ export function postgresqlFigshareRepository(prisma: PostgresqlPrismaClient) {
     );
   };
   return figshareRepository({
+    previews: postgresqlPreviews(prisma),
+    insert: state => documents.create(model, encode(state, false)),
     async initialise(oid, initial) {
       if (!(await documents.find(model, { oid }))) await documents.create(model, encode(initial, false));
     },
@@ -76,7 +89,17 @@ export function postgresqlFigshareRepository(prisma: PostgresqlPrismaClient) {
       const { _id, ...values } = decode(row);
       return values as unknown as FigshareSyncModel;
     },
-    replace: (where, state) => documents.update(model, where, encode(state, true)),
+    replace: (where, state, reviewed) => {
+      const filter: Values = { ...where };
+      if (reviewed) {
+        for (const [key, value] of Object.entries(encode(reviewed, true))) {
+          if (key === '_present' || key === 'leaseUntil') continue;
+          filter[key] = value !== null && typeof value === 'object' ? { $eq: value } : value;
+        }
+        filter.leaseUntil = { $eq: reviewed.leaseUntil, $gt: Date.now() };
+      }
+      return documents.update(model, filter, encode(state, true));
+    },
     async update(where, values) {
       const row = await documents.update(model, where, values, 'revision');
       return row ? decode(row) : null;

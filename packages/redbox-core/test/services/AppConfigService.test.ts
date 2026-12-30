@@ -1247,12 +1247,25 @@ describe('AppConfig form schemas', () => {
     const keys = [...models.getConfigKeys(), PDFGEN_CONFIG_MODEL.key];
     const service = makeConfig(fixture, models, branding);
     service.registerConfigModel(PDFGEN_CONFIG_MODEL);
+    sinon.stub(service, 'hasConfigOverride').callsFake(async (_brand, key) => key === 'systemMessage');
     await configurationHttp(service, fixture.log, async request => {
       for (const key of keys) {
-        const { schema, class: modelClass } = models.getModelInfo(key)!;
+        const info = models.getModelInfo(key)!;
+        const { schema, class: modelClass } = info;
         const { status, body } = await request('GET', `/default/rdmp/appconfig/form/${key}`);
         expect(status, key).to.equal(200);
-        expect(body, key).to.have.keys('schema', 'model', 'fieldOrder');
+        const expectedMetadata = JSON.parse(
+          JSON.stringify({
+            title: info.title,
+            descriptionKey: info.descriptionKey,
+            sections: info.sections,
+            requiresSetup: info.requiresSetup,
+            secretFields: info.secretFields ?? [],
+            hasOverride: key === 'systemMessage',
+          })
+        );
+        expect(body, key).to.have.keys(['schema', 'model', 'fieldOrder', ...Object.keys(expectedMetadata)]);
+        expect(body, key).to.deep.include(expectedMetadata);
         expect(body.schema, key).to.deep.equal(JSON.parse(JSON.stringify(schema)));
         const fields = Object.keys(body.schema.properties ?? {});
         const ordered = (modelClass.getFieldOrder?.() ?? []).filter(field => fields.includes(field));

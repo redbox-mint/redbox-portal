@@ -1,3 +1,7 @@
+import { EmailTemplates, type EmailTemplateInput } from '../../integrations/EmailTemplates.js';
+import { getEmailStore } from '../../persistence/email/runtime.js';
+import { enrichEmailRecord } from './email.js';
+import { projectEmailConfig } from '../../integrations/Email.js';
 import { hasActiveHttpRequest, drainHttpRequests } from '../../middleware/requestLifetime.js';
 import { firstValueFrom } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
@@ -56,16 +60,33 @@ export function portalProviderPlan(
 ) {
   const ref = data.reference;
   const appConfig = (name: string) => ref.appConfigs.get().getAppConfigurationForBrand(name);
+  const emailTemplateInput: EmailTemplateInput = {
+    config: config.emailnotification,
+    log,
+    store: () => getEmailStore(owner),
+    brandExists: id => Boolean(ref.branding.get().getBrandById(id)),
+  };
+  const emailTemplates = new EmailTemplates(emailTemplateInput);
   const email = portalDomain(
     'email',
-    [],
+    ['branding', 'domSanitizer'],
     (input: ConstructorParameters<typeof Email.Email>[0]) => new Email.Email(input),
     noDomainResources,
     (value): value is Email.Email => value instanceof Email.Email,
     () => ({
       config: config.emailnotification,
       log,
-      templateContext: config,
+      templateContext: projectEmailConfig(
+        { ...config, appUrl: new URL(config.server.publicUrl).origin },
+        config.emailnotification,
+        path => log.warn('Missing email display path', path)
+      ),
+      brandName: id => ref.branding.get().getBrandById(id)?.name,
+      defaultPortal: config.auth.defaultPortal,
+      rootContext: config.server.rootContext,
+      sanitizeEmail: (...args) => ref.sanitizer.get().sanitizeEmail(...args),
+      resolveTemplate: (name, brandId) => emailTemplates.resolve(name, brandId),
+      enrichRecord: enrichEmailRecord(data),
       resolveHook: input.resolveEmailHook,
       runAcceptedWork: operation => runAcceptedPersistenceWork(owner, operation),
       retainFollowup: work => {
@@ -175,6 +196,7 @@ export function portalProviderPlan(
         log,
         translate: key => ref.translation.get().t(key),
         configuration: {
+          brandById: configuration.brandById,
           record: record => doiConfiguration.resolveDoiPublishingConfig(configuration, record),
           brand: brand => doiConfiguration.resolveDoiPublishingConfigForBrand(configuration, brand),
         },
@@ -213,6 +235,8 @@ export function portalProviderPlan(
     (value): value is Oni.OniService => value instanceof Oni.OniService,
     () => {
       const configuration: oniConfiguration.OniConfigurationInput = {
+        deployment: config.brandingConfigurationDefaults.oniPublishing,
+        appUrl: config.server.publicUrl,
         configuration: appConfig,
         brandById: id => ref.branding.get().getBrandById(id),
         brandByName: name => ref.branding.get().getBrand(name),
@@ -253,6 +277,7 @@ export function portalProviderPlan(
     () => ({
       runAcceptedWork: operation => runAcceptedPersistenceWork(owner, operation),
       repository: getVocabularyRepositories(owner),
+      cache: getCacheEntryRepository(owner),
       log,
       brandName: id => {
         const brand = ref.branding.get().getBrandById(id);
@@ -280,6 +305,8 @@ export function portalProviderPlan(
       dictionary(value) && value.service instanceof Figshare.FigshareService,
     () => ({
       configuration: figshareConfiguration,
+      userById: id => firstValueFrom(data.users.get().getUserWithId(id)),
+      brands: () => ref.branding.get().getAvailable(),
       records: data.records.get(),
       user: name => firstValueFrom(data.users.get().getUserWithUsername(name)),
       recordType: (brand, name) => firstValueFrom(ref.types.get().get(brand, name)),
@@ -308,6 +335,8 @@ export function portalProviderPlan(
   return {
     modules: [email, notifications, audits, security, siem, doi, raid, oni, figshareVocabulary, figshare, orcid],
     email,
+    emailTemplateInput,
+    emailTemplates,
     notifications,
     audits,
     security,

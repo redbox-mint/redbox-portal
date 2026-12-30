@@ -37,6 +37,7 @@ export interface ControllerHostOptions extends Omit<FastifyHostOptions, 'prepare
     readonly configuration: PoliciesConfig;
   };
   /** An already validated installation; no second selection/composition occurs. */
+  readonly generationUploadRoutes?: readonly ResolvedHttpRoute[];
   readonly rawUploadRoutes?: readonly ResolvedHttpRoute[];
   /** Canonical production ports; controller replacement cannot replace the host guard. */
   rawUploadInput?(): DatastreamUploadBoundaryInput;
@@ -96,6 +97,7 @@ export async function createControllerHost(
 ): Promise<FastifyHost> {
   const {
     composition,
+    generationUploadRoutes = [],
     rawUploadRoutes = [],
     rawUploadInput,
     brandingUploadRoutes = [],
@@ -350,7 +352,7 @@ export async function createControllerHost(
           });
           await prepareDatastreamUploads(app, {
             plan: routePlan,
-            routes: [...rawUploadRoutes, ...brandingUploadRoutes],
+            routes: [...rawUploadRoutes, ...brandingUploadRoutes, ...generationUploadRoutes],
             controllers: {
               action: route => {
                 const action = instances.action(route);

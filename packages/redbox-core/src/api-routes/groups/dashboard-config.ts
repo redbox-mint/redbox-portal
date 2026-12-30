@@ -1,3 +1,4 @@
+import { z } from '../zod-openapi.js';
 import { apiRoute } from '../route-factory.js';
 import {
   anyField,
@@ -26,6 +27,9 @@ const targetField = objectField(
 
 const settingsField = objectField(
   {
+    rowsPerPage: z
+      .union([z.literal(10), z.literal(25), z.literal(50), z.literal(100)])
+      .openapi({ description: 'Rows per page for this target. Omit for ten rows per page.' }),
     searchable: booleanField('Show the search box (workflow stage dashboards)'),
     showStageTitle: booleanField('Show the stage title heading'),
     tableConfig: objectField(

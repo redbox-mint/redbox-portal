@@ -58,7 +58,7 @@ export async function inspectPrismaStagedStorage(app: PersistenceOwner): Promise
     if (Number.parseInt(build.version, 10) < 8)
       throw new PersistenceError('server-version', 'Storage requires the qualified MongoDB 8+ runtime.');
     for (const name of [
-      ...(postgresRecords ? [] : ['record', 'deletedrecord', 'recordidentity']),
+      ...(postgresRecords ? [] : ['record', 'deletedrecord', 'recordidentity', 'recordrenditionjob']),
       ...(postgresMetadata ? [] : ['recordschemaartifact', 'recordschemareference', 'recordaudit', 'integrationaudit']),
     ]) {
       const info = (await persistenceCollections(app, 'redboxStorage')).find(row => row.name === name);
@@ -114,6 +114,12 @@ export function storageIndexes(app: PersistenceOwner): readonly PersistenceIndex
   if (postgresqlRepositoryUrl(app, 'record')) return metadataIndexes;
   const config = (app.config.storage as { mongodb?: typeof storage.mongodb })?.mongodb ?? storage.mongodb;
   const groups: [string, import('mongodb').IndexDescription[]][] = [
+    ['recordrenditionjob', [
+      { key: { brandId: 1, oid: 1, rendition: 1, revision: 1 }, unique: true },
+      { key: { leaseUntil: 1, rendition: 1 }, partialFilterExpression: { leaseUntil: { $exists: true } } },
+    ]],
+    ['record', [{ key: { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
+      partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } }]],
     ['record', config.indices ?? []],
     ['deletedrecord', config.deletedRecordIndices ?? []],
     ['recordidentity', config.recordIdentityIndices ?? [{ key: { redboxOid: 1 }, unique: true }]],

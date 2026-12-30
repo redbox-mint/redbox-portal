@@ -34,8 +34,10 @@ import { referenceProductionFixture, referenceOrigin } from './referenceProducti
 type Route = (typeof mutationDeclarations)[number];
 const routes = mutationDeclarations.filter(
   route =>
-    process.env.FM027_BODY_SWEEP ||
-    !(route.controller === 'webservice/RecordController' && route.action === 'updateMeta')
+    route.action !== 'bulkDeletedRecords' &&
+    !route.path.includes('/admin/appconfig/') &&
+    (process.env.FM027_BODY_SWEEP ||
+      !(route.controller === 'webservice/RecordController' && route.action === 'updateMeta'))
 );
 const modes = ['fastify'] as const;
 const scope = [...referenceReadDeclarations, ...recordQueryReadDeclarations, ...mutationDeclarations];

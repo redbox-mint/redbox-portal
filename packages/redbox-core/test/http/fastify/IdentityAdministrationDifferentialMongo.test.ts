@@ -1,5 +1,5 @@
 import { authorizationWitness } from './authorizationRequests.js';
-import { goldenControls } from './goldenContracts.js';
+import { golden, goldenControls } from './goldenContracts.js';
 import { assertProductionContract } from './productionContracts.js';
 import assert from 'node:assert/strict';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
@@ -128,7 +128,10 @@ const cases: {
   reduced: boolean;
 }[] = [];
 for (const reduced of [false, true])
-  for (const route of routes) {
+  // The three additions have no historical observations. AdminUsersRolesMongo covers their native contracts.
+  for (const route of routes.filter(
+    route => !['getUserOptions', 'updateRoleDescription', 'removeRoleMember'].includes(route.action)
+  )) {
     const scenarios: Scenario[] = reduced
       ? [
           { name: 'anonymous-v1', auth: false, cookie: false, csrf: false, body: 'invalid' },
@@ -408,6 +411,12 @@ function faults(f: Fixture, route: Route, s: Scenario) {
     });
     if (route.action === 'getAppConfig')
       stubs.push(sinon.stub(f.data.reference.appConfigs.get(), 'getMaskedAppConfigurationForBrand').returns(value));
+    else if (route.action === 'getBrandRoles')
+      stubs.push(
+        sinon
+          .stub(f.data.reference.roles.get(), 'adminRoleSummary')
+          .returns([Object.assign(value, { description: '', descriptionKey: null, isDefault: false })])
+      );
     else stubs.push(sinon.stub(f.data.reference.roles.get(), 'getRolesWithBrand').returns(of([value])));
   }
   if (s.fault === 'audit') stubs.push(sinon.stub(f.data.users.get(), 'addUserAuditEvent').callsFake(fail));
@@ -540,6 +549,69 @@ async function normalize(f: Fixture, wire: Wire, endpoint: string, generate: boo
     state[name] = cleaned.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   }
   return { wire: { ...wire, headers, text }, state };
+}
+// The retained fixture has a single visible role. Only the browser projection changed.
+// Continue checking the full HTTP envelope and all persisted effects against the baseline.
+function expectRoleSummary(wire: Wire, foreign = false) {
+  if (wire.status !== 200) return;
+  const roles = [
+    {
+      id: foreign ? '000000000000000000000016' : '000000000000000000000013',
+      name: 'Admin',
+      description: '',
+      descriptionKey: 'admin-roles-description-admin',
+      isDefault: false,
+    },
+  ];
+  const text = JSON.stringify(wire.text.startsWith('{') ? { data: roles, meta: {} } : roles);
+  if (wire.text) wire.text = text;
+  wire.headers['content-length'] = String(Buffer.byteLength(text));
+}
+function assertAdminUserContract(key: string, action: string, scenario: Scenario, actual: unknown) {
+  const baseline = structuredClone(golden('identity', key)) as { wire: Wire; state: Record<string, unknown[]> };
+  const { wire } = baseline;
+  const replaceBody = (body: unknown) => {
+    const text = JSON.stringify(body);
+    // Preserve the original byte count of normalized timestamps and identifiers.
+    wire.headers['content-length'] = String(
+      Number(wire.headers['content-length']) + Buffer.byteLength(text) - Buffer.byteLength(wire.text)
+    );
+    wire.text = text;
+  };
+  if (action === 'getBrandRoles' && !['once', 'serialization'].includes(scenario.fault ?? '')) {
+    expectRoleSummary(wire, scenario.brand === 'other');
+  } else if (action === 'getUsers' && scenario.name === 'pagination') {
+    replaceBody({
+      records: JSON.parse(wire.text),
+      summary: { numFound: 1, page: 1, start: 0 },
+      roleCounts: {
+        Admin: { active: 4, disabled: 1, removableActive: 1 },
+        Researcher: { active: 4, disabled: 1, removableActive: 3 },
+      },
+    });
+  } else if (action === 'getUsers' && ['nested-query', 'duplicate-query'].includes(scenario.name)) {
+    const received = scenario.name === 'nested-query' ? 'object' : 'array';
+    replaceBody({
+      message: 'Invalid input: expected number, received NaN | Invalid input: expected string, received ' + received,
+      details: '',
+    });
+  } else if (action === 'updateUserRoles' && scenario.name === 'linked-target') {
+    replaceBody({ status: false, message: 'User not found in this brand or is a linked account' });
+    baseline.state.useraudit = [];
+    baseline.state.securityevent = [];
+  } else if (action === 'updateUserRoles' && (scenario.name === 'invalid-body' || scenario.name.startsWith('body-'))) {
+    const errors = [
+      ...(scenario.body === 'absent' ? [{ title: 'body', detail: 'Body is required' }] : []),
+      { title: 'body.userid', detail: 'Invalid input: expected string, received undefined' },
+      { title: 'body.roles', detail: 'Invalid input: expected array, received undefined' },
+    ];
+    replaceBody(
+      scenario.version === '2.0'
+        ? { errors, meta: {} }
+        : { message: errors.map(error => error.detail).join(' | '), details: '' }
+    );
+  }
+  assert.deepEqual(actual, baseline);
 }
 const identitySuiteTitle = 'FM-025 retained production identity/administration raw-HTTP differential';
 describe(identitySuiteTitle, function () {
@@ -927,7 +999,9 @@ describe(identitySuiteTitle, function () {
       if (effects) assertNoObservedEffects(effects);
       const values = observations.get(key)!;
       assert.equal(values.length, 1);
-      assertProductionContract('identity', key, values[0]);
+      if (['getBrandRoles', 'getUsers', 'updateUserRoles'].includes(route.action))
+        assertAdminUserContract(key, route.action, s, values[0]);
+      else assertProductionContract('identity', key, values[0]);
       const expected = values[0] as {
         wire: Wire;
         state: Record<string, unknown[]>;
@@ -1016,7 +1090,11 @@ describe(identitySuiteTitle, function () {
         const steps = values[0] as { wire: { status: number } }[];
         assert.equal(steps[3].wire.status, 400);
       }
-      assertProductionContract('identity-flow', flow, values[0]);
+      if (flow === 'token freshness') {
+        const baseline = structuredClone(golden('identity-flow', flow)) as { wire: Wire }[];
+        expectRoleSummary(baseline[3].wire);
+        assert.deepEqual(values[0], baseline);
+      } else assertProductionContract('identity-flow', flow, values[0]);
     });
 });
 

@@ -36,6 +36,7 @@ R5_SESSIONS = 'r5-sessions' if MODE == 'live' else 'paired-r5-sessions'
 MUTATION = 'express-writes'
 RECURRING_OUTBOUND = {
     'Figshare-Dispatch': timedelta(seconds=30),
+    'Figshare-Vocabulary-Schedules': timedelta(minutes=5),
     'SiemForwardingService-RetryFailedDeliveries': timedelta(minutes=1),
 }
 STEPS.update({

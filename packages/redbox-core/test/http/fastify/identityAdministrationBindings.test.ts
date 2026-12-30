@@ -1,3 +1,4 @@
+import { adminUsersApiRoutes } from '../../../src/api-routes/groups/admin-users.js';
 import { sourceDirectory } from '../../support/source-paths.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -24,7 +25,11 @@ describe('FM-025 production identity/administration scope and bindings', () => {
       (row: { ownerTask: string; controller: string; action: string }) => row.ownerTask === 'FM-025'
     );
     assert.equal(rows.length, 37);
-    assert.equal(identityAdministrationDeclarations.length, 37);
+    const added = adminUsersApiRoutes.filter(route =>
+      ['getUserOptions', 'updateRoleDescription', 'removeRoleMember'].includes(route.action)
+    );
+    assert.equal(added.length, 3);
+    assert.equal(identityAdministrationDeclarations.length, rows.length + added.length);
     const registrations = apiRouteRegistrations({
         declarations: identityAdministrationDeclarations,
         configuration: portalHttpPolicies(),
@@ -38,7 +43,17 @@ describe('FM-025 production identity/administration scope and bindings', () => {
       precedence: coreRoutePrecedence.filter(item => selected.has(item.winner) && selected.has(item.over)),
     });
     const factories = Object.values(controllers).filter(value => typeof value === 'object' && 'actions' in value);
-    assert.deepEqual([...selected].sort(), rows.map((row: { name: string }) => row.name).sort());
+    assert.deepEqual(
+      [...selected].sort(),
+      [
+        ...rows.map((row: { name: string }) => row.name),
+        ...added.map(route => coreRouteName(route.method, route.path)),
+      ].sort()
+    );
+    for (const route of adminUsersApiRoutes) {
+      assert(identityAdministrationDeclarations.includes(route));
+      assert(controllers.adminIdentityController.actions.some(action => action === route.action));
+    }
     for (const row of rows) {
       assert.equal(row.nativeBinding.count, 1);
       assert.equal(row.nativeBinding.migratedBy, 'FM-025');

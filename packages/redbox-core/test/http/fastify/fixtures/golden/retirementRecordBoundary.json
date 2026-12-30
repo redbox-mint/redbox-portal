@@ -292,6 +292,11 @@
               }
             },
             "dateDeleted": "<time>",
+            "deletedBy": {
+              "brandId": "000000000000000000000011",
+              "id": "000000000000000000000015",
+              "username": "pilot-admin"
+            },
             "incarnationId": "<incarnationId>"
           }
         ],
@@ -1204,6 +1209,11 @@
               }
             },
             "dateDeleted": "<time>",
+            "deletedBy": {
+              "brandId": "000000000000000000000011",
+              "id": "000000000000000000000015",
+              "username": "pilot-admin"
+            },
             "incarnationId": "<incarnationId>"
           }
         ],

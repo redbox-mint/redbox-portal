@@ -479,6 +479,9 @@ export namespace Services {
     public searchAdvanced(...args: Parameters<SolrReads['searchAdvanced']>) {
       return this.reads().searchAdvanced(...args);
     }
+    public searchReportingText(...args: Parameters<SolrReads['searchReportingText']>) {
+      return this.reads().searchReportingText(...args);
+    }
     public searchFuzzy(...args: Parameters<SolrReads['searchFuzzy']>) {
       return this.reads().searchFuzzy(...args);
     }

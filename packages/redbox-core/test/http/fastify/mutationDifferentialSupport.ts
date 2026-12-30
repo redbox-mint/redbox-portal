@@ -51,7 +51,7 @@ export async function wire(
     req.end(body);
   });
 }
-export async function session(f: Fixture) {
+export async function session(f: Fixture, username = 'pilot-admin') {
   const csrf = await wire(f.url + '/csrfToken', 'GET');
   const cookie = String((csrf.headers['set-cookie'] as string[])[0]).split(';')[0];
   const login = await wire(
@@ -59,7 +59,7 @@ export async function session(f: Fixture) {
     'POST',
     { Cookie: cookie, Origin: referenceOrigin, 'Content-Type': 'application/x-www-form-urlencoded' },
     new URLSearchParams({
-      username: 'pilot-admin',
+      username,
       password: 'pilot-password',
       branding: 'default',
       portal: 'rdmp',

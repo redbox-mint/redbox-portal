@@ -1,3 +1,5 @@
+import { FormProjection } from '../../forms/FormProjection.js';
+import { mcpController } from './mcp.js';
 import { portalRouteFormInputs } from './routeForms.js';
 import type { PortalApplicationContext } from './application.js';
 import { recordTypeRoutePlugin } from '../../api-routes/groups/recordtypes.js';
@@ -65,6 +67,13 @@ export function portalReferenceHttpInputs(
   const form: FormDeliveryInput = {
     contextVariables: new ContextVariables(config.record.contextVariables, log),
     delivery: {
+      projection: new FormProjection(log),
+      figshareAdministrationEnabled: name =>
+        ref.appConfigs.get().getAppConfigurationForBrand(name).figsharePublishing?.administrationEnabled === true,
+      generation:
+        config.generation?.enabled === true
+          ? { bindings: () => portal.generation().bindings, warn: event => log.warn(event) }
+          : undefined,
       get routeForms() {
         return portalRouteFormInputs(portal);
       },
@@ -136,6 +145,7 @@ export function portalReferenceControllers(
     },
   };
   const bindings = [
+    bindControllerFactory(mcpController, portal),
     bindControllerFactory(formConfigController, inputs.formConfig),
     bindControllerFactory(browserFormConfigController, inputs.formConfig),
     bindControllerFactory(recordTypeRoutePlugin.controller, inputs.recordTypes),

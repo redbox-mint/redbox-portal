@@ -1,3 +1,4 @@
+import { namedQueryError, namedQueryRequestCaller } from './queryReads.js';
 import { NamedQueryInUseError } from '../../queries/namedQueryUsage.js';
 import { PersistenceError } from '../../persistence/errors.js';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
@@ -37,6 +38,8 @@ export function queryWriteFailure(
   error: unknown,
   named: boolean
 ): ReferenceResult {
+  const refusal = namedQueryError(req, error, true);
+  if (refusal) return refusal;
   if (error instanceof NamedQueryInUseError) {
     const response = referenceErrors(req, 409, [{ detail: error.message }]);
     return { ...response, body: { ...(response.body as object), meta: { usedBy: error.consumers } } };
@@ -116,7 +119,7 @@ export function createQuery(
   contract: Pick<ApiRouteDefinition, 'request'>
 ) {
   return write(input, req, contract, true, true, async (brand, name, body) => {
-    await input.queries.create(brand, name, body as unknown as NamedQueryDefinition);
+    await input.queries.create(brand, name, body as unknown as NamedQueryDefinition, namedQueryRequestCaller(req));
     return { name };
   });
 }
@@ -126,7 +129,9 @@ export function updateQuery(
   contract: Pick<ApiRouteDefinition, 'request'>
 ) {
   return write(input, req, contract, true, false, async (brand, name, body) => {
-    await input.queries.update(brand, name, body as unknown as NamedQueryDefinition);
+    const confirmation = req.headers?.['x-redbox-named-query-confirmation'];
+    await input.queries.update(brand, name, body as unknown as NamedQueryDefinition, namedQueryRequestCaller(req),
+      typeof confirmation === 'string' ? confirmation : undefined);
     return { name };
   });
 }

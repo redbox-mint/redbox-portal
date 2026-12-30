@@ -1,0 +1,92 @@
+import type { PostgresqlPrismaClient } from '@researchdatabox/redbox-prisma-postgres';
+import { postgresqlDocuments } from '../prisma/postgresqlDocuments.js';
+import { emailStore } from './EmailStore.js';
+export function postgresqlEmailStore(prisma: PostgresqlPrismaClient) {
+  const { documents } = postgresqlDocuments(
+    prisma,
+    {
+      emailtemplate: {
+        brandId: { type: 'string' },
+        templateId: { type: 'string' },
+        uid: { type: 'string' },
+        subject: { type: 'string' },
+        body: { type: 'string' },
+        format: { type: 'string' },
+        updatedBy: { type: 'string' },
+        updatedByName: { type: 'string' },
+        createdAt: { type: 'string' },
+        updatedAt: { type: 'string' },
+        revision: { type: 'number' },
+        defaultHash: { type: 'string' },
+      },
+      emailtemplatedraft: {
+        brandId: { type: 'string' },
+        templateId: { type: 'string' },
+        uid: { type: 'string' },
+        subject: { type: 'string' },
+        body: { type: 'string' },
+        format: { type: 'string' },
+        updatedBy: { type: 'string' },
+        updatedByName: { type: 'string' },
+        createdAt: { type: 'string' },
+        updatedAt: { type: 'string' },
+        draftRevision: { type: 'number' },
+        baseVersion: { type: 'json' },
+        restoredFromVersion: { type: 'number' },
+      },
+      emailtemplatedraftrevision: { revision: { type: 'number' } },
+      emailtemplatehistory: {
+        brandId: { type: 'string' },
+        templateId: { type: 'string' },
+        version: { type: 'number' },
+        actorId: { type: 'string' },
+        actorDisplayName: { type: 'string' },
+        createdAt: { type: 'string' },
+        event: { type: 'string' },
+        subject: { type: 'string' },
+        body: { type: 'string' },
+        format: { type: 'string' },
+        restoredFromVersion: { type: 'number' },
+        defaultHash: { type: 'string' },
+        liveId: { type: 'string' },
+        previousLiveToken: { type: 'json' },
+        draftRevision: { type: 'number' },
+      },
+      emailtemplatelifecyclehead: {
+        brandId: { type: 'string' },
+        templateId: { type: 'string' },
+        version: { type: 'number' },
+        committedVersion: { type: 'number' },
+        liveToken: { type: 'json' },
+        reservation: { type: 'number' },
+      },
+      emailtemplatereconciliation: {
+        brandId: { type: 'string' },
+        templateId: { type: 'string' },
+        version: { type: 'number' },
+        actorId: { type: 'string' },
+        actorDisplayName: { type: 'string' },
+        createdAt: { type: 'string' },
+        outcome: { type: 'string' },
+      },
+    },
+    {
+      emailtemplate: row => prisma.orm.redbox.EmailTemplate.create(row),
+      emailtemplatedraft: row => prisma.orm.redbox.EmailTemplateDraft.create(row),
+      emailtemplatedraftrevision: row => prisma.orm.redbox.EmailTemplateDraftRevision.create(row),
+      emailtemplatehistory: row => prisma.orm.redbox.EmailTemplateHistory.create(row),
+      emailtemplatelifecyclehead: row => prisma.orm.redbox.EmailTemplateLifecycleHead.create(row),
+      emailtemplatereconciliation: row => prisma.orm.redbox.EmailTemplateReconciliation.create(row),
+    },
+    {
+      emailtemplate: 'emailtemplate_brandId_1_templateId_1',
+      emailtemplatedraft: 'emailtemplatedraft_brandId_1_templateId_1',
+      emailtemplatedraftrevision: 'emailtemplatedraftrevision_pkey',
+      emailtemplatehistory: 'emailtemplatehistory_brandId_1_templateId_1_version_1',
+      emailtemplatelifecyclehead: 'emailtemplatelifecyclehead_brandId_1_templateId_1',
+      emailtemplatereconciliation: 'emailtemplatereconciliation_brandId_1_templateId_1_version_1',
+    },
+    'Email template already exists.'
+  );
+  return emailStore(documents);
+}

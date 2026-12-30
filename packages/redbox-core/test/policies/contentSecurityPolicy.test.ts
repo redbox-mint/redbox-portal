@@ -61,10 +61,15 @@ describe('explicit page Content Security Policy', () => {
   it('includes upgrade-insecure-requests by default', () =>
     assert(csp()!.headerValue.includes('upgrade-insecure-requests')));
   it('relaxes Redoc styles, image and worker directives without nonces', () => {
-    const value = csp(undefined, { pathname: '/default/rdmp/admin/api-docs' })!.headerValue;
+    const value = csp(undefined, { pathname: '/default/rdmp/admin/api-docs/reference' })!.headerValue;
     for (const expected of ['style-src', "'unsafe-inline'", 'worker-src', 'blob:', 'img-src', 'https://cdn.redoc.ly'])
       assert(value.includes(expected));
     assert(!value.includes('nonce-'));
+    assert(value.includes("frame-ancestors 'self'"));
+    const shell = csp(undefined, { pathname: '/default/rdmp/admin/api-docs' })!.headerValue;
+    assert(shell.includes("frame-ancestors 'none'"));
+    assert(shell.includes('nonce-'));
+    assert(!shell.includes("'unsafe-inline'"));
   });
   it('ends the header with a semicolon', () => assert(csp()!.headerValue.endsWith(';')));
   it('emits no empty policy when all configured directives and extras are empty', () => {
@@ -127,7 +132,9 @@ describe('explicit page Content Security Policy', () => {
   });
   it('permits Redoc 3 icon fonts only on the API docs page', () => {
     const fonts = (value: string) => value.split(';').find(part => part.trim().startsWith('font-src '))!;
-    assert(fonts(csp(undefined, { pathname: '/default/rdmp/admin/api-docs' })!.headerValue).includes('data:'));
+    assert(
+      fonts(csp(undefined, { pathname: '/default/rdmp/admin/api-docs/reference' })!.headerValue).includes('data:')
+    );
     assert(!fonts(csp()!.headerValue).includes('data:'));
   });
 });

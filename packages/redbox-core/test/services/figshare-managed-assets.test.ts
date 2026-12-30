@@ -36,13 +36,14 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
   });
   const client = () => ({
     listArticleFiles: async () => files,
-    createArticleFile: async (_articleId: string, payload: { name: string; size: number }) => {
+    createArticleFile: async (_articleId: string, payload: { name: string; size: number; md5: string }) => {
       initialisations++;
       const id = 100 + initialisations;
       files.push({
         id,
         name: payload.name,
         size: payload.size,
+        computed_md5: payload.md5,
         status: 'created',
         download_url: `https://files.test/${id}`,
       });
@@ -283,6 +284,36 @@ describe('Figshare managed asset receipts and retained-byte cleanup', () => {
     files[1].status = 'available';
     await mirrorManagedAssets(client(), config, record(), '51', state, checkpoint);
     assert.equal(state.receipts[0].state, 'available');
+  });
+  it('retains two local bytes when the public digest differs or public access is embargoed', async () => {
+    bytes = Buffer.from([0, 0]);
+    const current = record();
+    const remote = client();
+    await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+    const article = { id: 51, is_public: true, published_date: '2026-01-01' };
+    for (const file of [{ computed_md5: 'wrong' }, { computed_md5: undefined }, { is_link_only: true }]) {
+      const publicFile = { ...files[1], ...file };
+      const mismatch = { ...remote, getPublicArticle: async () => ({ id: 51, files: [publicFile] }) };
+      await assert.rejects(cleanupProjection(mismatch, config, current, article, state), FigshareWaiting);
+    }
+    const embargo = { ...remote, getPublicArticle: async () => ({ id: 51, files, is_embargoed: true }) };
+    await assert.rejects(cleanupProjection(embargo, config, current, article, state), FigshareWaiting);
+    assert.deepEqual(bytes, Buffer.from([0, 0]));
+    assert.equal(current.metadata.dataLocations[0].type, 'attachment');
+  });
+  it('defers cleanup for embargo, unavailable public files and changed local bytes', async () => {
+    const current = record();
+    const remote = client();
+    await mirrorManagedAssets(remote, config, current, '51', state, checkpoint);
+    const article = { id: 51, is_public: true, published_date: '2026-01-01' };
+    await assert.rejects(
+      cleanupProjection(remote, config, current, { ...article, is_embargoed: true }, state),
+      FigshareWaiting
+    );
+    bytes = Buffer.from('new local edit');
+    await assert.rejects(cleanupProjection(remote, config, current, article, state), FigshareWaiting);
+    assert.equal(current.metadata.dataLocations[0].type, 'attachment');
+    assert.deepEqual(deleted, []);
   });
   it('projects verified public links while retaining bytes and remote desired identity', async () => {
     const current = record();

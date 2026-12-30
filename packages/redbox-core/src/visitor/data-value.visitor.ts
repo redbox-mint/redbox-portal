@@ -1,3 +1,8 @@
+import {
+  type CheckboxWithDetailsFormComponentDefinitionOutline,
+  type CheckboxWithDetailsFieldComponentDefinitionOutline,
+  type CheckboxWithDetailsFieldModelDefinitionOutline,
+} from '@researchdatabox/sails-ng-common';
 import { FormConfigVisitor } from '@researchdatabox/sails-ng-common';
 import type { FormConfigOutline } from '@researchdatabox/sails-ng-common';
 import lodash from 'lodash';
@@ -499,6 +504,22 @@ export class DataValueFormConfigVisitor extends FormConfigVisitor {
 
   override async visitCheckboxInputFormComponentDefinition(
     item: CheckboxInputFormComponentDefinitionOutline
+  ): Promise<void> {
+    await this.acceptFormComponentDefinition(item);
+  }
+
+  override async visitCheckboxWithDetailsFieldComponentDefinition(
+    _item: CheckboxWithDetailsFieldComponentDefinitionOutline
+  ): Promise<void> {}
+
+  override async visitCheckboxWithDetailsFieldModelDefinition(
+    item: CheckboxWithDetailsFieldModelDefinitionOutline
+  ): Promise<void> {
+    this.setFromModelDefinition(item);
+  }
+
+  override async visitCheckboxWithDetailsFormComponentDefinition(
+    item: CheckboxWithDetailsFormComponentDefinitionOutline
   ): Promise<void> {
     await this.acceptFormComponentDefinition(item);
   }

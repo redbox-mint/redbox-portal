@@ -19,6 +19,17 @@ export const cacheEntryIndex: PersistenceIndex = {
   name: 'cacheentry_name_unique',
   keys: { name: 1 },
   unique: true,
+  // 20261106T130000-lookup-claims was installed by next on existing MongoDB
+  // volumes. Keep its protection during rollout. It cannot satisfy the full key.
+  retainedPartialIndex: {
+    name: 'lookup_claim_name_unique',
+    partialFilter: {
+      $or: [
+        { name: { $gte: 'figshare-vocabulary-sync:', $lt: 'figshare-vocabulary-sync;' } },
+        { name: { $gte: 'party-import:', $lt: 'party-import;' } },
+      ],
+    },
+  },
 };
 
 export function requireCacheIndex(report: CacheIndexInspection): void {

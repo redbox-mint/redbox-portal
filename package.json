@@ -9,6 +9,7 @@
   "dependencies": {
     "@researchdatabox/raido-openapi-generated-node": "0.0.3",
     "@researchdatabox/redbox-core": "0.0.1-beta.9022",
+    "@researchdatabox/redbox-mcp": "0.0.1",
     "@researchdatabox/sails-hook-redbox-storage-mongo": "1.5.3",
     "@researchdatabox/sails-ng-common": "0.2.1"
   },
@@ -97,7 +98,7 @@
     "test:express-closure": "node support/tooling/fastify-retirement/express-closure.cjs --installed --generated",
     "docs:compile": "node packages/redbox-dev-tools/bin/build-test-project.cjs support/documentation/tsconfig.json",
     "build:playwright-catalogue": "(test -f packages/redbox-core/types/index.d.ts || npm run compile:core) && tsc -b packages/redbox-hook-dev",
-    "build:playwright-harness": "npm run build:playwright-catalogue && node packages/redbox-dev-tools/bin/build-test-project.cjs test/playwright-harness/tsconfig.json",
+    "build:playwright-harness": "npm run build:playwright-catalogue && npm run compile:pdfgen-hook && node packages/redbox-dev-tools/bin/build-test-project.cjs test/playwright-harness/tsconfig.json",
     "test:playwright:harness": "npm run build:playwright-harness && node --test test/playwright-harness/*.test.cjs"
   },
   "main": "app.mjs",

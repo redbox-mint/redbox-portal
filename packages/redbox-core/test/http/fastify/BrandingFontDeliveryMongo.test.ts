@@ -1,3 +1,4 @@
+import { getReferenceRepositories } from '../../../src/persistence/reference/runtime.js';
 import { sourceDirectory } from '../../support/source-paths.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -170,5 +171,178 @@ describe('Branding public font delivery and layouts (native production)', functi
   it('leaves caching to verified font delivery and allows same-origin font CSP', () => {
     assert(!isImmutableAssetPath(`/fonts/branding/default/${'a'.repeat(64)}.woff2`));
     assert(csp.directives['font-src']!.includes("'self'"));
+  });
+});
+
+describe('Admin pages and branding image drafts', function () {
+  this.timeout(120000);
+  it('renders the shared admin shell under a root context with local fonts and isolated reference and preview documents', async () => {
+    const assets = path.resolve(sourceDirectory(import.meta.dirname), '../../../../../assets');
+    const f = await referenceProductionFixture(true, undefined, undefined, {
+      declarations: brandingOperationRoutes,
+      pages: { assetRoots: [assets] },
+    });
+    try {
+      for (const name of ['party', 'activity', 'funding']) {
+        await getReferenceRepositories(f.owner).recordTypes.createDefinition({
+          name,
+          branding: f.brand.id,
+          packageType: name,
+          searchable: true,
+        });
+      }
+      const auth = await session(f);
+      const get = async (target: string) => {
+        const response = await fetch(f.url + '/default/rdmp' + target, { headers: auth, redirect: 'manual' });
+        const html = await response.text();
+        assert.equal(response.status, 200, target + ': ' + html.slice(0, 180));
+        return html;
+      };
+      const email = await get('/admin/email-templates');
+      for (const marker of [
+        'id="rb-admin-main"',
+        'data-admin-filter',
+        'data-admin-toggle',
+        '/portal/default/rdmp/app/email-templates',
+        'name="rb-client-config"',
+        'name="rb-csrf-token"',
+        'email-templates-root',
+        'ngCspNonce=',
+        '/portal/default/rdmp/styles/default-fonts.css',
+      ])
+        assert(email.includes(marker), marker);
+      assert(!email.includes('fonts.googleapis.com'));
+      assert(!email.includes('/admin/mcp"'));
+      assert.equal((await fetch(f.url + '/default/rdmp/admin/mcp', { headers: auth })).status, 404);
+      for (const feature of ['ai-models', 'ai-profiles']) {
+        const disabled = await get('/admin/' + feature);
+        assert(disabled.includes('id="rb-admin-main"'));
+        assert(disabled.includes('ai-models-disabled-title'));
+        assert(!disabled.includes('/angular/admin-' + feature + '/'));
+      }
+      const docs = await get('/admin/api-docs');
+      assert(docs.includes('src="/portal/default/rdmp/admin/api-docs/reference"'));
+      const reference = await get('/admin/api-docs/reference');
+      assert(reference.includes('/portal/default/default/js/admin-api-docs-load.js'));
+      assert(!reference.includes('id="rb-admin-main"'));
+      for (const target of [
+        '/admin',
+        '/admin/form-config',
+        '/admin/data-grids',
+        '/admin/siem',
+        '/admin/branding',
+        '/admin/parties',
+        '/admin/roles',
+        '/admin/users',
+        '/admin/reports',
+      ]) {
+        assert((await get(target)).includes('id="rb-admin-main"'), target);
+      }
+      for (const name of ['party', 'activity', 'funding']) {
+        const dashboard = await get('/dashboard/' + name);
+        assert(dashboard.includes('class="rb-admin-page-header"'), name);
+        assert(dashboard.includes('adminDashboard="true"'));
+        assert(dashboard.includes('recordType="' + name + '" packageType="' + name + '"'));
+        assert.equal(dashboard.includes('returnTo=parties'), name === 'party');
+        assert.equal(dashboard.includes('?import=csv'), name === 'party');
+      }
+      const importing = await get('/admin/parties?import=csv');
+      assert(importing.includes('adminImportComponent="party-csv-import"'));
+      assert(!importing.includes('returnTo=parties'));
+      for (const target of ['/admin/parties?packageType=other', '/dashboard/party?dashboardType=custom']) {
+        const ordinary = await get(target);
+        assert(!ordinary.includes('adminDashboard="true"'), target);
+        assert(!ordinary.includes('returnTo=parties'));
+      }
+      const css = await get('/styles/default-fonts.css');
+      const font = /url\(\.\.\/(fonts\/google\/[\w-]+\.woff2)\)/.exec(css);
+      assert(font);
+      const data = await fetch(f.url + '/default/rdmp/' + font[1]);
+      assert.equal(data.status, 200);
+      assert.equal(data.headers.get('content-type'), 'font/woff2');
+      assert.equal(
+        Buffer.from(await data.arrayBuffer())
+          .subarray(0, 4)
+          .toString(),
+        'wOF2'
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
+  it('keeps drafts private, publishes and restores immutable images, and retains previews after reset', async () => {
+    const { brandingUploadRoutes } = await import('../../../src/http/uploadRoutes.js');
+    const assets = path.resolve(sourceDirectory(import.meta.dirname), '../../../../../assets');
+    const f = await referenceProductionFixture(true, undefined, undefined, {
+      declarations: [...brandingOperationRoutes, ...brandingUploadRoutes],
+      pages: { assetRoots: [assets] },
+    });
+    try {
+      const auth = await session(f);
+      const base = f.url + '/default/rdmp';
+      const url = base + '/app/branding';
+      const headers = { ...auth, Origin: referenceOrigin };
+      const image = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS/8AAAAASUVORK5CYII=',
+        'base64'
+      );
+      const readImage = async (target: string) => {
+        const response = await fetch(target, { headers, redirect: 'manual' });
+        const data = Buffer.from(await response.arrayBuffer());
+        assert.equal(response.status, 200, target + ' ' + data.toString().slice(0, 120));
+        return data;
+      };
+      const upload = async (kind: 'logo' | 'favicon', rev: number | string, status = 200) => {
+        const body = new FormData();
+        body.set('expectedDraftRevision', String(rev));
+        body.set(kind, new Blob([image], { type: 'image/png' }), 'upload.png');
+        const response = await fetch(url + '/' + kind, { method: 'POST', headers, body });
+        const text = await response.text();
+        assert.equal(response.status, status, text.slice(0, 160));
+        return JSON.parse(text);
+      };
+      const live = await readImage(base + '/images/logo');
+      assert.deepEqual(await readImage(url + '/draft/images/logo?default=true'), live);
+      await upload('logo', '', 400);
+      const initial = await upload('logo', 0);
+      assert.equal(initial.draft.dirty.logo, true);
+      assert.deepEqual(await readImage(base + '/images/logo'), live);
+      assert.deepEqual(await readImage(url + '/draft/images/logo'), image);
+      await upload('logo', 0, 409);
+      const branding = f.data.reference.branding.get();
+      const preview = await branding.preview('default', 'rdmp', 1);
+      assert(preview.images.logo?.startsWith('/portal/'));
+      const previewUrl = new URL(preview.images.logo!, f.url).toString();
+      assert.deepEqual(await readImage(previewUrl), image);
+      const first = await branding.publish('default', 'rdmp', {}, { expectedVersion: 0, expectedDraftRevision: 1 });
+      assert.deepEqual(first.state.versions[0].images, first.state.active.images);
+      assert.deepEqual(await readImage(base + '/images/logo'), image);
+      await upload('favicon', 2);
+      await branding.publish('default', 'rdmp', {}, { expectedVersion: 1, expectedDraftRevision: 3 });
+      const restored = await branding.restore({
+        branding: 'default',
+        versionId: first.state.versions[0].id,
+        expectedVersion: 2,
+        expectedDraftRevision: 4,
+      });
+      assert.deepEqual(restored.state.active.images, first.state.active.images);
+      await upload('favicon', 5);
+      const reset = (csrf: string, revision: number) =>
+        fetch(url + '/draft/reset', {
+          method: 'POST',
+          headers: { ...headers, 'X-CSRF-Token': csrf, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expectedVersion: 3, expectedDraftRevision: revision }),
+        });
+      assert.equal((await reset('invalid', 6)).status, 403);
+      assert.equal((await reset(auth['X-CSRF-Token'], 1)).status, 409);
+      const response = await reset(auth['X-CSRF-Token'], 6);
+      const text = await response.text();
+      assert.equal(response.status, 200, text.slice(0, 160));
+      assert(Object.values(JSON.parse(text).draft.dirty).every(value => value === false));
+      assert.deepEqual(await readImage(previewUrl), image);
+    } finally {
+      await f.close();
+    }
   });
 });

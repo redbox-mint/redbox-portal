@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import * as sinon from 'sinon';
+import sinon from 'sinon';
 import { FormOverride, viewMetadataSource } from '@researchdatabox/sails-ng-common';
 import {
   compileRelatedDisplayContract as compile,

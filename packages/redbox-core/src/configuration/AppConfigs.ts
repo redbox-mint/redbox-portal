@@ -159,6 +159,8 @@ export class AppConfigs {
   }
 
   private getSecretFields(configKey: string): string[] {
+    // The AI models editor owns this key. Keep it out of generic configuration forms and defaults.
+    if (configKey === 'generationProviderSecrets') return ['keys.*'];
     const fields = this.input.models.getModelInfo(configKey)?.secretFields ?? [];
     return configKey === 'siem' ? fields.filter(path => !path.includes('.headers.')) : fields;
   }
@@ -468,6 +470,8 @@ export class AppConfigs {
     const appConfiguration = this.createDefaultConfiguration();
     const appConfigItems: AppConfigAttributes[] = await this.getAllConfigurationForBrand(brandId);
     const latestAppConfigItems = this.reduceToLatestConfigRecords(appConfigItems).filter(item => {
+      // Provider credentials are resolved on demand and never joined to the brand's page configuration.
+      if (item.configKey === 'generationProviderSecrets') return false;
       if (this.isSafeConfigKey(item.configKey)) return true;
       this.input.log.warn(
         `Skipping legacy AppConfig row with an unsafe configuration key for branding '${brandId}'. Review hook filenames and migrate the row explicitly.`
@@ -587,6 +591,7 @@ export class AppConfigs {
 
   /** Remove this brand's stored override and immediately reload its defaults. */
   public async resetConfigOverride(branding: BrandingModel, configKey: string): Promise<unknown> {
+    this.assertWritableConfigKey(configKey);
     await this.input.repository.appConfigs.removeForBrandAndKey(String(branding.id), configKey);
     this.brandingAppConfigMap[branding.name] = await this.loadAppConfigurationModel(String(branding.id));
     return this.getAppConfigByBrandAndKey(branding.id, configKey);
@@ -612,6 +617,8 @@ export class AppConfigs {
 
   private assertWritableConfigKey(configKey: string): void {
     this.assertSafeConfigKey(configKey);
+    if (configKey === 'generationProviderSecrets')
+      throw Object.assign(new Error('Provider keys must be managed through AI models.'), { status: 403 });
     if (RESERVED_DASHBOARD_APP_CONFIG_KEYS.includes(configKey)) {
       const error = new Error(
         `Config key "${configKey}" is retired. Dashboard settings are managed through the dashboard configuration editor or /api/dashboard-config.`
@@ -664,6 +671,39 @@ export class AppConfigs {
       release();
       if (this.configWriteGates.get(key) === gate) this.configWriteGates.delete(key);
     }
+  }
+
+  /** Workers may execute in another process. Resolve the current brand's key from durable storage. */
+  public async getGenerationProviderKey(brandId: string, key: string): Promise<string> {
+    const configKey = 'generationProviderSecrets';
+    const row = await this.findLatestConfigRecord(brandId, configKey);
+    const keys = row?.configData?.keys;
+    if (!keys || typeof keys !== 'object' || !Object.hasOwn(keys, key)) return '';
+    const value: unknown = Reflect.get(keys, key);
+    if (isAppConfigSecretReference(value)) return this.getSecretStore().resolve(value);
+    return typeof value === 'string' ? value : '';
+  }
+
+  public async setGenerationProviderKey(brandId: string, key: string, value: string): Promise<void> {
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(key) || ['constructor', 'prototype'].includes(key))
+      throw new Error('Invalid provider key');
+    const configKey = 'generationProviderSecrets';
+    await this.withConfigWriteLock(brandId, configKey, async (existing, lease) => {
+      const incoming = this.maskSecretFields(configKey, existing?.configData ?? { keys: {} }) as {
+        keys: Record<string, string>;
+      };
+      incoming.keys ??= {};
+      incoming.keys[key] = value || APP_CONFIG_SECRET_CLEAR;
+      const stored = await this.storeSecretFields(brandId, configKey, incoming, existing?.configData, lease);
+      if (lease) await this.getSecretStore().checkBundleSave(lease);
+      if (existing) await this.input.repository.appConfigs.replaceForBrandAndKey(brandId, configKey, stored);
+      else
+        await this.input.repository.appConfigs.createConfiguration({
+          branding: brandId,
+          configKey,
+          configData: stored,
+        });
+    });
   }
 
   public async createOrUpdateConfig(
@@ -748,7 +788,17 @@ export class AppConfigs {
   public async getAppConfigForm(
     branding: BrandingModel,
     configForm: string
-  ): Promise<{ model: object; schema: unknown; fieldOrder: string[] }> {
+  ): Promise<{
+    model: object;
+    schema: unknown;
+    fieldOrder: string[];
+    title?: string;
+    descriptionKey?: string;
+    secretFields: string[];
+    sections?: ConfigModelInfo['sections'];
+    requiresSetup?: boolean;
+    hasOverride: boolean;
+  }> {
     const appConfig = this.getAppConfigurationForBrand(branding.name);
 
     const modelDefinition: ConfigModelInfo | undefined = this.input.models.getModelInfo(configForm);
@@ -767,6 +817,12 @@ export class AppConfigs {
       model: this.maskSecretFields(configForm, preparedModel),
       schema: modelDefinition.schema,
       fieldOrder,
+      title: modelDefinition.title,
+      descriptionKey: modelDefinition.descriptionKey,
+      secretFields: modelDefinition.secretFields ?? [],
+      sections: modelDefinition.sections,
+      requiresSetup: modelDefinition.requiresSetup,
+      hasOverride: await this.hasConfigOverride(String(branding.id), configForm),
     };
     return configData;
   }

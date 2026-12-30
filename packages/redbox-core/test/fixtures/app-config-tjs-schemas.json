@@ -22,6 +22,12 @@
         "title": "Dismissal Duration (hours)",
         "type": "number",
         "default": 8
+      },
+      "style": {
+        "title": "Style",
+        "enum": ["critical", "info", "warning"],
+        "type": "string",
+        "default": "info"
       }
     },
     "$schema": "http://json-schema.org/draft-07/schema#"
@@ -451,6 +457,10 @@
     "type": "object",
     "properties": {
       "enabled": {
+        "type": "boolean",
+        "default": false
+      },
+      "administrationEnabled": {
         "type": "boolean",
         "default": false
       },
@@ -1181,6 +1191,15 @@
           "jsonldFilename": {
             "type": "string"
           },
+          "writeLegacyJsonld": {
+            "type": "boolean"
+          },
+          "htmlPreviewFilename": {
+            "type": "string"
+          },
+          "datapubFilename": {
+            "type": "string"
+          },
           "organization": {
             "$ref": "#/definitions/OniOrganizationConfig"
           },
@@ -1253,6 +1272,10 @@
           "attachmentMode": {
             "enum": ["all", "selectedOnly"],
             "type": "string"
+          },
+          "allowUnclassified": {
+            "description": "Opt in only for forms that do not collect information security classifications.",
+            "type": "boolean"
           },
           "logicalPathTemplate": {
             "type": "string"

@@ -87,6 +87,98 @@ describe('PDFService Integration Audit', () => {
     sinon.restore();
   });
 
+  function savedVersion() {
+    const record = { revision: 2, metaMetadata: { brandId: 'brand' } };
+    const key = { oid: 'oid', brandId: 'brand', rendition: 'pdf:plan', revision: 2 };
+    const job = { ...key, status: 'running', renderOptions: { pdfPrefix: 'plan', maxRetries: 1 } };
+    const change = sinon.stub().resolves(true);
+    const claim = sinon.stub().onFirstCall().resolves(job);
+    input.renditions = {
+      register: sinon.stub().resolves(true),
+      get: sinon.stub().resolves(job),
+      change,
+      claim,
+    };
+    input.wake = sinon.stub().rejects(new Error('queue unavailable'));
+    input.getRecord = sinon.stub().resolves(record);
+    input.datastreams.listDatastreams = sinon.stub().resolves([{ fileId: 'stored' }]);
+    input.datastreams.removeDatastream = sinon.stub().resolves();
+    mockPage.$eval = sinon.stub().resolves('2');
+    return { record, key, job, change, claim };
+  }
+
+  it('queues per-prefix work for the saved revision, surviving a failed wake-up', async () => {
+    const { record, key, change } = savedVersion();
+    const register = input.renditions.register;
+    const options = { pdfOptions: { pdfPrefix: 'plan' }, triggerCondition: '<%= user.name === "researcher" %>' };
+    await pdfService.queueSavedVersionPdf('oid', record, options, { name: 'researcher' }, 1);
+    await pdfService.queueSavedVersionPdf('oid', record, options, { name: 'other' }, 2);
+    sinon.assert.notCalled(register);
+    await pdfService.queueSavedVersionPdf('oid', record, options, { name: 'researcher' }, 2);
+    sinon.assert.calledOnceWithExactly(register, key, { pdfPrefix: 'plan' });
+    sinon.assert.callOrder(register, input.wake);
+    await pdfService.processSavedVersionPdf();
+    const fileId = input.datastreams.addDatastream.firstCall.args[1].fileId;
+    expect(fileId).to.match(/^plan-oid-\d{13}-[a-f0-9-]{36}\.pdf$/);
+    expect(mockPage.$eval.callCount).to.equal(2);
+    expect(change.lastCall.args[2]).to.deep.equal({ kind: 'finish', status: 'ready', fileId });
+  });
+
+  it('checks the rendered revision both before and after printing', async () => {
+    const { change } = savedVersion();
+    mockPage.$eval.onSecondCall().resolves('3');
+    await pdfService.processSavedVersionPdf();
+    sinon.assert.calledOnce(mockPage.pdf);
+    sinon.assert.notCalled(input.datastreams.addDatastream);
+    expect(change.lastCall.args[2]).to.deep.equal({ kind: 'finish', status: 'superseded' });
+  });
+
+  it('persists retry backoff and the attempt limit across worker invocations', async () => {
+    const { job, claim, change } = savedVersion();
+    mockPage.pdf.rejects(new Error('temporary failure'));
+    await Promise.all([pdfService.processSavedVersionPdf(), pdfService.processSavedVersionPdf()]);
+    sinon.assert.calledOnce(mockPage.pdf);
+    expect(change.firstCall.args[2].kind).to.equal('start');
+    expect(change.lastCall.args[2].kind).to.equal('retry');
+    claim.onThirdCall().resolves({ ...job, attempts: 1 });
+    await pdfService.processSavedVersionPdf();
+    expect(change.lastCall.args[2]).to.deep.equal({ kind: 'finish', status: 'failed' });
+  });
+
+  it('adopts verified bytes left by an interrupted publication without rendering twice', async () => {
+    const { job, change, claim } = savedVersion();
+    change
+      .withArgs(sinon.match.any, sinon.match.any, sinon.match({ status: 'ready' }))
+      .onFirstCall()
+      .resolves(false);
+    input.renditions.get.resolves(undefined);
+    await pdfService.processSavedVersionPdf();
+    const artifactId = input.datastreams.addDatastream.firstCall.args[1].fileId;
+    claim.onSecondCall().resolves({ ...job, attempts: 1, artifactId });
+    await pdfService.processSavedVersionPdf();
+    sinon.assert.calledOnce(mockPage.pdf);
+    sinon.assert.calledOnce(input.datastreams.addDatastream);
+    expect(change.lastCall.args[2]).to.deep.equal({ kind: 'finish', status: 'ready', fileId: artifactId });
+  });
+
+  it('cleans only its staging file when the lease changes before promotion', async () => {
+    const { change } = savedVersion();
+    change.withArgs(sinon.match.any, sinon.match.any, sinon.match({ kind: 'renew' })).resolves(false);
+    await pdfService.processSavedVersionPdf();
+    const disk = input.stagingDisk();
+    sinon.assert.calledOnceWithExactly(disk.delete, disk.put.firstCall.args[0]);
+    sinon.assert.notCalled(input.datastreams.addDatastream);
+  });
+
+  it('retires a late promotion only after checking the replacement reservation', async () => {
+    const { change } = savedVersion();
+    change.withArgs(sinon.match.any, sinon.match.any, sinon.match({ status: 'ready' })).resolves(false);
+    input.renditions.get.resolves({ status: 'superseded' });
+    await pdfService.processSavedVersionPdf();
+    const { fileId } = input.datastreams.addDatastream.firstCall.args[1];
+    sinon.assert.calledOnceWithExactly(input.datastreams.removeDatastream, 'oid', sinon.match({ fileId }));
+  });
+
   it('bounds browser diagnostics without logging page messages, errors or URLs', async () => {
     const secret = 'private-browser-provider-credential';
     await Effect.runPromise(

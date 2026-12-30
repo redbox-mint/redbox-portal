@@ -4,6 +4,7 @@ export * from '../persistence/runtime.js';
 export { PersistenceError } from '../persistence/errors.js';
 export * from '../persistence/indexes.js';
 export * from '../persistence/storage/prismaAdapter.js';
+export type { GridStorageRequest, GridStoragePage } from '../record-graphql/grid-types.js';
 export type { StoragePrismaClient } from '../persistence/prisma/client.js';
 export { prismaModelRow } from '../persistence/prisma/modelRow.js';
 export { storageAuditFields } from '../persistence/storage/auditFields.js';
@@ -17,13 +18,23 @@ export { StorageServiceResponse, StorageMutationResponse } from '../StorageServi
 export { DatastreamServiceResponse } from '../DatastreamServiceResponse.js';
 export { Datastream } from '../Datastream.js';
 export { Attachment } from '../Attachment.js';
-export type { StorageService } from '../StorageService.js';
+export { isRecordFilterFieldPath } from '../StorageService.js';
+export type {
+  StorageService,
+  RecordQueryOptions,
+  DeletionFilters,
+  RecordRelationQuery,
+  RecordRelationQueryResult,
+} from '../StorageService.js';
 export type { DatastreamService, DatastreamRequestContext } from '../DatastreamService.js';
 export type * as StorageManagerService from '../storage/StorageManager.js';
 export type * from '../model/index.js';
 export { RBValidationError } from '../model/RBValidationError.js';
 export type { RecordRelationshipExpandOptions, RecordRelationshipGraph } from '../RecordsService.js';
 export * from '../RecordWriteOptions.js';
+export * from '../record-rendition-job.js';
+export { recordRepresentationRevision } from '../RecordHttpConcurrency.js';
+export { getStorageRepositories } from '../persistence/storage/runtime.js';
 export * from '../RecordStorageConcurrency.js';
 export { isCanonicalSaveRequestId } from '../RecordSaveResponse.js';
 export { normalizeAttachmentStagingFileId } from '../AttachmentStagingIdentity.js';

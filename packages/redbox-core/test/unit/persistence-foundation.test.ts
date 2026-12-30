@@ -33,6 +33,7 @@ describe('driver persistence foundation', function () {
         'configuration',
         'progress',
         'harvest',
+        'emailTemplates',
         'exports',
         'siem',
         'figshare',

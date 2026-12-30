@@ -7,6 +7,8 @@ import type { FigshareClient } from './http.js';
 export interface FigshareExecution {
   binding?: FigshareBinding;
   recovery?: boolean;
+  /** Reconciliation must not follow a provider redirect into a different API context. */
+  rejectRedirects?: boolean;
   signal: AbortSignal;
   guard: (operation: FigshareOperation) => Promise<void>;
   metadata: (

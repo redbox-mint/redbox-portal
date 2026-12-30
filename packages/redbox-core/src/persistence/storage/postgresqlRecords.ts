@@ -13,6 +13,13 @@ const tables = ['record', 'deletedrecord', 'recordidentity'] as const;
 export async function inspectPostgresqlRecords(app: PersistenceOwner): Promise<PersistenceIndexInspection[]> {
   const url = postgresqlRepositoryUrl(app, 'record');
   if (!url) return [];
+  const { inspectPostgresqlModelIndexes } = await import('../prisma/postgresqlIndexes.js');
+  const jobs = await inspectPostgresqlModelIndexes(
+    app,
+    url,
+    [{ collection: 'recordrenditionjob' }],
+    [{ collection: 'recordrenditionjob', name: 'scope_key', keys: { brandId: 1, oid: 1, rendition: 1, revision: 1 } }]
+  );
   return persistenceOperation(app, async () => {
     const pool = postgresqlDatabase(app, url);
     try {
@@ -43,19 +50,21 @@ export async function inspectPostgresqlRecords(app: PersistenceOwner): Promise<P
          GROUP BY t.oid, t.relname`,
         [[...tables]]
       );
-      return tables.flatMap(table => {
-        const relation = relations.rows.find(row => row.table_name === table);
-        return [
-          { key: '_id', ready: relation?.primary_key },
-          { key: 'redboxOid', ready: relation?.oid_unique },
-          ...(table === 'recordidentity' ? [] : [{ key: 'redboxOid foreign key', ready: relation?.oid_foreign_key }]),
-        ].map(({ key, ready }): PersistenceIndexInspection => ({
-          datastore: 'postgresql',
-          collection: 'redbox.' + table,
-          name: key,
-          index: ready ? 'ready' : relation ? 'conflicting' : 'missing',
-        }));
-      });
+      return jobs.concat(
+        tables.flatMap(table => {
+          const relation = relations.rows.find(row => row.table_name === table);
+          return [
+            { key: '_id', ready: relation?.primary_key },
+            { key: 'redboxOid', ready: relation?.oid_unique },
+            ...(table === 'recordidentity' ? [] : [{ key: 'redboxOid foreign key', ready: relation?.oid_foreign_key }]),
+          ].map(({ key, ready }): PersistenceIndexInspection => ({
+            datastore: 'postgresql',
+            collection: 'redbox.' + table,
+            name: key,
+            index: ready ? 'ready' : relation ? 'conflicting' : 'missing',
+          }));
+        })
+      );
     } catch {
       throw new PersistenceError('index-inspection', 'Cannot inspect PostgreSQL record constraints.');
     }

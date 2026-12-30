@@ -31,6 +31,10 @@ export interface ConfigModelFormAdapter {
 export interface ConfigModelInfo {
   modelName: string;
   title?: string;
+  /** Presentation metadata for the administration form, independent of the saved model. */
+  descriptionKey?: string;
+  sections?: { titleKey: string; fields: string[] }[];
+  requiresSetup?: boolean;
   class: { new (...args: never[]): object; getFieldOrder?: () => string[] };
   /** Static JSON Schema object used by the branding administration form. */
   schema: object;
@@ -58,7 +62,8 @@ export class ConfigModelRegistry {
       'systemMessage',
       {
         modelName: 'SystemMessage',
-        title: 'System Messages',
+        title: 'admin-nav-system-msg',
+        descriptionKey: 'admin-config-description-systemMessage',
         class: SystemMessage,
         schema: SYSTEM_MESSAGE_SCHEMA,
       },
@@ -67,7 +72,12 @@ export class ConfigModelRegistry {
       'authorizedDomainsEmails',
       {
         modelName: 'AuthorizedDomainsEmails',
-        title: 'Authorized Domains and Emails',
+        title: 'admin-nav-domains',
+        descriptionKey: 'admin-config-description-authorizedDomainsEmails',
+        sections: [
+          { titleKey: 'admin-config-aaf', fields: ['domainsAaf', 'emailsAaf'] },
+          { titleKey: 'admin-config-oidc', fields: ['domainsOidc', 'emailsOidc'] },
+        ],
         class: AuthorizedDomainsEmails,
         schema: AUTHORIZED_DOMAINS_EMAILS_SCHEMA,
       },
@@ -76,7 +86,8 @@ export class ConfigModelRegistry {
       'menu',
       {
         modelName: 'MenuConfig',
-        title: 'Menu Configuration',
+        title: 'admin-nav-menu',
+        descriptionKey: 'admin-config-description-menu',
         class: MenuConfig,
         schema: MENU_CONFIG_SCHEMA,
       },
@@ -85,7 +96,8 @@ export class ConfigModelRegistry {
       'homePanels',
       {
         modelName: 'HomePanelConfig',
-        title: 'Home Panels Configuration',
+        title: 'admin-nav-homepanels',
+        descriptionKey: 'admin-config-description-homePanels',
         class: HomePanelConfig,
         schema: HOME_PANEL_CONFIG_SCHEMA,
       },
@@ -94,7 +106,8 @@ export class ConfigModelRegistry {
       'adminSidebar',
       {
         modelName: 'AdminSidebarConfig',
-        title: 'Admin Sidebar Configuration',
+        title: 'admin-nav-adminsidebar',
+        descriptionKey: 'admin-config-description-adminSidebar',
         class: AdminSidebarConfig,
         schema: ADMIN_SIDEBAR_CONFIG_SCHEMA,
       },
@@ -103,7 +116,22 @@ export class ConfigModelRegistry {
       'figsharePublishing',
       {
         modelName: 'FigsharePublishing',
-        title: 'Figshare Publishing',
+        title: 'admin-nav-figsharepublishing',
+        descriptionKey: 'admin-config-description-figsharePublishing',
+        sections: [
+          { titleKey: 'admin-config-connection', fields: ['connection'] },
+          { titleKey: 'admin-config-ownership', fields: ['impersonation'] },
+          { titleKey: 'admin-config-processing', fields: ['processing'] },
+          { titleKey: 'admin-config-article-record', fields: ['article', 'record'] },
+          { titleKey: 'admin-config-authors', fields: ['authors'] },
+          { titleKey: 'admin-config-metadata', fields: ['metadata'] },
+          { titleKey: 'admin-config-categories', fields: ['categories'] },
+          { titleKey: 'admin-config-files', fields: ['selection', 'assets'] },
+          { titleKey: 'admin-config-embargo', fields: ['embargo'] },
+          { titleKey: 'admin-config-queue', fields: ['queue'] },
+          { titleKey: 'admin-config-workflow', fields: ['workflow'] },
+          { titleKey: 'admin-config-writeback', fields: ['writeBack'] },
+        ],
         class: FigsharePublishing,
         schema: FIGSHARE_PUBLISHING_SCHEMA,
         secretFields: ['connection.token'],
@@ -113,7 +141,8 @@ export class ConfigModelRegistry {
       'oniPublishing',
       {
         modelName: 'OniPublishing',
-        title: 'Oni Publishing',
+        title: 'admin-nav-onipublishing',
+        descriptionKey: 'admin-config-description-oniPublishing',
         class: OniPublishing,
         schema: ONI_PUBLISHING_SCHEMA,
         secretFields: ['sites.*.ingestion.adminToken'],
@@ -123,7 +152,8 @@ export class ConfigModelRegistry {
       'doiPublishing',
       {
         modelName: 'DoiPublishing',
-        title: 'DOI Publishing',
+        title: 'admin-nav-doipublishing',
+        descriptionKey: 'admin-config-description-doiPublishing',
         class: DoiPublishing,
         schema: DOI_PUBLISHING_SCHEMA,
         secretFields: ['connection.password'],
@@ -160,7 +190,8 @@ export class ConfigModelRegistry {
       'integrationNotification',
       {
         modelName: 'IntegrationNotificationConfig',
-        title: 'Integration Notification',
+        title: 'admin-nav-notifications',
+        descriptionKey: 'admin-config-description-integrationNotification',
         class: IntegrationNotificationConfig,
         schema: INTEGRATION_NOTIFICATION_SCHEMA,
       },
@@ -169,7 +200,8 @@ export class ConfigModelRegistry {
       'raidPublishing',
       {
         modelName: 'RaidPublishing',
-        title: 'RAiD Publishing',
+        title: 'admin-nav-raidpublishing',
+        descriptionKey: 'admin-config-description-raidPublishing',
         class: RaidPublishing,
         schema: RAID_PUBLISHING_SCHEMA,
         secretFields: ['connection.token', 'connection.oauth.password'],
@@ -179,7 +211,8 @@ export class ConfigModelRegistry {
       'webAnalytics',
       {
         modelName: 'WebAnalytics',
-        title: 'Web Analytics',
+        title: 'admin-nav-web-analytics',
+        descriptionKey: 'admin-config-description-webAnalytics',
         class: WebAnalytics,
         schema: WEB_ANALYTICS_SCHEMA,
       },

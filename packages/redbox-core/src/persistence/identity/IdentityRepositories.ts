@@ -36,6 +36,8 @@ export interface IdentityRepositories {
   addMemberships(side: 'user' | 'role', id: string | number, members: readonly (string | number)[]): Promise<void>;
   removeMemberships(side: 'user' | 'role', id: string | number, members: readonly (string | number)[]): Promise<void>;
   replaceMemberships(side: 'user' | 'role', id: string | number, members: readonly (string | number)[]): Promise<void>;
+  listBrandUsers(brandId: string, linkedIds: readonly string[], signIn?: string): Promise<IdentityRows['user'][]>;
+  removeRoleMembership(userId: string, roleId: string, replacementId?: string): Promise<boolean>;
   assignBrandRoles(brand: string, roles: readonly (string | number)[]): Promise<void>;
   verifyPassword(userId: string, password: string): Promise<boolean>;
   findByApiTokenHash(hash: string, options?: IdentityRead): Promise<IdentityRows['user'] | null>;

@@ -33,7 +33,7 @@ describe('Form expression context', () => {
       },
     } as unknown as FormDeliveryInput;
     return getForm(input, {
-      context: { actor: { roles: [{ name: 'Researcher' }] }, brand: { id: 'brand', name: 'default' } },
+      context: { actor: { roles: [{ name: 'Researcher', brandId: 'brand' }] }, brand: { id: 'brand', name: 'default' } },
       params: { name: 'untrusted', ...(existing ? { oid: 'sample' } : {}) },
       headers: {},
       query: { edit: String(edit), apiVersion, hasEditAccess: 'true', recordType: 'spoof', roles: ['Admin'] },
@@ -75,8 +75,9 @@ describe('Form expression context', () => {
 
 describe('Route-authorised finalise form delivery', () => {
   const alternate = 'default-1.0-draft';
-  const brand = { id: 'brand', name: 'default' };
-  const actor = { username: 'editor', roles: [{ name: 'Editor' }] };
+  const editor = { id: 'editor-role', name: 'Editor', brandId: 'brand' };
+  const brand = { id: 'brand', name: 'default', roles: [editor] };
+  const actor = { username: 'editor', roles: [editor] };
   const oid = 'sample';
   const sessionId = 'browser-session';
   function fixture() {

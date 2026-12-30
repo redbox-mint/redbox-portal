@@ -252,7 +252,9 @@ export class RecordHookCoordinator {
   private detachedActions(
     recordType: unknown,
     mode: string,
-    invoke: (hook: RecordHookDefinition, index: number) => unknown
+    invoke: (hook: RecordHookDefinition, index: number) => unknown,
+    include: (hook: RecordHookDefinition) => boolean = () => true,
+    recovering = false
   ): ActionExecutionAction[] {
     const configured = lodash.get(recordType, `hooks.${mode}.post`) as unknown;
     if (!Array.isArray(configured)) {
@@ -262,6 +264,7 @@ export class RecordHookCoordinator {
     const actions: ActionExecutionAction[] = [];
     configured.forEach((hook, index) => {
       try {
+        if (!include(hook)) return;
         const parsed = parseHookDefinition(
           hook as RecordHookDefinition,
           mode,
@@ -271,7 +274,9 @@ export class RecordHookCoordinator {
           this.options.resolveHook
         );
         actions.push(this.action(parsed.hook, parsed.actionId, mode, 'post', parsed.index, invoke));
-      } catch (_error) {
+      } catch (error) {
+        // A missing operation must not acknowledge a durable intent during startup or deployment.
+        if (recovering) throw error;
         const fields: Record<string, unknown> = {
           execution_id: this.options.operation.executionId,
           hook_mode: mode,
@@ -388,18 +393,58 @@ export class RecordHookCoordinator {
     };
   }
 
+  async recoverSavedRevisionPost(
+    oid: string,
+    record: AnyRecord,
+    recordType: unknown,
+    mode: string,
+    user: unknown,
+    revision: number
+  ): Promise<void> {
+    const actions = this.detachedActions(
+      recordType,
+      mode,
+      hook =>
+        this.options.resolveHook(hook, mode, 'post')(
+          oid,
+          this.normalizeRecord(record),
+          hookOptions(hook),
+          user,
+          revision
+        ),
+      hook => hookOptions(hook).includeSavedRevision === true,
+      true
+    );
+    const outcome = await Effect.runPromise(
+      runSequentialActionPlan(actions, this.phaseContext(mode, 'post'), this.dependencies, () => {})
+    );
+    if (outcome.report.status === 'failed') {
+      throw outcome.terminalCause ?? new Error('Saved revision hook failed.');
+    }
+  }
+
   dispatchPost(
     oid: string | null,
     record: AnyRecord,
     recordType: unknown,
     mode: string,
-    user: unknown
+    user: unknown,
+    savedRevision?: number,
+    excludeSavedRevisionHooks = false
   ): RecordHookDispatchResult {
     const normalizedRecord = this.normalizeRecord(record);
-    const actions = this.detachedActions(recordType, mode, hook => {
-      const fn = this.options.resolveHook(hook, mode, 'post');
-      return fn(oid, normalizedRecord, hookOptions(hook), user);
-    });
+    const actions = this.detachedActions(
+      recordType,
+      mode,
+      hook => {
+        const fn = this.options.resolveHook(hook, mode, 'post');
+        const options = hookOptions(hook);
+        return lodash.get(options, 'includeSavedRevision') === true
+          ? fn(oid, normalizedRecord, options, user, savedRevision)
+          : fn(oid, normalizedRecord, options, user);
+      },
+      hook => !excludeSavedRevisionHooks || hookOptions(hook).includeSavedRevision !== true
+    );
     const context = this.phaseContext(mode, 'post');
     const operation = this.options.operation;
     operation.detachedPending = (operation.detachedPending ?? 0) + actions.length;

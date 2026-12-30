@@ -1,3 +1,11 @@
+import { apiReportingController } from '../../http/controllers/webservice/ReportingController.js';
+import { portalReporting, resolveReportingPrincipal } from './reporting.js';
+import { firstValueFrom } from 'rxjs';
+import { portalRecordGraphql } from './recordGraphql.js';
+import { apiRecordGraphqlController } from '../../http/controllers/webservice/RecordGraphqlController.js';
+import { portalSavedGrids } from './savedGrids.js';
+import { NamedQueryEditor } from '../../queries/NamedQueryEditor.js';
+import { portalFieldDescriptions } from './fieldDescriptions.js';
 import { combineBrowserInput } from './pageHttpPlan.js';
 import * as browserControllers from '../../http/controllers/BrowserControllers.js';
 import type { BrowserPageBinding } from '../../http/controllers/BrowserControllers.js';
@@ -5,6 +13,7 @@ import type { PortalApplicationContext } from './application.js';
 import type { RecordReadInput } from '../../http/actions/recordReads.js';
 import type { QueryReadInput } from '../../http/actions/queryReads.js';
 import { ContextVariables } from '../../forms/ContextVariables.js';
+import { recordPdfStatus } from '../../queries/RecordPdfStatus.js';
 import { RecordAuditViews } from '../../queries/RecordAuditViews.js';
 import { SiemReads } from '../../queries/SiemReads.js';
 import { summarizeFigshareStatus } from '../../queries/FigshareStatus.js';
@@ -25,6 +34,9 @@ export function portalReadHttpInputs(portal: PortalApplicationContext) {
   const { data, config, log, owner } = portal,
     ref = data.reference;
   const records: RecordReadInput = {
+    get related() {
+      return { records: data.records.get(), workflows: ref.workflows.get() };
+    },
     get schemas() {
       return ref.schema.get();
     },
@@ -53,6 +65,17 @@ export function portalReadHttpInputs(portal: PortalApplicationContext) {
     translate: (key, brand) => ref.translation.get().t(key, undefined, 'en', brand),
   };
   const queries: QueryReadInput = {
+    get editor() {
+      return new NamedQueryEditor(ref.queries.get(), portalFieldDescriptions(portal), {
+        grids: portalSavedGrids(portal),
+        graphql: portalRecordGraphql(portal),
+        recordTypes: config.recordtype,
+        canCreate(brand, name, roles) {
+          const rules = ref.pathRules.getRulesFromPath(`${config.server.rootContext}/${brand.name}/${name}/api/named-query`, brand);
+          return !!rules?.length && ref.pathRules.canWrite(rules, roles, brand.name ?? '');
+        },
+      });
+    },
     rootContext: config.server.rootContext,
     get queries() {
       return ref.queries.get();
@@ -68,6 +91,7 @@ export function portalReadHttpInputs(portal: PortalApplicationContext) {
     },
     get audit() {
       return new RecordAuditViews({
+        integrationScope: async (brand,name)=>(await firstValueFrom<import('../../model/storage/RecordTypeModel.js').RecordTypeModel>(ref.types.get().get(brand,name)))?.integrationStatus,
         records: data.records.get(),
         forms: ref.forms.get(),
         integrations: portal.providers.audits.get(),
@@ -165,6 +189,13 @@ export function portalReadControllers(
       ? bindControllerFactory(browserControllers.exportReadBrowserController, combineBrowserInput(exportInput, browser))
       : bindControllerFactory(c.exportReadController, exportInput),
     bindControllerFactory(c.apiRecordSchemaReadController, inputs.records),
+    bindControllerFactory(apiReportingController, {
+      get reporting() {
+        return portalReporting(portal);
+      },
+      principal: (brand, id) => resolveReportingPrincipal(portal, brand, id),
+    }),
+    bindControllerFactory(apiRecordGraphqlController, portalRecordGraphql(portal)),
     bindControllerFactory(c.apiReportReadController, inputs.queries),
     bindControllerFactory(c.reportReadController, inputs.queries),
     bindControllerFactory(c.apiNamedQueryReadController, inputs.queries),
@@ -172,6 +203,12 @@ export function portalReadControllers(
     bindControllerFactory(c.apiSiemReadController, inputs.queries),
     bindControllerFactory(c.apiSearchReadController, inputs.queries),
     bindControllerFactory(c.apiIntegrationAuditReadController, inputs.queries),
+    bindControllerFactory(c.pdfStatusController, request =>
+      recordPdfStatus(
+        { records: portal.data.records.get(), datastreams: portal.data.datastream.get(), storage: portal.data.storage() },
+        request
+      )
+    ),
     browser
       ? bindControllerFactory(
           browserControllers.recordAuditReadBrowserController,

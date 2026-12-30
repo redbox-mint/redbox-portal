@@ -1,3 +1,4 @@
+import { mcpRoutes } from './mcp.js';
 import type { FastifyRequest } from 'fastify';
 import { addDataStreamsRoute, getMetaRoute } from '../../api-routes/groups/records.js';
 import { HttpIdentity } from '../../authentication/HttpIdentity.js';
@@ -22,6 +23,7 @@ export function createDefaultPortalApplication(
 ): ReturnType<typeof createPortalFastifyApplication> {
   const declarations = [
     ...new Set([
+      ...mcpRoutes,
       ...referenceReadDeclarations,
       ...recordQueryReadDeclarations,
       ...datastreamReadRoutes,
@@ -106,6 +108,8 @@ export function createDefaultPortalHost(
       // Resolve repositories lazily, after the owned application initializes.
       branding: { getBrand: (...args) => getBrandingRepository(owner).getBrand(...args) },
       pathRules: ref.pathRules,
+      figshareAdministrationEnabled: name =>
+        ref.appConfigs.get().getAppConfigurationForBrand(name).figsharePublishing?.administrationEnabled === true,
       defaultUnauthenticatedRole: brand =>
         ref.roles.get().getDefUnathenticatedRole(Object.assign(new BrandingModel(), brand)),
       emitRequestFailure: (request, eventType, source) => {

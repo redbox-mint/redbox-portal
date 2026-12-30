@@ -179,7 +179,8 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
   async function buildCategoriesPayload(
     config: FigsharePublishingConfigData,
     recordData: Record<string, unknown>,
-    context: BindingContext
+    context: BindingContext,
+    client?: FigshareClient
   ): Promise<number[]> {
     const binding = config.metadata.categories.source;
 
@@ -192,7 +193,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
 
       let resolution;
       try {
-        resolution = await resolveCrosswalkBinding(binding, recordData, context);
+        resolution = await resolveCrosswalkBinding(binding, recordData, context, { selectableOnly: true });
       } catch (error) {
         throw validationError(
           `Figshare crosswalk category resolution failed: ${error instanceof Error ? error.message : String(error)}`
@@ -209,8 +210,10 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
         input.log.warn(`Figshare crosswalk omitted historical category targets: ${detail}`);
       }
 
-      if (!config.categories.allowUnmapped && resolution.sourceCodes.length > 0 && resolution.values.length === 0) {
-        throw validationError('No Figshare categories mapped for selected record categories');
+      if (resolution.sourceCodes.length > 0 && resolution.values.length === 0) {
+        throw validationError(
+          'No selectable Figshare categories mapped for selected record categories. Choose at least one selectable category.'
+        );
       }
       return resolution.values as number[];
     }
@@ -219,15 +222,28 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
     const sourceCodes = toSourceCodeCandidates(rawValue)
       .map(normalizeCategorySourceCode)
       .filter(sourceCode => sourceCode !== '');
-    const mappedCategories = sourceCodes
+    let mappedCategories = sourceCodes
       .map(
         (sourceCode: string) =>
           config.categories.mappingTable.find(entry => entry.sourceCode === sourceCode)?.figshareCategoryId
       )
       .filter((value): value is number => value != null);
 
-    if (!config.categories.allowUnmapped && sourceCodes.length > 0 && mappedCategories.length === 0) {
-      throw validationError('No Figshare categories mapped for selected record categories');
+    if (client != null && mappedCategories.length > 0) {
+      // Legacy rows carry only IDs. Check the account catalogue at publishing time,
+      // keeping the table's ordering and duplicate behavior. Missing flags (including
+      // IDs absent from the catalogue) retain the normalizer's selectable default.
+      const categories = await client.listAccountCategories();
+      const nonSelectableIds = new Set(
+        categories.filter(category => category.is_selectable === false).map(category => Number(category.id))
+      );
+      mappedCategories = mappedCategories.filter(id => !nonSelectableIds.has(id));
+    }
+
+    if (sourceCodes.length > 0 && mappedCategories.length === 0) {
+      throw validationError(
+        'No selectable Figshare categories mapped for selected record categories. Choose at least one selectable category.'
+      );
     }
     return mappedCategories;
   }
@@ -402,7 +418,7 @@ export function createFigshareMetadata(input: FigshareMetadataInput) {
       payload.funding = funding;
     }
 
-    payload.categories = await buildCategoriesPayload(config, recordData, bindingContext);
+    payload.categories = await buildCategoriesPayload(config, recordData, bindingContext, client);
 
     const licenseValue =
       client == null

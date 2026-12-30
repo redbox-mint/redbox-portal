@@ -1,9 +1,10 @@
 import { browserFormConfigRoutes, formConfigApiRoutes } from '../api-routes/groups/form-config.js';
+import { bulkDeletedRecordsRoute } from '../api-routes/groups/deleted-records.js';
 import { recordApiRoutes } from '../api-routes/groups/records.js';
 import { appConfigApiRoutes } from '../api-routes/groups/appconfig.js';
 import { translationApiRoutes } from '../api-routes/groups/translation.js';
 import { dashboardConfigApiRoutes } from '../api-routes/groups/dashboard-config.js';
-import { namedQueryApiRoutes } from '../api-routes/groups/named-query.js';
+import { namedQueryApiRoutes, namedQueryEditorRoutes } from '../api-routes/groups/named-query.js';
 import { reportsApiRoutes } from '../api-routes/groups/reports.js';
 
 const actions = new Set([
@@ -71,7 +72,7 @@ const reportWrites = reportsApiRoutes.filter(route =>
   ['createConfig', 'updateConfig', 'deleteConfig'].includes(route.action)
 );
 export const queryWriteRoutes = [
-  ...namedQueryApiRoutes.filter(route => route.method !== 'get'),
+  ...namedQueryApiRoutes.filter(route => route.method !== 'get' && !namedQueryEditorRoutes.includes(route)),
   ...reportWrites,
   ...reportWrites.map(route => ({
     ...route,
@@ -97,6 +98,7 @@ export const mutationDeclarations = [
   ...configurationWriteRoutes,
   ...queryWriteRoutes,
   ...recordMutationRoutes,
+  bulkDeletedRecordsRoute,
   ...harvestMutationRoutes,
   ...configuredActionRoutes,
 ];

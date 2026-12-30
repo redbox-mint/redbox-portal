@@ -20,6 +20,9 @@
       "path": "./packages/redbox-core"
     },
     {
+      "path": "./packages/redbox-mcp"
+    },
+    {
       "path": "./packages/redbox-dev-tools"
     },
     {

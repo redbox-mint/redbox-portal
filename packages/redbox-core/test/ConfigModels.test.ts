@@ -69,7 +69,7 @@ describe('ConfigModels', function () {
     // Keep the old schema settings while enabling lodash interop and Puppeteer's private fields.
     const program = TJS.getProgramFromFiles(
       models.map(model => model.file),
-      { esModuleInterop: true, target: 'ES2022' }
+      { esModuleInterop: true, target: 'ES2022', types: ['node'] }
     );
     const generator = TJS.buildGenerator(program, {});
     assert(generator);

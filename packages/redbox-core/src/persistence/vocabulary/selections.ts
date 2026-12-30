@@ -29,8 +29,14 @@ export function entryLookup(lookup: EntryLookup): object {
   };
 }
 export function sourceSelection(filter: SourceFilter): object {
-  const { search, ...equal } = filter;
-  return { ...equal, ...(search === undefined ? {} : { displayName: { contains: search } }) };
+  const { search, dueAt, ...equal } = filter;
+  return {
+    ...equal,
+    ...(search === undefined ? {} : { displayName: { contains: search } }),
+    ...(dueAt === undefined
+      ? {}
+      : { archived: false, syncSchedule: { in: ['daily', 'weekly'] }, nextSyncAt: { '<=': dueAt } }),
+  };
 }
 export function crosswalkSelection(filter: CrosswalkFilter): object {
   const { search, ...equal } = filter;

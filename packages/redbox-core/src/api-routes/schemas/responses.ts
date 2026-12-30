@@ -122,6 +122,7 @@ export const apiHarvestResponseSchema = withOpenApi(
     message: z.string(),
     details: z.string(),
     status: z.boolean(),
+    errorCode: z.string().optional(),
   }),
   { description: 'Legacy harvest response envelope' }
 );
@@ -244,6 +245,7 @@ export const harvestChunkRecordResponseSchema = withOpenApi(
     status: z.boolean(),
     message: z.string(),
     details: z.string(),
+    errorCode: z.string().optional(),
   }),
   { description: 'Tracked harvest record response row' }
 );
@@ -458,10 +460,12 @@ export const recordConcurrencyMetadataSchema = withOpenApi(
     .object({
       mode: z.enum(RECORD_CONCURRENT_MODIFICATION_MODES).optional(),
       revision: recordRevisionSchema.optional(),
+      savedRevision: recordRevisionSchema.optional(),
       expectedRevision: recordRevisionSchema.optional(),
       currentRevision: recordRevisionSchema.optional(),
       entityTag: recordEntityTagSchema.optional(),
       formFingerprint: recordFormFingerprintSchema.optional(),
+      formReloadRequired: z.literal(true).optional(),
       resolution: z.enum(RECORD_CONCURRENCY_RESOLUTIONS).optional(),
       resolutionOfRequestId: z.string().regex(RECORD_SAVE_REQUEST_ID_PATTERN).optional(),
     })
@@ -685,6 +689,7 @@ export const brandingPreviewResponseSchema = withOpenApi(
     token: z.string(),
     url: z.string(),
     hash: z.string(),
+    images: z.object({ logo: z.string().nullable(), favicon: z.string().nullable() }).optional(),
     previewToken: z.string(),
     previewUrl: z.string(),
     branding: brandingConfigSchema.optional(),
@@ -760,6 +765,11 @@ export const brandingTypefaceStateSchema = withOpenApi(
   { description: 'Brand typeface state (default typography or custom faces)' }
 );
 
+export const brandingImagesSchema = z.object({
+  logo: jsonObjectSchema.nullable(),
+  favicon: jsonObjectSchema.nullable(),
+});
+
 export const brandingVersionEntrySchema = withOpenApi(
   z
     .object({
@@ -772,6 +782,7 @@ export const brandingVersionEntrySchema = withOpenApi(
       restoredFromVersion: z.number().int().optional(),
       variables: jsonObjectSchema.optional(),
       typeface: brandingTypefaceStateSchema.optional(),
+      images: brandingImagesSchema.optional(),
     })
     .passthrough(),
   { description: 'Retained branding version' }
@@ -787,6 +798,7 @@ export const brandingAdminStateSchema = withOpenApi(
           hash: z.string(),
           variables: jsonObjectSchema.optional(),
           typeface: brandingTypefaceStateSchema.optional(),
+          images: brandingImagesSchema.optional(),
         })
         .passthrough(),
       draft: z
@@ -794,7 +806,10 @@ export const brandingAdminStateSchema = withOpenApi(
           revision: z.number().int(),
           variables: jsonObjectSchema.optional(),
           typeface: brandingTypefaceStateSchema.optional(),
-          dirty: z.object({ colours: z.boolean(), typeface: z.boolean() }).passthrough(),
+          images: brandingImagesSchema.optional(),
+          dirty: z
+            .object({ colours: z.boolean(), typeface: z.boolean(), logo: z.boolean(), favicon: z.boolean() })
+            .passthrough(),
         })
         .passthrough(),
       versions: z.array(brandingVersionEntrySchema),
@@ -1150,6 +1165,9 @@ export const deletedRecordListItemSchema = withOpenApi(
         .optional(),
       title: z.string().optional(),
       deletedRecord: jsonObjectSchema,
+      recordType: z.string(),
+      recordTypeLabel: z.string().optional(),
+      deletedBy: z.object({ id: z.string().optional(), username: z.string().optional() }).nullable(),
       dateCreated: dateTimeSchema.optional(),
       dateModified: dateTimeSchema.optional(),
       dateDeleted: dateTimeSchema.optional(),
