@@ -4,13 +4,18 @@ import additions from './fixtures/api-additions.json' with { type: 'json' };
 import changes from './fixtures/api-contract-changes.json' with { type: 'json' };
 
 type Operation = { summary: string; description?: string; [key: string]: unknown };
-const added: Record<string, { before?: string; admin?: boolean }> = changes.added;
+const added: Record<string, { controller: string; action: string; before?: string; admin?: boolean }> = changes.added;
 const shared: Record<string, unknown> = changes.shared;
 
 // Expand repeated schema fragments independently so YAML has no alias anchors.
 function expand(_key: string, value: unknown): unknown {
-  if (value && typeof value === 'object' && '$ref' in value && typeof value.$ref === 'string' &&
-      Object.hasOwn(shared, value.$ref)) {
+  if (
+    value &&
+    typeof value === 'object' &&
+    '$ref' in value &&
+    typeof value.$ref === 'string' &&
+    Object.hasOwn(shared, value.$ref)
+  ) {
     return JSON.parse(JSON.stringify(shared[value.$ref]), expand);
   }
   return value;
@@ -118,8 +123,15 @@ export function apiDocumentExpectations(profile: string, unrestricted = false) {
           const { mode, revision, expectedRevision, currentRevision, entityTag, formFingerprint, ...rest } =
             value.properties;
           value.properties = {
-            mode, revision, savedRevision: structuredClone(revision), expectedRevision, currentRevision,
-            entityTag, formFingerprint, formReloadRequired: { type: 'boolean', enum: [true] }, ...rest,
+            mode,
+            revision,
+            savedRevision: structuredClone(revision),
+            expectedRevision,
+            currentRevision,
+            entityTag,
+            formFingerprint,
+            formReloadRequired: { type: 'boolean', enum: [true] },
+            ...rest,
           };
         }
         return value;

@@ -204,6 +204,7 @@ export async function browserPage(
   if (route.view === 'admin/ai-models' || route.view === 'admin/ai-profiles') {
     if (!page.locals.isAdmin) return page.error(403);
     page.locals.generationEnabled = input.generationEnabled === true;
+    page.locals.adminInitialStylesheet = input.artifacts.adminInitialStylesheet();
   }
   if (route.view === 'admin/mcp-connect') {
     if (!page.locals.mcpEnabled) return page.error(404);

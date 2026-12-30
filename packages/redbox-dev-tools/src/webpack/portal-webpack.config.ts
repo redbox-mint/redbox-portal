@@ -132,6 +132,47 @@ export const webpack: WebpackConfig = {
       ],
     },
     {
+      // Run after the clean portal build. The stable full stylesheet remains
+      // available to every page and to installations without this extra bundle.
+      name: 'admin-initial',
+      experiments: { html: false },
+      dependencies: ['portal-assets'],
+      entry: './assets/styles/admin-initial.scss',
+      mode: isDevelopmentAssetMode ? 'development' : 'production',
+      devtool: false,
+      output: {
+        path: outputDir,
+        filename: './default/default/js/admin-initial.js',
+        publicPath: '/',
+      },
+      plugins: [
+        new MiniCssExtractPlugin({ filename: './default/default/styles/admin-initial.[contenthash:12].min.css' }),
+      ],
+      module: {
+        rules: [
+          {
+            test: /\.scss$/,
+            use: [
+              { loader: MiniCssExtractPlugin.loader, options: { publicPath: '../../../' } },
+              'css-loader',
+              { loader: 'sass-loader', options: { implementation: require('redbox-sass') } },
+            ],
+          },
+          {
+            test: /\.(woff2?|ttf|otf|eot|svg)$/,
+            type: 'asset/resource',
+          },
+          {
+            mimetype: 'image/svg+xml',
+            scheme: 'data',
+            type: 'asset/resource',
+            generator: { filename: 'icons/[hash].svg' },
+          },
+        ],
+      },
+      optimization: { minimizer: ['...', new CssMinimizerPlugin()], minimize: !isDevelopmentAssetMode },
+    },
+    {
       name: 'api-docs',
       experiments: { html: false, outputModule: true },
       module: {

@@ -97,6 +97,20 @@ export class PageArtifacts {
     });
   }
 
+  /** Only advertise a fingerprinted asset served from a declared root. */
+  public adminInitialStylesheet(): string | undefined {
+    const styles = 'default/default/styles';
+    for (const root of this.assets) {
+      const directory = path.join(root, styles);
+      if (!existsSync(directory) || !statSync(directory).isDirectory()) continue;
+      const name = readdirSync(directory).find(
+        file => /^admin-initial\.[a-f0-9]{12}\.min\.css$/.test(file) && this.find([root], styles + '/' + file)
+      );
+      if (name) return name;
+    }
+    return undefined;
+  }
+
   public bundleHash(app: string, prefix: string, before = '', after = '', evenEmpty = false): string {
     if (![app, prefix].every(value => /^[A-Za-z0-9_-]+$/.test(value))) return '';
     for (const root of this.assets) {

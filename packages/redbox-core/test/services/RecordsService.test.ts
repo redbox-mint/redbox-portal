@@ -5785,7 +5785,7 @@ describe('RecordsService', function () {
       mockFormsService.getFormByName.returns(of({
         id: 'default-form', name: 'default-form', branding: brand.id,
         configuration: {
-          name: 'default-form',
+          name: 'default-form', componentDefinitions: [],
           metadataWritePolicy: {
             'legacy:key': { readOnly: true },
             previouslyAbsent: { readOnly: true },
@@ -5847,7 +5847,7 @@ describe('RecordsService', function () {
         fixture.config.workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
         if (storedFormName === 'retained-form') {
           mockFormsService.getFormByName.withArgs(storedFormName).returns(of({
-            id: storedFormName, name: storedFormName, branding: brand.id, configuration: { name: storedFormName },
+            id: storedFormName, name: storedFormName, branding: brand.id, configuration: { name: storedFormName, componentDefinitions: [] },
           }));
         }
         const oldRecord = structuredClone(snapshot);
@@ -5873,7 +5873,7 @@ describe('RecordsService', function () {
       fixture.config.workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
       mockFormsService.getFormByName.withArgs('retained-form').returns(of({
         id: 'retained-form', name: 'retained-form', branding: brand.id,
-        configuration: { name: 'retained-form', metadataWritePolicy: { historical: { readOnly: true } } },
+        configuration: { name: 'retained-form', componentDefinitions: [], metadataWritePolicy: { historical: { readOnly: true } } },
       }));
       const oldRecord = {
         ...structuredClone(snapshot), metadata: { ...snapshot.metadata, historical: 'kept' },

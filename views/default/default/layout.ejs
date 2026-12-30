@@ -40,7 +40,18 @@
 
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="<%= page.base %>/styles/style.min.css">
+  <% if (typeof adminInitialStylesheet !== 'undefined' && adminInitialStylesheet) { %><link rel="stylesheet" href="<%= page.root %>/default/default/styles/<%= adminInitialStylesheet %>">
+  <link id="rb-portal-extra-styles" rel="stylesheet" media="print" href="<%= page.base %>/styles/style.min.css">
+  <script<% if (typeof contentSecurityPolicyNonce !== 'undefined' && contentSecurityPolicyNonce) { %> nonce="<%= contentSecurityPolicyNonce %>"<% } %>>
+    (function () {
+      const styles = document.getElementById('rb-portal-extra-styles');
+      const activate = function () { styles.media = 'all'; };
+      styles.addEventListener('load', activate, { once: true });
+      if (styles.sheet) activate();
+    })();
+  </script>
+  <noscript><link rel="stylesheet" href="<%= page.base %>/styles/style.min.css"></noscript>
+  <% } else { %><link rel="stylesheet" href="<%= page.base %>/styles/style.min.css"><% } %>
   <% if (req.query && req.query.previewToken) { %>
     <link rel="stylesheet" href="<%= page.base %>/preview/<%= req.query.previewToken %>.css">
   <% } else { %>

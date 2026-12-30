@@ -5,6 +5,7 @@ import { createAuthenticatedContext, loginWithCsrf } from './fixtures/auth';
 import { installExternalAssetStubs } from './fixtures/stubs';
 import { PortalApi, ResourceLedger } from './fixtures/resources';
 import { findUser, trackUser } from './helpers/users';
+import { createPdfReader } from './helpers/pdf-reader';
 import { relatedPdfProof } from './related-record-pdf';
 
 const prefix = '/default/rdmp';
@@ -32,33 +33,13 @@ test.describe('Related record resolution (RR-20)', () => {
     administratorSession = await createAuthenticatedContext(browser);
     const api = new PortalApi(administratorSession.context.request, administratorSession.csrfToken);
     mongo = await new MongoClient(process.env.RR20_MONGO_URL ?? 'mongodb://mongodb:27017').connect();
-    for (const [username, roles] of [
-      [administrator, ['Admin', 'Librarians', 'Researcher']],
-      [librarian, ['Librarians']],
-    ] as const) {
-      const response = await api.mutate('post', 'admin/users/newUser', {
-        username,
-        details: { name: username, email: username + '@example.invalid', password, roles },
-      });
-      expect(response.ok()).toBeTruthy();
-      const user = await findUser(api.request, username);
-      trackUser(api, resources, user);
-      if (username === administrator) {
-        const issued = await api.mutate('post', 'admin/users/genKey', { userid: user.id });
-        expect(issued.ok()).toBeTruthy();
-        const body = await issued.json();
-        expect(body.status).toBe(true);
-        pdfToken = body.message;
-        resources.track({
-          kind: 'pdf-user-key',
-          id: user.id,
-          cleanup: async () => {
-            const response = await api.mutate('post', 'admin/users/revokeKey', { userid: user.id });
-            expect(response.ok()).toBeTruthy();
-          },
-        });
-      }
-    }
+    pdfToken = await createPdfReader(api, resources, administrator, password, ['Admin', 'Librarians', 'Researcher']);
+    const response = await api.mutate('post', 'admin/users/newUser', {
+      username: librarian,
+      details: { name: librarian, email: librarian + '@example.invalid', password, roles: ['Librarians'] },
+    });
+    expect(response.ok()).toBeTruthy();
+    trackUser(api, resources, await findUser(api.request, librarian));
   });
 
   test.beforeEach(async () => {

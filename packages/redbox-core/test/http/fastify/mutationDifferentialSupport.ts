@@ -198,6 +198,11 @@ export async function normalizeMutation(f: Fixture, response: Wire, headEntityTe
   const state: Record<string, unknown[]> = {},
     ids = new Map<string, string>();
   for (const name of collections) state[name] = await f.client.db().collection(name).find({}).toArray();
+  // These fixtures predate named-query descriptions. The seeded definitions
+  // have no description, and no mutation here is expected to supply one.
+  for (const row of state.namedquery as Document[]) {
+    if (row.description === null) delete row.description;
+  }
   for (const row of state.record as Document[]) {
     if (!['reference-record', 'foreign-record', 'private-record', 'deleted-record'].includes(row.redboxOid)) {
       ids.set(row.redboxOid, 'created-record:' + String(row.harvestId ?? row.metadata?.title));

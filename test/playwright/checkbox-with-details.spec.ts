@@ -1,11 +1,28 @@
 import { chromium, type Page, type Request, type Route } from '@playwright/test';
-import { expect, test } from './fixtures/test';
+import { expect, test as base } from './fixtures/test';
+import { PortalApi } from './fixtures/resources';
+import { createAuthenticatedContext } from './fixtures/auth';
+import { createPdfReader, pdfReaderCredentials } from './helpers/pdf-reader';
 import type { BrowserDiagnostics } from './fixtures/diagnostics';
 import { preloadSaveFeedback, waitForFormReload } from './helpers/forms';
 import { MongoClient, ObjectId } from 'mongodb';
 import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+
+const test = base.extend<{ pdfReader: { page: Page; token: string } }>({
+  pdfReader: async ({ browser, adminPage, adminCsrfToken, resources }, use) => {
+    const api = new PortalApi(adminPage.context().request, adminCsrfToken);
+    const reader = pdfReaderCredentials(resources);
+    const token = await createPdfReader(api, resources, reader.username, reader.password, ['Admin']);
+    const session = await createAuthenticatedContext(browser, reader);
+    try {
+      await use({ page: session.page, token });
+    } finally {
+      await session.context.close();
+    }
+  },
+});
 
 const prefix = '/default/rdmp';
 const newRecord = `${prefix}/record/checkbox-details-demo/edit`;
@@ -542,6 +559,7 @@ test('saves removals during a pending and failed lookup and validates retained r
 });
 
 test('shows obsolete answers for current and historical choices and saves removal of a deleted choice', async ({
+  pdfReader,
   adminPage: page,
   baseURL,
 }, testInfo) => {
@@ -608,13 +626,18 @@ test('shows obsolete answers for current and historical choices and saves remova
   const view = page.locator('.rb-view-checkbox-details');
   await expect(view).toContainText('Original table exports');
   await expect(view).not.toContainText('Keep private');
-  const pdf = await renderCheckboxPdf(page, baseURL!, oid, testInfo.outputPath('obsolete-details.pdf'));
+  const pdf = await renderCheckboxPdf(pdfReader, baseURL!, oid, testInfo.outputPath('obsolete-details.pdf'));
   for (const text of ['olderNotes', 'Original table exports', 'Stored on tape']) expect(pdf).toContain(text);
   expect(pdf).not.toContain('Keep private');
 });
 
 /** Render the real PDF service against the authorized portal page. Capture its staging-disk output. */
-async function renderCheckboxPdf(page: Page, baseURL: string, oid: string, output: string): Promise<string> {
+async function renderCheckboxPdf(
+  { page, token }: { page: Page; token: string },
+  baseURL: string,
+  oid: string,
+  output: string
+): Promise<string> {
   const pdfRequire = createRequire(path.resolve('packages/sails-hook-redbox-pdfgen/package.json'));
   const { Effect } = pdfRequire('effect');
   const cookies = await page.context().cookies(baseURL);
@@ -659,7 +682,7 @@ async function renderCheckboxPdf(page: Page, baseURL: string, oid: string, outpu
         oid,
         {},
         {
-          token: 'session-authenticated-pdf-test',
+          token,
           readinessStrategy: 'selector',
           waitForSelector: '.rb-view-checkbox-details li',
           readinessTimeout: 15000,
@@ -668,7 +691,7 @@ async function renderCheckboxPdf(page: Page, baseURL: string, oid: string, outpu
         1
       )
     );
-    expect(exit._tag, JSON.stringify(exit)).toBe('Success');
+    expect(exit._tag).toBe('Success');
     expect(staged.calledOnce).toBe(true);
     const buffer = staged.firstCall.args[1] as Uint8Array;
     await writeFile(output, buffer);
@@ -691,6 +714,7 @@ async function renderCheckboxPdf(page: Page, baseURL: string, oid: string, outpu
 }
 
 test('recovers an inline lookup and prints the saved details while its vocabulary is missing', async ({
+  pdfReader,
   adminPage: page,
   baseURL,
   diagnostics,
@@ -761,7 +785,7 @@ test('recovers an inline lookup and prints the saved details while its vocabular
     await expect(view).toContainText('legacy-media');
     await expect(view).toContainText('Stored on tape');
     await view.screenshot({ path: testInfo.outputPath('inline-missing-view.png') });
-    const pdfText = await renderCheckboxPdf(page, baseURL!, oid, testInfo.outputPath('missing-vocabulary.pdf'));
+    const pdfText = await renderCheckboxPdf(pdfReader, baseURL!, oid, testInfo.outputPath('missing-vocabulary.pdf'));
     for (const text of ['legacy-media', 'Estimated volume', '1 TB', 'legacyNotes', 'Stored on tape']) {
       expect(pdfText).toContain(text);
     }

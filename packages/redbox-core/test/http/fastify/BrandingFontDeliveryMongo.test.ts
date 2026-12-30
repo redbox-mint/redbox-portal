@@ -3,6 +3,8 @@ import { sourceDirectory } from '../../support/source-paths.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sinon from 'sinon';
 import { session } from './mutationDifferentialSupport.js';
@@ -268,6 +270,51 @@ describe('Admin pages and branding image drafts', function () {
       );
     } finally {
       await f.close();
+    }
+  });
+
+  it('defers complete styles only on AI admin pages when the versioned initial stylesheet is available', async () => {
+    const assets = await mkdtemp(path.join(tmpdir(), 'redbox-admin-css-'));
+    const styles = path.join(assets, 'default/default/styles');
+    const file = 'admin-initial.012345abcdef.min.css';
+    await mkdir(styles, { recursive: true });
+    const f = await referenceProductionFixture(true, undefined, undefined, {
+      declarations: brandingOperationRoutes,
+      pages: { assetRoots: [assets] },
+    });
+    try {
+      const auth = await session(f);
+      const page = async (name: string) => {
+        const response = await fetch(f.url + '/default/rdmp/admin/' + name, { headers: auth });
+        assert.equal(response.status, 200);
+        return response.text();
+      };
+      for (const invalid of ['style.min.css', 'admin-initial.min.css', 'admin-initial.latest.min.css']) {
+        await writeFile(path.join(styles, invalid), 'body{}');
+        assert.equal(isImmutableAssetPath('/default/default/styles/' + invalid), false);
+      }
+      const full = '<link rel="stylesheet" href="/portal/default/rdmp/styles/style.min.css">';
+      assert((await page('ai-models')).includes(full));
+      await writeFile(path.join(styles, file), '.rb-admin{display:block}');
+      const url = '/default/default/styles/' + file;
+      const css = await fetch(f.url + url);
+      assert.equal(css.status, 200);
+      assert.equal(css.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+      assert.equal(await css.text(), '.rb-admin{display:block}');
+      for (const name of ['ai-models', 'ai-profiles']) {
+        const body = await page(name);
+        assert(body.includes('href="/portal' + url + '"'));
+        assert(body.includes('id="rb-portal-extra-styles" rel="stylesheet" media="print"'));
+        assert(body.includes('<noscript>' + full + '</noscript>'));
+        assert.match(body, /<script nonce="[^"]+">\s*\(function \(\) \{\s*const styles = document.getElementById/);
+        assert(body.includes('if (styles.sheet) activate();'));
+      }
+      const other = await page('users');
+      assert(other.includes(full));
+      assert(!other.includes(file));
+    } finally {
+      await f.close();
+      await rm(assets, { recursive: true, force: true });
     }
   });
 

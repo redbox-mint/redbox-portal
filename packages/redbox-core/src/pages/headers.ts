@@ -17,6 +17,7 @@ export function staticNamespace(path: string): boolean {
 /** Only known, fingerprinted build outputs are safe to share for a year. */
 export function isImmutableAssetPath(requestPath: string): boolean {
   const path = requestPath.split('?')[0];
+  if (/^\/default\/default\/styles\/admin-initial\.[a-f0-9]{12}\.min\.css$/.test(path)) return true;
   // Branding delivery verifies stored font bytes before setting immutable headers.
   return /^\/(?:[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/)?angular\/[A-Za-z0-9_-]+\/browser\/(?:(?:main|polyfills|scripts|chunk)-[A-Z2-7]{8}\.js|styles-[A-Z2-7]{8}\.css)$/.test(
     path
