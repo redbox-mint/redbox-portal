@@ -23,6 +23,7 @@ const initial = (): FigshareSyncModel => ({
 function fixture(read: () => object, write: () => Promise<object | null>) {
   const client = createCorePrismaClient(new MongoClient('mongodb://192.0.2.1/unit'), 'unit');
   return prismaFigshareRepository({
+    orm: client.orm,
     query: client.query,
     runtime: async () => ({
       query(plan: MongoQueryPlan) {
