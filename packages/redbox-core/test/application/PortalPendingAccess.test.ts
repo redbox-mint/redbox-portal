@@ -43,6 +43,7 @@ describe('production pending record access binding', () => {
         'configuration',
         'progress',
         'harvest',
+        'email',
         'siem',
         'figshare',
       ]) {
