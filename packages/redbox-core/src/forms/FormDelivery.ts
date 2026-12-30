@@ -52,18 +52,19 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
   const oid = request.oid || null;
   let form: FormAttributes | null;
   let record: RecordModel | null = null;
+  let hasEditAccess = false;
   if (!oid) {
     form = await firstValueFrom(input.forms.getFormByStartingWorkflowStep(brand, recordType ?? '', edit));
     if (_.isEmpty(form)) throw new FormDeliveryError(500, `Error, getting form for record type: ${recordType}`);
   } else {
     record = await input.loadRecord(oid);
     if (_.isEmpty(record)) throw new FormDeliveryError(404, 'missing-record', 'missing-record');
-    // Brand isolation is independent of named-user/role access to the object.
     if (
-      !(await (edit ? input.canEdit : input.canView)(brand, user, record)) ||
-      String(record.metaMetadata?.brandId ?? '') !== String(brand.id)
+      String(record.metaMetadata?.brandId ?? '') !== String(brand.id) ||
+      !(await (edit ? input.canEdit : input.canView)(brand, user, record))
     )
-      throw new FormDeliveryError(500, 'view-error-no-permissions', 'view-error-no-permissions');
+      throw new FormDeliveryError(403, 'view-error-no-permissions', 'view-error-no-permissions');
+    hasEditAccess = edit || (await input.canEdit(brand, user, record));
     const authoritative = String(record.metaMetadata?.form ?? '').trim();
     if (!authoritative) throw new FormDeliveryError(500, `The authoritative form is unavailable for OID: ${oid}`);
     if (formName?.trim() && formName.trim() !== authoritative)
@@ -89,17 +90,17 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
     contextVariables,
     user ? { user, brand } : undefined
   );
+  const name = String(record?.metaMetadata?.type ?? configuration.type ?? recordType ?? '').trim();
   const validationOperations = await input.forms.discoverValidationOperations({
     brand,
     form,
-    recordType: String(record?.metaMetadata?.type ?? recordType ?? configuration.type ?? ''),
+    recordType: name,
     record,
     user,
     editable: edit,
     targetStep,
   });
   const prehydrate = await input.prehydrate.build({ branding: brand, formConfig: data });
-  const name = String(record?.metaMetadata?.type ?? recordType ?? configuration.type ?? '').trim();
   const type = await firstValueFrom(input.recordTypes.get(brand, name));
   let fingerprintRecord: FingerprintRecord;
   if (record) fingerprintRecord = record as unknown as FingerprintRecord;
@@ -126,7 +127,8 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
     data,
     meta: {
       formName: String(form.name ?? record?.metaMetadata?.form ?? formName ?? ''),
-      recordType,
+      recordType: name,
+      runtimeContext: { user: { roles: userRoles }, record: { type: name, hasEditAccess } },
       oid,
       workflow: record?.workflow,
       contextVariables,

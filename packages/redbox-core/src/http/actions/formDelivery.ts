@@ -56,6 +56,8 @@ export async function getForm(input: FormDeliveryInput, req: ReferenceRequest): 
     if (!(error instanceof FormDeliveryError)) throw error;
     if (error.code && safeApiVersion(req) === '2.0')
       return jsonResult({ errors: [{ code: error.code }], meta: {} }, error.status, apiNoCacheHeaders);
-    return referenceErrors(req, error.status, [{ detail: error.message }]);
+    // API 1 clients still expect the historical form denial envelope and status.
+    const status = error.code === 'view-error-no-permissions' ? 500 : error.status;
+    return referenceErrors(req, status, [{ detail: error.message }]);
   }
 }
