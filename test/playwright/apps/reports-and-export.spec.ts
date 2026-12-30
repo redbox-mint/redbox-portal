@@ -191,7 +191,9 @@ test('A05 creates a report with filters and columns, previews real data, reopens
   await modal.locator('#column-label-0').fill('Title');
   await modal.locator('#preview-text-0').fill(title);
   await modal.locator('#report-preview-refresh').click();
-  await expect(modal.locator('.report-display-preview tbody tr')).toHaveCount(1);
+  const previewRows = modal.locator('.report-display-preview tbody tr');
+  await expect(previewRows).toHaveCount(1);
+  await expect(previewRows.getByRole('cell')).toHaveText(title);
   const pending = adminPage.waitForResponse(
     response => response.request().method() === 'POST' && response.url().endsWith('/admin/report-config')
   );

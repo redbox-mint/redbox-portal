@@ -198,14 +198,31 @@ export function queryReadFailure(
       }
     : referenceErrors(request, status, [{ detail: message }]);
 }
+// The preview posts a report definition and sends its filter values in the
+// query string. A filter called "title" must never inherit the report title.
+const reportDefinitionFields = new Set<string>([
+  'name',
+  'title',
+  'reportSource',
+  'databaseQuery',
+  'solrQuery',
+  'filter',
+  'columns',
+  'readOnly',
+  'readOnlyReason',
+  'canEdit',
+  'canDelete',
+  'canPreview',
+] satisfies (keyof ReportConfigDto)[]);
+
 function prepare(request: ReferenceRequest, valid: ValidatedApiRouteRequest, preview = false, recordAudit = false) {
   const query = valid.query,
     body = valid.body;
   // Reject structured values before they reach query paths, dates, or report templates.
   const scalar = (name: string, fallback = '', predicate = false) => {
-    // POST preview filters historically use path > body > query.
+    // Legacy custom filters retain path > body > query precedence.
     const previewBody =
-      preview && body && typeof body === 'object' && !Array.isArray(body)
+      preview && !reportDefinitionFields.has(name) && body && typeof body === 'object' && !Array.isArray(body)
         ? (body as Record<string, unknown>)[name]
         : undefined;
     const value = request.params[name] ?? previewBody ?? query[name] ?? fallback;

@@ -22,7 +22,7 @@
     "packages/redbox-core/src/http/actions/metadataReads.ts": "b5304ee6d78cfbb4e817ca0ed062078440cd766ba97dbfc7e9539770fa22db76",
     "packages/redbox-core/src/http/actions/progressGrant.ts": "3347d5f62dc959b00b9c49ce00f1d34e46adf7c5c1919c8eaa6953e16acd0fe3",
     "packages/redbox-core/src/http/actions/progressOperations.ts": "8fee5c07fb68b290fc27e50bb5f9d11fd161b9af0c1c03d9b6e6da6dea6b4bfa",
-    "packages/redbox-core/src/http/actions/queryReads.ts": "b8235aebabbcae5fba898745fae7520352557d8671afd58ac4c60ccee80c1db5",
+    "packages/redbox-core/src/http/actions/queryReads.ts": "77c4bf2b0338bb4dfba22e47f1c87727b2b8260d14d581b45041d1724b2a5403",
     "packages/redbox-core/src/http/actions/queryWrites.ts": "d7ef7a74ccfe6391c39dc6b05639a913751eb080df4fd7c4fe58b27fcd8e85f4",
     "packages/redbox-core/src/http/actions/recordMetadata.ts": "b24a90ddf8196babd8dcc4be0a0af64a4378aa51f6807d1705d8cea1a3e86997",
     "packages/redbox-core/src/http/actions/recordMutations.ts": "a313a78f6a2914da5675afa4ae247d0850bc20bcdfef89e4ab07c824af499778",
