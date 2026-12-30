@@ -33,6 +33,9 @@
             { "$ref": "#/definitions/SaveStatusFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/IntegrationStatusFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/WorkspaceFormComponentDefinitionFrame" },
+            { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
+            { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
+            { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/TextAreaFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/ContentFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/RelatedObjectDataFormComponentDefinitionFrame" },
@@ -59,9 +62,6 @@
             { "$ref": "#/definitions/PDFListFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/RecordMetadataRetrieverFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/DataLocationFormComponentDefinitionFrame" },
-            { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
-            { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
-            { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/PublishDataLocationRefreshFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/PublishDataLocationSelectorFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/RepeatableFormComponentDefinitionFrame" }
@@ -2611,6 +2611,9 @@
               { "$ref": "#/definitions/SaveStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/IntegrationStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/WorkspaceFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/TextAreaFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/ContentFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RelatedObjectDataFormComponentDefinitionFrame" },
@@ -2637,9 +2640,6 @@
               { "$ref": "#/definitions/PDFListFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RecordMetadataRetrieverFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/DataLocationFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationRefreshFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationSelectorFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RepeatableFormComponentDefinitionFrame" }
@@ -5077,6 +5077,532 @@
       },
       "required": ["name"]
     },
+    "CancelButtonFormComponentDefinitionFrame": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "$ref": "#/definitions/CancelButtonFieldComponentDefinitionFrame",
+          "description": "The definition of the client-side component for the form field."
+        },
+        "layout": {
+          "description": "The definition of the client-side layout for this form field.",
+          "anyOf": [
+            { "$ref": "#/definitions/DefaultFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/ActionRowFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/InlineFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/TabContentFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/TabFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/AccordionFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/AccordionPanelFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/RepeatableElementFieldLayoutDefinitionFrame" }
+          ]
+        },
+        "readShape": {
+          "description": "Explicit persisted read shape; write validation remains unchanged.",
+          "anyOf": [
+            {
+              "allOf": [
+                { "type": "object", "properties": { "label": { "type": "string" } } },
+                {
+                  "type": "object",
+                  "properties": { "type": { "enum": ["boolean", "integer", "number", "string"], "type": "string" } },
+                  "required": ["type"]
+                }
+              ]
+            },
+            {
+              "allOf": [
+                { "type": "object", "properties": { "label": { "type": "string" } } },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": { "type": "string", "const": "object" },
+                    "properties": { "$ref": "#/definitions/Record%3Cstring%2CMetadataReadShape%3E" }
+                  },
+                  "required": ["properties", "type"]
+                }
+              ]
+            },
+            {
+              "allOf": [
+                { "type": "object", "properties": { "label": { "type": "string" } } },
+                { "$ref": "#/definitions/%7Btype%3A%22array%22%3Bitems%3AMetadataReadShape%3B%7D" }
+              ]
+            }
+          ]
+        },
+        "relatedDisplay": {
+          "description": "Transient display output while this relation has a selected reference.",
+          "type": "object",
+          "properties": { "relationId": { "type": "string" } },
+          "required": ["relationId"]
+        },
+        "name": {
+          "description": "Stored field name. Anonymous components, including repeatable group templates, can use null.",
+          "type": ["null", "string"]
+        },
+        "expressions": {
+          "description": "A record with string keys and expression template values for defining expressions.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/FormExpressionsConfigFrame" }
+        },
+        "module": {
+          "description": "For a custom form component definition, module defines where to find the definition.",
+          "type": "string"
+        },
+        "constraints": {
+          "description": "Constraints / prerequisites for this component to be included in the form definition.",
+          "$ref": "#/definitions/FormConstraintConfigFrame"
+        },
+        "overrides": {
+          "description": "Optional ways to extend or replace parts of the form config.",
+          "$ref": "#/definitions/FormOverrideConfigFrame"
+        }
+      },
+      "required": ["component", "name"]
+    },
+    "CancelButtonFieldComponentDefinitionFrame": {
+      "type": "object",
+      "properties": {
+        "class": {
+          "description": "The class name as a string.\n\nUses typescript discriminated unions to help enforce types.\nRef: https://www.typescriptlang.org/docs/handbook/2/narrowing.html#discriminated-unions",
+          "type": "string",
+          "const": "CancelButtonComponent"
+        },
+        "config": {
+          "description": "The configuration specific to the class of this form field.",
+          "$ref": "#/definitions/CancelButtonFieldComponentConfigFrame"
+        }
+      },
+      "required": ["class"]
+    },
+    "CancelButtonFieldComponentConfigFrame": {
+      "type": "object",
+      "properties": {
+        "confirmationMessage": {
+          "description": "An optional confirmation message shown to the user before cancelling.\nIf not set, the cancel action proceeds without confirmation.",
+          "type": "string"
+        },
+        "confirmationTitle": { "description": "The title of the confirmation dialog.", "type": "string" },
+        "cancelButtonMessage": {
+          "description": "The label for the cancel button in the confirmation dialog.",
+          "type": "string"
+        },
+        "confirmButtonMessage": {
+          "description": "The label for the confirm button in the confirmation dialog.",
+          "type": "string"
+        },
+        "buttonCssClasses": {
+          "description": "CSS classes to apply to the main cancel button element.\nExample: 'btn-warning' or 'btn btn-warning'.",
+          "type": "string"
+        },
+        "redirectLocation": {
+          "description": "The relative url to redirect to.\nLeave empty to use the browser's location.back.",
+          "type": "string"
+        },
+        "redirectDelaySeconds": {
+          "description": "The delay before redirecting.\nDefault is 3 seconds delay.",
+          "type": "number"
+        },
+        "relatedViewPreserved": {
+          "description": "Server-derived view carrier: retain this declared related control in disabled groups.",
+          "type": "boolean"
+        },
+        "onItemSelect": {
+          "type": "object",
+          "properties": {
+            "rawPath": {
+              "description": "Dot-path into selectedItem.raw (or selectedItem) to extract this field's value",
+              "type": "string"
+            },
+            "clearValue": {
+              "description": "Value to set when selection is cleared. Defaults to null.\nShould be type-compatible with the target control (e.g. string for text inputs, null for optional fields)."
+            }
+          },
+          "required": ["rawPath"]
+        },
+        "readonly": {
+          "description": "Whether the component is read-only or not.\n\nNote that readonly affects only the component's interactivity.\nReadonly is separate from disabled, they can be set independently.",
+          "type": "boolean"
+        },
+        "visible": { "description": "Whether the component is visible or not.", "type": "boolean" },
+        "editMode": { "description": "Whether the component is in edit mode or not.", "type": "boolean" },
+        "label": { "description": "The label text translation message id.", "type": "string" },
+        "defaultComponentCssClasses": {
+          "$ref": "#/definitions/KeyValueStringProperty",
+          "description": "The form-supplied css classes"
+        },
+        "hostCssClasses": {
+          "$ref": "#/definitions/KeyValueStringProperty",
+          "description": "The css classes to bind to host"
+        },
+        "wrapperCssClasses": {
+          "$ref": "#/definitions/KeyValueStringProperty",
+          "description": "The wrapper css classes to bind to host"
+        },
+        "disabled": {
+          "description": "Whether the component is disabled or not.\n\nNote that disabled affects only the component's interactivity.\nDisabled is separate from readonly, they can be set independently.",
+          "type": "boolean"
+        },
+        "autofocus": { "description": "Whether the component has autofocus or not.", "type": "boolean" },
+        "tooltip": { "description": "The tooltip text translation message id.", "type": "string" },
+        "showValidIndicator": {
+          "description": "Whether to show a visual valid indicator (e.g. Bootstrap is-valid style) when the field has no errors.\nDefaults to false.",
+          "type": "boolean"
+        },
+        "syncSources": {
+          "description": "Declares source fields for one-way additive sync.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/SyncSourceEntry" }
+        }
+      }
+    },
+    "DeleteButtonFormComponentDefinitionFrame": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "$ref": "#/definitions/DeleteButtonFieldComponentDefinitionFrame",
+          "description": "The definition of the client-side component for the form field."
+        },
+        "layout": {
+          "description": "The definition of the client-side layout for this form field.",
+          "anyOf": [
+            { "$ref": "#/definitions/DefaultFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/ActionRowFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/InlineFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/TabContentFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/TabFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/AccordionFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/AccordionPanelFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/RepeatableElementFieldLayoutDefinitionFrame" }
+          ]
+        },
+        "readShape": {
+          "description": "Explicit persisted read shape; write validation remains unchanged.",
+          "anyOf": [
+            {
+              "allOf": [
+                { "type": "object", "properties": { "label": { "type": "string" } } },
+                {
+                  "type": "object",
+                  "properties": { "type": { "enum": ["boolean", "integer", "number", "string"], "type": "string" } },
+                  "required": ["type"]
+                }
+              ]
+            },
+            {
+              "allOf": [
+                { "type": "object", "properties": { "label": { "type": "string" } } },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": { "type": "string", "const": "object" },
+                    "properties": { "$ref": "#/definitions/Record%3Cstring%2CMetadataReadShape%3E" }
+                  },
+                  "required": ["properties", "type"]
+                }
+              ]
+            },
+            {
+              "allOf": [
+                { "type": "object", "properties": { "label": { "type": "string" } } },
+                { "$ref": "#/definitions/%7Btype%3A%22array%22%3Bitems%3AMetadataReadShape%3B%7D" }
+              ]
+            }
+          ]
+        },
+        "relatedDisplay": {
+          "description": "Transient display output while this relation has a selected reference.",
+          "type": "object",
+          "properties": { "relationId": { "type": "string" } },
+          "required": ["relationId"]
+        },
+        "name": {
+          "description": "Stored field name. Anonymous components, including repeatable group templates, can use null.",
+          "type": ["null", "string"]
+        },
+        "expressions": {
+          "description": "A record with string keys and expression template values for defining expressions.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/FormExpressionsConfigFrame" }
+        },
+        "module": {
+          "description": "For a custom form component definition, module defines where to find the definition.",
+          "type": "string"
+        },
+        "constraints": {
+          "description": "Constraints / prerequisites for this component to be included in the form definition.",
+          "$ref": "#/definitions/FormConstraintConfigFrame"
+        },
+        "overrides": {
+          "description": "Optional ways to extend or replace parts of the form config.",
+          "$ref": "#/definitions/FormOverrideConfigFrame"
+        }
+      },
+      "required": ["component", "name"]
+    },
+    "DeleteButtonFieldComponentDefinitionFrame": {
+      "type": "object",
+      "properties": {
+        "class": {
+          "description": "The class name as a string.\n\nUses typescript discriminated unions to help enforce types.\nRef: https://www.typescriptlang.org/docs/handbook/2/narrowing.html#discriminated-unions",
+          "type": "string",
+          "const": "DeleteButtonComponent"
+        },
+        "config": {
+          "description": "The configuration specific to the class of this form field.",
+          "$ref": "#/definitions/DeleteButtonFieldComponentConfigFrame"
+        }
+      },
+      "required": ["class"]
+    },
+    "DeleteButtonFieldComponentConfigFrame": {
+      "type": "object",
+      "properties": {
+        "confirmationMessage": {
+          "description": "An optional confirmation message shown to the user before cancelling.\nIf not set, the cancel action proceeds without confirmation.",
+          "type": "string"
+        },
+        "confirmationTitle": { "description": "The title of the confirmation dialog.", "type": "string" },
+        "cancelButtonMessage": {
+          "description": "The label for the cancel button in the confirmation dialog.",
+          "type": "string"
+        },
+        "confirmButtonMessage": {
+          "description": "The label for the confirm button in the confirmation dialog.",
+          "type": "string"
+        },
+        "buttonCssClasses": {
+          "description": "CSS classes to apply to the main cancel button element.\nExample: 'btn-warning' or 'btn btn-warning'.",
+          "type": "string"
+        },
+        "closeOnDelete": {
+          "description": "Whether to 'close' the form by redirecting on a successful delete. Default false.",
+          "type": "boolean"
+        },
+        "redirectLocation": {
+          "description": "The relative url to redirect to on a successful delete if closeOnDelete is true.\nLeave empty to use the browser's location.back.",
+          "type": "string"
+        },
+        "redirectDelaySeconds": {
+          "description": "The delay before redirecting on a successful delete if closeOnDelete is true.\nDefault is 3 seconds delay.",
+          "type": "number"
+        },
+        "relatedViewPreserved": {
+          "description": "Server-derived view carrier: retain this declared related control in disabled groups.",
+          "type": "boolean"
+        },
+        "onItemSelect": {
+          "type": "object",
+          "properties": {
+            "rawPath": {
+              "description": "Dot-path into selectedItem.raw (or selectedItem) to extract this field's value",
+              "type": "string"
+            },
+            "clearValue": {
+              "description": "Value to set when selection is cleared. Defaults to null.\nShould be type-compatible with the target control (e.g. string for text inputs, null for optional fields)."
+            }
+          },
+          "required": ["rawPath"]
+        },
+        "readonly": {
+          "description": "Whether the component is read-only or not.\n\nNote that readonly affects only the component's interactivity.\nReadonly is separate from disabled, they can be set independently.",
+          "type": "boolean"
+        },
+        "visible": { "description": "Whether the component is visible or not.", "type": "boolean" },
+        "editMode": { "description": "Whether the component is in edit mode or not.", "type": "boolean" },
+        "label": { "description": "The label text translation message id.", "type": "string" },
+        "defaultComponentCssClasses": {
+          "$ref": "#/definitions/KeyValueStringProperty",
+          "description": "The form-supplied css classes"
+        },
+        "hostCssClasses": {
+          "$ref": "#/definitions/KeyValueStringProperty",
+          "description": "The css classes to bind to host"
+        },
+        "wrapperCssClasses": {
+          "$ref": "#/definitions/KeyValueStringProperty",
+          "description": "The wrapper css classes to bind to host"
+        },
+        "disabled": {
+          "description": "Whether the component is disabled or not.\n\nNote that disabled affects only the component's interactivity.\nDisabled is separate from readonly, they can be set independently.",
+          "type": "boolean"
+        },
+        "autofocus": { "description": "Whether the component has autofocus or not.", "type": "boolean" },
+        "tooltip": { "description": "The tooltip text translation message id.", "type": "string" },
+        "showValidIndicator": {
+          "description": "Whether to show a visual valid indicator (e.g. Bootstrap is-valid style) when the field has no errors.\nDefaults to false.",
+          "type": "boolean"
+        },
+        "syncSources": {
+          "description": "Declares source fields for one-way additive sync.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/SyncSourceEntry" }
+        }
+      }
+    },
+    "TabNavButtonFormComponentDefinitionFrame": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "$ref": "#/definitions/TabNavButtonFieldComponentDefinitionFrame",
+          "description": "The definition of the client-side component for the form field."
+        },
+        "layout": {
+          "description": "The definition of the client-side layout for this form field.",
+          "anyOf": [
+            { "$ref": "#/definitions/DefaultFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/ActionRowFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/InlineFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/TabContentFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/TabFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/AccordionFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/AccordionPanelFieldLayoutDefinitionFrame" },
+            { "$ref": "#/definitions/RepeatableElementFieldLayoutDefinitionFrame" }
+          ]
+        },
+        "readShape": {
+          "description": "Explicit persisted read shape; write validation remains unchanged.",
+          "anyOf": [
+            {
+              "allOf": [
+                { "type": "object", "properties": { "label": { "type": "string" } } },
+                {
+                  "type": "object",
+                  "properties": { "type": { "enum": ["boolean", "integer", "number", "string"], "type": "string" } },
+                  "required": ["type"]
+                }
+              ]
+            },
+            {
+              "allOf": [
+                { "type": "object", "properties": { "label": { "type": "string" } } },
+                {
+                  "type": "object",
+                  "properties": {
+                    "type": { "type": "string", "const": "object" },
+                    "properties": { "$ref": "#/definitions/Record%3Cstring%2CMetadataReadShape%3E" }
+                  },
+                  "required": ["properties", "type"]
+                }
+              ]
+            },
+            {
+              "allOf": [
+                { "type": "object", "properties": { "label": { "type": "string" } } },
+                { "$ref": "#/definitions/%7Btype%3A%22array%22%3Bitems%3AMetadataReadShape%3B%7D" }
+              ]
+            }
+          ]
+        },
+        "relatedDisplay": {
+          "description": "Transient display output while this relation has a selected reference.",
+          "type": "object",
+          "properties": { "relationId": { "type": "string" } },
+          "required": ["relationId"]
+        },
+        "name": {
+          "description": "Stored field name. Anonymous components, including repeatable group templates, can use null.",
+          "type": ["null", "string"]
+        },
+        "expressions": {
+          "description": "A record with string keys and expression template values for defining expressions.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/FormExpressionsConfigFrame" }
+        },
+        "module": {
+          "description": "For a custom form component definition, module defines where to find the definition.",
+          "type": "string"
+        },
+        "constraints": {
+          "description": "Constraints / prerequisites for this component to be included in the form definition.",
+          "$ref": "#/definitions/FormConstraintConfigFrame"
+        },
+        "overrides": {
+          "description": "Optional ways to extend or replace parts of the form config.",
+          "$ref": "#/definitions/FormOverrideConfigFrame"
+        }
+      },
+      "required": ["component", "name"]
+    },
+    "TabNavButtonFieldComponentDefinitionFrame": {
+      "type": "object",
+      "properties": {
+        "class": {
+          "description": "The class name as a string.\n\nUses typescript discriminated unions to help enforce types.\nRef: https://www.typescriptlang.org/docs/handbook/2/narrowing.html#discriminated-unions",
+          "type": "string",
+          "const": "TabNavButtonComponent"
+        },
+        "config": {
+          "description": "The configuration specific to the class of this form field.",
+          "$ref": "#/definitions/TabNavButtonFieldComponentConfigFrame"
+        }
+      },
+      "required": ["class"]
+    },
+    "TabNavButtonFieldComponentConfigFrame": {
+      "type": "object",
+      "properties": {
+        "prevLabel": { "description": "The label for the previous button.", "type": "string" },
+        "nextLabel": { "description": "The label for the next button.", "type": "string" },
+        "targetTabContainerId": { "description": "The name of the target TabComponent to navigate.", "type": "string" },
+        "endDisplayMode": {
+          "description": "How to handle the button at the start/end of tabs.\n'hidden' hides the button, 'disabled' disables it.",
+          "type": "string"
+        },
+        "relatedViewPreserved": {
+          "description": "Server-derived view carrier: retain this declared related control in disabled groups.",
+          "type": "boolean"
+        },
+        "onItemSelect": {
+          "type": "object",
+          "properties": {
+            "rawPath": {
+              "description": "Dot-path into selectedItem.raw (or selectedItem) to extract this field's value",
+              "type": "string"
+            },
+            "clearValue": {
+              "description": "Value to set when selection is cleared. Defaults to null.\nShould be type-compatible with the target control (e.g. string for text inputs, null for optional fields)."
+            }
+          },
+          "required": ["rawPath"]
+        },
+        "readonly": {
+          "description": "Whether the component is read-only or not.\n\nNote that readonly affects only the component's interactivity.\nReadonly is separate from disabled, they can be set independently.",
+          "type": "boolean"
+        },
+        "visible": { "description": "Whether the component is visible or not.", "type": "boolean" },
+        "editMode": { "description": "Whether the component is in edit mode or not.", "type": "boolean" },
+        "label": { "description": "The label text translation message id.", "type": "string" },
+        "defaultComponentCssClasses": {
+          "$ref": "#/definitions/KeyValueStringProperty",
+          "description": "The form-supplied css classes"
+        },
+        "hostCssClasses": {
+          "$ref": "#/definitions/KeyValueStringProperty",
+          "description": "The css classes to bind to host"
+        },
+        "wrapperCssClasses": {
+          "$ref": "#/definitions/KeyValueStringProperty",
+          "description": "The wrapper css classes to bind to host"
+        },
+        "disabled": {
+          "description": "Whether the component is disabled or not.\n\nNote that disabled affects only the component's interactivity.\nDisabled is separate from readonly, they can be set independently.",
+          "type": "boolean"
+        },
+        "autofocus": { "description": "Whether the component has autofocus or not.", "type": "boolean" },
+        "tooltip": { "description": "The tooltip text translation message id.", "type": "string" },
+        "showValidIndicator": {
+          "description": "Whether to show a visual valid indicator (e.g. Bootstrap is-valid style) when the field has no errors.\nDefaults to false.",
+          "type": "boolean"
+        },
+        "syncSources": {
+          "description": "Declares source fields for one-way additive sync.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/SyncSourceEntry" }
+        }
+      }
+    },
     "TextAreaFormComponentDefinitionFrame": {
       "type": "object",
       "properties": {
@@ -6378,6 +6904,9 @@
               { "$ref": "#/definitions/SaveStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/IntegrationStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/WorkspaceFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/TextAreaFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/ContentFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RelatedObjectDataFormComponentDefinitionFrame" },
@@ -6404,9 +6933,6 @@
               { "$ref": "#/definitions/PDFListFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RecordMetadataRetrieverFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/DataLocationFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationRefreshFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationSelectorFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RepeatableFormComponentDefinitionFrame" }
@@ -6864,6 +7390,9 @@
               { "$ref": "#/definitions/SaveStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/IntegrationStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/WorkspaceFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/TextAreaFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/ContentFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RelatedObjectDataFormComponentDefinitionFrame" },
@@ -6890,9 +7419,6 @@
               { "$ref": "#/definitions/PDFListFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RecordMetadataRetrieverFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/DataLocationFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationRefreshFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationSelectorFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RepeatableFormComponentDefinitionFrame" }
@@ -8486,6 +9012,9 @@
               { "$ref": "#/definitions/SaveStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/IntegrationStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/WorkspaceFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/TextAreaFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/ContentFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RelatedObjectDataFormComponentDefinitionFrame" },
@@ -8512,9 +9041,6 @@
               { "$ref": "#/definitions/PDFListFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RecordMetadataRetrieverFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/DataLocationFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationRefreshFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationSelectorFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RepeatableFormComponentDefinitionFrame" }
@@ -8703,6 +9229,9 @@
               { "$ref": "#/definitions/SaveStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/IntegrationStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/WorkspaceFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/TextAreaFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/ContentFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RelatedObjectDataFormComponentDefinitionFrame" },
@@ -8729,9 +9258,6 @@
               { "$ref": "#/definitions/PDFListFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RecordMetadataRetrieverFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/DataLocationFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationRefreshFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationSelectorFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RepeatableFormComponentDefinitionFrame" }
@@ -11607,532 +12133,6 @@
       },
       "required": ["fileId", "location", "name", "type", "uploadUrl"]
     },
-    "CancelButtonFormComponentDefinitionFrame": {
-      "type": "object",
-      "properties": {
-        "component": {
-          "$ref": "#/definitions/CancelButtonFieldComponentDefinitionFrame",
-          "description": "The definition of the client-side component for the form field."
-        },
-        "layout": {
-          "description": "The definition of the client-side layout for this form field.",
-          "anyOf": [
-            { "$ref": "#/definitions/DefaultFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/ActionRowFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/InlineFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/TabContentFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/TabFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/AccordionFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/AccordionPanelFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/RepeatableElementFieldLayoutDefinitionFrame" }
-          ]
-        },
-        "readShape": {
-          "description": "Explicit persisted read shape; write validation remains unchanged.",
-          "anyOf": [
-            {
-              "allOf": [
-                { "type": "object", "properties": { "label": { "type": "string" } } },
-                {
-                  "type": "object",
-                  "properties": { "type": { "enum": ["boolean", "integer", "number", "string"], "type": "string" } },
-                  "required": ["type"]
-                }
-              ]
-            },
-            {
-              "allOf": [
-                { "type": "object", "properties": { "label": { "type": "string" } } },
-                {
-                  "type": "object",
-                  "properties": {
-                    "type": { "type": "string", "const": "object" },
-                    "properties": { "$ref": "#/definitions/Record%3Cstring%2CMetadataReadShape%3E" }
-                  },
-                  "required": ["properties", "type"]
-                }
-              ]
-            },
-            {
-              "allOf": [
-                { "type": "object", "properties": { "label": { "type": "string" } } },
-                { "$ref": "#/definitions/%7Btype%3A%22array%22%3Bitems%3AMetadataReadShape%3B%7D" }
-              ]
-            }
-          ]
-        },
-        "relatedDisplay": {
-          "description": "Transient display output while this relation has a selected reference.",
-          "type": "object",
-          "properties": { "relationId": { "type": "string" } },
-          "required": ["relationId"]
-        },
-        "name": {
-          "description": "Stored field name. Anonymous components, including repeatable group templates, can use null.",
-          "type": ["null", "string"]
-        },
-        "expressions": {
-          "description": "A record with string keys and expression template values for defining expressions.",
-          "type": "array",
-          "items": { "$ref": "#/definitions/FormExpressionsConfigFrame" }
-        },
-        "module": {
-          "description": "For a custom form component definition, module defines where to find the definition.",
-          "type": "string"
-        },
-        "constraints": {
-          "description": "Constraints / prerequisites for this component to be included in the form definition.",
-          "$ref": "#/definitions/FormConstraintConfigFrame"
-        },
-        "overrides": {
-          "description": "Optional ways to extend or replace parts of the form config.",
-          "$ref": "#/definitions/FormOverrideConfigFrame"
-        }
-      },
-      "required": ["component", "name"]
-    },
-    "CancelButtonFieldComponentDefinitionFrame": {
-      "type": "object",
-      "properties": {
-        "class": {
-          "description": "The class name as a string.\n\nUses typescript discriminated unions to help enforce types.\nRef: https://www.typescriptlang.org/docs/handbook/2/narrowing.html#discriminated-unions",
-          "type": "string",
-          "const": "CancelButtonComponent"
-        },
-        "config": {
-          "description": "The configuration specific to the class of this form field.",
-          "$ref": "#/definitions/CancelButtonFieldComponentConfigFrame"
-        }
-      },
-      "required": ["class"]
-    },
-    "CancelButtonFieldComponentConfigFrame": {
-      "type": "object",
-      "properties": {
-        "confirmationMessage": {
-          "description": "An optional confirmation message shown to the user before cancelling.\nIf not set, the cancel action proceeds without confirmation.",
-          "type": "string"
-        },
-        "confirmationTitle": { "description": "The title of the confirmation dialog.", "type": "string" },
-        "cancelButtonMessage": {
-          "description": "The label for the cancel button in the confirmation dialog.",
-          "type": "string"
-        },
-        "confirmButtonMessage": {
-          "description": "The label for the confirm button in the confirmation dialog.",
-          "type": "string"
-        },
-        "buttonCssClasses": {
-          "description": "CSS classes to apply to the main cancel button element.\nExample: 'btn-warning' or 'btn btn-warning'.",
-          "type": "string"
-        },
-        "redirectLocation": {
-          "description": "The relative url to redirect to.\nLeave empty to use the browser's location.back.",
-          "type": "string"
-        },
-        "redirectDelaySeconds": {
-          "description": "The delay before redirecting.\nDefault is 3 seconds delay.",
-          "type": "number"
-        },
-        "relatedViewPreserved": {
-          "description": "Server-derived view carrier: retain this declared related control in disabled groups.",
-          "type": "boolean"
-        },
-        "onItemSelect": {
-          "type": "object",
-          "properties": {
-            "rawPath": {
-              "description": "Dot-path into selectedItem.raw (or selectedItem) to extract this field's value",
-              "type": "string"
-            },
-            "clearValue": {
-              "description": "Value to set when selection is cleared. Defaults to null.\nShould be type-compatible with the target control (e.g. string for text inputs, null for optional fields)."
-            }
-          },
-          "required": ["rawPath"]
-        },
-        "readonly": {
-          "description": "Whether the component is read-only or not.\n\nNote that readonly affects only the component's interactivity.\nReadonly is separate from disabled, they can be set independently.",
-          "type": "boolean"
-        },
-        "visible": { "description": "Whether the component is visible or not.", "type": "boolean" },
-        "editMode": { "description": "Whether the component is in edit mode or not.", "type": "boolean" },
-        "label": { "description": "The label text translation message id.", "type": "string" },
-        "defaultComponentCssClasses": {
-          "$ref": "#/definitions/KeyValueStringProperty",
-          "description": "The form-supplied css classes"
-        },
-        "hostCssClasses": {
-          "$ref": "#/definitions/KeyValueStringProperty",
-          "description": "The css classes to bind to host"
-        },
-        "wrapperCssClasses": {
-          "$ref": "#/definitions/KeyValueStringProperty",
-          "description": "The wrapper css classes to bind to host"
-        },
-        "disabled": {
-          "description": "Whether the component is disabled or not.\n\nNote that disabled affects only the component's interactivity.\nDisabled is separate from readonly, they can be set independently.",
-          "type": "boolean"
-        },
-        "autofocus": { "description": "Whether the component has autofocus or not.", "type": "boolean" },
-        "tooltip": { "description": "The tooltip text translation message id.", "type": "string" },
-        "showValidIndicator": {
-          "description": "Whether to show a visual valid indicator (e.g. Bootstrap is-valid style) when the field has no errors.\nDefaults to false.",
-          "type": "boolean"
-        },
-        "syncSources": {
-          "description": "Declares source fields for one-way additive sync.",
-          "type": "array",
-          "items": { "$ref": "#/definitions/SyncSourceEntry" }
-        }
-      }
-    },
-    "TabNavButtonFormComponentDefinitionFrame": {
-      "type": "object",
-      "properties": {
-        "component": {
-          "$ref": "#/definitions/TabNavButtonFieldComponentDefinitionFrame",
-          "description": "The definition of the client-side component for the form field."
-        },
-        "layout": {
-          "description": "The definition of the client-side layout for this form field.",
-          "anyOf": [
-            { "$ref": "#/definitions/DefaultFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/ActionRowFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/InlineFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/TabContentFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/TabFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/AccordionFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/AccordionPanelFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/RepeatableElementFieldLayoutDefinitionFrame" }
-          ]
-        },
-        "readShape": {
-          "description": "Explicit persisted read shape; write validation remains unchanged.",
-          "anyOf": [
-            {
-              "allOf": [
-                { "type": "object", "properties": { "label": { "type": "string" } } },
-                {
-                  "type": "object",
-                  "properties": { "type": { "enum": ["boolean", "integer", "number", "string"], "type": "string" } },
-                  "required": ["type"]
-                }
-              ]
-            },
-            {
-              "allOf": [
-                { "type": "object", "properties": { "label": { "type": "string" } } },
-                {
-                  "type": "object",
-                  "properties": {
-                    "type": { "type": "string", "const": "object" },
-                    "properties": { "$ref": "#/definitions/Record%3Cstring%2CMetadataReadShape%3E" }
-                  },
-                  "required": ["properties", "type"]
-                }
-              ]
-            },
-            {
-              "allOf": [
-                { "type": "object", "properties": { "label": { "type": "string" } } },
-                { "$ref": "#/definitions/%7Btype%3A%22array%22%3Bitems%3AMetadataReadShape%3B%7D" }
-              ]
-            }
-          ]
-        },
-        "relatedDisplay": {
-          "description": "Transient display output while this relation has a selected reference.",
-          "type": "object",
-          "properties": { "relationId": { "type": "string" } },
-          "required": ["relationId"]
-        },
-        "name": {
-          "description": "Stored field name. Anonymous components, including repeatable group templates, can use null.",
-          "type": ["null", "string"]
-        },
-        "expressions": {
-          "description": "A record with string keys and expression template values for defining expressions.",
-          "type": "array",
-          "items": { "$ref": "#/definitions/FormExpressionsConfigFrame" }
-        },
-        "module": {
-          "description": "For a custom form component definition, module defines where to find the definition.",
-          "type": "string"
-        },
-        "constraints": {
-          "description": "Constraints / prerequisites for this component to be included in the form definition.",
-          "$ref": "#/definitions/FormConstraintConfigFrame"
-        },
-        "overrides": {
-          "description": "Optional ways to extend or replace parts of the form config.",
-          "$ref": "#/definitions/FormOverrideConfigFrame"
-        }
-      },
-      "required": ["component", "name"]
-    },
-    "TabNavButtonFieldComponentDefinitionFrame": {
-      "type": "object",
-      "properties": {
-        "class": {
-          "description": "The class name as a string.\n\nUses typescript discriminated unions to help enforce types.\nRef: https://www.typescriptlang.org/docs/handbook/2/narrowing.html#discriminated-unions",
-          "type": "string",
-          "const": "TabNavButtonComponent"
-        },
-        "config": {
-          "description": "The configuration specific to the class of this form field.",
-          "$ref": "#/definitions/TabNavButtonFieldComponentConfigFrame"
-        }
-      },
-      "required": ["class"]
-    },
-    "TabNavButtonFieldComponentConfigFrame": {
-      "type": "object",
-      "properties": {
-        "prevLabel": { "description": "The label for the previous button.", "type": "string" },
-        "nextLabel": { "description": "The label for the next button.", "type": "string" },
-        "targetTabContainerId": { "description": "The name of the target TabComponent to navigate.", "type": "string" },
-        "endDisplayMode": {
-          "description": "How to handle the button at the start/end of tabs.\n'hidden' hides the button, 'disabled' disables it.",
-          "type": "string"
-        },
-        "relatedViewPreserved": {
-          "description": "Server-derived view carrier: retain this declared related control in disabled groups.",
-          "type": "boolean"
-        },
-        "onItemSelect": {
-          "type": "object",
-          "properties": {
-            "rawPath": {
-              "description": "Dot-path into selectedItem.raw (or selectedItem) to extract this field's value",
-              "type": "string"
-            },
-            "clearValue": {
-              "description": "Value to set when selection is cleared. Defaults to null.\nShould be type-compatible with the target control (e.g. string for text inputs, null for optional fields)."
-            }
-          },
-          "required": ["rawPath"]
-        },
-        "readonly": {
-          "description": "Whether the component is read-only or not.\n\nNote that readonly affects only the component's interactivity.\nReadonly is separate from disabled, they can be set independently.",
-          "type": "boolean"
-        },
-        "visible": { "description": "Whether the component is visible or not.", "type": "boolean" },
-        "editMode": { "description": "Whether the component is in edit mode or not.", "type": "boolean" },
-        "label": { "description": "The label text translation message id.", "type": "string" },
-        "defaultComponentCssClasses": {
-          "$ref": "#/definitions/KeyValueStringProperty",
-          "description": "The form-supplied css classes"
-        },
-        "hostCssClasses": {
-          "$ref": "#/definitions/KeyValueStringProperty",
-          "description": "The css classes to bind to host"
-        },
-        "wrapperCssClasses": {
-          "$ref": "#/definitions/KeyValueStringProperty",
-          "description": "The wrapper css classes to bind to host"
-        },
-        "disabled": {
-          "description": "Whether the component is disabled or not.\n\nNote that disabled affects only the component's interactivity.\nDisabled is separate from readonly, they can be set independently.",
-          "type": "boolean"
-        },
-        "autofocus": { "description": "Whether the component has autofocus or not.", "type": "boolean" },
-        "tooltip": { "description": "The tooltip text translation message id.", "type": "string" },
-        "showValidIndicator": {
-          "description": "Whether to show a visual valid indicator (e.g. Bootstrap is-valid style) when the field has no errors.\nDefaults to false.",
-          "type": "boolean"
-        },
-        "syncSources": {
-          "description": "Declares source fields for one-way additive sync.",
-          "type": "array",
-          "items": { "$ref": "#/definitions/SyncSourceEntry" }
-        }
-      }
-    },
-    "DeleteButtonFormComponentDefinitionFrame": {
-      "type": "object",
-      "properties": {
-        "component": {
-          "$ref": "#/definitions/DeleteButtonFieldComponentDefinitionFrame",
-          "description": "The definition of the client-side component for the form field."
-        },
-        "layout": {
-          "description": "The definition of the client-side layout for this form field.",
-          "anyOf": [
-            { "$ref": "#/definitions/DefaultFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/ActionRowFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/InlineFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/TabContentFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/TabFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/AccordionFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/AccordionPanelFieldLayoutDefinitionFrame" },
-            { "$ref": "#/definitions/RepeatableElementFieldLayoutDefinitionFrame" }
-          ]
-        },
-        "readShape": {
-          "description": "Explicit persisted read shape; write validation remains unchanged.",
-          "anyOf": [
-            {
-              "allOf": [
-                { "type": "object", "properties": { "label": { "type": "string" } } },
-                {
-                  "type": "object",
-                  "properties": { "type": { "enum": ["boolean", "integer", "number", "string"], "type": "string" } },
-                  "required": ["type"]
-                }
-              ]
-            },
-            {
-              "allOf": [
-                { "type": "object", "properties": { "label": { "type": "string" } } },
-                {
-                  "type": "object",
-                  "properties": {
-                    "type": { "type": "string", "const": "object" },
-                    "properties": { "$ref": "#/definitions/Record%3Cstring%2CMetadataReadShape%3E" }
-                  },
-                  "required": ["properties", "type"]
-                }
-              ]
-            },
-            {
-              "allOf": [
-                { "type": "object", "properties": { "label": { "type": "string" } } },
-                { "$ref": "#/definitions/%7Btype%3A%22array%22%3Bitems%3AMetadataReadShape%3B%7D" }
-              ]
-            }
-          ]
-        },
-        "relatedDisplay": {
-          "description": "Transient display output while this relation has a selected reference.",
-          "type": "object",
-          "properties": { "relationId": { "type": "string" } },
-          "required": ["relationId"]
-        },
-        "name": {
-          "description": "Stored field name. Anonymous components, including repeatable group templates, can use null.",
-          "type": ["null", "string"]
-        },
-        "expressions": {
-          "description": "A record with string keys and expression template values for defining expressions.",
-          "type": "array",
-          "items": { "$ref": "#/definitions/FormExpressionsConfigFrame" }
-        },
-        "module": {
-          "description": "For a custom form component definition, module defines where to find the definition.",
-          "type": "string"
-        },
-        "constraints": {
-          "description": "Constraints / prerequisites for this component to be included in the form definition.",
-          "$ref": "#/definitions/FormConstraintConfigFrame"
-        },
-        "overrides": {
-          "description": "Optional ways to extend or replace parts of the form config.",
-          "$ref": "#/definitions/FormOverrideConfigFrame"
-        }
-      },
-      "required": ["component", "name"]
-    },
-    "DeleteButtonFieldComponentDefinitionFrame": {
-      "type": "object",
-      "properties": {
-        "class": {
-          "description": "The class name as a string.\n\nUses typescript discriminated unions to help enforce types.\nRef: https://www.typescriptlang.org/docs/handbook/2/narrowing.html#discriminated-unions",
-          "type": "string",
-          "const": "DeleteButtonComponent"
-        },
-        "config": {
-          "description": "The configuration specific to the class of this form field.",
-          "$ref": "#/definitions/DeleteButtonFieldComponentConfigFrame"
-        }
-      },
-      "required": ["class"]
-    },
-    "DeleteButtonFieldComponentConfigFrame": {
-      "type": "object",
-      "properties": {
-        "confirmationMessage": {
-          "description": "An optional confirmation message shown to the user before cancelling.\nIf not set, the cancel action proceeds without confirmation.",
-          "type": "string"
-        },
-        "confirmationTitle": { "description": "The title of the confirmation dialog.", "type": "string" },
-        "cancelButtonMessage": {
-          "description": "The label for the cancel button in the confirmation dialog.",
-          "type": "string"
-        },
-        "confirmButtonMessage": {
-          "description": "The label for the confirm button in the confirmation dialog.",
-          "type": "string"
-        },
-        "buttonCssClasses": {
-          "description": "CSS classes to apply to the main cancel button element.\nExample: 'btn-warning' or 'btn btn-warning'.",
-          "type": "string"
-        },
-        "closeOnDelete": {
-          "description": "Whether to 'close' the form by redirecting on a successful delete. Default false.",
-          "type": "boolean"
-        },
-        "redirectLocation": {
-          "description": "The relative url to redirect to on a successful delete if closeOnDelete is true.\nLeave empty to use the browser's location.back.",
-          "type": "string"
-        },
-        "redirectDelaySeconds": {
-          "description": "The delay before redirecting on a successful delete if closeOnDelete is true.\nDefault is 3 seconds delay.",
-          "type": "number"
-        },
-        "relatedViewPreserved": {
-          "description": "Server-derived view carrier: retain this declared related control in disabled groups.",
-          "type": "boolean"
-        },
-        "onItemSelect": {
-          "type": "object",
-          "properties": {
-            "rawPath": {
-              "description": "Dot-path into selectedItem.raw (or selectedItem) to extract this field's value",
-              "type": "string"
-            },
-            "clearValue": {
-              "description": "Value to set when selection is cleared. Defaults to null.\nShould be type-compatible with the target control (e.g. string for text inputs, null for optional fields)."
-            }
-          },
-          "required": ["rawPath"]
-        },
-        "readonly": {
-          "description": "Whether the component is read-only or not.\n\nNote that readonly affects only the component's interactivity.\nReadonly is separate from disabled, they can be set independently.",
-          "type": "boolean"
-        },
-        "visible": { "description": "Whether the component is visible or not.", "type": "boolean" },
-        "editMode": { "description": "Whether the component is in edit mode or not.", "type": "boolean" },
-        "label": { "description": "The label text translation message id.", "type": "string" },
-        "defaultComponentCssClasses": {
-          "$ref": "#/definitions/KeyValueStringProperty",
-          "description": "The form-supplied css classes"
-        },
-        "hostCssClasses": {
-          "$ref": "#/definitions/KeyValueStringProperty",
-          "description": "The css classes to bind to host"
-        },
-        "wrapperCssClasses": {
-          "$ref": "#/definitions/KeyValueStringProperty",
-          "description": "The wrapper css classes to bind to host"
-        },
-        "disabled": {
-          "description": "Whether the component is disabled or not.\n\nNote that disabled affects only the component's interactivity.\nDisabled is separate from readonly, they can be set independently.",
-          "type": "boolean"
-        },
-        "autofocus": { "description": "Whether the component has autofocus or not.", "type": "boolean" },
-        "tooltip": { "description": "The tooltip text translation message id.", "type": "string" },
-        "showValidIndicator": {
-          "description": "Whether to show a visual valid indicator (e.g. Bootstrap is-valid style) when the field has no errors.\nDefaults to false.",
-          "type": "boolean"
-        },
-        "syncSources": {
-          "description": "Declares source fields for one-way additive sync.",
-          "type": "array",
-          "items": { "$ref": "#/definitions/SyncSourceEntry" }
-        }
-      }
-    },
     "PublishDataLocationRefreshFormComponentDefinitionFrame": {
       "type": "object",
       "properties": {
@@ -12429,6 +12429,9 @@
               { "$ref": "#/definitions/SaveStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/IntegrationStatusFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/WorkspaceFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
+              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/TextAreaFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/ContentFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RelatedObjectDataFormComponentDefinitionFrame" },
@@ -12455,9 +12458,6 @@
               { "$ref": "#/definitions/PDFListFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RecordMetadataRetrieverFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/DataLocationFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
-              { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationRefreshFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/PublishDataLocationSelectorFormComponentDefinitionFrame" },
               { "$ref": "#/definitions/RepeatableFormComponentDefinitionFrame" }
@@ -12638,6 +12638,9 @@
             { "$ref": "#/definitions/SaveStatusFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/IntegrationStatusFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/WorkspaceFormComponentDefinitionFrame" },
+            { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
+            { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
+            { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/TextAreaFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/ContentFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/RelatedObjectDataFormComponentDefinitionFrame" },
@@ -12664,9 +12667,6 @@
             { "$ref": "#/definitions/PDFListFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/RecordMetadataRetrieverFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/DataLocationFormComponentDefinitionFrame" },
-            { "$ref": "#/definitions/CancelButtonFormComponentDefinitionFrame" },
-            { "$ref": "#/definitions/TabNavButtonFormComponentDefinitionFrame" },
-            { "$ref": "#/definitions/DeleteButtonFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/PublishDataLocationRefreshFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/PublishDataLocationSelectorFormComponentDefinitionFrame" },
             { "$ref": "#/definitions/RepeatableFormComponentDefinitionFrame" }
