@@ -347,6 +347,9 @@ function typedProject(sources) {
       })
     );
   const host = ts.createCompilerHost(config.options, true);
+  // Match tsc's compiler mode. Keep type-relevant JSDoc without building
+  // documentation-only trees for every declaration in the package graph.
+  host.jsDocParsingMode = ts.JSDocParsingMode.ParseForTypeErrors;
   host.getCurrentDirectory = () => root;
   const readFile = host.readFile.bind(host),
     exists = host.fileExists.bind(host);
@@ -400,9 +403,10 @@ function typedProject(sources) {
     });
   }
   const typeCache = new Map();
-  function transportType(type, seen = new Set()) {
-    if (!type || seen.has(type)) return false;
+  function transportType(type, seen) {
+    if (!type || seen?.has(type)) return false;
     if (typeCache.has(type)) return typeCache.get(type);
+    seen ??= new Set();
     seen.add(type);
     let result =
       rootSymbols.has(type.getSymbol()) ||
@@ -421,9 +425,10 @@ function typedProject(sources) {
     return result;
   }
   const structuralCache = new Map();
-  function streamEmitterType(type, seen = new Set()) {
-    if (!type || seen.has(type)) return false;
+  function streamEmitterType(type, seen) {
+    if (!type || seen?.has(type)) return false;
     if (structuralCache.has(type)) return structuralCache.get(type);
+    seen ??= new Set();
     seen.add(type);
     const apparent = checker.getApparentType(type);
     let result = structuralMembers.some(name => {
@@ -441,12 +446,34 @@ function typedProject(sources) {
     structuralCache.set(type, result);
     return result;
   }
+  // One syntax node participates in several independent checks (origin,
+  // handoff, reference and receiver rendering). Reuse its checker result only
+  // during this file's walk. Overrides always construct a fresh typed project.
+  const nodeTypes = new Map();
+  function typeAt(node) {
+    if (!nodeTypes.has(node)) nodeTypes.set(node, checker.getTypeAtLocation(node));
+    return nodeTypes.get(node);
+  }
+  const renderedTypes = new Map();
+  function receiverType(node) {
+    const type = typeAt(node);
+    if (!renderedTypes.has(type)) renderedTypes.set(type, checker.typeToString(type).replaceAll(importRoot, 'import("'));
+    return renderedTypes.get(type);
+  }
+  // Alias traversal may reach a declaration outside the file being scanned.
+  const structuralScope = new Map();
   function candidateType(node) {
-    const type = checker.getTypeAtLocation(node);
-    const relative = path.relative(sourceRoot, node.getSourceFile().fileName);
-    const scoped =
-      relative.startsWith('http/') || relative.startsWith('storage/') || relative.startsWith('.fm036-fixtures/');
-    return transportType(type) || (scoped && streamEmitterType(type));
+    const type = typeAt(node);
+    if (transportType(type)) return true;
+    const file = node.getSourceFile().fileName;
+    if (!structuralScope.has(file)) {
+      const relative = path.relative(sourceRoot, file);
+      structuralScope.set(
+        file,
+        relative.startsWith('http/') || relative.startsWith('storage/') || relative.startsWith('.fm036-fixtures/')
+      );
+    }
+    return structuralScope.get(file) && streamEmitterType(type);
   }
   const originCache = new Map();
   function origin(node, seen = new Set()) {
@@ -463,7 +490,7 @@ function typedProject(sources) {
     if (!result && ts.isCallExpression(node)) {
       const receiver = member(node.expression).receiver;
       if (receiver) result = origin(receiver, seen);
-      const returned = checker.getTypeAtLocation(node);
+      const returned = typeAt(node);
       if (!result && !(returned.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined | ts.TypeFlags.Never)))
         result = node.arguments.some(argument => origin(argument, seen));
     }
@@ -530,17 +557,18 @@ function typedProject(sources) {
     if (!ast) throw new Error('TypeScript did not load source: ' + file);
     const found = [];
     function add(node, kind, receiver, detail = {}) {
+      const syntax = node.getText(ast);
       found.push({
         kind,
         line: ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1,
-        call: node.getText(ast).replace(/\s+/g, ' ').slice(0, 300),
+        call: syntax.replace(/\s+/g, ' ').slice(0, 300),
         ...context(node, ast),
-        syntaxSha256: sha(node.getText(ast)),
+        syntaxSha256: sha(syntax),
         operation: member(ts.isCallExpression(node) || ts.isNewExpression(node) ? node.expression : node).name,
         ...(receiver
           ? {
               // Namespace types can embed an absolute import in the display name.
-              receiverType: checker.typeToString(checker.getTypeAtLocation(receiver)).replaceAll(importRoot, 'import("'),
+              receiverType: receiverType(receiver),
               receiver: receiver.getText(ast),
             }
           : {}),
@@ -608,6 +636,7 @@ function typedProject(sources) {
       ts.forEachChild(node, visit);
     }
     visit(ast);
+    nodeTypes.clear();
     return found;
   }
   return {
