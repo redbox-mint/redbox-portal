@@ -82,7 +82,7 @@ describe('FM-016 native raw HTTP parsing and session precedence', function () {
     });
     const queries = new ApiNamedQueryReadController({
       queries: { list: async () => [], getUsage: async () => ({}) } as never,
-      editor: {} as never,
+      editor: { withSources: async (_brand: unknown, _portal: string, rows: unknown[]) => rows } as never,
       reports: {} as never,
     });
     const pages = new PageController({

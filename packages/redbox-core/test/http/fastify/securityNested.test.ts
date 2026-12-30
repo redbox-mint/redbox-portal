@@ -1,4 +1,4 @@
-import { assertGoldenNext, goldenControls } from './goldenContracts.js';
+import { assertGoldenNext, golden, goldenKey, goldenControls } from './goldenContracts.js';
 import { inventory, inventoryRegistration } from './inventory-fixture.js';
 import { ApiNamedQueryMutationController } from '../../../src/http/controllers/MutationControllers.js';
 import { ApiReportReadController } from '../../../src/http/controllers/ReadControllers.js';
@@ -257,7 +257,27 @@ describe('FM-016 nested-input axis against unchanged production Express actions'
             /Cannot convert|request-secret|TypeError|stack|credential-secret/
           )
         );
-        assertGoldenNext('security-nested', actual);
+        // Named-query filter values are now strings. In addition to the original missing
+        // queryName, the validator reports the non-string filter. A nested token
+        // is rejected before this action, so its captured response stays unchanged.
+        if (scenario.name === 'validation 400' && variant.query && !variant.query.startsWith('access_token[')) {
+          const captured = golden('security-nested', goldenKey('security-nested')) as typeof actual;
+          const missing = 'Invalid input: expected string, received undefined';
+          const received = variant.query.includes('[]') || variant.query.includes('[0]') ? 'array' : 'object';
+          const detail = 'Invalid input: expected string, received ' + received;
+          const v2 = variant.headers?.['X-ReDBox-Api-Version'] === '2.0';
+          const original = { title: 'query.queryName', detail: missing };
+          assert.equal(
+            captured.text,
+            JSON.stringify(v2 ? { errors: [original], meta: {} } : { message: original.title, details: missing })
+          );
+          const text = JSON.stringify(
+            v2
+              ? { errors: [original, { title: 'query.apiVersion', detail }], meta: {} }
+              : { message: missing + ' | ' + detail, details: '' }
+          );
+          assert.deepEqual(actual, { ...captured, text });
+        } else assertGoldenNext('security-nested', actual);
         if (variant.name === 'baseline') assert.equal(actual.status, scenario.status);
       });
 });

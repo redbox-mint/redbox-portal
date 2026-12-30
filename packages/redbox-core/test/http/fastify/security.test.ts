@@ -113,7 +113,7 @@ describe('FM-016 native context, policy, CSRF and error boundary', function () {
       emitRequestFailure: async () => {},
     });
     const params = { branding: 'default', portal: 'rdmp' };
-    const request = { params } as FastifyRequest;
+    const request = { params, routeOptions: { config: {} } } as FastifyRequest;
     const reply = {} as FastifyReply;
     await policies.brandingandportal(request, reply);
     const selected = requestContext(request);

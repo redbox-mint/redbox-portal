@@ -4,26 +4,26 @@
     "packages/redbox-core/src/http/actions/brandingOperations.ts": "1677a14eef0987ffc5e5015a41537e710cb05d0c7f996815f070bc197178b7e9",
     "packages/redbox-core/src/http/actions/brandingUploads.ts": "065f9840e775c098da20f46ca33f7a068531046925af0e574f32ca965e067ec5",
     "packages/redbox-core/src/http/actions/configurationReads.ts": "a68a69ba44f86a353461cb0fbc2cf4333b6b561bb1f273ed6970c5267459febb",
-    "packages/redbox-core/src/http/actions/configurationWrites.ts": "0ad87b726838edffae544466e6131f2df6a4ad6540500ffa328b14b30d1e0e74",
+    "packages/redbox-core/src/http/actions/configurationWrites.ts": "5f834c8e5e64422cfe28b343392912b598516e5f625d92fb684eccc93a131397",
     "packages/redbox-core/src/http/actions/configuredActions.ts": "aca0ceadeeb3fec7abb251ec4550a9a80cb6dc2ebff2bc2047bfbce9224c54a9",
     "packages/redbox-core/src/http/actions/datastreamReads.ts": "5ad5a7bea56f4fbcacef90caf7b8d8f88eded866cc1aef5a0d5cbe02b68c9920",
     "packages/redbox-core/src/http/actions/datastreamUpload.ts": "694381c8e105230c8d749c58fc7b6ec187c27f5952f64d98ad520b8c64620b7d",
-    "packages/redbox-core/src/http/actions/deletedRecords.ts": "40355c94b87aa6863f606ba738eebdc3d78b7f57ff8ea680dacf40565c67b233",
+    "packages/redbox-core/src/http/actions/deletedRecords.ts": "7e038588aea5bac4becde1a11fe2440cb5196ee5f776daa05e4087719ac8f37c",
     "packages/redbox-core/src/http/actions/exportJobs.ts": "a02999ca577fe013a380cb025ac7ed2b878cc24db9829514c2abf5ebf3de08ef",
     "packages/redbox-core/src/http/actions/figshareAdministration.ts": "8081aa95349f903127fdea7c8381a6f5a3e40347e2066042dc5e39a8f6fe3cfa",
     "packages/redbox-core/src/http/actions/formDelivery.ts": "07f517af3efb021c47ce980656008e242ebdc0f9dede615b6da2d6c622b23b68",
     "packages/redbox-core/src/http/actions/formVocabulary.ts": "2bfa9edf8ce1e193e57175b28ae9151b3732b87eb10e5a3d438fe0a9bcd8ae8d",
     "packages/redbox-core/src/http/actions/harvestMutations.ts": "714f483bd8e1a3146ec7b3cd73b81ea7050fc3bacc21007a552981afe865ea7b",
     "packages/redbox-core/src/http/actions/identityAdministration.ts": "118d3e6483d917706661f4496b8f29c6fcdcdcf639e518efcfdcebbb25be473d",
-    "packages/redbox-core/src/http/actions/identityLinks.ts": "0bcaeaee5b5795620bee39bbb6d4deac9cdb76921e6b48d870c4657fb747fa6d",
+    "packages/redbox-core/src/http/actions/identityLinks.ts": "f01c40a80b8f0bdc2ea54463ca1fbc3bac32e5f575d903163eb93bda52749c4b",
     "packages/redbox-core/src/http/actions/integrationGuard.ts": "e2962213885a3ce619ce429c1fe825fd486d55648312ac92469d3872b36fd5aa",
     "packages/redbox-core/src/http/actions/integrationOperations.ts": "8448643cf2c317f88de519f2718f59a00e9cc43dd25b55b0fda309942c3f872e",
     "packages/redbox-core/src/http/actions/jsonOutput.ts": "ae7ee3cd078381f505389725b6f435404ed87594d04095301741a1cd2f1683d9",
     "packages/redbox-core/src/http/actions/metadataReads.ts": "b5304ee6d78cfbb4e817ca0ed062078440cd766ba97dbfc7e9539770fa22db76",
     "packages/redbox-core/src/http/actions/progressGrant.ts": "3347d5f62dc959b00b9c49ce00f1d34e46adf7c5c1919c8eaa6953e16acd0fe3",
     "packages/redbox-core/src/http/actions/progressOperations.ts": "8fee5c07fb68b290fc27e50bb5f9d11fd161b9af0c1c03d9b6e6da6dea6b4bfa",
-    "packages/redbox-core/src/http/actions/queryReads.ts": "bc3204f298bb93cc29f6ab602b4a2cdc6d6db8771cd9b6cc246d6b40b40610ba",
-    "packages/redbox-core/src/http/actions/queryWrites.ts": "d0bdf1054e02de12fe45a6ba9dbb3fac0c8f87ed7c5c0761edb95ae981e6dbf5",
+    "packages/redbox-core/src/http/actions/queryReads.ts": "b8235aebabbcae5fba898745fae7520352557d8671afd58ac4c60ccee80c1db5",
+    "packages/redbox-core/src/http/actions/queryWrites.ts": "d7ef7a74ccfe6391c39dc6b05639a913751eb080df4fd7c4fe58b27fcd8e85f4",
     "packages/redbox-core/src/http/actions/recordMetadata.ts": "b24a90ddf8196babd8dcc4be0a0af64a4378aa51f6807d1705d8cea1a3e86997",
     "packages/redbox-core/src/http/actions/recordMutations.ts": "a313a78f6a2914da5675afa4ae247d0850bc20bcdfef89e4ab07c824af499778",
     "packages/redbox-core/src/http/actions/recordReads.ts": "2d432d470da24f9093e1f60949e12e38d5cc42809978c8e5e7321702c2613b9e",
@@ -32,7 +32,7 @@
     "packages/redbox-core/src/http/actions/reference.ts": "4ab5f25e7a924f0b87017b134a0d9193557617589a8dc681f92e88de5fbb429c",
     "packages/redbox-core/src/http/actions/requestPreparation.ts": "624c13f07926b6bb994819d9c18f88f21d23b783fa53ceccddeb698937f65dcc",
     "packages/redbox-core/src/http/actions/resumableUploads.ts": "2ef1ab535a472c7ea178439f225818938ce14f470a5a264bec5c4d306a4ea990",
-    "packages/redbox-core/src/http/actions/savedGrids.ts": "5a714c2f0d6975c20b21a199ef6a15bbeb50427647d0bcaaa5493e67260ad005",
+    "packages/redbox-core/src/http/actions/savedGrids.ts": "65f540b084950ca93e4f2f6c9b08633752ee9caccb458facb7ba227c59d501f9",
     "packages/redbox-core/src/http/actions/vocabularyAdministration.ts": "451ddad72618b609956a0b53901bbced114da304c5f58f7dd4edb9d9bd53b527",
     "packages/redbox-core/src/http/actions/vocabularyIntegrations.ts": "b4b708af704a2541f8493f1fc470c8bc9dadfb001f13ca72eebc94d60b7f00b0",
     "packages/redbox-core/src/http/fastify/assetCookies.ts": "0d5f692761a54910e34b5b27bfc4f80a509d774f5fd104280b88ed977e8f1e4b",
@@ -56,7 +56,7 @@
     "packages/redbox-core/src/http/fastify/mutations.ts": "ef4635846f157087a8f95838e75b1331f75524ba0a8e48868c86ab5930df3658",
     "packages/redbox-core/src/http/fastify/pages.ts": "fee2448a005c714fdc6e83a33a261b64b10f5df9f6639cd63ac4602b82e57018",
     "packages/redbox-core/src/http/fastify/parsers.ts": "b51a7d6a0e679e67c9a6541a541444dd361b411f7a7895dedc20354c3703c46f",
-    "packages/redbox-core/src/http/fastify/policies.ts": "15776abaa96650082a42ad2e5725f7252e53cd8933337c78ed00b8c9e777f298",
+    "packages/redbox-core/src/http/fastify/policies.ts": "fca9426607b0265921866002583d4a1d78fb6ad18666a4c1d7e0b5bf89028a29",
     "packages/redbox-core/src/http/fastify/precedence.ts": "ccc6b53e10f7e9eb3af53fe522b356c93f35fadd48b92ed85c0c363cbcb6656f",
     "packages/redbox-core/src/http/fastify/preparation.ts": "0da5f6d2b7a69c5d08cda9ae2e90f341a8df2c39e68a1d79e70c822583d22570",
     "packages/redbox-core/src/http/fastify/rawMultipart.ts": "cc3dc9595dd2c2d56f608f56e68e0d1aaa6a39c4377a6ce73c7b261170ce8ff3",
@@ -74,7 +74,7 @@
     "packages/redbox-core/src/http/fastify/routePlugins.ts": "09fee7e84f4942e1e28d15c6ddaed254e427c44779045aa9e6af86b3ed737144",
     "packages/redbox-core/src/http/fastify/router.ts": "9d775a9fdc6acd5683a14438e5b6e1081ba2feeb19fcb302e02edc02b66076c0",
     "packages/redbox-core/src/http/fastify/routes.ts": "3f4b34b93329bd7c87ce8c05a3abdbcbcaef83c85da7b807f1f30b290d036db3",
-    "packages/redbox-core/src/http/fastify/session.ts": "9362379b52dcfd3e41c0553514fc23cee7a4f405f2a058122c8a2b4ed0a31174",
+    "packages/redbox-core/src/http/fastify/session.ts": "7e7b4729d6c546023cf97cba37d8a15984bdbdd1e60500456f323acba4e204ac",
     "packages/redbox-core/src/http/fastify/staticOwnership.ts": "a43ea2d123e0ce968ed068927b145b88c1b964c97a9af11acfe6343fde39d5b0",
     "packages/redbox-core/src/http/fastify/targetNames.ts": "ee8bebee4ae25cfc433dd1bd53d7fea0dc0212f63cf96599061374e3b2b615ad",
     "packages/redbox-core/src/http/fastify/validation.ts": "a9e2f8176bae4f806a33c499a10f1d75378854b23f213006f0f3f1213541132d",
@@ -898,7 +898,7 @@
         }
       ]
     },
-    "3c426bd989e4c842": {
+    "9e5fd95a8124ba5e": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/AdminDeletedRecordsAjax.test.ts",
@@ -2874,7 +2874,7 @@
         }
       ]
     },
-    "e2d8cf5cec4c0bc4": {
+    "a17b3a51c5f50be7": {
       "tests": [
         {
           "file": "packages/redbox-core/test/http/fastify/QueryPolicyCoverageMongo.test.ts",
