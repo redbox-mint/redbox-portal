@@ -34,14 +34,16 @@ describe('query reads and creation ownership', () => {
 
   it('applies the fallback form to a copy of frozen deployment configuration', async () => {
     const config = Object.freeze({ form: '' });
+    const listForRecordType = sinon.stub().resolves([]);
     const createDefinition = sinon.stub().callsFake(async value => value);
     const service = new Workflows.WorkflowSteps({
       config: { appmode: {}, workflow: { dataset: { draft: { config, starting: true } } } },
-      references: { workflows: { listAll: sinon.stub().resolves([]), createDefinition } },
+      references: { workflows: { listForRecordType, createDefinition } },
       log: createSinonStubLogger(sinon),
       initialiseDashboardSettings: sinon.stub().resolves(),
     } as any);
     const result = await service.bootstrap([{ id: 'type', name: 'dataset' }]);
+    sinon.assert.calledOnceWithExactly(listForRecordType, 'type');
     assert.equal(createDefinition.firstCall.args[0].config.form, 'generated-view-only');
     assert.equal((result[0] as any).config.form, 'generated-view-only');
     assert.equal(config.form, '');

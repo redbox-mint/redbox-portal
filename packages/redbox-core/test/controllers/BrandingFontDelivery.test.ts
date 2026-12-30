@@ -104,16 +104,18 @@ describe('Branding public font delivery and layouts', function () {
     });
     expect(service.hasActiveCustomTypeface('unknown')).to.equal(false);
   });
-  it('conditions Google fonts on Default Typography with a single Regular preload', function () {
+  it('uses self-hosted default faces or a single custom Regular preload in each layout', function () {
     for (const file of LAYOUTS) {
       const content = fs.readFileSync(repoPath(file), 'utf8');
       expect(content, file).to.contain('page.typeface');
-      expect(content, file).to.contain('fonts.googleapis.com');
-      const googleIndex = content.indexOf('fonts.googleapis.com');
+      expect(content, file).not.to.contain('fonts.googleapis.com');
+      const defaultsIndex = content.indexOf('layout/default-fonts.ejs');
       const ifIndex = content.indexOf('if (__brandTypefaceFont)');
       const elseIndex = content.indexOf('} else {', ifIndex);
       expect(ifIndex, `${file} conditional`).to.be.greaterThan(-1);
-      expect(googleIndex, `${file} google links in else branch`).to.be.greaterThan(elseIndex);
+      expect(elseIndex, `${file} default branch`).to.be.greaterThan(ifIndex);
+      expect(defaultsIndex, `${file} default fonts in else branch`).to.be.greaterThan(elseIndex);
+      expect(defaultsIndex, file).to.be.lessThan(content.indexOf('<% } %>', elseIndex));
       const preloads =
         content.match(/rel="preload"[\s\S]*?as="font"[\s\S]*?type="font\/woff2"[\s\S]*?crossorigin/g) || [];
       expect(preloads.length, `${file} preloads`).to.equal(1);
@@ -123,8 +125,9 @@ describe('Branding public font delivery and layouts', function () {
       expect(content, file).to.contain('page.typeface');
       expect(content, file).to.contain('fonts.googleapis.com');
     }
-    const remaining = [...LAYOUTS, ...PARTIALS];
-    void remaining;
+    const defaults = fs.readFileSync(repoPath('views/default/default/layout/default-fonts.ejs'), 'utf8');
+    expect(defaults).to.contain('/styles/default-fonts.css');
+    expect(defaults).not.to.contain('fonts.googleapis.com');
   });
   it('keeps hook CSS after the generated theme stylesheet', function () {
     const content = fs.readFileSync(repoPath('views/default/default/layout.ejs'), 'utf8');

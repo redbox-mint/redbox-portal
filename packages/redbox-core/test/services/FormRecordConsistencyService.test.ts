@@ -31,6 +31,7 @@ describe('FormRecordConsistencyService', function () {
     FormRecordConsistencyService = new FormProjection(environment.log);
     const { Forms } = require('../../src/forms/Forms');
     templateForms = new Forms({
+      config: environment.config,
       log: environment.log,
       vocabulary: { defaultBrand: () => 'default', getEntries: async () => null },
     });
