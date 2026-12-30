@@ -395,7 +395,7 @@ export async function run() {
     try {
       const result = await commands[command](args);
       process.send!({ id, result });
-      if (command === 'close') process.disconnect();
+      if (command === 'close') process.disconnect!();
     } catch (error) {
       process.send!({ id, error: String(error), stack: (error as Error).stack });
     }
