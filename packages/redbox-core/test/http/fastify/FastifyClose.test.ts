@@ -1181,12 +1181,16 @@ describe('Fastify close ownership and cleanup retry (FM-012)', function () {
     it(`owns a pending session ${operation} callback after client disconnect`, async () => {
       const entered = barrier(),
         held = barrier();
-      const poolClose = sinon.spy(MongoClient.prototype, 'close');
+      let poolClose!: sinon.SinonSpy;
       let callbackCompleted = false,
         closed = 0;
       const f = fixture(
         async app => {
-          await mongoResourceDatabase(f.owner, 'sessions', { mongoUrl: 'mongodb://127.0.0.1/fm012_sessions' });
+          const sessions = await mongoResourceDatabase(f.owner, 'sessions', {
+            mongoUrl: 'mongodb://127.0.0.1/fm012_sessions',
+          });
+          // Other pools can finish closing while this session callback is held.
+          poolClose = sinon.spy(sessions.client, 'close');
           // Focused store-operation seam, not the FM-014 native session adapter.
           app.addHook(
             operation === 'get' ? 'preHandler' : 'onSend',
