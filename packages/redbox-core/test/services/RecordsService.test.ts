@@ -72,7 +72,10 @@ import type {
 } from '../../src/services/RecordValidationService.js';
 import type { Forms } from '../../src/services/FormsService.js';
 import type { BrandingModel } from '../../src/model/storage/BrandingModel.js';
-import type { UserModel } from '../../src/model/storage/UserModel.js';
+import { UserModel } from '../../src/model/storage/UserModel.js';
+import { RecordAuditActionType, RecordAuditModel } from '../../src/model/storage/RecordAuditModel.js';
+import { RecordWriteConflict } from '../../src/RecordWriteOptions.js';
+import { PermanentAuditWriteError } from '../../src/records/record-audit/writer.js';
 import type {
   PersistRecordSchemaSaveUsageRequest,
   PersistRecordSchemaSaveUsageResult,
@@ -247,6 +250,7 @@ describe('RecordsService', function () {
           auditing: {
             enabled: true,
             recordAuditJobName: 'RecordAudit',
+            writeAttempts: 1,
           },
           datastreamService: 'datastreamservice',
         },
@@ -1185,44 +1189,500 @@ describe('RecordsService', function () {
   });
 
   describe('auditRecord', function () {
-    it('should queue audit job when enabled', function () {
-      const record = { metadata: { title: 'Test' }, metaMetadata: { lastSaveDate: '2026-03-01T12:00:00Z' } };
-      const user = { username: 'testuser' };
+    for (const environment of ['development', 'production', 'integrationtest']) {
+      it(`persists directly in ${environment} without enqueuing`, async function () {
+        fixture.config.environment = environment;
+        const record = {
+          metadata: { title: 'Test' },
+          metaMetadata: { lastSaveDate: '2026-03-01T12:00:00Z' },
+          authorization: { edit: ['testuser'] },
+          workflow: { stage: 'draft' },
+        };
+        const user = { username: 'testuser' };
 
-      RecordsService.auditRecord('record-123', record, user, 'updated');
+        await RecordsService.auditRecord('record-123', record, user);
 
-      expect(mockQueueService.now.called).to.be.true;
-      expect(mockQueueService.now.firstCall.args[0]).to.equal('RecordAudit');
-      expect(mockQueueService.now.firstCall.args[1].occurredAt).to.equal('2026-03-01T12:00:00Z');
-    });
+        sinon.assert.calledOnce(mockStorageService.createRecordAudit);
+        const data = mockStorageService.createRecordAudit.firstCall.args[0];
+        expect(data).to.be.instanceOf(RecordAuditModel);
+        expect(data).to.include({ redboxOid: 'record-123', action: 'updated', occurredAt: '2026-03-01T12:00:00Z' });
+        expect(data.record).to.deep.equal(record);
+        expect(data.user).to.deep.equal(user);
+        sinon.assert.notCalled(mockQueueService.now);
+      });
+    }
 
-    it('should not queue when auditing is disabled', function () {
-      fixture.config.record.auditing.enabled = false;
-
-      RecordsService.auditRecord('record-123', {}, {}, 'updated');
-
-      expect(mockQueueService.now.called).to.be.false;
-    });
-
-    it('should skip when queue service is null', function () {
+    it('persists without a queue service or queue configuration', async function () {
       RecordsService.queueService = null;
+      delete fixture.config.queue;
+      delete fixture.config.record.auditing.recordAuditJobName;
 
-      expect(() => {
-        RecordsService.auditRecord('record-123', {}, {}, 'updated');
-      }).to.not.throw();
+      await RecordsService.auditRecord('record-123', {}, {});
+
+      sinon.assert.calledOnce(mockStorageService.createRecordAudit);
+      sinon.assert.notCalled(mockQueueService.now);
     });
 
-    it('should remove password and token from user', function () {
+    it('awaits storage completion before resolving', async function () {
+      let finish!: (response: StorageServiceResponse) => void;
+      mockStorageService.createRecordAudit.returns(
+        new Promise<StorageServiceResponse>(resolve => {
+          finish = resolve;
+        })
+      );
+      let completed = false;
+
+      const auditing = RecordsService.auditRecord('record-123', {}, {}).then(() => {
+        completed = true;
+      });
+      await Promise.resolve();
+      expect(completed).to.equal(false);
+
+      const response = new StorageServiceResponse();
+      response.success = true;
+      finish(response);
+      await auditing;
+      expect(completed).to.equal(true);
+    });
+
+    it('bounds a stalled audit write and logs structured failure data', async function () {
+      const clock = sinon.useFakeTimers();
+      fixture.config.record.auditing.writeTimeoutMs = 50;
+      mockStorageService.createRecordAudit.returns(new Promise<StorageServiceResponse>(() => {}));
+      let completed = false;
+      const auditing = RecordsService.auditRecord('record-123', {}, {}).then(() => {
+        completed = true;
+      });
+
+      await clock.tickAsync(49);
+      expect(completed).to.equal(false);
+      await clock.tickAsync(1);
+      expect(completed).to.equal(true);
+      await auditing;
+
+      sinon.assert.calledWithMatch(fixture.log.error, 'Failed to persist record audit', {
+        event: 'record_audit_write_failed',
+        redboxOid: 'record-123',
+        action: 'updated',
+        timedOut: true,
+        timeoutMs: 50,
+        error: 'Error: Record audit write timed out after 50ms',
+      });
+      expect(clock.countTimers()).to.equal(0);
+      sinon.assert.calledOnceWithMatch(mockQueueService.now, 'RecordsService-RecoverRecordAudit', {
+        redboxOid: 'record-123',
+        auditId: sinon.match(/^[a-f0-9]{24}$/),
+      });
+    });
+
+    for (const configuredTimeout of [undefined, 0, -1, 1.5, '50', NaN, Infinity, 2147483648]) {
+      it(`uses the default audit deadline for an absent or invalid timeout (${configuredTimeout})`, async function () {
+        const clock = sinon.useFakeTimers();
+        fixture.config.record.auditing.writeTimeoutMs = configuredTimeout;
+        mockStorageService.createRecordAudit.returns(new Promise<StorageServiceResponse>(() => {}));
+        let completed = false;
+        const auditing = RecordsService.auditRecord('record-123', {}, {}).then(() => {
+          completed = true;
+        });
+
+        await clock.tickAsync(4999);
+        expect(completed).to.equal(false);
+        await clock.tickAsync(1);
+        expect(completed).to.equal(true);
+        await auditing;
+        sinon.assert.calledWithMatch(fixture.log.error, 'Failed to persist record audit', {
+          timedOut: true,
+          timeoutMs: 5000,
+        });
+      });
+    }
+
+    for (const fails of [false, true]) {
+      it(`clears the audit deadline after a ${fails ? 'rejected' : 'successful'} write`, async function () {
+        const clock = sinon.useFakeTimers();
+        if (fails) mockStorageService.createRecordAudit.rejects(new Error('audit storage unavailable'));
+
+        await RecordsService.auditRecord('record-123', {}, {});
+
+        expect(clock.countTimers()).to.equal(0);
+        await clock.tickAsync(5000);
+        expect(fixture.log.error.callCount).to.equal(fails ? 1 : 0);
+      });
+    }
+
+    it('handles late storage rejection after retaining the same event for durable recovery', async function () {
+      const clock = sinon.useFakeTimers();
+      fixture.config.record.auditing.writeTimeoutMs = 50;
+      let rejectWrite!: (error: Error) => void;
+      mockStorageService.createRecordAudit.returns(
+        new Promise<StorageServiceResponse>((_resolve, reject) => {
+          rejectWrite = reject;
+        })
+      );
+
+      const auditing = RecordsService.auditRecord('record-123', {}, {});
+      await clock.tickAsync(50);
+      await auditing;
+      rejectWrite(new Error('late storage rejection'));
+      await clock.tickAsync(0);
+
+      sinon.assert.calledOnce(fixture.log.error);
+      sinon.assert.calledOnce(mockStorageService.createRecordAudit);
+      sinon.assert.calledOnce(mockQueueService.now);
+      expect(mockQueueService.now.firstCall.args[1]).to.equal(mockStorageService.createRecordAudit.firstCall.args[0]);
+    });
+
+    it('accepts the string true auditing setting', async function () {
+      fixture.config.record.auditing.enabled = 'true';
+      await RecordsService.auditRecord('record-123', {}, {});
+      sinon.assert.calledOnce(mockStorageService.createRecordAudit);
+    });
+
+    for (const enabled of [false, 'false', undefined]) {
+      it(`skips storage and queue when auditing is ${enabled}`, async function () {
+        fixture.config.record.auditing.enabled = enabled;
+        await RecordsService.auditRecord('record-123', {}, {});
+        sinon.assert.notCalled(mockStorageService.createRecordAudit);
+        sinon.assert.notCalled(mockQueueService.now);
+      });
+    }
+
+    it('removes password and token before storage and logging', async function () {
       const user = { username: 'testuser', password: 'secret', token: 'token123' };
 
-      RecordsService.auditRecord('record-123', {}, user, 'updated');
+      await RecordsService.auditRecord('record-123', {}, user);
 
       expect(user.password).to.be.undefined;
       expect(user.token).to.be.undefined;
+      expect(mockStorageService.createRecordAudit.firstCall.args[0].user).to.deep.equal({ username: 'testuser' });
+      const logs = fixture.log.verbose
+        .getCalls()
+        .map((call: sinon.SinonSpyCall) => call.args.join(' '))
+        .join('\n');
+      expect(logs).not.to.include('secret');
+      expect(logs).not.to.include('token123');
+    });
+
+    it('normalizes class-backed snapshots without changing their serialized shape', async function () {
+      const snapshot = new StorageServiceResponse();
+      snapshot.success = true;
+      snapshot.metadata = { redboxOid: 'record-123', metadata: { title: 'Restored record' } };
+
+      await RecordsService.auditRecord('record-123', snapshot, {}, RecordAuditActionType.restored);
+
+      const data = mockStorageService.createRecordAudit.firstCall.args[0];
+      expect(Object.getPrototypeOf(data.record)).to.equal(Object.prototype);
+      expect(JSON.stringify(data.record)).to.equal(JSON.stringify(snapshot));
+      expect(data.action).to.equal('restored');
+    });
+
+    it('normalizes class-backed actors after redaction', async function () {
+      const actor = new UserModel();
+      actor.username = 'admin';
+      actor.password = 'actor-password';
+      actor.token = 'actor-token';
+      actor.lastLogin = new Date('2026-03-01T12:00:00Z');
+
+      await RecordsService.auditRecord('record-123', {}, actor);
+
+      const data = mockStorageService.createRecordAudit.firstCall.args[0];
+      expect(Object.getPrototypeOf(data.user)).to.equal(Object.prototype);
+      expect(data.user.username).to.equal('admin');
+      expect(data.user).not.to.have.property('password');
+      expect(data.user).not.to.have.property('token');
+      expect(JSON.stringify(data.user)).to.equal(JSON.stringify(actor));
+    });
+
+    it('preserves a null actor when normalizing audit data', async function () {
+      await RecordsService.auditRecord('record-123', {}, null);
+      expect(mockStorageService.createRecordAudit.firstCall.args[0].user).to.equal(null);
+    });
+
+    it('logs unserializable snapshots without failing the persisted record operation', async function () {
+      const record: { self?: unknown } = {};
+      record.self = record;
+
+      await RecordsService.auditRecord('record-123', record, {});
+
+      sinon.assert.notCalled(mockStorageService.createRecordAudit);
+      sinon.assert.calledWithMatch(fixture.log.error, 'Failed to persist record audit for record-123');
+      sinon.assert.notCalled(mockQueueService.now);
+    });
+
+    for (const action of Object.values(RecordAuditActionType)) {
+      it(`preserves the ${action} action and its event timestamp`, async function () {
+        sinon.useFakeTimers(new Date('2026-03-03T12:00:00Z'));
+        const record = { metaMetadata: { createdOn: '2026-03-01T12:00:00Z', lastSaveDate: '2026-03-02T12:00:00Z' } };
+
+        await RecordsService.auditRecord('record-123', record, {}, action);
+
+        const data = mockStorageService.createRecordAudit.firstCall.args[0];
+        expect(data.action).to.equal(action);
+        const expectedTime =
+          action === RecordAuditActionType.created
+            ? record.metaMetadata.createdOn
+            : action === RecordAuditActionType.updated
+              ? record.metaMetadata.lastSaveDate
+              : '2026-03-03T12:00:00.000Z';
+        expect(data.occurredAt).to.equal(expectedTime);
+      });
+    }
+
+    for (const failure of [new Error('audit database unavailable'), new RecordWriteConflict()]) {
+      it(`logs a rejected audit write without rejecting the saved record operation (${failure.name})`, async function () {
+        mockStorageService.createRecordAudit.rejects(failure);
+
+        await RecordsService.auditRecord('record-123', {}, {});
+
+        sinon.assert.calledWithMatch(fixture.log.error, 'Failed to persist record audit for record-123 (updated)');
+        sinon.assert.neverCalledWithMatch(fixture.log.error, failure.message);
+        sinon.assert.calledWithMatch(fixture.log.error, sinon.match.string, {
+          event: 'record_audit_write_failed',
+          redboxOid: 'record-123',
+          action: 'updated',
+          timedOut: false,
+        });
+        sinon.assert.calledOnce(mockQueueService.now);
+      });
+    }
+
+    for (const message of ['audit insert failed', '']) {
+      it(`logs an unsuccessful storage response without rejecting (${message || 'no message'})`, async function () {
+        const response = new StorageServiceResponse();
+        response.message = message;
+        mockStorageService.createRecordAudit.resolves(response);
+
+        await RecordsService.auditRecord('record-123', {}, {});
+
+        sinon.assert.calledWithMatch(fixture.log.error, sinon.match.string, {
+          event: 'record_audit_write_failed',
+          error: 'record-audit-write-failed',
+        });
+        sinon.assert.calledOnce(mockQueueService.now);
+      });
+    }
+
+    it('logs missing storage capability without rejecting', async function () {
+      delete mockStorageService.createRecordAudit;
+
+      await RecordsService.auditRecord('record-123', {}, {});
+
+      sinon.assert.calledWithMatch(fixture.log.error, sinon.match.string, {
+        event: 'record_audit_write_failed',
+        error: 'record-audit-write-failed',
+      });
+      sinon.assert.calledOnce(mockQueueService.now);
+    });
+
+    it('keeps a persisted partial record update successful when its audit fails', async function () {
+      mockStorageService.setRecordFields = sinon.stub().resolves({ updated: true, recordVersion: 2 });
+      mockStorageService.createRecordAudit.rejects(new Error('audit insert failed'));
+
+      const result = await RecordsService.setRecordFields(
+        'record-123',
+        { 'metadata.title': 'Saved' },
+        1,
+        ['metadata.title'],
+        {}
+      );
+
+      expect(result).to.deep.equal({ updated: true, recordVersion: 2 });
+      sinon.assert.calledOnce(mockStorageService.createRecordAudit);
+      sinon.assert.calledWithMatch(fixture.log.error, sinon.match.string, {
+        event: 'record_audit_write_failed',
+        error: 'record-audit-write-failed',
+      });
+    });
+
+    it('retries the same immutable redacted event before falling back to Agenda', async function () {
+      const clock = sinon.useFakeTimers();
+      fixture.config.record.auditing.writeAttempts = 3;
+      mockStorageService.createRecordAudit.rejects(new Error('temporary outage'));
+      const record = { metadata: { title: 'Original' }, lastSaveDate: '2026-03-01T12:00:00Z' };
+      const user = { username: 'original', password: 'secret', token: 'secret-token' };
+      const auditing = RecordsService.auditRecord('record-123', record, user);
+      record.metadata.title = 'Changed';
+      user.username = 'changed';
+      await clock.tickAsync(500);
+      await auditing;
+
+      sinon.assert.calledThrice(mockStorageService.createRecordAudit);
+      sinon.assert.calledOnce(mockQueueService.now);
+      const event = mockQueueService.now.firstCall.args[1];
+      expect(event.auditId).to.match(/^[a-f0-9]{24}$/);
+      expect(event.record.metadata.title).to.equal('Original');
+      expect(event.user).to.deep.equal({ username: 'original' });
+      expect(event.occurredAt).to.equal('2026-03-01T12:00:00Z');
+      for (const call of mockStorageService.createRecordAudit.getCalls()) expect(call.args[0]).to.equal(event);
+      sinon.assert.calledWithMatch(fixture.log.warn, 'retained for durable recovery', {
+        event: 'record_audit_recovery_queued',
+        auditId: event.auditId,
+      });
+    });
+
+    it('does not enqueue when a short retry succeeds', async function () {
+      const clock = sinon.useFakeTimers();
+      fixture.config.record.auditing.writeAttempts = 3;
+      mockStorageService.createRecordAudit.onFirstCall().rejects(new Error('temporary failure'));
+      const auditing = RecordsService.auditRecord('record-123', {}, {});
+      await clock.tickAsync(200);
+      await auditing;
+      sinon.assert.calledTwice(mockStorageService.createRecordAudit);
+      sinon.assert.notCalled(mockQueueService.now);
+      sinon.assert.notCalled(fixture.log.error);
+    });
+
+    it('retains a permanently rejected direct payload once for operator recovery', async function () {
+      fixture.config.record.auditing.writeAttempts = 3;
+      mockStorageService.createRecordAudit.resolves({
+        success: false,
+        retryable: false,
+        message: 'Invalid audit document',
+      });
+      await RecordsService.auditRecord(
+        'record-123',
+        { metadata: { title: 'Retain this snapshot' } },
+        { username: 'original' }
+      );
+      sinon.assert.calledOnce(mockStorageService.createRecordAudit);
+      sinon.assert.calledOnce(mockQueueService.now);
+      expect(mockQueueService.now.firstCall.args[1]).to.equal(mockStorageService.createRecordAudit.firstCall.args[0]);
+    });
+
+    for (const queueState of ['missing', 'rejected', 'stalled']) {
+      it(`reports recovery failure without failing the saved record when the queue is ${queueState}`, async function () {
+        const clock = sinon.useFakeTimers();
+        fixture.config.record.auditing.writeTimeoutMs = 50;
+        mockStorageService.createRecordAudit.rejects(new Error('audit insert failed'));
+        if (queueState === 'missing') RecordsService.queueService = null;
+        else if (queueState === 'rejected') mockQueueService.now.rejects(new Error('queue insert failed'));
+        else mockQueueService.now.returns(new Promise(() => {}));
+
+        const auditing = RecordsService.auditRecord('record-123', {}, {});
+        await clock.tickAsync(50);
+        await auditing;
+        sinon.assert.calledWithMatch(fixture.log.error, 'Unable to retain record audit', {
+          event: 'record_audit_recovery_failed',
+          auditId: sinon.match(/^[a-f0-9]{24}$/),
+          redboxOid: 'record-123',
+        });
+        sinon.assert.notCalled(fixture.log.warn);
+      });
+    }
+
+    it('honours a configured failure-only recovery job name', async function () {
+      fixture.config.record.auditing.recordAuditRecoveryJobName = 'CustomAuditRecovery';
+      mockStorageService.createRecordAudit.rejects(new Error('audit insert failed'));
+      await RecordsService.auditRecord('record-123', {}, {});
+      sinon.assert.calledOnceWithMatch(mockQueueService.now, 'CustomAuditRecovery');
     });
   });
 
-  it('queues partial-write audits with the newer top-level save time', async function () {
+  describe('recoverRecordAudit', function () {
+    const data = {
+      auditId: '0123456789abcdef01234567',
+      redboxOid: 'record-123',
+      action: RecordAuditActionType.updated,
+      occurredAt: '2026-03-01T12:00:00Z',
+      record: { metadata: { title: 'Original snapshot' } },
+      user: { username: 'original' },
+    };
+
+    it('delivers a serialized retained event through a fresh service instance even when new audits are disabled', async function () {
+      fixture.config.record.auditing.enabled = false;
+      const recovered = JSON.parse(JSON.stringify({ attrs: { data } }));
+      await RecordsService.recoverRecordAudit(recovered);
+      sinon.assert.calledOnce(collaborators.SecurityEventService.emitFromRecordAudit);
+      sinon.assert.calledOnceWithExactly(mockStorageService.createRecordAudit, recovered.attrs.data);
+      sinon.assert.notCalled(mockQueueService.now);
+      sinon.assert.calledWithMatch(fixture.log.info, 'Recovered record audit', {
+        event: 'record_audit_recovered',
+        auditId: data.auditId,
+      });
+    });
+
+    it('does not re-emit a security event for a confirmed duplicate recovery', async () => {
+      mockStorageService.createRecordAudit.resolves({ success: true, metadata: { duplicate: true } });
+      await RecordsService.recoverRecordAudit({ attrs: { data } });
+      sinon.assert.calledOnce(mockStorageService.createRecordAudit);
+      sinon.assert.notCalled(collaborators.SecurityEventService.emitFromRecordAudit);
+    });
+
+    it('rejects failed recovery so Agenda schedules durable backoff instead of acknowledging it', async function () {
+      const failure = new Error('audit database unavailable');
+      mockStorageService.createRecordAudit.rejects(failure);
+      await assert.rejects(RecordsService.recoverRecordAudit({ attrs: { data } }), error => error === failure);
+      sinon.assert.calledWithMatch(fixture.log.error, 'Record audit recovery will retry', {
+        event: 'record_audit_recovery_retry',
+      });
+      sinon.assert.notCalled(mockQueueService.now);
+    });
+
+    it('bounds a stalled queued write below its Agenda lock lifetime', async function () {
+      const clock = sinon.useFakeTimers();
+      fixture.config.record.auditing.writeTimeoutMs = 120000;
+      mockStorageService.createRecordAudit.returns(new Promise(() => {}));
+      const recovered = RecordsService.recoverRecordAudit({ attrs: { data } }).catch((error: unknown) => error);
+      await clock.tickAsync(10000);
+      expect(await recovered).to.be.instanceOf(Error);
+      sinon.assert.calledWithMatch(fixture.log.error, 'Record audit recovery will retry');
+    });
+
+    it('pauses a permanent storage failure durably before stopping Agenda retries', async function () {
+      fixture.config.record.auditing.writeAttempts = 3;
+      mockStorageService.createRecordAudit.resolves({
+        success: false,
+        retryable: false,
+        message: 'Invalid audit document',
+      });
+      const job = { attrs: { data }, disable: sinon.stub().returnsThis(), save: sinon.stub().resolves() };
+      await assert.rejects(RecordsService.recoverRecordAudit(job), error => {
+        return error instanceof PermanentAuditWriteError;
+      });
+      sinon.assert.calledOnce(mockStorageService.createRecordAudit);
+      sinon.assert.calledOnce(job.disable);
+      sinon.assert.calledOnce(job.save);
+      sinon.assert.calledWithMatch(fixture.log.error, 'paused for operator inspection', {
+        event: 'record_audit_recovery_quarantined',
+        auditId: data.auditId,
+      });
+      expect(job.attrs.data).to.equal(data);
+    });
+
+    it('keeps the recovery retryable if persisting its paused state fails', async function () {
+      mockStorageService.createRecordAudit.resolves({ success: false, retryable: false });
+      const failure = new Error('Queue unavailable');
+      const job = { attrs: { data }, disable: sinon.stub().returnsThis(), save: sinon.stub().rejects(failure) };
+      await assert.rejects(RecordsService.recoverRecordAudit(job), error => error === failure);
+      sinon.assert.neverCalledWithMatch(fixture.log.error, sinon.match.string, {
+        event: 'record_audit_recovery_quarantined',
+      });
+      sinon.assert.calledWithMatch(fixture.log.error, 'delivery will retry', {
+        event: 'record_audit_recovery_retry',
+      });
+    });
+
+    it('leaves permanent SQS failures unacknowledged for the backend dead-letter policy', async function () {
+      mockStorageService.createRecordAudit.resolves({ success: false, retryable: false });
+      await assert.rejects(RecordsService.recoverRecordAudit({ attrs: { data } }), PermanentAuditWriteError);
+      sinon.assert.calledWithMatch(fixture.log.error, 'requires operator inspection', {
+        event: 'record_audit_recovery_permanent_failure',
+        auditId: data.auditId,
+      });
+    });
+
+    for (const auditId of [undefined, '', 'not-an-event-id']) {
+      it(`rejects an invalid recovery identity (${auditId}) before inserting`, async function () {
+        await assert.rejects(
+          RecordsService.recoverRecordAudit({ attrs: { data: { ...data, auditId } } }),
+          /stable audit ID/
+        );
+        sinon.assert.notCalled(mockStorageService.createRecordAudit);
+      });
+    }
+  });
+
+  it('persists partial-write audits with the newer top-level save time', async function () {
     mockStorageService.setRecordFields = sinon.stub().resolves({ updated: true, recordVersion: 2 });
     mockStorageService.getMeta.resolves({
       redboxOid: 'record-123',
@@ -1239,21 +1699,101 @@ describe('RecordsService', function () {
       {}
     );
 
-    expect(mockQueueService.now.calledOnce).to.be.true;
-    expect(mockQueueService.now.firstCall.args[1].occurredAt).to.equal('2026-03-02T12:00:00Z');
+    sinon.assert.calledOnce(mockStorageService.createRecordAudit);
+    expect(mockStorageService.createRecordAudit.firstCall.args[0].occurredAt).to.equal('2026-03-02T12:00:00Z');
+    sinon.assert.notCalled(mockQueueService.now);
   });
 
   describe('storeRecordAudit', function () {
-    it('should store audit via storage service', function () {
-      const job = {
-        attrs: {
-          data: { id: 'record-123', action: 'updated' },
-        },
+    for (const wrapped of [true, false]) {
+      it(`persists a legacy ${wrapped ? 'attrs.data' : 'attrs'} payload unchanged even when new audits are disabled`, async function () {
+        fixture.config.record.auditing.enabled = false;
+        const data = {
+          redboxOid: 'record-123',
+          action: 'updated',
+          user: { username: 'testuser' },
+          record: { lastSaveDate: '2026-03-01T12:00:00Z' },
+        };
+
+        await RecordsService.storeRecordAudit({ attrs: wrapped ? { data } : data });
+
+        sinon.assert.calledOnceWithExactly(mockStorageService.createRecordAudit, data);
+        expect(data).not.to.have.property('occurredAt');
+      });
+    }
+
+    it('does not complete the job until persistence finishes', async function () {
+      let finish!: (response: StorageServiceResponse) => void;
+      mockStorageService.createRecordAudit.returns(
+        new Promise<StorageServiceResponse>(resolve => {
+          finish = resolve;
+        })
+      );
+      let completed = false;
+
+      const storing = Promise.resolve(
+        RecordsService.storeRecordAudit({ attrs: { data: { redboxOid: 'record-123' } } })
+      ).then(() => {
+        completed = true;
+      });
+      await Promise.resolve();
+      expect(completed).to.equal(false);
+
+      const response = new StorageServiceResponse();
+      response.success = true;
+      finish(response);
+      await storing;
+      expect(completed).to.equal(true);
+    });
+
+    it('preserves explicit event time in queued snapshots', async function () {
+      const data = {
+        redboxOid: 'record-123',
+        occurredAt: '2026-03-01T12:00:00Z',
+        action: 'deleted',
+        record: { lastSaveDate: '2026-02-01T12:00:00Z' },
       };
+      await RecordsService.storeRecordAudit({ attrs: { data } });
+      sinon.assert.calledOnceWithExactly(mockStorageService.createRecordAudit, data);
+    });
 
-      RecordsService.storeRecordAudit(job);
+    it('rejects and logs storage rejections so Agenda can fail the job', async function () {
+      const failure = new Error('audit database unavailable');
+      mockStorageService.createRecordAudit.rejects(failure);
 
-      expect(mockStorageService.createRecordAudit.called).to.be.true;
+      await assert.rejects(
+        RecordsService.storeRecordAudit({ attrs: { data: { redboxOid: 'record-123' } } }),
+        error => error === failure
+      );
+
+      sinon.assert.calledWithMatch(fixture.log.error, 'Failed to store legacy record audit for record-123');
+      sinon.assert.neverCalledWithMatch(fixture.log.error, failure.message);
+    });
+
+    for (const message of ['audit insert failed', '']) {
+      it(`rejects unsuccessful storage responses so Agenda can fail the job (${message || 'no message'})`, async function () {
+        const response = new StorageServiceResponse();
+        response.message = message;
+        mockStorageService.createRecordAudit.resolves(response);
+
+        await assert.rejects(
+          RecordsService.storeRecordAudit({ attrs: { data: { redboxOid: 'record-123' } } }),
+          /audit insert failed|unsuccessful record audit response/
+        );
+
+        sinon.assert.calledWithMatch(fixture.log.error, 'Failed to store legacy record audit for record-123');
+      });
+    }
+
+    it('rejects missing storage capability so Agenda can fail the job', async function () {
+      delete mockStorageService.createRecordAudit;
+
+      await assert.rejects(
+        RecordsService.storeRecordAudit({ attrs: { data: { redboxOid: 'record-123' } } }),
+        /does not support createRecordAudit/
+      );
+
+      sinon.assert.calledWithMatch(fixture.log.error, 'Failed to store legacy record audit for record-123');
     });
   });
 
@@ -1777,9 +2317,11 @@ describe('RecordsService', function () {
           expect(collaborators.RecordValidationService.resolve.notCalled, mode).to.equal(true);
           expect(resolveCreate.notCalled, mode).to.equal(true);
           expect(validateResolvedArtifact.notCalled, mode).to.equal(true);
-          expect(mockStorageService.createRecordAudit.calledOnce, mode).to.equal(true);
-          const audit = mockStorageService.createRecordAudit.firstCall.args[0];
-          expect(audit.action).to.equal('validation-bypassed');
+          const bypasses = mockStorageService.createRecordAudit
+            .getCalls()
+            .filter((call: sinon.SinonSpyCall) => call.args[0].action === 'validation-bypassed');
+          expect(bypasses).to.have.length(1);
+          const audit = bypasses[0].args[0];
           expect(audit.record.validationBypass).to.deep.include({
             reason: 'trusted-data-migration',
             operation: 'create',
@@ -1914,7 +2456,7 @@ describe('RecordsService', function () {
     };
 
     for (const operation of ['soft-delete', 'permanent-delete', 'destroy-deleted'] as const) {
-      it(`captures ${operation} ownership through the production worker after record removal`, async function () {
+      it(`captures ${operation} ownership during direct audit persistence`, async function () {
         setMode('observe');
         sinon.stub(RecordsService, 'hasEditAccess').returns(true);
         fixture.config.environment = 'production';
@@ -2018,10 +2560,9 @@ describe('RecordsService', function () {
           mockStorageService.getMeta.resolves(null);
           mockRecord.findOne.returns(createQueryObject(null));
           if (operation !== 'soft-delete') expect(await mockStorageService.getTombstone()).to.equal(null);
-          expect(mockQueueService.now.calledOnce).to.equal(true);
-          const audit = mockQueueService.now.firstCall.args[1];
+          expect(mockQueueService.now.notCalled).to.equal(true);
+          const audit = mockStorageService.createRecordAudit.firstCall.args[0];
           expect(audit.record.metaMetadata).to.deep.equal({ brandId: 'brand-1' });
-          await RecordsService.storeRecordAudit({ attrs: { data: audit } });
           await new Promise<void>(resolve => setImmediate(resolve));
           expect(mockStorageService.createRecordAudit.calledOnce).to.equal(true);
           expect(emitted.map(row => row.event.eventType)).to.deep.equal(
@@ -2035,7 +2576,7 @@ describe('RecordsService', function () {
       });
     }
 
-    it('captures restore ownership through the production worker after record removal', async function () {
+    it('captures restore ownership during direct audit persistence', async function () {
       setMode('observe');
       sinon.stub(RecordsService, 'hasEditAccess').returns(true);
       sinon.stub(RecordsService, 'hasViewAccess').returns(true);
@@ -2073,22 +2614,20 @@ describe('RecordsService', function () {
         expect(result.outcome).to.equal('saved');
         expect(mockStorageService.createActiveRecordFromTombstone.calledOnce).to.equal(true);
         expect(mockStorageService.removeTombstone.calledOnce).to.equal(true);
-        expect(mockQueueService.now.calledOnce).to.equal(true);
-        const audit = mockQueueService.now.firstCall.args[1];
+        expect(mockQueueService.now.notCalled).to.equal(true);
+        const audit = mockStorageService.createRecordAudit.firstCall.args[0];
         expect(audit.record).to.deep.equal({
           metaMetadata: { brandId: 'brand-1' },
           revision: 10,
           resolution: result.concurrency.resolution,
         });
 
-        // A subsequent delete removes the active record before the queued restore audit runs.
+        // A subsequent delete must leave the captured restore snapshot intact.
         mockStorageService.getMeta.resolves(null);
         mockRecord.findOne.returns(createQueryObject(null));
         expect(await mockStorageService.getTombstone()).to.equal(null);
-        await RecordsService.storeRecordAudit({ attrs: { data: audit } });
         await new Promise<void>(resolve => setImmediate(resolve));
         expect(mockStorageService.createRecordAudit.calledOnce).to.equal(true);
-        expect(mockStorageService.createRecordAudit.firstCall.args[0]).to.deep.equal({ ...audit });
         const storageResult = await mockStorageService.createRecordAudit.firstCall.returnValue;
         expect(storageResult.isSuccessful()).to.equal(true);
         expect(emitted).to.have.length(1);
@@ -4755,7 +5294,7 @@ describe('RecordsService', function () {
       expect(mockStorageService.updateMeta.firstCall.args[1]).to.equal(createOid);
       expect(mockStorageService.getMeta.calledWith(createOid)).to.equal(true);
       expect(mockSearchService.index.calledWith(createOid)).to.equal(true);
-      expect(mockQueueService.now.firstCall.args[1].redboxOid).to.equal(createOid);
+      expect(mockStorageService.createRecordAudit.firstCall.args[0].redboxOid).to.equal(createOid);
     });
 
     it('ignores wrong and blank adapter OIDs on the bootstrap-safe create path', async function () {
@@ -4770,6 +5309,7 @@ describe('RecordsService', function () {
         mockStorageService.create.resetHistory();
         mockSearchService.index.resetHistory();
         mockQueueService.now.resetHistory();
+        mockStorageService.createRecordAudit.resetHistory();
         mockStorageService.create.resolves({
           success: true,
           oid: adapterOid,
@@ -4807,7 +5347,10 @@ describe('RecordsService', function () {
           ),
           JSON.stringify({ adapterOid })
         ).to.equal(true);
-        expect(mockQueueService.now.firstCall.args[1].redboxOid, JSON.stringify({ adapterOid })).to.equal(createOid);
+        expect(
+          mockStorageService.createRecordAudit.firstCall.args[0].redboxOid,
+          JSON.stringify({ adapterOid })
+        ).to.equal(createOid);
       }
     });
 
@@ -7848,7 +8391,7 @@ describe('RecordsService', function () {
         expect(mockStorageService.updateMeta.firstCall.args[2].redboxOid).to.equal('route-create-oid');
         expect(mockStorageService.getMeta.calledWith('route-create-oid')).to.equal(true);
         expect(mockSearchService.index.calledWith('route-create-oid', sinon.match.object)).to.equal(true);
-        expect(mockQueueService.now.firstCall.args[1].redboxOid).to.equal('route-create-oid');
+        expect(mockStorageService.createRecordAudit.firstCall.args[0].redboxOid).to.equal('route-create-oid');
         expect(collaborators.__configuredCreateOids).to.deep.equal([
           ['pre', 'route-create-oid', 'route-create-oid'],
           ['postSync', 'route-create-oid', 'route-create-oid', 'route-create-oid'],
@@ -12885,9 +13428,11 @@ describe('RecordsService', function () {
 
       expect(bypassResult.outcome).to.equal('saved');
       expect(resolve.notCalled).to.equal(true);
-      expect(mockStorageService.createRecordAudit.calledOnce).to.equal(true);
-      const audit = mockStorageService.createRecordAudit.firstCall.args[0];
-      expect(audit.action).to.equal('validation-bypassed');
+      const bypasses = mockStorageService.createRecordAudit
+        .getCalls()
+        .filter((call: sinon.SinonSpyCall) => call.args[0].action === 'validation-bypassed');
+      expect(bypasses).to.have.length(1);
+      const audit = bypasses[0].args[0];
       expect(audit.record.validationBypass).to.deep.include({
         mode: 'bypass',
         reason: 'trusted-data-migration',
@@ -13777,9 +14322,9 @@ describe('RecordsService', function () {
         expect(JSON.stringify(storedRecord)).not.to.include('executionId');
         expect(Object.keys(result)).not.to.include('executionSummary');
 
-        const auditSummary = mockQueueService.now
+        const auditSummary = mockStorageService.createRecordAudit
           .getCalls()
-          .map((call: any) => call.args[1]?.executionSummary)
+          .map((call: any) => call.args[0]?.executionSummary)
           .find((candidate: any) => candidate !== undefined);
         expect(auditSummary.completedThrough).to.equal('post-dispatch');
         expect(auditSummary.partial).to.equal(false);
@@ -13817,9 +14362,9 @@ describe('RecordsService', function () {
       expect(JSON.stringify(result)).not.to.include('secret pre failure');
     });
 
-    it('keeps a postSync failure persisted with warnings and queues its summary', async function () {
+    it('keeps a postSync failure persisted with warnings and persists its summary', async function () {
       mockStorageService.create.resetHistory();
-      mockQueueService.now.resetHistory();
+      mockStorageService.createRecordAudit.resetHistory();
       const result = await RecordsService.create(
         { id: 'brand-1' },
         { metadata: { title: 'Warning' } },
@@ -13834,8 +14379,8 @@ describe('RecordsService', function () {
       expect(result.wasPersisted()).to.equal(true);
       expect(result.outcome).to.equal('saved-with-warnings');
       expect(result.problems[0].phase).to.equal('post-save');
-      expect(mockQueueService.now.calledOnce).to.equal(true);
-      const summary = mockQueueService.now.firstCall.args[1].executionSummary;
+      expect(mockStorageService.createRecordAudit.calledOnce).to.equal(true);
+      const summary = mockStorageService.createRecordAudit.firstCall.args[0].executionSummary;
       expect(summary.completedThrough).to.equal('postSync');
       expect(summary.partial).to.equal(false);
       expect(summary.actions[0].status).to.equal('failed');
@@ -13970,7 +14515,7 @@ describe('RecordsService', function () {
           config: { options: { backend: 'mongodb' }, jobs: {} },
           handler: () => undefined,
         });
-        stubModule(persistenceRuntime, 'mongoDatabase').resolves({} as any);
+        stubModule(persistenceRuntime, 'mongoDatastoreResource').resolves({} as any);
         sinon.stub(queue as any, 'createAgendaForBackend').resolves(backend);
         sinon.stub(queue as any, 'prepareBackends').resolves();
         const app = new ApplicationRuntime(fixture, [
@@ -14068,7 +14613,7 @@ describe('RecordsService', function () {
           drainRequests: () => drainHttpRequests(fixture),
           hasAcceptedRequest: () => hasActiveHttpRequest(fixture),
         });
-        stubModule(persistenceRuntime, 'mongoDatabase').resolves({} as any);
+        stubModule(persistenceRuntime, 'mongoDatastoreResource').resolves({} as any);
         sinon.stub(queue as any, 'createAgendaForBackend').resolves(backend);
         sinon.stub(queue as any, 'prepareBackends').resolves();
         const application = new ApplicationRuntime(fixture, [
@@ -14146,8 +14691,8 @@ describe('RecordsService', function () {
         }
       });
 
-    it('queues the terminal detached outcome instead of a dispatch-only audit result', async function () {
-      mockQueueService.now.resetHistory();
+    it('persists the terminal detached outcome instead of a dispatch-only audit result', async function () {
+      mockStorageService.createRecordAudit.resetHistory();
       const result = await RecordsService.create(
         { id: 'brand-1' },
         { metadata: { title: 'Detached audit' } },
@@ -14168,7 +14713,7 @@ describe('RecordsService', function () {
       await new Promise(resolve => setImmediate(resolve));
 
       expect(result.outcome).to.equal('saved');
-      const summary = mockQueueService.now.firstCall.args[1].executionSummary;
+      const summary = mockStorageService.createRecordAudit.firstCall.args[0].executionSummary;
       expect(summary.completedThrough).to.equal('post-dispatch');
       expect(summary.counts.dispatched).to.equal(undefined);
       expect(summary.counts.failed).to.equal(1);
@@ -14178,7 +14723,7 @@ describe('RecordsService', function () {
 
     it('finalizes a detached audit after a bounded grace period and does so exactly once', async function () {
       const clock = sinon.useFakeTimers();
-      mockQueueService.now.resetHistory();
+      mockStorageService.createRecordAudit.resetHistory();
       fixture.log.info.resetHistory();
       collaborators.__resolvePendingDetached = undefined;
       try {
@@ -14208,14 +14753,14 @@ describe('RecordsService', function () {
         // The response and indexing path do not wait for the detached grace
         // period, and the unresolved Promise has not prevented submission yet.
         expect(result.outcome).to.equal('saved');
-        expect(mockQueueService.now.notCalled).to.equal(true);
+        expect(mockStorageService.createRecordAudit.notCalled).to.equal(true);
 
         await clock.tickAsync(1000);
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(mockQueueService.now.calledOnce).to.equal(true);
-        const summary = mockQueueService.now.firstCall.args[1].executionSummary;
+        expect(mockStorageService.createRecordAudit.calledOnce).to.equal(true);
+        const summary = mockStorageService.createRecordAudit.firstCall.args[0].executionSummary;
         expect(summary.partial).to.equal(true);
         expect(summary.detachedFinalization).to.equal('grace-expired');
         expect(summary.detachedPending).to.equal(1);
@@ -14234,11 +14779,11 @@ describe('RecordsService', function () {
         expect(completedEvents).to.have.length(1);
 
         // A terminal result arriving after finalization remains observable at
-        // action level but cannot enqueue a second audit document.
+        // action level but cannot persist a second audit document.
         collaborators.__resolvePendingDetached?.();
         await Promise.resolve();
         await Promise.resolve();
-        expect(mockQueueService.now.calledOnce).to.equal(true);
+        expect(mockStorageService.createRecordAudit.calledOnce).to.equal(true);
         expect(completedEvents).to.have.length(1);
       } finally {
         delete collaborators.__resolvePendingDetached;
@@ -14317,8 +14862,8 @@ describe('RecordsService', function () {
       }
     });
 
-    it('passes execution summaries through the existing audit queue payload', async function () {
-      mockQueueService.now.resetHistory();
+    it('passes execution summaries through direct audit persistence', async function () {
+      mockStorageService.createRecordAudit.resetHistory();
       const summary = {
         schemaVersion: 1,
         executionId: 'execution-1',
@@ -14339,8 +14884,8 @@ describe('RecordsService', function () {
         summary
       );
 
-      expect(mockQueueService.now.firstCall.args[1].executionSummary).to.deep.equal(summary);
-      expect(mockQueueService.now.firstCall.args[1].record).not.to.have.property('executionSummary');
+      expect(mockStorageService.createRecordAudit.firstCall.args[0].executionSummary).to.deep.equal(summary);
+      expect(mockStorageService.createRecordAudit.firstCall.args[0].record).not.to.have.property('executionSummary');
     });
 
     it('lets a custom RecordsService subclass inherit the core hook coordinator', async function () {
@@ -14418,7 +14963,7 @@ describe('RecordsService', function () {
     });
 
     it('writes a partial audit before detached post work starts', async function () {
-      mockQueueService.now.resetHistory();
+      mockStorageService.createRecordAudit.resetHistory();
       const recordType = {
         name: 'rdmp',
         searchable: false,
@@ -14435,7 +14980,8 @@ describe('RecordsService', function () {
       await new Promise(resolve => setImmediate(resolve));
 
       expect(result.success).to.equal(true);
-      const summary = mockQueueService.now.firstCall.args[1].executionSummary;
+      const summary = mockStorageService.createRecordAudit.firstCall.args[0].executionSummary;
+      sinon.assert.callOrder(mockSearchService.remove, mockStorageService.createRecordAudit);
       expect(summary.partial).to.equal(true);
       expect(summary.completedThrough).to.equal('persistence');
       expect(summary.actions.every((action: any) => action.phase !== 'post')).to.equal(true);
@@ -15047,8 +15593,8 @@ describe('RecordsService', function () {
         expect(result.requestId).to.equal(mockStorageService.updateMeta.firstCall.args[4].requestId);
         expect(result.concurrency).to.include({ mode, revision: 8, resolution: 'internal' });
         expect(mockSearchService.index.calledWith('internal-record-1', sinon.match({ revision: 8 }))).to.equal(true);
-        expect(mockQueueService.now.calledWith('RecordAudit')).to.equal(true);
-        expect(mockQueueService.now.lastCall.args[1].concurrency).to.deep.equal({
+        expect(mockStorageService.createRecordAudit.calledWithMatch({ action: 'updated' })).to.equal(true);
+        expect(mockStorageService.createRecordAudit.lastCall.args[0].concurrency).to.deep.equal({
           revision: 8,
           resolution: 'internal',
         });

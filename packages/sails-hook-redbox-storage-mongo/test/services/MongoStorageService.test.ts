@@ -2532,6 +2532,93 @@ describe('MongoStorageService', function () {
       .true;
   });
 
+  describe('record audit recovery', function () {
+    const event = {
+      auditId: '0123456789abcdef01234567',
+      redboxOid: 'oid-1',
+      action: 'updated',
+      occurredAt: '2026-03-01T12:00:00Z',
+      record: { safe: true },
+    };
+
+    for (const backend of ['mongodb', 'postgresql']) {
+      it('verifies duplicate deliveries by stable primary key on ' + backend, async function () {
+        const create = RecordAudit.create;
+        const find = sandbox.stub();
+        const key = { _id: event.auditId };
+        const mongo = backend === 'mongodb';
+        if (mongo) {
+          RecordAudit.where = sandbox.stub().returns({
+            limit: sandbox.stub().returnsThis(),
+            all: () => ({ toArray: async () => [await find()] }),
+          });
+        } else service.sqlMetadata = { documents: { create, find } };
+
+        const first = await service.createRecordAudit(event);
+        expect(first).to.include({ success: true, oid: event.auditId });
+        const inserted = create.firstCall.args[mongo ? 0 : 1];
+        expect(inserted).to.include(key);
+        expect(inserted).not.to.have.property('auditId');
+        expect(find.called).to.equal(false);
+
+        create.rejects(
+          Object.assign(
+            new Error('duplicate'),
+            mongo ? { code: 11000 } : { cause: { code: '23505', constraint: 'recordaudit_pkey' } }
+          )
+        );
+        find.resolves(inserted);
+        expect(await service.createRecordAudit(event)).to.include({ success: true, oid: event.auditId });
+        expect((await service.createRecordAudit(event)).metadata).to.deep.equal({ duplicate: true });
+        if (mongo)
+          expect(RecordAudit.where.firstCall.args[0]).to.deep.equal(
+            require('@researchdatabox/redbox-core').prismaModelFilter(key)
+          );
+        else expect(find.calledWithExactly('recordaudit', key)).to.equal(true);
+        for (const changed of [{ redboxOid: 'other' }, { action: 'deleted' }, { occurredAt: '2026-01-01T00:00:00Z' }]) {
+          find.resolves({ ...inserted, ...changed });
+          expect(await service.createRecordAudit(event)).to.include({ success: false, retryable: false });
+        }
+        find.resolves(null);
+        expect((await service.createRecordAudit(event)).retryable).to.equal(undefined);
+        find.rejects(new Error('private lookup error'));
+        const failed = await service.createRecordAudit(event);
+        expect(failed.success).to.equal(false);
+        expect(failed.retryable).to.equal(undefined);
+        expect(failed.message).not.to.include('private lookup error');
+      });
+    }
+
+    it('refuses malformed event IDs before writing and keeps legacy writes unkeyed', async function () {
+      for (const auditId of ['', null, 123, 'bad-id', event.auditId.toUpperCase()]) {
+        expect(await service.createRecordAudit({ ...event, auditId })).to.include({ success: false, retryable: false });
+      }
+      expect(RecordAudit.create.called).to.equal(false);
+      await service.createRecordAudit({ ...event, auditId: undefined });
+      expect(RecordAudit.create.firstCall.args[0]).not.to.have.property('_id');
+    });
+
+    it('distinguishes permanent payload failures from connectivity and unverified collisions', async function () {
+      for (const failure of [
+        { code: 121 },
+        { code: 10334 },
+        { code: 17419 },
+        { name: 'BSONError' },
+        { sqlState: '22P05' },
+        { cause: { code: '23514' } },
+      ]) {
+        RecordAudit.create.rejects(Object.assign(new Error('private data'), failure));
+        expect(await service.createRecordAudit(event)).to.include({ success: false, retryable: false });
+      }
+      for (const failure of [{ code: 6 }, { code: '23505', constraint: 'other' }, { code: '08006' }]) {
+        RecordAudit.create.rejects(Object.assign(new Error('private data'), failure));
+        const result = await service.createRecordAudit(event);
+        expect(result.success).to.equal(false);
+        expect(result.retryable).to.equal(undefined);
+      }
+    });
+  });
+
   it('preserves event time when the queue persists an audit later', async function () {
     const occurredAt = '2026-03-01T12:00:00Z';
     await service.createRecordAudit({ redboxOid: 'oid-1', action: 'updated', occurredAt, record: {} });

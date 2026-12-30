@@ -13,6 +13,8 @@ export interface DatastoreAdapterConfig {
   host?: string;
   port?: number;
   database?: string;
+  /** Socket inactivity limit for datastore operations, including timed-out audit writes. */
+  socketTimeoutMS?: number;
 }
 
 export interface DatastoresConfig {
@@ -21,9 +23,11 @@ export interface DatastoresConfig {
 
 export const datastores: DatastoresConfig = {
   mongodb: {
+    socketTimeoutMS: 120000,
     url: 'mongodb://localhost:27017/redbox-portal',
   },
   redboxStorage: {
+    socketTimeoutMS: 120000,
     url: 'mongodb://mongodb:27017/redbox-storage',
   },
 };

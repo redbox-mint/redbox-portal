@@ -98,3 +98,50 @@ HTTP/integration matrix for persisted behavior. Do not install service globals o
 replace production behavior with fixture-only implementations. See
 [Testing](ReDBox-Automated-Tests.md), [core package](Redbox-Core-Types.md) and
 [generated contracts](Generated-Reference-Documentation.md).
+
+## Record audit persistence
+
+With `record.auditing.enabled` set to `true`, the records service first
+calls `createRecordAudit()` on the configured storage adapter. A successful write
+needs no Agenda job. A new event has a stable `auditId`, stored as a MongoDB
+ObjectId or a PostgreSQL text primary key. Retries, concurrent delivery and a late
+insert all use the same ID. The recovery payload retains the original snapshot,
+redacted actor, action and event time.
+
+| Setting under `record.auditing` | Default | Purpose |
+|---|---|---|
+| `writeTimeoutMs` | 5000 | Deadline including permit wait and retries. A recovery enqueue has a separate deadline of the same length. |
+| `maxConcurrentWrites` | 8 | In-flight inserts per instance, including timed-out writes. Enqueue operations have a separate limit of the same size. |
+| `writeAttempts` | 3 | Total direct attempts, from 1 to 10. |
+| `retryDelayMs` | 100 | Initial delay for exponential backoff with jitter. |
+| `recordAuditRecoveryJobName` | `RecordsService-RecoverRecordAudit` | Failure-only queue job. Register a matching job definition when changing this name. |
+
+A timeout ends the caller's wait. The operation keeps its permit until the
+driver settles it. MongoDB datastore sockets default to 120 seconds. The
+separate MongoDB Agenda client defaults to 30 seconds for socket and pool
+checkout waits. Keep the relevant driver limits finite when overriding
+`agendaQueue.options.mongoOptions` or datastore connection settings.
+
+If storage fails or times out, the service waits for a bounded recovery enqueue.
+The record save and audit write are separate operations. A crash between them,
+or failure of both storage and the queue, can leave a saved record without a
+durable audit event. Keep the recovery queue durable across restarts. Existing
+`RecordsService-StoreRecordAudit` jobs drain through `storeRecordAudit()` using
+the original payload. Disabling new audits still allows outstanding deliveries.
+
+### Investigating missing audit history
+
+1. Correlate `record_audit_write_failed` and `record_audit_recovery_queued`
+   by `auditId`. Check the stored audit and queue before replaying anything.
+   Either operation can finish after a timeout.
+2. Investigate repeated `record_audit_recovery_retry` events. Restore connectivity
+   and verify the recovery worker is enabled. Confirm `record_audit_recovered`
+   and check the persisted event.
+3. Alert immediately on `record_audit_recovery_failed`,
+   `record_audit_recovery_quarantined` and `record_audit_recovery_permanent_failure`.
+   A permanent payload error can disable an individual MongoDB or PostgreSQL job. SQS users
+   must configure and monitor a dead-letter queue. Correct the cause before
+   resuming or redriving the original delivery with its existing ID and time.
+4. If neither store holds the event, recover it from an authoritative change
+   log or backup. Document any remaining gap. A current snapshot or synthetic
+   history entry cannot establish what happened in an earlier revision.

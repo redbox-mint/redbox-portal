@@ -1,11 +1,6 @@
 import { withTimeout } from '../utilities/withTimeout.js';
 import _ = require('lodash');
-import {
-  hasActivePersistenceWork,
-  mongoDatabase,
-  mongoResourceDatabase,
-  runAcceptedPersistenceWork,
-} from '../persistence/runtime.js';
+import { hasActivePersistenceWork, runAcceptedPersistenceWork } from '../persistence/runtime.js';
 import { PersistenceError } from '../persistence/errors.js';
 import type { PersistenceOwner } from '../persistence/owner.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -21,7 +16,8 @@ import type {
 } from '../config/agendaQueue.config.js';
 import type { Agenda, AgendaBackend, Job, JobParameters, JobRepository, JobsQueryOptions, JobsResult } from 'agenda';
 import type { Db } from '@agendajs/mongo-backend';
-import { requireAgendaIndexes } from './indexes.js';
+import { agendaMongoDatabase, requireAgendaIndexes } from './indexes.js';
+import { PermanentAuditWriteError } from '../records/record-audit/writer.js';
 export type AgendaJobHandler = (job: Job) => Promise<void>;
 export interface AgendaQueueInput {
   readonly owner: PersistenceOwner;
@@ -487,7 +483,16 @@ export class AgendaQueue implements QueueService {
       } else {
         const agenda = ref.getAgendaForBackend(ref.getBackendForJob(job));
         const handler = ref.acceptedJob(serviceFn);
-        if (_.isEmpty(job.options)) {
+        if (job.fnName === 'recordsservice.recoverRecordAudit') {
+          // Keep executable policies out of the serializable job configuration.
+          agenda.define(job.name, handler, {
+            ...job.options,
+            backoff: ({ attempt, error }) =>
+              error instanceof PermanentAuditWriteError
+                ? null
+                : Math.min(300000, 1000 * 2 ** Math.min(Math.max(attempt - 1, 0), 9)),
+          });
+        } else if (_.isEmpty(job.options)) {
           agenda.define(job.name, handler);
         } else {
           agenda.define(job.name, handler, job.options as Parameters<Agenda['define']>[2]);
@@ -540,7 +545,12 @@ export class AgendaQueue implements QueueService {
     const collectionName = String(_.get(this.input.config, 'options.collection', 'agendaJobs'));
     const jobsCollection = dbManager.collection(collectionName);
     const historyCollection = dbManager.collection(`${collectionName}History`);
-    const finishedFilter = { nextRunAt: null, lockedAt: null, lastFinishedAt: { $type: 'date' } };
+    const finishedFilter = {
+      nextRunAt: null,
+      lockedAt: null,
+      disabled: { $ne: true },
+      lastFinishedAt: { $type: 'date' },
+    };
     const completedJobs = await jobsCollection.find(finishedFilter).toArray();
 
     for (const doc of completedJobs) {
@@ -915,9 +925,7 @@ export class AgendaQueue implements QueueService {
     if (this.agendas.mongodb && db) await this.createMongoIndexes(db, options);
   }
   private mongoJobDatabase(options: AgendaQueueOptions): Promise<Db> {
-    return options.db
-      ? mongoResourceDatabase(this.input.owner, 'agenda', { mongoUrl: options.db })
-      : mongoDatabase(this.input.owner, 'mongodb');
+    return agendaMongoDatabase(this.input.owner, options);
   }
   protected async createMongoBackend(db: Db, options: AgendaQueueOptions): Promise<AgendaBackend> {
     const { MongoJobRepository } = await import('@agendajs/mongo-backend');

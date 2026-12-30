@@ -98,7 +98,17 @@ const sanitizer = z
   .strict();
 const pipeline = z
   .object({
-    auditing: z.object({ enabled: z.boolean(), recordAuditJobName: z.string().min(1) }).strict(),
+    auditing: z
+      .object({
+        enabled: z.boolean(),
+        recordAuditJobName: z.string().min(1),
+        recordAuditRecoveryJobName: z.string().trim().min(1).optional(),
+        writeTimeoutMs: positive.max(2147483647).optional(),
+        maxConcurrentWrites: positive.max(1024).optional(),
+        writeAttempts: positive.max(10).optional(),
+        retryDelayMs: positive.max(2147483647).optional(),
+      })
+      .strict(),
     baseUrl: z.object({ redbox: z.string(), mint: z.string() }).strict(),
     maxUploadSize: positive,
     mongodbDisk: z.string(),

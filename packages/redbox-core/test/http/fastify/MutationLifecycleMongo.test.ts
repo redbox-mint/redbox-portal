@@ -204,6 +204,46 @@ describe('FM-026 production concurrency, revision, retry and accepted side effec
     }
   });
 
+  it('drains legacy audits and deduplicates simultaneous storage attempts and recovery redelivery', async () => {
+    const { f } = await fixture('fastify');
+    try {
+      const records = f.data.records.get();
+      const audits = f.client.db().collection('recordaudit');
+      const snapshot = {
+        redboxOid: 'reference-record',
+        action: 'updated',
+        occurredAt: '2026-03-01T12:00:00Z',
+        user: { username: 'pilot-admin' },
+        record: { metadata: { title: 'Original snapshot' } },
+      };
+      await records.storeRecordAudit({ attrs: { data: snapshot } });
+      const legacy = await audits.findOne({ redboxOid: snapshot.redboxOid });
+      assert.deepEqual(legacy?.record, snapshot.record);
+      assert.equal(legacy?.occurredAt, snapshot.occurredAt);
+
+      const data = { ...snapshot, auditId: '65cba1230000000000000123', occurredAt: '2026-03-02T12:00:00Z' };
+      const replies = await Promise.all(Array.from({ length: 4 }, () => records.createRecordAudit(data)));
+      assert(replies.every(reply => reply.success));
+      await records.recoverRecordAudit({ attrs: { data: structuredClone(data) } });
+      const rows = await audits.find({ redboxOid: snapshot.redboxOid }).toArray();
+      assert.equal(rows.length, 2);
+      const recovered = rows.find(row => row._id.toString() === data.auditId);
+      assert.deepEqual(recovered?.record, data.record);
+      assert.equal(recovered?.occurredAt, data.occurredAt);
+      assert.equal(
+        await f.client
+          .db()
+          .collection('agendaJobs')
+          .countDocuments({
+            name: { $in: ['RecordsService-StoreRecordAudit', 'RecordsService-RecoverRecordAudit'] },
+          }),
+        0
+      );
+    } finally {
+      await f.close();
+    }
+  });
+
   it('combines native raw upload, inherited metadata, reads and mutation actions in one resolved controller', async () => {
     const upload = recordApiRoutes.find(route => route.action === 'addDataStreams');
     assert(upload);

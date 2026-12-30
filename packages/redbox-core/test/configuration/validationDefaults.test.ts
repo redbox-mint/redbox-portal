@@ -26,6 +26,28 @@ const load = (config: Record<string, unknown>) =>
 const json = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 describe('runtime-supplied startup defaults', () => {
+  it('bounds direct audit retries and keeps recovery separate from the legacy job', async () => {
+    const config = await load({ record: { auditing: { writeAttempts: 2 } } });
+    assert.deepEqual(config.record.auditing, {
+      enabled: true,
+      recordAuditJobName: 'RecordsService-StoreRecordAudit',
+      recordAuditRecoveryJobName: 'RecordsService-RecoverRecordAudit',
+      writeAttempts: 2,
+      maxConcurrentWrites: 8,
+      writeTimeoutMs: 5000,
+      retryDelayMs: 100,
+    });
+    for (const auditing of [
+      { writeAttempts: 11 },
+      { writeTimeoutMs: 2147483648 },
+      { retryDelayMs: 0 },
+      { maxConcurrentWrites: 1025 },
+      { recordAuditRecoveryJobName: ' ' },
+    ]) {
+      await assert.rejects(load({ record: { auditing } }));
+    }
+  });
+
   it('merges background export settings and validates their units before startup', async () => {
     const config = await load({ record: { export: { background: { retentionHours: 2.5 } } } });
     assert.deepEqual(config.record.export.background, {

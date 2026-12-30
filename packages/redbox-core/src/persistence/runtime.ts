@@ -149,6 +149,23 @@ export async function mongoDatabase(app: PersistenceOwner, name: string): Promis
   });
 }
 
+/** Borrow a datastore's resolved URL and credentials under a distinct driver
+ * policy. Pools still belong to the application and share only equal policies. */
+export async function mongoDatastoreResource(
+  app: PersistenceOwner,
+  datastore: string,
+  resource: string,
+  options: { socketTimeoutMS: number; waitQueueTimeoutMS?: number }
+): Promise<Db> {
+  const { resolveApplicationDatastore } = await import('./mongodb/configuration.js');
+  const base = resolveApplicationDatastore(app, datastore);
+  return mongoResourceDatabase(app, resource, {
+    mongoUrl: base.url,
+    dbName: base.database,
+    mongoOptions: { ...base.options, ...options },
+  });
+}
+
 /** Native binary storage can be hosted on a separate MongoDB server. */
 export function mongoGridFSDatabase(app: PersistenceOwner, legacyDatastore: string): Promise<Db> {
   return mongoDatabase(app, app.config.datastores?.gridfs ? 'gridfs' : legacyDatastore);

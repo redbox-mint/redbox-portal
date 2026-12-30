@@ -42,6 +42,8 @@ export class RecordAuditRecorder {
       this.logError(`${this.logHeader} Failed to persist record audit.`);
       return response;
     }
+    // An acknowledged replay already emitted its event on the original insert.
+    if (response.metadata?.duplicate === true) return response;
     // Optional emission cannot change an already persisted audit outcome.
     const followup = (async () => {
       try {

@@ -8,6 +8,8 @@ export interface RecordMutationAuditConcurrency {
 }
 
 export class RecordAuditModel {
+  /** Stable event identity shared by direct persistence and recovery across storage backends. */
+  auditId?: string;
   occurredAt?: string;
   redboxOid: string;
   action: RecordAuditActionType;

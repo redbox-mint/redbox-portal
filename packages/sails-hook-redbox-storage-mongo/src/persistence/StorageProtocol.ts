@@ -181,6 +181,41 @@ import type { StoragePrismaClient } from '@researchdatabox/redbox-core/extension
 import { prismaSchemaDocuments } from './PrismaSchemaDocuments.js';
 import { prismaRecordDocuments } from './PrismaRecordDocuments.js';
 import { inspectPrismaStagedStorage } from './preflight.js';
+// The PostgreSQL driver wraps SQLSTATE in a Prisma query error. MongoDB
+// reports server and BSON errors directly. Never expose driver diagnostics.
+function recordAuditFailure(error: unknown): 'duplicate' | 'permanent' | 'unknown' {
+  const visited = new Set<object>();
+  while (error && typeof error === 'object' && !visited.has(error)) {
+    visited.add(error);
+    const code = Reflect.get(error, 'code') ?? Reflect.get(error, 'sqlState');
+    if (
+      code === 11000 ||
+      code === 'E_UNIQUE' ||
+      (code === '23505' && Reflect.get(error, 'constraint') === 'recordaudit_pkey')
+    )
+      return 'duplicate';
+    if (
+      [
+        'storage-validation',
+        'scalar-validation',
+        121,
+        10334,
+        17419,
+        '22001',
+        '22003',
+        '22021',
+        '22P05',
+        '23514',
+        '54000',
+      ].includes(code) ||
+      ['BSONError', 'BSONVersionError'].includes(Reflect.get(error, 'name'))
+    )
+      return 'permanent';
+    error = Reflect.get(error, 'cause');
+  }
+  return 'unknown';
+}
+
 function auditDocument(collection: 'recordaudit' | 'integrationaudit', payload: object): Document {
   const fields = storageAuditFields(collection);
   const input: Document = { ...payload };
@@ -3031,16 +3066,45 @@ export class PrismaStorage implements StorageService, DatastreamService {
 
   private async appendAudit(
     collection: 'recordaudit' | 'integrationaudit',
-    payload: object
+    payload: object,
+    auditId?: string
   ): Promise<StorageServiceResponse> {
     const response = new StorageServiceResponse();
+    if (auditId !== undefined && (typeof auditId !== 'string' || !/^[a-f0-9]{24}$/.test(auditId))) {
+      response.retryable = false;
+      response.message = 'Invalid record audit ID';
+      return response;
+    }
     try {
       const values = auditDocument(collection, payload);
-      if (this.sqlMetadata) await this.sqlMetadata.documents.create(collection, values);
-      else await this.auditModel(collection).create(values);
-      // Waterline returns id, whereas this legacy service reads _id; preserve its empty oid.
+      // The same canonical ID becomes a Mongo ObjectId or a PostgreSQL text
+      // primary key. Let the database arbitrate late writes and redelivery.
+      if (auditId) values._id = auditId;
+      try {
+        if (this.sqlMetadata) await this.sqlMetadata.documents.create(collection, values);
+        else await this.auditModel(collection).create(values);
+      } catch (error) {
+        if (!auditId || recordAuditFailure(error) !== 'duplicate') throw error;
+        const key = { _id: auditId };
+        const existing = this.sqlMetadata
+          ? await this.sqlMetadata.documents.find('recordaudit', key)
+          : (await this.requireClient().orm.recordaudit.where(prismaModelFilter(key)).limit(1).all().toArray())[0];
+        if (!existing) throw error;
+        if (
+          existing.redboxOid !== values.redboxOid ||
+          existing.action !== values.action ||
+          existing.occurredAt !== values.occurredAt
+        ) {
+          response.message = 'Record audit ID belongs to a different event.';
+          response.retryable = false;
+          return response;
+        }
+        response.metadata = { duplicate: true };
+      }
+      if (auditId) response.oid = auditId;
       response.success = true;
     } catch (error) {
+      if (collection === 'recordaudit' && recordAuditFailure(error) === 'permanent') response.retryable = false;
       response.success = false;
       response.message =
         error instanceof PersistenceError
@@ -3051,7 +3115,7 @@ export class PrismaStorage implements StorageService, DatastreamService {
   }
 
   public createRecordAudit(audit: RecordAuditModel): Promise<StorageServiceResponse> {
-    return this.appendAudit('recordaudit', this.sanitizeRecordAudit(audit));
+    return this.appendAudit('recordaudit', this.sanitizeRecordAudit(audit), audit.auditId);
   }
 
   public createIntegrationAudit(audit: IntegrationAuditModel): Promise<StorageServiceResponse> {

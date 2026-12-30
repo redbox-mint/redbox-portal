@@ -144,7 +144,8 @@ import luxon = require('luxon');
 import DateTime = luxon.DateTime;
 
 import type { Readable } from 'node:stream';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { AuditWriter, AuditWriteTimeout, PermanentAuditWriteError, positiveInteger } from './record-audit/writer.js';
 import type { FormAttributes } from '../persistence/rows/index.js';
 import { normalizeRecordRelations } from '../config/recordtype.config.js';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config.js';
@@ -593,6 +594,8 @@ export namespace Services {
     set searchService(value: SearchService) {
       this.assignedsearchService = { value };
     }
+    private readonly auditWriter = new AuditWriter();
+    private readonly auditRecoveryEnqueues = new AuditWriter();
     private assignedqueueService?: { value: QueueService };
     protected get queueService(): QueueService {
       return this.assignedqueueService ? this.assignedqueueService.value : this.input.queueService;
@@ -6535,6 +6538,7 @@ export namespace Services {
     ): Promise<RecordSaveResponse> {
       tracker.confirmPrimaryPersistence(oid, primaryResponse);
       hookOperation.completedThrough = 'persistence';
+      this.searchService.remove(oid);
       await this.auditRecord(
         oid,
         {
@@ -6552,7 +6556,6 @@ export namespace Services {
           resolution: tracker.result.concurrency?.resolution ?? this.effectiveConcurrencyResolution(tracker.context),
         }
       );
-      this.searchService.remove(oid);
 
       let postHookRecord = hookRecord;
       try {
@@ -7068,49 +7071,187 @@ export namespace Services {
       action: RecordAuditActionType = RecordAuditActionType.updated,
       executionSummary?: RecordHookExecutionAuditSummary,
       concurrency?: RecordMutationAuditConcurrency
-    ) {
-      const auditingEnabled = this.input.config.record.auditing.enabled as unknown;
+    ): Promise<void> {
+      const auditingEnabled: unknown = this.input.config.record.auditing.enabled;
       if (auditingEnabled !== true && auditingEnabled !== 'true') {
         return;
       }
-
-      _.unset(user, 'password');
-      _.unset(user, 'token');
-      // storage_id is used as the main ID in searches
-      const data = new RecordAuditModel(id, record, user, action, executionSummary, concurrency);
-      this.updateChronicle({ recordsAuditOid: id, recordsAuditAction: action, recordsAuditOutcome: 'queued' });
-
-      const envName = String(this.input.config.environment ?? process.env.NODE_ENV ?? '');
-      if (envName === 'integrationtest') {
-        try {
-          await this.createRecordAudit({ ...data });
-        } catch (err) {
-          this.updateChronicle({ recordsOperation: 'auditRecord', recordsOperationOutcome: 'failed' }, [err]);
-        }
-        return;
+      const policy = this.input.config.record.auditing;
+      const timeoutMs = positiveInteger(policy.writeTimeoutMs, 5000);
+      let data: RecordAuditModel | undefined;
+      try {
+        _.unset(user, 'password');
+        _.unset(user, 'token');
+        const snapshot = new RecordAuditModel(id, record, user, action, executionSummary, concurrency);
+        snapshot.auditId = randomBytes(12).toString('hex');
+        // Agenda previously flattened these class instances. Keep their enumerable data plain for the storage sanitizer.
+        snapshot.record = record == null ? record : { ...record };
+        snapshot.user = user == null ? user : { ...user };
+        // Detach nested objects before caller mutations can affect retries.
+        const serialized = JSON.stringify(snapshot);
+        data = Object.assign(snapshot, JSON.parse(serialized) as RecordAuditModel);
+        const event = data;
+        await this.auditWriter.run(() => this.persistRecordAudit(event), policy);
+        this.updateChronicle({ recordsAuditOid: id, recordsAuditAction: action, recordsAuditOutcome: 'stored' });
+      } catch (err) {
+        // Record persistence has already completed. An audit failure must not turn that save into a reported failure.
+        this.updateChronicle({ recordsOperation: 'auditRecord', recordsOperationOutcome: 'failed' });
+        const error = err instanceof AuditWriteTimeout ? this.describeError(err) : 'record-audit-write-failed';
+        this.logger.error(
+          `${this.logHeader} Failed to persist record audit for ${id} (${action}); keeping the record operation successful: ${error}`,
+          {
+            event: 'record_audit_write_failed',
+            auditId: data?.auditId,
+            redboxOid: id,
+            action,
+            timedOut: err instanceof AuditWriteTimeout,
+            timeoutMs,
+            error,
+          }
+        );
+        if (data) await this.enqueueRecordAuditRecovery(data);
       }
-      if (this.queueService == null) {
-        return;
-      }
-      await this.queueService.now(this.input.config.record.auditing.recordAuditJobName, data);
     }
 
-    public storeRecordAudit(job: AnyRecord): Promise<void> {
-      const jobObj = job as AnyRecord;
-      const jobAttrs = (jobObj.attrs ?? {}) as AnyRecord;
-      const data = ((jobAttrs as AnyRecord).data ?? jobAttrs) as AnyRecord;
-      return this.createRecordAudit({ ...data })
-        .then((response: unknown) => {
-          const responseObj = response as StorageServiceResponse;
-          const successful = responseObj.isSuccessful();
-          this.updateChronicle(
-            { recordsAuditOutcome: successful ? 'stored' : 'failed' },
-            successful ? [] : [new Error('Record audit storage failed.')]
-          );
-        })
-        .catch((err: unknown) => {
-          this.updateChronicle({ recordsOperation: 'storeRecordAudit', recordsOperationOutcome: 'failed' }, [err]);
+    private async persistRecordAudit(data: AnyRecord | RecordAuditModel): Promise<void> {
+      if (typeof this.storageService?.createRecordAudit !== 'function') {
+        throw new Error('Storage service does not support createRecordAudit');
+      }
+      const response = await this.createRecordAudit(data);
+      if (!auditPersistenceSucceeded(response)) {
+        const message = response?.message || 'Storage service returned an unsuccessful record audit response';
+        throw response?.retryable === false ? new PermanentAuditWriteError(message) : new Error(message);
+      }
+    }
+
+    private async enqueueRecordAuditRecovery(data: RecordAuditModel): Promise<void> {
+      const policy = this.input.config.record.auditing;
+      try {
+        if (typeof this.queueService?.now !== 'function') throw new Error('Audit recovery queue is unavailable');
+        const jobName = policy.recordAuditRecoveryJobName || 'RecordsService-RecoverRecordAudit';
+        // A successful enqueue acknowledges durable acceptance. Its own wait and in-flight work are bounded too.
+        await this.auditRecoveryEnqueues.run(
+          async () => {
+            await this.queueService.now(jobName, data);
+          },
+          policy,
+          1
+        );
+        this.logger.warn(`${this.logHeader} Record audit retained for durable recovery`, {
+          event: 'record_audit_recovery_queued',
+          auditId: data.auditId,
+          redboxOid: data.redboxOid,
+          action: data.action,
         });
+      } catch (err) {
+        // Both persistence paths are unavailable. Do not claim that this event is durably retained.
+        this.logger.error(`${this.logHeader} Unable to retain record audit for recovery`, {
+          event: 'record_audit_recovery_failed',
+          auditId: data.auditId,
+          redboxOid: data.redboxOid,
+          action: data.action,
+          error: err instanceof AuditWriteTimeout ? this.describeError(err) : 'record-audit-recovery-failed',
+        });
+      }
+    }
+
+    /** Failure-only durable delivery; independent of the legacy harvest backlog and new-audit enablement. */
+    public async recoverRecordAudit(job: AnyRecord): Promise<void> {
+      const attrs = (job.attrs ?? {}) as AnyRecord;
+      const data = (_.get(attrs, 'data') ?? attrs) as RecordAuditModel;
+      const policy = this.input.config.record.auditing;
+      try {
+        if (
+          !data ||
+          !/^[a-f0-9]{24}$/.test(data.auditId ?? '') ||
+          typeof data.redboxOid !== 'string' ||
+          !data.redboxOid
+        ) {
+          throw new PermanentAuditWriteError('Record audit recovery requires a stable audit ID and record ID');
+        }
+        // Stay below the recovery worker's 30-second Agenda lock lifetime.
+        await this.auditWriter.run(() => this.persistRecordAudit(data), {
+          ...policy,
+          writeTimeoutMs: Math.min(positiveInteger(policy.writeTimeoutMs, 5000), 10000),
+        });
+        this.logger.info(`${this.logHeader} Recovered record audit`, {
+          event: 'record_audit_recovered',
+          auditId: data.auditId,
+          redboxOid: data.redboxOid,
+          action: data.action,
+        });
+      } catch (err) {
+        if (err instanceof PermanentAuditWriteError) {
+          // Only queues with durable pause support supply disable and save.
+          const disable = job.disable;
+          const save = job.save;
+          if (typeof disable === 'function' && typeof save === 'function') {
+            // saveJobState does not persist disabled; save explicitly before stopping automatic retries.
+            try {
+              await this.auditRecoveryEnqueues.run(
+                async () => {
+                  disable.call(job);
+                  await save.call(job);
+                },
+                {
+                  ...policy,
+                  writeTimeoutMs: Math.min(positiveInteger(policy.writeTimeoutMs, 5000), 10000),
+                },
+                1
+              );
+            } catch (pauseError) {
+              this.logger.error(`${this.logHeader} Failed to pause record audit recovery; delivery will retry`, {
+                event: 'record_audit_recovery_retry',
+                auditId: data?.auditId,
+                redboxOid: data?.redboxOid,
+                action: data?.action,
+                error: 'record-audit-pause-failed',
+              });
+              throw pauseError;
+            }
+            this.logger.error(`${this.logHeader} Record audit recovery paused for operator inspection`, {
+              event: 'record_audit_recovery_quarantined',
+              auditId: data?.auditId,
+              redboxOid: data?.redboxOid,
+              action: data?.action,
+              error: 'record-audit-permanent-failure',
+            });
+          } else {
+            // SQS retains failed messages for its configured redrive policy; never acknowledge them as successful.
+            this.logger.error(`${this.logHeader} Record audit recovery requires operator inspection`, {
+              event: 'record_audit_recovery_permanent_failure',
+              auditId: data?.auditId,
+              redboxOid: data?.redboxOid,
+              action: data?.action,
+              error: 'record-audit-permanent-failure',
+            });
+          }
+          throw err;
+        }
+        this.logger.error(`${this.logHeader} Record audit recovery will retry`, {
+          event: 'record_audit_recovery_retry',
+          auditId: data.auditId,
+          redboxOid: data.redboxOid,
+          action: data.action,
+          error: err instanceof AuditWriteTimeout ? this.describeError(err) : 'record-audit-recovery-failed',
+        });
+        throw err;
+      }
+    }
+
+    /** Drain audit jobs queued before direct persistence was introduced, preserving their original payloads. */
+    public async storeRecordAudit(job: AnyRecord): Promise<void> {
+      const jobAttrs = job.attrs ?? {};
+      const data = (_.get(jobAttrs, 'data') ?? jobAttrs) as AnyRecord;
+      try {
+        await this.persistRecordAudit(data);
+      } catch (err) {
+        this.logger.error(
+          `${this.logHeader} Failed to store legacy record audit for ${_.get(data, 'redboxOid', 'unknown')}`
+        );
+        // Unlike a new audit after a record save, a queued job must reject so Agenda records the failure.
+        throw err;
+      }
     }
 
     private info(): Promise<unknown> {

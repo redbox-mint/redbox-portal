@@ -175,7 +175,7 @@ export function createPostgresqlAgenda(options: AgendaQueueOptions, warn: (messa
       await pool().query(`
         WITH completed AS (
           DELETE FROM public.agenda_jobs
-           WHERE next_run_at IS NULL AND locked_at IS NULL AND last_finished_at IS NOT NULL
+           WHERE next_run_at IS NULL AND locked_at IS NULL AND disabled IS NOT TRUE AND last_finished_at IS NOT NULL
            RETURNING *
         )
         INSERT INTO public.agenda_jobs_history (id, last_finished_at, job)

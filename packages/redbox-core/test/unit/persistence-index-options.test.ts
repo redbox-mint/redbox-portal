@@ -32,6 +32,9 @@ describe('native persistence index options', () => {
       return options.name;
     });
     stubModule(runtime, 'mongoDatabase', sandbox).resolves({ collection: () => ({ createIndex: create }) } as never);
+    stubModule(runtime, 'mongoDatastoreResource', sandbox).resolves({
+      collection: () => ({ createIndex: create }),
+    } as never);
     sandbox
       .stub(MongoInspectionExecutor.prototype, 'listCollections')
       .resolves([{ name: descriptor.collection }] as never);

@@ -42,6 +42,11 @@ export const agendaQueueDefaultJobs: AgendaJobsConfig = {
       concurrency: 1,
     },
   },
+  'RecordsService-RecoverRecordAudit': {
+    fnName: 'recordsservice.recoverRecordAudit',
+    options: { lockLifetime: 30000, lockLimit: 1, concurrency: 1 },
+  },
+  // Drain snapshots submitted before direct audit persistence was enabled.
   'RecordsService-StoreRecordAudit': {
     fnName: 'recordsservice.storeRecordAudit',
     options: {

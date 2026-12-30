@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { AgendaQueueConfig } from '../config/agendaQueue.config.js';
 import type { PersistenceOwner } from '../persistence/owner.js';
-import { mongoDatabase, mongoResourceDatabase } from '../persistence/runtime.js';
+import { agendaMongoDatabase } from './indexes.js';
 import { convertBuiltinRecordHook } from '../recordTypes/RecordHookNames.js';
 import { validateRecordHookConfiguration, RecordHookConfigurationError } from '../services/record-hooks/coordinator.js';
 
@@ -41,9 +41,7 @@ export async function migrateQueuedRecordHooks(
     )
     .map(([name]) => name);
   if (!names.length) return 0;
-  const db = options.db
-    ? await mongoResourceDatabase(owner, 'agenda', { mongoUrl: options.db })
-    : await mongoDatabase(owner, 'mongodb');
+  const db = await agendaMongoDatabase(owner, options);
   const collection = db.collection(options.collection || 'agendaJobs');
   const pending = [];
   for (const row of await collection.find({ name: { $in: names } }).toArray()) {

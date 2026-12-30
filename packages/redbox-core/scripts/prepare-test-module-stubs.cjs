@@ -31,6 +31,7 @@ const targets = {
   'persistence/runtime.js': [
     'cleanupPersistence',
     'mongoDatabase',
+    'mongoDatastoreResource',
     'mongoSessionDatabase',
     'persistenceOperation',
     'persistenceStatus',

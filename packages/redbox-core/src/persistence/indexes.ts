@@ -1,7 +1,7 @@
 import type { PersistenceOwner } from './owner.js';
 import type { CollationOptions } from 'mongodb';
 import type { JsonValue, LogicalDatastore } from './types.js';
-import { mongoDatabase, persistenceOperation } from './runtime.js';
+import { mongoDatastoreResource, mongoDatabase, persistenceOperation } from './runtime.js';
 import { PersistenceError } from './errors.js';
 
 /** Operator-owned, collection-scoped intent. No driver options escape this boundary. */
@@ -162,7 +162,11 @@ export async function ensurePersistenceIndex(
   if (before.index === 'conflicting' || (before.duplicateKeyGroups ?? 0) > 0) requirePersistenceIndex(before);
   if (before.index === 'missing')
     await persistenceOperation(app, async () => {
-      const db = await mongoDatabase(app, descriptor.datastore);
+      // A large explicit index build may be silent for longer than the normal
+      // socket deadline. Leave application queries and audit writes bounded.
+      const db = await mongoDatastoreResource(app, descriptor.datastore, 'index-build:' + descriptor.datastore, {
+        socketTimeoutMS: 0,
+      });
       try {
         const options = {
           name: descriptor.name,

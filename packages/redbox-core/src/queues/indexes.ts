@@ -1,8 +1,19 @@
 import type { PersistenceIndexInspection } from '../persistence/indexes.js';
 import type { Db } from '@agendajs/mongo-backend';
-import { mongoDatabase, mongoResourceDatabase } from '../persistence/runtime.js';
+import { mongoDatastoreResource, mongoResourceDatabase } from '../persistence/runtime.js';
 import type { PersistenceOwner } from '../persistence/owner.js';
 import type { AgendaQueueBackend, AgendaQueueConfig, AgendaQueueOptions } from '../config/agendaQueue.config.js';
+
+/** Workers, maintenance and payload migration must select the same owned pool. */
+export function agendaMongoDatabase(owner: PersistenceOwner, options: AgendaQueueOptions) {
+  const mongoOptions = {
+    socketTimeoutMS: options.mongoOptions?.socketTimeoutMS ?? 30000,
+    waitQueueTimeoutMS: options.mongoOptions?.waitQueueTimeoutMS ?? 30000,
+  };
+  return options.db
+    ? mongoResourceDatabase(owner, 'agenda', { mongoUrl: options.db, mongoOptions })
+    : mongoDatastoreResource(owner, 'mongodb', 'agenda', mongoOptions);
+}
 
 /** Maintenance inspects only backends selected by the effective job configuration. */
 export function selectedAgendaMongoOptions(config: AgendaQueueConfig): AgendaQueueOptions | undefined {
@@ -67,17 +78,16 @@ export async function prepareAgendaIndexes(
   options: AgendaQueueOptions,
   mode: 'inspect' | 'ensure'
 ) {
-  const db = options.db
-    ? await mongoResourceDatabase(owner, 'agenda', { mongoUrl: options.db })
-    : await mongoDatabase(owner, 'mongodb');
+  const db = await agendaMongoDatabase(owner, options);
   const collection = options.collection ?? 'agendaJobs';
   const before = await inspectAgendaIndexes(db, collection);
   if (mode === 'ensure') {
     if (before.some(report => report.index === 'conflicting'))
       throw new Error('Conflicting Agenda indexes; review before ensure.');
+    const indexBuildOptions = { socketTimeoutMS: 0, maxTimeMS: 0 };
     for (const [position, definition] of definitions.entries())
       if (before[position].index === 'missing')
-        await db.collection(collection).createIndex(definition.keys, { name: definition.name });
+        await db.collection(collection).createIndex(definition.keys, { name: definition.name, ...indexBuildOptions });
   }
   return mode === 'ensure' ? inspectAgendaIndexes(db, collection) : before;
 }

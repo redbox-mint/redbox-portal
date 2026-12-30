@@ -18,12 +18,14 @@ import {
 } from '../../src/middleware/requestLifetime.js';
 import { EventEmitter } from 'node:events';
 import { toJobId } from 'agenda';
+import { agendaQueueDefaultJobs } from '../../src/config/agendaQueueJobs.js';
+import { PermanentAuditWriteError } from '../../src/records/record-audit/writer.js';
 
 describe('AgendaQueueService', function () {
   let environment: any;
   const collaborators: any = {};
   beforeEach(function () {
-    stubModule(persistenceRuntime, 'mongoDatabase').callsFake(
+    stubModule(persistenceRuntime, 'mongoDatastoreResource').callsFake(
       async () =>
         ({
           listCollections: () => ({ next: async () => ({ name: 'agendaJobs' }) }),
@@ -58,6 +60,8 @@ describe('AgendaQueueService', function () {
   let queueNumber = 0;
   function createQueue(owner = environment) {
     const handlers: Record<string, (...args: any[]) => any> = {
+      'recordsservice.recoverRecordAudit': async () => {},
+      'recordsservice.storeRecordAudit': async () => {},
       'fixture.noop': (...args: any[]) => owner.collaborators.fixture?.noop(...args),
       'fixture.work': (...args: any[]) => owner.collaborators.fixture?.work(...args),
       'completionFixture.handler': (...args: any[]) => owner.collaborators.completionFixture?.handler(...args),
@@ -180,6 +184,25 @@ describe('AgendaQueueService', function () {
     await service.activate();
     return { service, agenda, backend, repository };
   }
+
+  it('attaches bounded exponential backoff to recovery only, including custom job names', () => {
+    const service = createQueue();
+    const agenda = createAgendaStub();
+    Reflect.set(service, 'agendas', { mongodb: agenda });
+    const recovery = agendaQueueDefaultJobs['RecordsService-RecoverRecordAudit']!;
+    const legacy = agendaQueueDefaultJobs['RecordsService-StoreRecordAudit']!;
+    service.defineJobs([
+      { ...recovery, name: 'custom-recovery' },
+      { ...legacy, name: 'legacy' },
+    ]);
+    const { backoff, ...options } = agenda.define.firstCall.args[2];
+    assert.deepEqual(options, { lockLifetime: 30000, lockLimit: 1, concurrency: 1 });
+    assert.equal(backoff({ attempt: 1, error: new Error() }), 1000);
+    assert.equal(backoff({ attempt: 2, error: new Error() }), 2000);
+    assert.equal(backoff({ attempt: 1000, error: new Error() }), 300000);
+    assert.equal(backoff({ attempt: 1, error: new PermanentAuditWriteError() }), null);
+    assert.equal(agenda.define.secondCall.args[2].backoff, undefined);
+  });
 
   it('defines scheduled jobs without logging their configured payloads', function () {
     const service = createQueue();
@@ -1983,7 +2006,7 @@ describe('AgendaQueueService', function () {
       const jobsCollection = {
         find: sinon
           .stub()
-          .withArgs({ nextRunAt: null, lockedAt: null, lastFinishedAt: { $type: 'date' } })
+          .withArgs({ nextRunAt: null, lockedAt: null, disabled: { $ne: true }, lastFinishedAt: { $type: 'date' } })
           .returns({
             toArray: sinon.stub().resolves([completedJob]),
           }),
@@ -1996,7 +2019,7 @@ describe('AgendaQueueService', function () {
       const collection = sinon.stub();
       collection.withArgs('agendaJobs').returns(jobsCollection);
       collection.withArgs('agendaJobsHistory').returns(historyCollection);
-      (persistenceRuntime.mongoDatabase as sinon.SinonStub).resolves({ collection });
+      (persistenceRuntime.mongoDatastoreResource as sinon.SinonStub).resolves({ collection });
       environment.config.agendaQueue = {
         options: { collection: 'agendaJobs', historyRetentionHours: 36 },
         jobs: {},
@@ -2011,6 +2034,7 @@ describe('AgendaQueueService', function () {
         jobsCollection.find.calledOnceWithExactly({
           nextRunAt: null,
           lockedAt: null,
+          disabled: { $ne: true },
           lastFinishedAt: { $type: 'date' },
         })
       ).to.equal(true);
@@ -2019,6 +2043,7 @@ describe('AgendaQueueService', function () {
           _id: 'job-id',
           nextRunAt: null,
           lockedAt: null,
+          disabled: { $ne: true },
           lastFinishedAt: completedJob.lastFinishedAt,
         })
       ).to.equal(true);
@@ -2111,7 +2136,7 @@ describe('AgendaQueueService', function () {
       expect(createAgendaForBackend.calledOnceWithExactly('sqs', sinon.match.object, sinon.match.any)).to.equal(true);
       expect((service as any).agendas.mongodb).to.equal(undefined);
       expect(sqsAgenda.start.calledOnce).to.equal(true);
-      expect((persistenceRuntime.mongoDatabase as sinon.SinonStub).called).to.equal(false);
+      expect((persistenceRuntime.mongoDatastoreResource as sinon.SinonStub).called).to.equal(false);
     });
 
     it('allows inline startup every schedules for Mongo-backed jobs', async function () {

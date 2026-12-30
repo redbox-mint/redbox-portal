@@ -233,6 +233,13 @@ async function buildPortalApplication<R extends LifecycleResolution>(
       await data.search.get().solrDelete(job as Parameters<ReturnType<typeof data.search.get>['solrDelete']>[0]);
     },
     'harvestrunservice.pruneHistoryJob': job => data.harvest.get().pruneHistoryJob(job),
+    'recordsservice.recoverRecordAudit': job => {
+      const backend = config.agendaQueue.jobs[job.attrs.name]?.backend ?? config.agendaQueue.options.backend;
+      return data.records.get().recoverRecordAudit({
+        attrs: job.attrs,
+        ...(backend === 'sqs' ? {} : { disable: () => job.disable(), save: () => job.save() }),
+      });
+    },
     'recordsservice.storeRecordAudit': job => data.records.get().storeRecordAudit({ attrs: job.attrs }),
     'recordsservice.reconcilePostCommitSave': job => data.records.get().reconcilePostCommitSave(job),
     'integrationauditservice.storeIntegrationAudit': job =>

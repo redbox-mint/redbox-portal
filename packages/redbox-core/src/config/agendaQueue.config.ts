@@ -98,6 +98,8 @@ export interface AgendaQueueOptions {
   backend?: AgendaQueueBackend;
   /** MongoDB connection string */
   db?: string;
+  /** Mongo socket and pool-checkout limits, both 30 seconds by default. */
+  mongoOptions?: { socketTimeoutMS?: number; waitQueueTimeoutMS?: number };
   /** PostgreSQL connection string for the PostgreSQL Agenda backend. */
   postgresUrl?: string;
   /** MongoDB collection name */

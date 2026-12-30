@@ -54,7 +54,7 @@ describe('Audit security follow-ups during drain', () => {
     return runtime.cleanupPersistence(owner);
   }
   function inspectIndexes() {
-    stubModule(runtime, 'mongoDatabase').resolves({
+    stubModule(runtime, 'mongoDatastoreResource').resolves({
       listCollections: () => ({ next: async () => ({ name: 'agendaJobs' }) }),
       collection: () => ({
         listIndexes: () => ({

@@ -114,6 +114,13 @@ const agendaQueue = z
       .object({
         backend: backend.optional(),
         db: z.string().optional(),
+        mongoOptions: z
+          .object({
+            socketTimeoutMS: positive.max(2_147_483_647).optional(),
+            waitQueueTimeoutMS: positive.max(2_147_483_647).optional(),
+          })
+          .strict()
+          .optional(),
         postgresUrl: z.string().refine(isPostgresqlUrl, 'Invalid PostgreSQL Agenda URL').optional(),
         collection: z.string().min(1).optional(),
         defaultLockLifetime: positive.optional(),
