@@ -122,11 +122,11 @@ else
     echo "Building form-custom placeholder..."
     buildAngularApp "portal-ng-form-custom" "ignore-ouput"
   fi
-  ng2apps=( $(find ./projects/researchdatabox -maxdepth 1 -mindepth 1 -type d -exec basename {} \;) )
-  for ng2app in "${ng2apps[@]}"
+  ng2apps="$(node ../support/development/angular-projects.cjs build)"
+  while IFS= read -r ng2app
   do
-    if [ "$ng2app" != "portal-ng-common" ] && [ "$ng2app" != "portal-ng-form-custom" ]; then
+    if [ -n "$ng2app" ] && [ "$ng2app" != "portal-ng-common" ] && [ "$ng2app" != "portal-ng-form-custom" ]; then
       buildAngularApp "${ng2app}"
     fi
-  done
+  done <<< "$ng2apps"
 fi

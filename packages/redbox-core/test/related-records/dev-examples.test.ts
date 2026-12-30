@@ -1,8 +1,12 @@
 import { strict as assert } from 'node:assert';
 import jsonata from 'jsonata';
-import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
-import relatedPlan from '../../../redbox-hook-dev/src/form-config/related-plan-1.0-draft.js';
-import relatedActivity from '../../../redbox-hook-dev/src/form-config/related-activity-1.0-draft.js';
+import { readFileSync } from 'node:fs';
+import { FormConfigExports } from '../../../redbox-hook-dev/src/form-config/index.js';
+import {
+  generateRecordSchemaRolloutEvidence,
+  type RecordSchemaRolloutEvidenceReport,
+} from '../../scripts/verify-record-schema-rollout.js';
+import { sourcePath } from '../support/source-paths.js';
 import { recordtype } from '../../../redbox-hook-dev/src/config/recordtype.js';
 import { workflow } from '../../../redbox-hook-dev/src/config/workflow.js';
 import {
@@ -13,10 +17,7 @@ import {
   namedQuery,
 } from '../../../redbox-hook-dev/src/config/related-record-examples.js';
 import { compileRelatedDisplayContract } from '../../src/related-records/display-descriptors.js';
-const FormConfigExports: Record<string, FormConfigFrame> = {
-  'related-plan-1.0-draft': relatedPlan,
-  'related-activity-1.0-draft': relatedActivity,
-};
+
 const plan = FormConfigExports['related-plan-1.0-draft'];
 const fields = plan.componentDefinitions!;
 const targets = fields.filter(field => field.relatedDisplay);
@@ -71,6 +72,27 @@ describe('generic related plan/activity examples', () => {
         assert.deepEqual(empty, expected);
         assert.deepEqual(loading, expected);
       }
+    }
+  });
+
+  it('matches the approved create and update schemas when each related form is compiled independently', async () => {
+    const approved: RecordSchemaRolloutEvidenceReport = JSON.parse(
+      readFileSync(sourcePath(import.meta.dirname, '../snapshots/record-schema-shadow-rollout.json'), 'utf8')
+    );
+    for (const name of ['related-plan-1.0-draft', 'related-activity-1.0-draft']) {
+      const id = `dev-hook/${name}`;
+      const report = await generateRecordSchemaRolloutEvidence({ forms: [{ id, form: FormConfigExports[name] }] });
+      assert.equal(report.summary.formsChecked, 1);
+      assert.equal(report.summary.schemasChecked, 2);
+      assert.equal(report.summary.unsupportedComponents, 0);
+      assert.deepEqual(
+        report.schemas,
+        approved.schemas.filter(entry => entry.form === id)
+      );
+      assert.deepEqual(
+        report.schemaDiagnostics,
+        approved.schemaDiagnostics.filter(entry => entry.form === id)
+      );
     }
   });
 

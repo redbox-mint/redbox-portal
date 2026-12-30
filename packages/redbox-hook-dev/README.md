@@ -31,6 +31,34 @@ This package is wired into the portal as a **devDependency**
   container; `prepareLocalDev.sh` builds this hook (`npm run compile:dev-hook`), and explicit extension discovery selects it.
 - **Published / client images**: `npm ci --omit=dev` in the production dependency stage excludes this hook, so those images stay pristine.
 
+## Related record examples
+
+The related plan form displays activity titles and dates from linked activities. The
+example keeps email and DOI publishing disabled. Its PDF operation waits for related
+data before printing. The plan and activity forms each have approved create and
+update schemas in the [core report](../redbox-core/test/snapshots/record-schema-shadow-rollout.json).
+Run `npm run test:record-schema-rollout:evidence` from `packages/redbox-core` to
+check the complete report. The [example tests](../redbox-core/test/related-records/dev-examples.test.ts)
+also compile each form independently and check its entries against that report.
+
+## Checkbox details demo
+
+Sign in as an administrator on a development portal and open
+`/default/rdmp/record/checkbox-details-demo/edit`. Select a format in the Formats
+tab, then clear its example volume. **Save draft** requires a project title and
+allows incomplete details. **Activate** requires complete details for each selected
+format. Reopen the record to check saved selections and print the labelled answers
+from its view page.
+
+Use a disposable portal for these browser tests. They create temporary users,
+records, forms and vocabulary entries in its MongoDB databases.
+
+```sh
+PLAYWRIGHT_BASE_URL=http://localhost:1500 CHECKBOX_DETAILS_MONGO_URL=mongodb://localhost:27017 \
+  RR20_MONGO_URL=mongodb://localhost:27017 npx playwright test \
+  test/playwright/checkbox-with-details.spec.ts test/playwright/related-record-resolution.spec.ts
+```
+
 ## Integration testing
 
 Integration tests can run in two modes:

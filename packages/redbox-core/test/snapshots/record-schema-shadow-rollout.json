@@ -16,19 +16,19 @@
     "maxReportBytes": 65536
   },
   "summary": {
-    "formsChecked": 8,
-    "schemasChecked": 16,
-    "completeSchemas": 12,
-    "partialSchemas": 4,
+    "formsChecked": 13,
+    "schemasChecked": 26,
+    "completeSchemas": 20,
+    "partialSchemas": 6,
     "unsupportedComponents": 0,
-    "schemaWarnings": 16,
-    "unknownPropertyProbesAccepted": 16
+    "schemaWarnings": 26,
+    "unknownPropertyProbesAccepted": 26
   },
   "limitHeadroom": {
     "cacheEntries": {
       "limit": 128,
-      "observedMaximum": 16,
-      "remaining": 112
+      "observedMaximum": 26,
+      "remaining": 102
     },
     "maxDepth": {
       "limit": 64,
@@ -42,8 +42,8 @@
     },
     "maxDocumentBytes": {
       "limit": 1048576,
-      "observedMaximum": 6307,
-      "remaining": 1042269
+      "observedMaximum": 6367,
+      "remaining": 1042209
     },
     "maxDiagnostics": {
       "limit": 1000,
@@ -98,9 +98,56 @@
       "kinds": ["create", "update"],
       "pointer": "/text_7",
       "componentType": "SimpleInputComponent"
+    },
+    {
+      "form": "dev-hook/related-plan-1.0-draft",
+      "code": "record-contract.unrepresentable-condition",
+      "kinds": ["create", "update"],
+      "pointer": "/activityDates",
+      "componentType": "GroupComponent"
+    },
+    {
+      "form": "dev-hook/related-plan-1.0-draft",
+      "code": "record-contract.unrepresentable-condition",
+      "kinds": ["create", "update"],
+      "pointer": "/activitySummaries",
+      "componentType": "RepeatableComponent"
+    },
+    {
+      "form": "dev-hook/related-plan-1.0-draft",
+      "code": "record-contract.unrepresentable-condition",
+      "kinds": ["create", "update"],
+      "pointer": "/activityTitle",
+      "componentType": "SimpleInputComponent"
     }
   ],
   "schemas": [
+    {
+      "form": "dev-hook/checkbox-details-1.0",
+      "kind": "create",
+      "digest": "3dad5a4af8fa97471bf586e9650c78d419906b0808bf5bd4e8dc06b62dbfa6f6",
+      "completeness": "complete",
+      "byteLength": 1485,
+      "observedNodeDepth": 4,
+      "observedProperties": 7,
+      "diagnosticCount": 0,
+      "diagnosticCodes": [],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
+    {
+      "form": "dev-hook/checkbox-details-1.0",
+      "kind": "update",
+      "digest": "b2f600d7e7b84ee9b509e3ed8de952254b83b029d37e0f0ff1b4bce560dfe5ff",
+      "completeness": "complete",
+      "byteLength": 1485,
+      "observedNodeDepth": 4,
+      "observedProperties": 7,
+      "diagnosticCount": 0,
+      "diagnosticCodes": [],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
     {
       "form": "dev-hook/dataPublication-1.0-draft",
       "kind": "create",
@@ -234,9 +281,9 @@
     {
       "form": "dev-hook/dataRecord-1.0-draft",
       "kind": "create",
-      "digest": "7c983e79e0714ab7ee88856da01371611bf89e545d72cc04af5f1b6ca9ac9739",
+      "digest": "432048a22f29680f81a1ee6c04f96a0ced14fc29d636987b7a75f74f47ce095e",
       "completeness": "partial",
-      "byteLength": 4430,
+      "byteLength": 4490,
       "observedNodeDepth": 5,
       "observedProperties": 45,
       "diagnosticCount": 2,
@@ -247,9 +294,9 @@
     {
       "form": "dev-hook/dataRecord-1.0-draft",
       "kind": "update",
-      "digest": "bbebcd6a74531e2efb5cb19fe0a3022005c1e851f6d2d16f980f8bdc8176d57e",
+      "digest": "f123bce453de272a9713907bf334d70bffb979452fcb96360ee05f4b5346bdae",
       "completeness": "partial",
-      "byteLength": 4430,
+      "byteLength": 4490,
       "observedNodeDepth": 5,
       "observedProperties": 45,
       "diagnosticCount": 2,
@@ -260,9 +307,9 @@
     {
       "form": "dev-hook/default-1.0-draft",
       "kind": "create",
-      "digest": "71e3fb79169bd877f902d473fde8cbe71dc437ed197562f30aa46f4fef05a5e5",
+      "digest": "2a90e5ce5d1469301e3340cfaaf4d3decd9414353035924b5a8a41f06577d1a5",
       "completeness": "partial",
-      "byteLength": 6307,
+      "byteLength": 6367,
       "observedNodeDepth": 5,
       "observedProperties": 54,
       "diagnosticCount": 4,
@@ -273,13 +320,39 @@
     {
       "form": "dev-hook/default-1.0-draft",
       "kind": "update",
-      "digest": "7b63d57b17f525dcbbe0c51c0c3c050a95498c6cc7dae916ae79cb5534dbdb1c",
+      "digest": "65cf7ef989f66fd0e5edd21aac058bf784d40ea049950a6cd5977a6b2438d872",
       "completeness": "partial",
-      "byteLength": 6307,
+      "byteLength": 6367,
       "observedNodeDepth": 5,
       "observedProperties": 54,
       "diagnosticCount": 4,
       "diagnosticCodes": ["record-contract.unrepresentable-condition"],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
+    {
+      "form": "dev-hook/demoRdmp-1.0-draft",
+      "kind": "create",
+      "digest": "b41336f81cceb93fb4f04e5087d49ec7970aee4c930c2093c208d4993fc252e0",
+      "completeness": "complete",
+      "byteLength": 1266,
+      "observedNodeDepth": 2,
+      "observedProperties": 12,
+      "diagnosticCount": 0,
+      "diagnosticCodes": [],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
+    {
+      "form": "dev-hook/demoRdmp-1.0-draft",
+      "kind": "update",
+      "digest": "0646cd096fd0e857ea833095ab572b3e60570b857a59a372bc067a1b15179b19",
+      "completeness": "complete",
+      "byteLength": 1266,
+      "observedNodeDepth": 2,
+      "observedProperties": 12,
+      "diagnosticCount": 0,
+      "diagnosticCodes": [],
       "unknownPropertyProbe": "accepted",
       "shadowWarningCodes": ["record-schema.type"]
     },
@@ -304,6 +377,84 @@
       "byteLength": 757,
       "observedNodeDepth": 1,
       "observedProperties": 1,
+      "diagnosticCount": 0,
+      "diagnosticCodes": [],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
+    {
+      "form": "dev-hook/related-activity-1.0-draft",
+      "kind": "create",
+      "digest": "33d3518b8c2c169726ce8ea139d1c2601b90a4028b1d6942773abe36b40d18b8",
+      "completeness": "complete",
+      "byteLength": 780,
+      "observedNodeDepth": 1,
+      "observedProperties": 3,
+      "diagnosticCount": 0,
+      "diagnosticCodes": [],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
+    {
+      "form": "dev-hook/related-activity-1.0-draft",
+      "kind": "update",
+      "digest": "592d3e97ec478683b1a229949d70bec07f6a7b7330ce6d7b92f33b5cc551130e",
+      "completeness": "complete",
+      "byteLength": 780,
+      "observedNodeDepth": 1,
+      "observedProperties": 3,
+      "diagnosticCount": 0,
+      "diagnosticCodes": [],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
+    {
+      "form": "dev-hook/related-plan-1.0-draft",
+      "kind": "create",
+      "digest": "146034394e56003d0d61a2ae4e2ae340742796cbec72e3f32c86b44ce053d577",
+      "completeness": "partial",
+      "byteLength": 4672,
+      "observedNodeDepth": 3,
+      "observedProperties": 15,
+      "diagnosticCount": 3,
+      "diagnosticCodes": ["record-contract.unrepresentable-condition"],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
+    {
+      "form": "dev-hook/related-plan-1.0-draft",
+      "kind": "update",
+      "digest": "a7aebc7c9b7a6239c85b9655a0448172f7465b8fc88f5d4f5e1c6aac7db7cdbd",
+      "completeness": "partial",
+      "byteLength": 4672,
+      "observedNodeDepth": 3,
+      "observedProperties": 15,
+      "diagnosticCount": 3,
+      "diagnosticCodes": ["record-contract.unrepresentable-condition"],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
+    {
+      "form": "dev-hook/researchActivity-1.0-draft",
+      "kind": "create",
+      "digest": "4959370b1d0c9375de4dede6f35ba2944a4986d455eaed3ea542d2d8501822e0",
+      "completeness": "complete",
+      "byteLength": 1032,
+      "observedNodeDepth": 2,
+      "observedProperties": 8,
+      "diagnosticCount": 0,
+      "diagnosticCodes": [],
+      "unknownPropertyProbe": "accepted",
+      "shadowWarningCodes": ["record-schema.type"]
+    },
+    {
+      "form": "dev-hook/researchActivity-1.0-draft",
+      "kind": "update",
+      "digest": "62cdc16101adb0d707fbd8377c0e881bc76dfd7154f844ef15ff7cde431bcc3d",
+      "completeness": "complete",
+      "byteLength": 1032,
+      "observedNodeDepth": 2,
+      "observedProperties": 8,
       "diagnosticCount": 0,
       "diagnosticCodes": [],
       "unknownPropertyProbe": "accepted",

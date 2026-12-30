@@ -44,11 +44,11 @@ if [ $# -ne 0 ]; then
   fi
 else
   testAngular "portal-ng-common" "frontend-core-lib"
-  ng2apps=( $(find ./projects/researchdatabox -maxdepth 1 -mindepth 1 -type d -exec basename {} \;) )
-  for ng2app in "${ng2apps[@]}"
+  ng2apps="$(node ../support/development/angular-projects.cjs test)"
+  while IFS= read -r ng2app
   do
-    if [ "$ng2app" != "portal-ng-common" ] && [ "$ng2app" != "portal-ng-form-custom" ]; then
+    if [ -n "$ng2app" ] && [ "$ng2app" != "portal-ng-common" ] && [ "$ng2app" != "portal-ng-form-custom" ]; then
       testAngular "${ng2app}" "frontend-${ng2app}"
     fi
-  done
+  done <<< "$ng2apps"
 fi
