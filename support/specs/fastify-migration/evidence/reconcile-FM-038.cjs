@@ -11,8 +11,13 @@ const baseline = '52c67fe732f45ea83916e8bf652cbb5a2b2e6bf2';
 const root = path.resolve(__dirname, '../../../..');
 const target = path.join(__dirname, 'FM-038.inventory.json');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
-const git = file =>
-  execFileSync('git', ['show', `${baseline}:${file}`], { cwd: root, encoding: 'utf8', timeout: 10000 });
+// Verbatim packages/<directory>/src/extension.ts at the FM-037 baseline.
+// Resolve both registrations against the same built imports, as in the original comparison.
+const api1Hashes = {
+  'redbox-hook-dev': 'f254e7fc37964427eee270591600fa70e6afdb606f61d2572502e75618e63853',
+  'sails-hook-redbox-pdfgen': 'cd9199fd0742937489406476ab55b4a658ee3d915bd65e96380716b9537df4d4',
+  'sails-hook-redbox-storage-mongo': '1d71f6beec8e2ae4749e0a8e5c50e7ec1ea047a6a566ec98a9db236dd65804f5',
+};
 
 // Compare the old and current declarations with the same CommonJS emit.
 // A .js suffix changes TypeScript's generated binding name and therefore
@@ -60,7 +65,9 @@ function inventory() {
     if (!manifest.redbox?.extension) return { package: manifest.name, directory, extension: false };
     const relative = `packages/${directory}/src/extension.ts`;
     const absolute = path.join(root, relative);
-    const previous = declaration(absolute, git(relative));
+    const source = fs.readFileSync(path.join(__dirname, 'FM-038-api1', directory + '.ts.fixture'), 'utf8');
+    assert.equal(hash(source), api1Hashes[directory], `${relative}: API1 source differs from ${baseline}`);
+    const previous = declaration(absolute, source);
     const current = declaration(absolute, fs.readFileSync(absolute, 'utf8'));
     assert.equal(previous.apiVersion, 1);
     assert.equal(current.apiVersion, 2);
@@ -90,6 +97,11 @@ function inventory() {
       after: afterContributions,
     };
   });
+  assert.deepEqual(
+    bundled.filter(item => item.extension).map(item => item.directory),
+    Object.keys(api1Hashes).toSorted(),
+    'Bundled packages differ from the FM-037 baseline'
+  );
   const tracked = execFileSync(
     'git',
     ['ls-files', '--cached', '--others', '--exclude-standard', '*.ts', '*.js', '*.cjs', '*.mjs'],

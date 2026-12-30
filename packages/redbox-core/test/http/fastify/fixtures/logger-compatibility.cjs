@@ -1,14 +1,19 @@
 // Compare real shared logger output with the pre-FM-016 creation implementation.
-const { execFileSync } = require('node:child_process');
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
 const Module = require('node:module');
 const path = require('node:path');
 const [revision, shape] = process.argv.slice(2);
 let log;
 if (revision === 'baseline') {
   const filename = path.resolve('dist-test/redbox-core/src/config/log.config.js');
-  const source = execFileSync('git', ['show', '00511d68b:packages/redbox-core/src/config/log.config.ts'], {
-    encoding: 'utf8',
-  });
+  const source = readFileSync(path.join(__dirname, 'log.config.ts.fixture'), 'utf8');
+  assert.equal(
+    createHash('sha256').update(source).digest('hex'),
+    'df36deec685e1d712d1e2d1d89ed453b51d4eaf297ffd9661094224742f0c793',
+    'Expected 00511d68b:packages/redbox-core/src/config/log.config.ts'
+  );
   const compiled = require('typescript').transpileModule(source, {
     compilerOptions: { module: 1, target: 11, esModuleInterop: true },
   }).outputText;

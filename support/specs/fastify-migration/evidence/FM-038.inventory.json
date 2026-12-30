@@ -68,16 +68,18 @@
             "dashboardtype",
             "dashboardview",
             "jsonld",
+            "namedQuery",
             "page",
             "record",
             "recordtype",
             "workflow",
             "workspacetype"
           ],
-          "sha256": "da301bfd9fd3ece434faca1b50faf3370a0460ab7458e2f17e33d1652425a916"
+          "sha256": "f4db9596249ba08c66fab937dcbaf09b212969221c3f3806508d44539c3be5b6"
         },
         "forms": {
           "entries": [
+            "checkbox-details-1.0",
             "dataPublication-1.0-draft",
             "dataPublication-1.0-embargoed",
             "dataPublication-1.0-published",
@@ -85,6 +87,7 @@
             "dataPublication-1.0-retired",
             "dataRecord-1.0-draft",
             "default-1.0-draft",
+            "demoRdmp-1.0-draft",
             "existing-locations-1.0-draft",
             "pw-01-expression-chaining-1.0-draft",
             "pw-02-calculations-1.0-draft",
@@ -108,15 +111,20 @@
             "pw-13-other-1.0-draft",
             "pw-14-columns-1.0-draft",
             "pw-19-search-1.0-draft",
-            "pw-22-integrations-1.0-draft"
+            "pw-22-integrations-1.0-draft",
+            "related-activity-1.0-draft",
+            "related-plan-1.0-draft",
+            "researchActivity-1.0-draft"
           ],
-          "sha256": "20c16b1b23b053a71b7d063e51924bad02f9c1d7fd1d0a9afb6a4273e8b07d39"
+          "sha256": "13d2fe0e88fd3393ed7c19671ecc35f8eb8deca2bb7d18f16368f4f3ee78332c"
         },
         "workflows": {
           "entries": [
+            "checkbox-details-demo",
             "concurrencyTest",
             "dataPublication",
             "dataRecord",
+            "demoRdmp",
             "existing-locations",
             "party",
             "pw-01-expression-chaining",
@@ -142,9 +150,12 @@
             "pw-14-columns",
             "pw-19-search",
             "pw-22-integrations",
-            "rdmp"
+            "rdmp",
+            "related-activity",
+            "related-plan",
+            "researchActivity"
           ],
-          "sha256": "325f75dbdeafcf5a51308ccb2a9faf200989a235f961a6b7ba82ce47f021ab9e"
+          "sha256": "b5bc4ce81e40f80ee00024f325a63da30bb2571ef6a091de5b995f02c87194fe"
         }
       },
       "after": {
@@ -155,16 +166,18 @@
             "dashboardtype",
             "dashboardview",
             "jsonld",
+            "namedQuery",
             "page",
             "record",
             "recordtype",
             "workflow",
             "workspacetype"
           ],
-          "sha256": "da301bfd9fd3ece434faca1b50faf3370a0460ab7458e2f17e33d1652425a916"
+          "sha256": "f4db9596249ba08c66fab937dcbaf09b212969221c3f3806508d44539c3be5b6"
         },
         "forms": {
           "entries": [
+            "checkbox-details-1.0",
             "dataPublication-1.0-draft",
             "dataPublication-1.0-embargoed",
             "dataPublication-1.0-published",
@@ -172,6 +185,7 @@
             "dataPublication-1.0-retired",
             "dataRecord-1.0-draft",
             "default-1.0-draft",
+            "demoRdmp-1.0-draft",
             "existing-locations-1.0-draft",
             "pw-01-expression-chaining-1.0-draft",
             "pw-02-calculations-1.0-draft",
@@ -195,15 +209,20 @@
             "pw-13-other-1.0-draft",
             "pw-14-columns-1.0-draft",
             "pw-19-search-1.0-draft",
-            "pw-22-integrations-1.0-draft"
+            "pw-22-integrations-1.0-draft",
+            "related-activity-1.0-draft",
+            "related-plan-1.0-draft",
+            "researchActivity-1.0-draft"
           ],
-          "sha256": "20c16b1b23b053a71b7d063e51924bad02f9c1d7fd1d0a9afb6a4273e8b07d39"
+          "sha256": "13d2fe0e88fd3393ed7c19671ecc35f8eb8deca2bb7d18f16368f4f3ee78332c"
         },
         "workflows": {
           "entries": [
+            "checkbox-details-demo",
             "concurrencyTest",
             "dataPublication",
             "dataRecord",
+            "demoRdmp",
             "existing-locations",
             "party",
             "pw-01-expression-chaining",
@@ -229,11 +248,24 @@
             "pw-14-columns",
             "pw-19-search",
             "pw-22-integrations",
-            "rdmp"
+            "rdmp",
+            "related-activity",
+            "related-plan",
+            "researchActivity"
           ],
-          "sha256": "325f75dbdeafcf5a51308ccb2a9faf200989a235f961a6b7ba82ce47f021ab9e"
+          "sha256": "b5bc4ce81e40f80ee00024f325a63da30bb2571ef6a091de5b995f02c87194fe"
         }
       }
+    },
+    {
+      "package": "@researchdatabox/redbox-mcp",
+      "directory": "redbox-mcp",
+      "extension": false
+    },
+    {
+      "package": "@researchdatabox/redbox-prisma-postgres",
+      "directory": "redbox-prisma-postgres",
+      "extension": false
     },
     {
       "package": "@researchdatabox/rva-registry-openapi-generated-node",
@@ -284,13 +316,13 @@
           "entries": [
             "pdfgen"
           ],
-          "sha256": "98636567c4051e49d4a1967437ff8163ddd66bba1ef2c19f9f7016edf3e232c0"
+          "sha256": "f8d9d34bf5dbc3783c2a95f7930fb7ed2aba78257b206e67db7ccb2302cee67c"
         },
         "configModels": {
           "entries": [
             "pdfgen"
           ],
-          "sha256": "733cbd652f8f5d41611122754f374e75e588c021dcea26ad27c65d501ae29075"
+          "sha256": "884ff95a601aeaf60d29f8678c921b00fef8e395438920c5ead6ad3a35f748b1"
         },
         "modules": {
           "entries": [
@@ -300,9 +332,10 @@
         },
         "jobs": {
           "entries": [
-            "PDFService-CreatePDF"
+            "PDFService-CreatePDF",
+            "PDFService-ProcessSavedRenditions"
           ],
-          "sha256": "4754e178d463c255bb1007498f10d93569808eb1650ba0d7e3489ce08422be6d"
+          "sha256": "33ab2f04cf05c807b4476b2c54edd53be135b3773e3c21948aca5d03036b4d9a"
         }
       },
       "after": {
@@ -310,13 +343,13 @@
           "entries": [
             "pdfgen"
           ],
-          "sha256": "98636567c4051e49d4a1967437ff8163ddd66bba1ef2c19f9f7016edf3e232c0"
+          "sha256": "f8d9d34bf5dbc3783c2a95f7930fb7ed2aba78257b206e67db7ccb2302cee67c"
         },
         "configModels": {
           "entries": [
             "pdfgen"
           ],
-          "sha256": "733cbd652f8f5d41611122754f374e75e588c021dcea26ad27c65d501ae29075"
+          "sha256": "884ff95a601aeaf60d29f8678c921b00fef8e395438920c5ead6ad3a35f748b1"
         },
         "modules": {
           "entries": [
@@ -326,9 +359,10 @@
         },
         "jobs": {
           "entries": [
-            "PDFService-CreatePDF"
+            "PDFService-CreatePDF",
+            "PDFService-ProcessSavedRenditions"
           ],
-          "sha256": "4754e178d463c255bb1007498f10d93569808eb1650ba0d7e3489ce08422be6d"
+          "sha256": "33ab2f04cf05c807b4476b2c54edd53be135b3773e3c21948aca5d03036b4d9a"
         }
       }
     },
