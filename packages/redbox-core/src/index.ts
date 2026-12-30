@@ -1,3 +1,17 @@
+export { assertRelatedDisplayBatchAllowed } from './related-records/normalize-display-writes.js';
+export { normalizeRelatedReferences } from './related-records/references.js';
+export { withoutRuntimeRecordProperties } from './related-records/runtime-record.js';
+export type { RelatedRecordReadContext, RelatedRelationResolutionConfig } from './related-records/types.js';
+export type {
+  RelatedResolutionStatus,
+  RelatedMetadataRecord,
+  RelatedResolutionIssue,
+  RelatedMetadataEntry,
+  RelatedMetadata,
+  RelatedMetadataSelection,
+  RelatedMetadataRequest,
+} from '@researchdatabox/sails-ng-common';
+
 export type { ILogger } from '@researchdatabox/sails-ng-common';
 export type {
   JsonValue,
