@@ -154,6 +154,7 @@ describe('LIVEFORM-195 native labels on repeated related resources', () => {
     ).toBeTrue();
   });
 
+  // Keep all four groups in one form. The 16 stability waits can exceed five seconds under coverage.
   it('keeps associations, row order and values after editing, removing the first row and adding a replacement', async () => {
     const { fixture, formComponent } = await createFormAndWaitForReady(supplements(), editProps);
     const root = fixture.nativeElement as HTMLElement;
@@ -188,7 +189,7 @@ describe('LIVEFORM-195 native labels on repeated related resources', () => {
       assertNativeLabels(controls);
     }
     assertNativeLabels(rowControls(root));
-  });
+  }, 15_000);
 
   it('gives simultaneous instances of the same form distinct IDs and local label targets', async () => {
     const first = await createFormAndWaitForReady(supplements(), editProps);
