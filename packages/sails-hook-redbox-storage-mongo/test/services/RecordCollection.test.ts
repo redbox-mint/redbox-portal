@@ -8,7 +8,9 @@ import { createMongoStorageModule } from '../../src/extension.js';
 import { storageFixture } from '../helpers/storageFixture.js';
 
 describe('Prisma storage record collection hook', () => {
-  it('preserves grid failures and refuses reads after shutdown', async () => {
+  it('preserves grid failures and refuses reads after shutdown', async function () {
+    // Initializing the provider loads its modules on first use. The grid deadline stays at zero.
+    this.timeout(15000);
     const owner = { config: {}, log: { warn() {} } };
     const { storage } = createMongoStorageModule({ owner, collaborators: storageFixture() });
     const request: GridStorageRequest = {

@@ -9,6 +9,11 @@ export const storage = {
       { key: { lastSaveDate: 1 } },
       { key: { lastSaveDate: -1 } },
       { key: { 'metaMetadata.brandId': 1 } },
+      { key: { 'metaMetadata.brandId': 1, redboxOid: 1 } },
+      {
+        key: { 'metaMetadata.brandId': 1, 'metaMetadata.type': 1, 'metaMetadata.createdOn': 1 },
+        name: 'reporting_brand_type_created',
+      },
       { key: { 'metaMetadata.type': 1 } },
       { key: { 'metaMetadata.createdOn': 1 } },
       { key: { 'metaMetadata.createdOn': -1 } },
@@ -19,15 +24,21 @@ export const storage = {
       // constraint. One single-field index serves both scan directions.
       { key: { redboxOid: 1 }, unique: true },
     ],
-    // Every tombstone lookup starts from the OID, so it leads the compound
-    // keys; the brand is a filter on the single document the OID selects. The
-    // lifecycle key supports scanning for interrupted staged operations.
+    // The administration list filters by brand and optionally by deleting user.
+    // The lifecycle key supports scanning for interrupted staged operations.
     deletedRecordIndices: [
       { key: { redboxOid: 1 }, unique: true },
       { key: { lifecycleState: 1, 'lifecycleOperation.requestId': 1 } },
       { key: { 'deletedRecordMetadata.metaMetadata.brandId': 1, redboxOid: 1 } },
       { key: { 'deletedRecordMetadata.metaMetadata.brandId': 1, dateDeleted: -1 } },
-      { key: { 'deletedRecordMetadata.metaMetadata.brandId': 1, 'deletedBy.username': 1, dateDeleted: -1 } },
+      {
+        key: {
+          'deletedRecordMetadata.metaMetadata.brandId': 1,
+          'deletedBy.brandId': 1,
+          'deletedBy.username': 1,
+          dateDeleted: -1,
+        },
+      },
       { key: { brandId: 1, redboxOid: 1 } },
     ],
     // A committed incarnation is intentionally never purged. The only safe

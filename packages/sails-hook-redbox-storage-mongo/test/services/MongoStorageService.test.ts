@@ -2095,8 +2095,13 @@ describe('MongoStorageService', function () {
   });
 
   it('runs record and deleted-record collection helpers directly', async function () {
+    const record = Object.freeze({
+      redboxOid: '1',
+      harvestSource: { signature: 'internal' },
+      savedRevisionHookIntent: { revision: 2 },
+    });
     service.recordCol = {
-      list: sandbox.stub().resolves(['record']),
+      list: sandbox.stub().resolves([record]),
       count: sandbox.stub().resolves(1),
     };
     service.deletedRecordCol = {
@@ -2107,7 +2112,7 @@ describe('MongoStorageService', function () {
     const records = await service.runRecordQuery('record', { redboxOid: '1' }, { limit: 1 });
     const deleted = await service.runDeletedRecordQuery('deletedrecord', { redboxOid: '2' }, { limit: 1 });
 
-    expect(records).to.deep.equal({ items: ['record'], totalItems: 1 });
+    expect(records).to.deep.equal({ items: [{ redboxOid: '1' }], totalItems: 1 });
     expect(deleted).to.deep.equal({ items: ['deleted'], totalItems: 2 });
   });
 
