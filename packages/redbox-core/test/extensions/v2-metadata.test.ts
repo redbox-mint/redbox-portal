@@ -1,5 +1,10 @@
 import { sourceDirectory } from '../support/source-paths.js';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mcpRoutes } from '../../src/application/portal/mcp.js';
+import { integrationDeclarations } from '../../src/http/integrationRoutes.js';
+import { recordQueryReadDeclarations } from '../../src/http/readRoutes.js';
+import { mutationDeclarations } from '../../src/http/mutationRoutes.js';
 import { defineController, bindControllerFactory } from '../../dist/http/controllers.js';
 import type { HttpRouteDeclaration, PortalHttpMethod } from '../../dist/http/contracts.js';
 import { resolveExtensionsV2, type ExtensionProviderV2 } from '../../dist/extensions/index.js';
@@ -9,6 +14,7 @@ import {
   coreRouteName,
   coreRoutePrecedence,
   createPortalRouter,
+  type ApiRouteSource,
   type RouteComposition,
   type RouteRegistration,
 } from '../../dist/http/fastify/routes.js';
@@ -17,8 +23,7 @@ import { inventory, inventoryRegistration } from '../http/fastify/inventory-fixt
 // Only the legacy controller namespace is adapted to FM-009's bounded names.
 // Route names, executable contracts, policies and mount CSRF come from the real
 // source inventory. No controller/service/resource factory runs in this table.
-const registrations = inventory.routes.map(row => {
-  const source = inventoryRegistration(row);
+function boundedRegistration(source: RouteRegistration): RouteRegistration {
   const controller = source.declaration.controller.replace('/', '_');
   const api = source.declaration.api;
   return {
@@ -32,32 +37,73 @@ const registrations = inventory.routes.map(row => {
         }
       : {}),
   };
-});
+}
+const registrations = inventory.routes.map(row => boundedRegistration(inventoryRegistration(row)));
 const byName = new Map(registrations.map(route => [route.declaration.name, route]));
+const additionalNames = new Set(
+  coreRoutePrecedence.flatMap(({ winner, over }) => [winner, over]).filter(name => !byName.has(name))
+);
+
+// FM-002 stays frozen. Mount the later owners through the production resolver so
+// their policy, CSRF and page metadata come from the actual installation.
+async function additionalRegistrations() {
+  const audit = createRequire(import.meta.url)(
+    '../../../support/specs/fastify-migration/evidence/reconcile-FM-028.cjs'
+  ) as {
+    offlineApplication(
+      declarations: readonly ApiRouteSource[],
+      browser: boolean
+    ): Promise<{ portal: { installation: { routePlan: RouteComposition } }; close(): Promise<void> }>;
+  };
+  const declarations = [
+    ...mcpRoutes,
+    ...integrationDeclarations,
+    ...recordQueryReadDeclarations,
+    ...mutationDeclarations,
+  ].filter(route => additionalNames.has(coreRouteName(route.method, route.path)));
+  const fixture = await audit.offlineApplication(declarations, true);
+  try {
+    const selected = fixture.portal.installation.routePlan.routes.filter(route =>
+      additionalNames.has(route.declaration.name)
+    );
+    assert.deepEqual(new Set(selected.map(route => route.declaration.name)), additionalNames);
+    assert.equal(selected.length, additionalNames.size);
+    return selected.map(boundedRegistration);
+  } finally {
+    await fixture.close();
+  }
+}
+function registration(name: string) {
+  const found = byName.get(name);
+  assert(found, 'Missing precedence owner ' + name);
+  return found;
+}
 const methods: readonly PortalHttpMethod[] = ['get', 'head', 'post', 'put', 'patch', 'delete', 'options'];
 let factories = 0;
-const controllers = [...new Set(registrations.map(r => r.declaration.controller))].map(name => {
-  const actions = [
-    ...new Set(registrations.filter(r => r.declaration.controller === name).map(r => r.declaration.action)),
-  ];
-  return defineController({
-    name,
-    actions,
-    create: (_: undefined): Record<string, () => void> => {
-      factories++;
-      return Object.fromEntries(actions.map(action => [action, () => {}]));
-    },
+function controllerFixture(sources: readonly RouteRegistration[]) {
+  const controllers = [...new Set(sources.map(r => r.declaration.controller))].map(name => {
+    const actions = [...new Set(sources.filter(r => r.declaration.controller === name).map(r => r.declaration.action))];
+    return defineController({
+      name,
+      actions,
+      create: (_: undefined): Record<string, () => void> => {
+        factories++;
+        return Object.fromEntries(actions.map(action => [action, () => {}]));
+      },
+    });
   });
-});
-const core: ExtensionProviderV2 = {
-  name: 'core',
-  root: sourceDirectory(import.meta.dirname),
-  declaration: { apiVersion: 2, controllers },
-};
-const bindings = controllers.map(controller => bindControllerFactory(controller, undefined));
-const policyNames = [
-  ...new Set(registrations.flatMap(r => r.effectivePolicies ?? []).filter((p): p is string => p !== false)),
-];
+  const core: ExtensionProviderV2 = {
+    name: 'core',
+    root: sourceDirectory(import.meta.dirname),
+    declaration: { apiVersion: 2, controllers },
+  };
+  const bindings = controllers.map(controller => bindControllerFactory(controller, undefined));
+  const policyNames = [
+    ...new Set(sources.flatMap(r => r.effectivePolicies ?? []).filter((p): p is string => p !== false)),
+  ];
+  return { core, bindings, policyNames };
+}
+let { core, bindings, policyNames } = controllerFixture(registrations);
 const routing = (rootContext = '', legacyOrder = false, sources: readonly RouteRegistration[] = []) => ({
   policyNames,
   rootContext,
@@ -148,44 +194,47 @@ describe('FM-017 inventory-derived API2 replacement metadata', function () {
     assert(registrations.some(r => r.effectiveCsrf && r.declaration.csrf === false));
   });
 
-  for (const source of registrations.filter(r => r.declaration.method !== 'all'))
-    it(`retains all normalized metadata for ${source.declaration.name} ${source.declaration.path}`, async () => {
-      for (const root of ['', '/research/v6'])
-        for (const legacy of [false, true]) {
-          const baseline = await composeRoutes([source], routing(root, legacy));
-          const result = await resolve([source], [replacement(source)], root, legacy);
-          const selected = result.routePlan.routes.find(r => r.declaration.name === source.declaration.name)!;
-          assertMetadata(selected, source);
-          assert.equal(selected.provider, 'replacement');
-          assert.strictEqual(selected.replaced!.declaration, source.declaration);
-          assert.deepEqual(selected.paths, baseline.routes[0].paths);
-          assert.deepEqual(snapshot(result.routePlan), snapshot(baseline));
-        }
-    });
-
-  for (const source of registrations.filter(r => ['all', 'get'].includes(r.declaration.method)))
-    it(`retains frozen method reservations and synthesized identities for ${source.declaration.name}`, async () => {
-      for (const method of source.declaration.method === 'all' ? methods : (['head'] as const)) {
-        const route = replacement(source, method);
-        const expected: RouteRegistration = {
-          ...source,
-          provider: 'replacement',
-          declaration: {
-            ...source.declaration,
-            ...route,
-            head: undefined,
-            api: undefined,
-            validation: source.declaration.api?.request ?? source.declaration.validation,
-          },
-        };
-        const baseline = await composeRoutes([source, expected], routing('/research/v6', true));
-        const result = await resolve([source], [route], '/research/v6', true);
-        const selected = result.routePlan.routes.find(r => r.declaration.name === route.name)!;
-        assertMetadata(selected, expected);
-        assert.equal(selected.replaced!.aliasOf!.declaration.name, source.declaration.name);
+  async function assertReplacement(source: RouteRegistration) {
+    for (const root of ['', '/research/v6'])
+      for (const legacy of [false, true]) {
+        const baseline = await composeRoutes([source], routing(root, legacy));
+        const result = await resolve([source], [replacement(source)], root, legacy);
+        const selected = result.routePlan.routes.find(r => r.declaration.name === source.declaration.name)!;
+        assertMetadata(selected, source);
+        assert.equal(selected.provider, 'replacement');
+        assert.strictEqual(selected.replaced!.declaration, source.declaration);
+        assert.deepEqual(selected.paths, baseline.routes[0].paths);
         assert.deepEqual(snapshot(result.routePlan), snapshot(baseline));
       }
-    });
+  }
+  async function assertReservations(source: RouteRegistration) {
+    for (const method of source.declaration.method === 'all' ? methods : (['head'] as const)) {
+      const route = replacement(source, method);
+      const expected: RouteRegistration = {
+        ...source,
+        provider: 'replacement',
+        declaration: {
+          ...source.declaration,
+          ...route,
+          head: undefined,
+          api: undefined,
+          validation: source.declaration.api?.request ?? source.declaration.validation,
+        },
+      };
+      const baseline = await composeRoutes([source, expected], routing('/research/v6', true));
+      const result = await resolve([source], [route], '/research/v6', true);
+      const selected = result.routePlan.routes.find(r => r.declaration.name === route.name)!;
+      assertMetadata(selected, expected);
+      assert.equal(selected.replaced!.aliasOf!.declaration.name, source.declaration.name);
+      assert.deepEqual(snapshot(result.routePlan), snapshot(baseline));
+    }
+  }
+  for (const source of registrations.filter(r => r.declaration.method !== 'all'))
+    it(`retains all normalized metadata for ${source.declaration.name} ${source.declaration.path}`, () =>
+      assertReplacement(source));
+  for (const source of registrations.filter(r => ['all', 'get'].includes(r.declaration.method)))
+    it(`retains frozen method reservations and synthesized identities for ${source.declaration.name}`, () =>
+      assertReservations(source));
 
   for (const original of registrations.filter(r => r.declaration.api))
     it(`retains default denial and ordered policy effects for ${original.declaration.name}`, async () => {
@@ -280,28 +329,49 @@ describe('FM-017 inventory-derived API2 replacement metadata', function () {
       }
     });
 
-  for (const precedence of coreRoutePrecedence)
-    it(`retains precedence intent and composition failures for ${precedence.name}`, async () => {
-      const sources = [byName.get(precedence.winner)!, byName.get(precedence.over)!];
-      const routes = sources.filter(r => r.declaration.method !== 'all').map(r => replacement(r));
-      for (const reverse of [false, true]) {
-        const ordered = reverse ? [...sources].reverse() : sources;
-        let baseline: RouteComposition;
-        try {
-          baseline = await composeRoutes(ordered, routing('', true, ordered));
-        } catch (error) {
-          assert.match(String(error), /cannot retain winner|route collision|requires explicit ownership/);
-          await assert.rejects(resolve(ordered, routes, '', true), (actual: unknown) => {
-            assert.equal(String(actual), String(error));
-            return true;
-          });
-          continue;
-        }
-        const result = await resolve(ordered, routes, '', true);
-        assert.deepEqual(snapshot(result.routePlan), snapshot(baseline));
-        assert(result.routePlan.overlaps.some(o => o.precedence?.name === precedence.name));
-      }
+  describe('precedence across historical and native declarations', () => {
+    before(async function () {
+      this.timeout(120000);
+      const added = await additionalRegistrations();
+      for (const source of added) byName.set(source.declaration.name, source);
+      ({ core, bindings, policyNames } = controllerFixture([...byName.values()]));
     });
+    it('covers all 33 additional declarations and the 56 pairs that require them', () => {
+      assert.equal(additionalNames.size, 33);
+      assert.equal(
+        coreRoutePrecedence.filter(p => additionalNames.has(p.winner) || additionalNames.has(p.over)).length,
+        56
+      );
+    });
+    for (const name of additionalNames)
+      it(`retains replacement metadata and method reservations for ${name}`, async () => {
+        const source = registration(name);
+        if (source.declaration.method !== 'all') await assertReplacement(source);
+        if (['all', 'get'].includes(source.declaration.method)) await assertReservations(source);
+      });
+    for (const precedence of coreRoutePrecedence)
+      it(`retains precedence intent and composition failures for ${precedence.name}`, async () => {
+        const sources = [registration(precedence.winner), registration(precedence.over)];
+        const routes = sources.filter(r => r.declaration.method !== 'all').map(r => replacement(r));
+        for (const reverse of [false, true]) {
+          const ordered = reverse ? [...sources].reverse() : sources;
+          let baseline: RouteComposition;
+          try {
+            baseline = await composeRoutes(ordered, routing('', true, ordered));
+          } catch (error) {
+            assert.match(String(error), /cannot retain winner|route collision|requires explicit ownership/);
+            await assert.rejects(resolve(ordered, routes, '', true), (actual: unknown) => {
+              assert.equal(String(actual), String(error));
+              return true;
+            });
+            continue;
+          }
+          const result = await resolve(ordered, routes, '', true);
+          assert.deepEqual(snapshot(result.routePlan), snapshot(baseline));
+          assert(result.routePlan.overlaps.some(o => o.precedence?.name === precedence.name));
+        }
+      });
+  });
 
   it('preserves metadata across provider replacement chains and explicit API schema omission', async () => {
     const source = registrations.find(r => r.declaration.head?.kind === 'deny')!;

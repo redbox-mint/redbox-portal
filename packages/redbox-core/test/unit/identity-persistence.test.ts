@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import { MongoClient } from 'mongodb';
 import { AggregateCommand, MongoAndExpr, MongoFieldFilter } from '@prisma/orm-mongo/query-ast';
-import type { MongoQueryPlan } from '@prisma/orm-mongo/query-ast';
+import type { MongoFilterExpr, MongoQueryPlan } from '@prisma/orm-mongo/query-ast';
+import { MongoParamRef } from '@prisma/orm-mongo/value';
 import { createCorePrismaClient } from '../../src/persistence/prisma/client.js';
 import { prismaIdentityRepositories } from '../../src/persistence/identity/PrismaIdentityRepositories.js';
+
+// The model compiler groups each filter document and its explicit $and separately.
+const conjunction = (...terms: MongoFilterExpr[]) => MongoAndExpr.of([MongoAndExpr.of(terms)]);
+const clause = (...fields: MongoFilterExpr[]) => conjunction(...fields.map(field => MongoAndExpr.of([field])));
 
 describe('identity timestamp predicates', () => {
   afterEach(() => sinon.restore());
@@ -28,24 +33,24 @@ describe('identity timestamp predicates', () => {
               { updatedAt: null },
               { updatedAt: ['10', 20] },
             ],
-          })
+          }),
+          { code: 'identity-operation' }
         );
         assert.equal(where.callCount, 1);
+        assert.equal(where.firstCall.exception, stop);
         assert.deepEqual(
           where.firstCall.args[0],
-          MongoAndExpr.of([
-            MongoAndExpr.of([
-              MongoAndExpr.of([MongoFieldFilter.eq('createdAt', '2026-01-01T00:00:00.000Z')]),
-              MongoAndExpr.of([
-                MongoAndExpr.of([
-                  MongoFieldFilter.of('createdAt', '$gte', '20'),
-                  MongoFieldFilter.of('createdAt', '$lt', '30'),
-                ]),
-              ]),
-              MongoAndExpr.of([MongoFieldFilter.eq('updatedAt', null)]),
-              MongoAndExpr.of([MongoFieldFilter.in('updatedAt', ['10', '20'])]),
-            ]),
-          ])
+          conjunction(
+            conjunction(
+              clause(MongoFieldFilter.eq('createdAt', new MongoParamRef('2026-01-01T00:00:00.000Z'))),
+              clause(
+                MongoFieldFilter.of('createdAt', '$gte', new MongoParamRef('20')),
+                MongoFieldFilter.of('createdAt', '$lt', new MongoParamRef('30'))
+              ),
+              clause(MongoFieldFilter.eq('updatedAt', new MongoParamRef(null))),
+              clause(MongoFieldFilter.in('updatedAt', [new MongoParamRef('10'), new MongoParamRef('20')]))
+            )
+          )
         );
       } finally {
         await client.close();
