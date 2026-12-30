@@ -511,6 +511,7 @@ describe('SolrSearchService', function () {
 
       const params: URLSearchParams = axiosGet.firstCall.args[1].params;
       expect(params).to.be.instanceOf(URLSearchParams);
+      expect(params.getAll('facet.mincount')).to.deep.equal(['1']);
       expect(params.getAll('facet.field')).to.deep.equal(['workflow_stage', 'metaMetadata_type']);
       // Mandatory brand/type filters, two exact searches, one facet value, version, exact brand and authorization.
       expect(params.getAll('fq')).to.have.lengthOf(8);
