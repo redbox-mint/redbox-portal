@@ -777,6 +777,56 @@ describe('FormsService', function () {
     });
   });
 
+  describe('extractRawTemplates', function () {
+    it('compiles missing inline checkbox choices only for stored record presentations', async function () {
+      const field: FormConfigFrame = {
+        name: 'formats',
+        componentDefinitions: [
+          {
+            name: 'formats',
+            component: {
+              class: 'CheckboxWithDetailsComponent',
+              config: {
+                vocabRef: 'retired-formats',
+                inlineVocab: true,
+                detailFields: [{ name: 'volume', component: { class: 'SimpleInputComponent' } }],
+              },
+            },
+            model: { class: 'CheckboxWithDetailsModel' },
+          },
+        ],
+      };
+      const metadata = { formats: [{ value: 'legacy-media', details: { volume: '1 TB' } }] };
+      const caller = { brand: { id: 'brand-1', name: 'tenant' }, user: { username: 'reader' } };
+      const existing = { ...caller, record: { redboxOid: 'plan' } };
+      const previous = collaborators.VocabularyService;
+      const getEntries = sinon.stub().resolves(null);
+      collaborators.VocabularyService = { getEntries };
+      try {
+        for (const mode of ['edit', 'view'] as const) {
+          const compiled = await FormsService.extractRawTemplates(field, mode, [], metadata, {}, existing);
+          if (mode === 'view') assert.match(JSON.stringify(compiled), /rb-view-checkbox-details/);
+          await assert.rejects(
+            FormsService.extractRawTemplates(field, mode, [], metadata, {}, caller),
+            /Inline vocabulary 'retired-formats' was not found for branding 'tenant'/
+          );
+          await assert.rejects(
+            FormsService.extractRawTemplates(field, mode, [], null, {}, existing),
+            /Inline vocabulary 'retired-formats' was not found for branding 'tenant'/
+          );
+        }
+        sinon.assert.alwaysCalledWith(
+          getEntries,
+          'tenant',
+          'retired-formats',
+          sinon.match({ includeHistoricalValues: true })
+        );
+      } finally {
+        collaborators.VocabularyService = previous;
+      }
+    });
+  });
+
   describe('buildClientFormConfig', async function () {
     it('serializes an explicit false for save-status client validation feedback', async function () {
       const item: FormConfigFrame = {

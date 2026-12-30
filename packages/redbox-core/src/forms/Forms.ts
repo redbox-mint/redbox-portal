@@ -974,6 +974,8 @@ export class Forms {
     reusableFormDefs?: ReusableFormDefinitions,
     recordAccessContext?: FormRecordAccessContext
   ): Promise<TemplateCompileInput[]> {
+    const existingRecordPresentation = !!recordAccessContext?.record?.redboxOid && recordMetadata != null;
+    const branding = recordAccessContext?.brand.name;
     if (formMode === 'view' && recordAccessContext && compileRelatedDisplayContract(item, reusableFormDefs)) {
       const form = await this.buildClientFormConfig(
         item,
@@ -981,9 +983,11 @@ export class Forms {
         userRoles,
         recordMetadata,
         reusableFormDefs,
+        branding,
         undefined,
-        undefined,
-        recordAccessContext
+        recordAccessContext,
+        false,
+        { existingRecordPresentation }
       );
       form.behaviours = _.cloneDeep(item.behaviours);
       return new TemplateFormConfigVisitor(this.logger).start({ form });
@@ -991,8 +995,9 @@ export class Forms {
     const constructor = new ConstructFormConfigVisitor(this.logger, this.input.config.record?.calendarTimeZone);
     const constructedForm = await constructor.start({ data: item, reusableFormDefs, formMode, record: recordMetadata });
     const vocabVisitor = new VocabInlineFormConfigVisitor(this.logger, this.input.vocabulary);
-    await vocabVisitor.resolveVocabs(constructedForm, undefined, {
+    await vocabVisitor.resolveVocabs(constructedForm, branding, {
       includeHistoricalValues: recordMetadata !== null && recordMetadata !== undefined,
+      checkboxLookupFallback: existingRecordPresentation ? checkboxPresentationLookupFallback(this.logger) : undefined,
     });
     const contextVariablesVisitor = new ContextVariablesFormConfigVisitor(this.logger);
     await contextVariablesVisitor.applyContextVariables(constructedForm);

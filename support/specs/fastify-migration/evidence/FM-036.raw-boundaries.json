@@ -1,5 +1,5 @@
 {
-  "expandedSha256": "06f36bfb06a9093cc536784a334f2aa8f1e89262641c0f367fff90a225c5890c",
+  "expandedSha256": "d85a4270bb0edf441b4f50a486f3cd847e3932ef2f18d3a49fb59bbfd5e52f8f",
   "schema": 5,
   "scope": "Structural stream/emitter discovery in all core src/http/** and src/storage/**; supplemental canonical transport/timer discovery throughout core src; package tsconfig; no operation allowlist or callee suppression",
   "discoveryContract": {
@@ -1430,7 +1430,7 @@
     "packages/redbox-core/src/forms/FormGeneration.ts": "81b130c5d114f1cd5527bbb5e9dccfde17ccf33d341e4ed54ab0a5e221b5b1f5",
     "packages/redbox-core/src/forms/FormPayloadPrehydrate.ts": "e68d24e599a1f323f7594e7210a034463ab59f0729b113c9c0fc26c9614df295",
     "packages/redbox-core/src/forms/FormProjection.ts": "06452c26ad20c5f783677fa3d9be03087d2f58b1914e3cccd6e57f16f84eda4a",
-    "packages/redbox-core/src/forms/Forms.ts": "42551b638139ce8a6567e373bc8066baf6bb716307341fd61a2b012e94c3f51e",
+    "packages/redbox-core/src/forms/Forms.ts": "4b4c958f1f1a8f96200e231840511470c3f999d6c0efc5f470691dba7b3f9672",
     "packages/redbox-core/src/forms/RecordValidation.ts": "14ed7c6e839317f35b484e600880a06fec44e0ab6aa14c53bd24eb458149b319",
     "packages/redbox-core/src/forms/RequiredConditionSources.ts": "0834e5362edb031e9c576c9c5ad582c17b5d649e5fcac87aee97f970bbb945eb",
     "packages/redbox-core/src/forms/ValidatorFormConfigVisitor.ts": "a5f41b5f4106197ce4a016aa39fdaf8ea60c51a68be54fd9a1352239f1860796",
