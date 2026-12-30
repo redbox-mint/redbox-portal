@@ -409,15 +409,21 @@ describe('FormComponent', () => {
       return field.querySelector('input')!;
     });
 
-    title.focus();
-    description.focus();
+    // An inactive headless window can change activeElement without delivering focusin.
+    const focusField = (input: HTMLInputElement) => {
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    };
+    focusField(title);
+    focusField(description);
     expect(post).not.toHaveBeenCalled();
     await new Promise(resolve => setTimeout(resolve, 150));
     expect(post).toHaveBeenCalledOnceWith('focusSettled', { pointer: '/componentDefinitions/1' });
     expect(document.activeElement).toBe(description);
 
     post.calls.reset();
-    title.focus();
+    focusField(title);
     title.blur();
     await new Promise(resolve => setTimeout(resolve, 150));
     expect(post).not.toHaveBeenCalled();

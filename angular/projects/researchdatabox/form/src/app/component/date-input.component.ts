@@ -767,7 +767,7 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
 
   private get timeDate(): DateTime | undefined {
     const value = normalizeDateInputValue(this.formControl?.value, true);
-    return value ? DateTime.fromJSDate(value, { zone: this.bsConfig.useUtc ? 'utc' : 'local' }) : undefined;
+    return value ? DateTime.fromJSDate(value, { zone: this.bsConfig.useUtc ? 'utc' : undefined }) : undefined;
   }
 
   get timeText(): string {

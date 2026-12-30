@@ -355,6 +355,13 @@ describe('DateInputComponent', () => {
     expect(document.activeElement).toBe(toggle);
   });
 
+  function expectFocusedCalendarDay(calendar: HTMLElement): void {
+    // In an inactive headless window, :focus can miss the document's active element.
+    const days = calendar.querySelectorAll('bs-days-calendar-view td span[role="button"][tabindex="0"]');
+    expect(days.length).toBe(1);
+    expect(document.activeElement).toBe(days[0]);
+  }
+
   for (const [direction, key] of [
     ['previous', 'PageUp'],
     ['next', 'PageDown'],
@@ -395,7 +402,7 @@ describe('DateInputComponent', () => {
         toggle.focus();
         toggle.click();
         await render();
-        expect(calendar.querySelector('td [role="button"]:focus')).toBeTruthy();
+        expectFocusedCalendarDay(calendar);
       };
 
       await open();
@@ -415,7 +422,7 @@ describe('DateInputComponent', () => {
       press(key);
       await render();
       expect(monthLabel()).not.toBe(reopenedMonth);
-      expect(calendar.querySelector('td [role="button"]:focus')).toBeTruthy();
+      expectFocusedCalendarDay(calendar);
       await closeWithEscape();
     });
   }
@@ -499,7 +506,8 @@ describe('DateInputComponent', () => {
       november.click();
       await renderCalendar();
       expect(calendar.querySelector('button.current')?.textContent?.trim()).toBe('November');
-      expect(calendar.querySelector('bs-days-calendar-view span[role="button"]:focus')?.textContent?.trim()).toBe('30');
+      expectFocusedCalendarDay(calendar);
+      expect(document.activeElement?.textContent?.trim()).toBe('30');
     });
   });
 
@@ -815,14 +823,17 @@ describe('DateInputComponent', () => {
     const root = fixture.nativeElement as HTMLElement;
     const date = formComponent.form!.get('date')!;
     await setControlValue(date, new Date('2026-10-04T12:00:00+10:30'), { emitEvent: false });
+    const field = fixture.debugElement.query(By.directive(DateInputComponent)).componentInstance as DateInputComponent;
     const previousZone = Settings.defaultZone;
     Settings.defaultZone = 'Australia/Adelaide';
     try {
+      expect(field.timeText).toBe('12:00');
       setTime(root);
       expect(date.value).toEqual(new Date('2026-10-04T18:45:00+10:30'));
 
       setTime(root, '19:00');
       expect(date.value).toEqual(new Date('2026-10-04T19:00:00+10:30'));
+      expect(field.timeText).toBe('19:00');
     } finally {
       Settings.defaultZone = previousZone;
     }
