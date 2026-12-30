@@ -162,13 +162,13 @@ describe('FM-036 type-checked raw boundaries', function () {
       ['storage/GridFSDriver.ts', 152, 'typed-return', 'arrow-return', 'this.openStream(key)', 'GridFSDriver'],
       [
         'services/oni-v2/flydriveOcflStore.ts',
-        261,
+        267,
         'typed-return',
         'return',
         'this.ioDisk.getStream(this.keyFor(filePath))',
         'oni-v2/flydriveOcflStore',
       ],
-      ['services/oni-v2/flydriveOcflStore.ts', 342, 'typed-handoff', 'fromWeb', 'data', 'oni-v2/flydriveOcflStore'],
+      ['services/oni-v2/flydriveOcflStore.ts', 348, 'typed-handoff', 'fromWeb', 'data', 'oni-v2/flydriveOcflStore'],
     ] as const) {
       const row = result.boundaries.find(
         (site: any) =>
