@@ -1,11 +1,10 @@
 import lodash from 'lodash';
-const { cloneDeep } = lodash;
 
 /** Detached persistence view. Only the record envelope is runtime-owned;
  * identically named user metadata and integration properties remain intact.
  */
 export function withoutRuntimeRecordProperties<T extends object>(record: T): T {
-  const detached = cloneDeep(record);
+  const detached = lodash.cloneDeep(record);
   return stripRuntimeRecordProperties(detached);
 }
 

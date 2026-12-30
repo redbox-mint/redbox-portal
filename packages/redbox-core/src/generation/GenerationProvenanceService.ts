@@ -1,3 +1,4 @@
+import { configText } from '../forms/config-text.js';
 import type { GenerationDependencies } from './dependencies.js';
 import { randomUUID } from 'node:crypto';
 import { authorizeRun } from './authorize-run.js';
@@ -103,7 +104,7 @@ export class GenerationProvenanceService {
     if (
       !binding ||
       (run.sourceRefs.length > 0 &&
-        getJsonPointer(record.metadata ?? {}, String(binding.sourceRelationship?.metadataPointer ?? '')) !==
+        getJsonPointer(record.metadata ?? {}, configText(binding.sourceRelationship?.metadataPointer, '')) !==
           run.sourceRefs[0]?.oid)
     ) {
       throw new GenerationError(
@@ -317,8 +318,8 @@ export class GenerationProvenanceService {
       reviewedAt: row.reviewedAt,
       rationale: row.rationale,
       evidence: row.evidenceRefs.map(item => ({
-        id: String(item.id ?? ''),
-        label: String(item.label ?? ''),
+        id: configText(item.id, ''),
+        label: configText(item.label, ''),
         kind: item.kind === 'knowledge' ? ('knowledge' as const) : ('source' as const),
       })),
       generatedAt: row.generatedAt,

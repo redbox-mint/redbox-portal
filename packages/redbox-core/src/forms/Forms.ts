@@ -1,5 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
-import { collapseDuplicateDefinitions, createRefreshManagedDefinition } from '../persistence/reference/DefinitionRefresh.js';
+import {
+  collapseDuplicateDefinitions,
+  createRefreshManagedDefinition,
+} from '../persistence/reference/DefinitionRefresh.js';
 import { brandRoleNames } from '../BrandRoleAuthorization.js';
 import {
   compileRelatedDisplayContract,
@@ -43,7 +46,7 @@ import type { UserModel } from '../model/storage/UserModel.js';
 import type { FormAttributes } from '../persistence/rows/index.js';
 import { createSchema } from 'genson-js';
 import { previewBehaviours, restrictRecordFormPreview, type PreviewLimitations } from './record-form-preview-policy.js';
-import { checkboxPresentationLookupFallback,VocabInlineFormConfigVisitor } from './VocabInlineFormConfigVisitor.js';
+import { checkboxPresentationLookupFallback, VocabInlineFormConfigVisitor } from './VocabInlineFormConfigVisitor.js';
 import {
   FormConstructionError,
   type FormConfigFrame,
@@ -331,7 +334,11 @@ export class Forms {
             '.'
         );
       const forms = this.input.repository.forms;
-      await collapseDuplicateDefinitions(await forms.list(branding), row => row.name, forms.consolidate);
+      await collapseDuplicateDefinitions(
+        await forms.list(branding),
+        row => row.name,
+        (kept, removed) => forms.consolidate(kept, removed)
+      );
     }
     const linked = new Set(linkedNames);
     for (const name of Object.keys(registry)) {
@@ -373,8 +380,13 @@ export class Forms {
     }
     const values = { branding, name, configuration };
     return refresh
-      ? createRefreshManagedDefinition('form', branding, name, values, forms.createDefinition, () =>
-          forms.findByName(name, branding)
+      ? createRefreshManagedDefinition(
+          'form',
+          branding,
+          name,
+          values,
+          definition => forms.createDefinition(definition),
+          () => forms.findByName(name, branding)
         )
       : forms.createDefinition(values);
   }
@@ -518,7 +530,9 @@ export class Forms {
       }
 
       const actorRoles = Array.isArray(user.roles) ? user.roles : [];
-      const normalizedActorRoles = [...new Set(brandRoleNames(options.brand, user))].sort(compareRecordValidationIdentifiers);
+      const normalizedActorRoles = [...new Set(brandRoleNames(options.brand, user))].sort(
+        compareRecordValidationIdentifiers
+      );
       const record = options.record ?? null;
       const canEdit = record
         ? recordsService.hasEditAccess(options.brand, user, actorRoles as Record<string, unknown>[], record)
@@ -1023,7 +1037,8 @@ export class Forms {
     preserveDefaultValues = false,
     options: {
       suppressRelatedResolution?: boolean;
-      hydrateVocabulary?: boolean; existingRecordPresentation?:boolean;
+      hydrateVocabulary?: boolean;
+      existingRecordPresentation?: boolean;
       captureTemplates?: (entries: RuleTemplateCompileInput[]) => void;
       captureAuthoredTemplates?: (form: FormConfigOutline, entries: RuleTemplateCompileInput[]) => void;
       captureRuleBindings?: Parameters<ClientFormConfigVisitor['start']>[0]['captureRuleBindings'];
@@ -1067,12 +1082,14 @@ export class Forms {
         (formMode === 'edit' || formMode === 'view');
       const vocabVisitor = new VocabInlineFormConfigVisitor(this.logger, this.input.vocabulary);
       await vocabVisitor.resolveVocabs(constructed, branding, {
-        lookupCaller: recordAccessContext ? {
-          brand: recordAccessContext.brand,
-          portal: recordAccessContext.portal ?? this.input.config.auth?.defaultPortal ?? '',
-          user: recordAccessContext.user,
-          roles: recordAccessContext.user.roles,
-        } : undefined,
+        lookupCaller: recordAccessContext
+          ? {
+              brand: recordAccessContext.brand,
+              portal: recordAccessContext.portal ?? this.input.config.auth?.defaultPortal ?? '',
+              user: recordAccessContext.user,
+              roles: recordAccessContext.user.roles,
+            }
+          : undefined,
         resolveReferences: preview ? 'flat' : undefined,
         includeHistoricalValues: recordMetadata !== null && recordMetadata !== undefined,
         resolveDeferredCheckboxDetails: formMode === 'view' || options.suppressRelatedResolution,

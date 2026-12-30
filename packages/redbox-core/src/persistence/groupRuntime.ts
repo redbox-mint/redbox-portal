@@ -61,7 +61,7 @@ export function definePersistenceGroup<T extends object>(
   name: string,
   create: (app: PersistenceOwner) => Promise<T>,
   failure?: (error: unknown, method: string) => never
-): { initialize(app: PersistenceOwner): Promise<void>; get(app?: PersistenceOwner): T } {
+): { initialize: (app: PersistenceOwner) => Promise<void>; get: (app?: PersistenceOwner) => T } {
   return {
     async initialize(app) {
       const state = stateFor(app, name);

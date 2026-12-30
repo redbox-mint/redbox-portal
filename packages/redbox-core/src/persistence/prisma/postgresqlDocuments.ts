@@ -73,11 +73,8 @@ export function postgresqlDocuments<Name extends string>(
   };
   const failed = (collection: Name, error: unknown): never => {
     const key = uniqueKeys[collection];
-    return documentError(
-      error,
-      [collection + '_pkey', ...(typeof key === 'string' ? [collection + '_' + key + '_key'] : (key ?? []))],
-      duplicateMessage
-    );
+    const constraints = typeof key === 'string' ? [collection + '_' + key + '_key'] : (key ?? []);
+    return documentError(error, [collection + '_pkey'].concat(constraints), duplicateMessage);
   };
   const listPage = async (collection: Name, criteria: DefinitionValues, page: PostgresqlDocumentPage = {}) => {
     const query = new PostgresqlPredicates();
@@ -193,7 +190,7 @@ export function postgresqlDocuments<Name extends string>(
   return {
     documents,
     listPage,
-    async count(collection: Name, criteria: DefinitionValues) {
+    count: async (collection: Name, criteria: DefinitionValues) => {
       const query = new PostgresqlPredicates();
       const where = query.where(criteria, name => field(collection, name));
       const rows = await postgresqlRows<{ total: number }>(

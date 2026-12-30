@@ -25,7 +25,7 @@ export interface GenerationInputs {
   };
   log: Pick<ILogger, 'verbose' | 'warn'>;
   repository: GenerationRepository;
-  user(id: string, brandId?: string): Promise<UserModel | null>;
+  user: (id: string, brandId?: string) => Promise<UserModel | null>;
   branding: { getBrandById(id: string): BrandingModel };
   translation: { t(key: string, options?: undefined, language?: string, brand?: string): string };
   forms: Pick<Forms, 'getFormByName' | 'listForms' | 'buildClientFormConfig'>;

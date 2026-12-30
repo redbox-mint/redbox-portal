@@ -1,6 +1,5 @@
 import { normalizeRelatedReferences } from './references.js';
 import lodash from 'lodash';
-const { cloneDeep, set, toPath } = lodash;
 import { firstValueFrom } from 'rxjs';
 import type { RecordModel } from '../model/index.js';
 import type { RecordsService, RelatedMetadataOperationOptions } from '../RecordsService.js';
@@ -36,7 +35,7 @@ export async function relatedHttpCandidate(
       throw new RelatedHttpError(404);
     if (!(await bounded(async () => service.hasViewAccess(brand, user, roles, root)))) throw new RelatedHttpError(403);
     loadedRoot = root;
-    root = cloneDeep(root);
+    root = lodash.cloneDeep(root);
   } else {
     const type = await bounded(() => firstValueFrom(lookup.recordTypes.get(brand, input.recordType!)));
     if (!type) throw new RelatedHttpError(400);
@@ -66,7 +65,7 @@ export async function relatedHttpCandidate(
   for (const [id, value] of Object.entries(input.references ?? {})) {
     if (!input.relations.includes(id)) throw new RelatedHttpError(400);
     const relation = relations.find(item => item.id === id)!;
-    const tokens = toPath(relation.localField!);
+    const tokens = lodash.toPath(relation.localField!);
     if (
       tokens[0] !== 'metadata' ||
       tokens.length < 2 ||
@@ -74,7 +73,7 @@ export async function relatedHttpCandidate(
     )
       throw new RelatedHttpError(500);
     if (normalizeRelatedReferences(value, relation.oidProperty).invalidIndices.length) throw new RelatedHttpError(400);
-    set(root, tokens, cloneDeep(value));
+    lodash.set(root, tokens, lodash.cloneDeep(value));
   }
   return bounded(async () => ({ root, options: { loadedRoot, startedAt } }));
 }

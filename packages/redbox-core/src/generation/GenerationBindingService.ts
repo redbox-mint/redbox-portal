@@ -1,3 +1,4 @@
+import { configText } from '../forms/config-text.js';
 import { authorizeRun } from './authorize-run.js';
 import type { GenerationDependencies } from './dependencies.js';
 import type {
@@ -69,11 +70,13 @@ export class GenerationBindingService {
     }
     if (
       input.sourceRecordType &&
-      (!input.sourceRelationship?.metadataPointer || !String(input.sourceRelationship.metadataPointer).startsWith('/'))
+      (!input.sourceRelationship?.metadataPointer ||
+        !configText(input.sourceRelationship.metadataPointer).startsWith('/'))
     ) {
       throw new GenerationError('GENERATION_PROFILE_INVALID', 'Generation source relationship mapping is invalid');
     }
-    if (input.sourceRelationship?.metadataPointer) decodeJsonPointer(String(input.sourceRelationship.metadataPointer));
+    if (input.sourceRelationship?.metadataPointer)
+      decodeJsonPointer(configText(input.sourceRelationship.metadataPointer));
     for (const mapping of input.sourceValueMappings ?? []) {
       decodeJsonPointer(mapping.sourceMetadataPointer);
       decodeJsonPointer(mapping.targetMetadataPointer);
@@ -82,7 +85,7 @@ export class GenerationBindingService {
     if (!profile) throw new GenerationError('GENERATION_PROFILE_INVALID', 'Generation binding profile was not found');
     const profileService = this.input.profiles;
     const profileVersion = await profileService.resolvePublished(brandId, input.profileId);
-    const sourceSlotId = String(input.sourceRelationship?.sourceSlotId ?? '');
+    const sourceSlotId = configText(input.sourceRelationship?.sourceSlotId, '');
     const sourceSlot = profileVersion.definition.sourceSlots.find(slot => slot.id === sourceSlotId);
     if (
       !input.allowedRoles.length ||
@@ -154,7 +157,7 @@ export class GenerationBindingService {
           id: binding.key,
           bindingKey: binding.key,
           kind: 'generation.launch',
-          labelKey: String(action.labelKey ?? 'generation-action-create'),
+          labelKey: configText(action.labelKey, 'generation-action-create'),
           helpTextKey: typeof action.helpTextKey === 'string' ? action.helpTextKey : undefined,
           icon: typeof action.icon === 'string' ? action.icon : undefined,
           placement: typeof action.placement === 'string' ? action.placement : undefined,
@@ -192,7 +195,7 @@ export class GenerationBindingService {
         const profile = await profileService.resolvePublished(actor.brandId, binding.profileId);
         const allowDocumentsOnly =
           !!profile.definition.documentSources && profile.definition.sourceSlots.every(slot => slot.required === false);
-        const sourcePointer = String(binding.sourceRelationship?.metadataPointer ?? '').trim();
+        const sourcePointer = configText(binding.sourceRelationship?.metadataPointer, '').trim();
         if (!sourcePointer.startsWith('/') && !allowDocumentsOnly) continue;
         if (sourcePointer) decodeJsonPointer(sourcePointer);
         launches.push({
@@ -273,7 +276,7 @@ export class GenerationBindingService {
     sourceOid: string
   ): GenerationRuntimeSession['initialValues'] {
     if (!sourceOid) return [];
-    const pointer = String(binding.sourceRelationship?.metadataPointer ?? '');
+    const pointer = configText(binding.sourceRelationship?.metadataPointer, '');
     if (!pointer.startsWith('/'))
       throw new GenerationError('GENERATION_PROFILE_INVALID', 'Generation relationship mapping is invalid');
     decodeJsonPointer(pointer);

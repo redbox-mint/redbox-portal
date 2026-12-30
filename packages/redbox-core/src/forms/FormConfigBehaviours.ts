@@ -1,3 +1,4 @@
+import { configText } from './config-text.js';
 import {
   FormBehaviourActionType,
   FormBehaviourProcessorType,
@@ -24,44 +25,73 @@ export interface FormBehaviourIndex {
 
 const changeEvent = '::field.value.changed';
 const readyEvent = '::form.definition.ready';
-const reservedNames = new Set(['value', 'event', 'formData', 'requestParams', 'runtimeContext', 'querySource',
-  '__proto__', 'constructor', 'prototype']);
+const reservedNames = new Set([
+  'value',
+  'event',
+  'formData',
+  'requestParams',
+  'runtimeContext',
+  'querySource',
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 const processorTypes = new Set<string>(Object.values(FormBehaviourProcessorType));
 const actionTypes = new Set<string>(Object.values(FormBehaviourActionType));
 const pathKinds = new Set(['componentJsonPointer', 'jsonata', 'logical']);
 const exactPointer = /^\/(?:[^~]|~[01])+$/;
 const readonlyTargets = new Set(['field.disabled', 'model.disabled', 'layout.disabled', 'component.disabled']);
-const optionsClasses = new Set(['DropdownInputComponent', 'RadioInputComponent', 'CheckboxInputComponent', 'CheckboxTreeComponent']);
+const optionsClasses = new Set([
+  'DropdownInputComponent',
+  'RadioInputComponent',
+  'CheckboxInputComponent',
+  'CheckboxTreeComponent',
+]);
 
 function literal(text: unknown): unknown {
   if (typeof text !== 'string') return;
-  try { return JSON.parse(text); } catch { return undefined; }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 function shapeMismatch(kind: RuleValueKind, value: unknown): boolean {
   if (kind === 'code-list') return !Array.isArray(value) || !value.every(item => typeof item === 'string');
-  if (kind === 'tree') return !Array.isArray(value) || !value.every(item => formObject(item) && typeof item.notation === 'string');
+  if (kind === 'tree')
+    return !Array.isArray(value) || !value.every(item => formObject(item) && typeof item.notation === 'string');
   if (kind === 'date') return typeof value !== 'string' || (value !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(value));
   return typeof value !== kind || (kind === 'number' && !Number.isFinite(value));
 }
 
 const shapeNames: Record<RuleValueKind, string> = {
-  string: 'text', number: 'a number', boolean: 'a yes or no answer', date: 'a calendar date',
-  'code-list': 'a list of choices', tree: 'a list of tree choices',
+  string: 'text',
+  number: 'a number',
+  boolean: 'a yes or no answer',
+  date: 'a calendar date',
+  'code-list': 'a list of choices',
+  tree: 'a list of tree choices',
 };
 
 function fixedOptions(node: Row): Set<string> | undefined {
   if (!formObject(node.component) || !optionsClasses.has(String(node.component.class))) return;
   const config = node.component.config;
-  if (!formObject(config) || config.vocabRef || !Array.isArray(config.options) || !config.options.length ||
-      (Array.isArray(node.expressions) && node.expressions.some(rule => formObject(rule?.config) && rule.config.target === 'component.options')))
+  if (
+    !formObject(config) ||
+    config.vocabRef ||
+    !Array.isArray(config.options) ||
+    !config.options.length ||
+    (Array.isArray(node.expressions) &&
+      node.expressions.some(rule => formObject(rule?.config) && rule.config.target === 'component.options'))
+  )
     return;
   const tree = node.component.class === 'CheckboxTreeComponent';
   const choices = new Set<string>();
   const collect = (options: unknown[]) => {
     for (const option of options) {
       if (!formObject(option) || option.disabled === true) continue;
-      const code = tree ? checkboxTreeStoredCode(option) : String(option.value ?? '');
+      const code = tree ? checkboxTreeStoredCode(option) : configText(option.value, '');
       if (code) choices.add(code);
       if (Array.isArray(option.children)) collect(option.children);
     }
@@ -105,16 +135,23 @@ export function analyseFormBehaviours(
   label: (pointer: string, node: Row) => string,
   answerKinds?: Record<string, string>,
   only?: number,
-  projected?: ReadonlySet<string>,
+  projected?: ReadonlySet<string>
 ): FormBehaviourIndex {
   const result: FormBehaviourIndex = { uses: {}, unresolved: false };
   if (form.behaviours === undefined) return result;
   if (!Array.isArray(form.behaviours)) {
-    findings.push({ code: 'behaviour-invalid-shape', pointer: '/behaviours', severity: 'warning', message: 'Review the behaviours list in form JSON.' });
+    findings.push({
+      code: 'behaviour-invalid-shape',
+      pointer: '/behaviours',
+      severity: 'warning',
+      message: 'Review the behaviours list in form JSON.',
+    });
     return result;
   }
   const nodes = new Map<string, Row>();
-  walkFormConfig(form, (node, at, slot) => { if (slot) nodes.set(at, node); });
+  walkFormConfig(form, (node, at, slot) => {
+    if (slot) nodes.set(at, node);
+  });
   const knownEvents = new Map<string, string[]>();
   const knownAnswers = new Map<string, string[]>();
   const add = (map: Map<string, string[]>, key: string, owner: string) => {
@@ -133,13 +170,19 @@ export function analyseFormBehaviours(
   for (const [position, behaviour] of form.behaviours.entries()) {
     if (only !== undefined && only !== position) continue;
     const owner = '/behaviours/' + position;
-    const name = formObject(behaviour) && typeof behaviour.name === 'string' && behaviour.name.trim()
-      ? behaviour.name : 'Behaviour ' + (position + 1);
+    const name =
+      formObject(behaviour) && typeof behaviour.name === 'string' && behaviour.name.trim()
+        ? behaviour.name
+        : 'Behaviour ' + (position + 1);
     names.set(position, name);
-    const issue = (at: string, code: string, message: string, blocking = true) => findings.push({
-      owner, pointer: owner + at, code: 'behaviour-' + code,
-      severity: only !== undefined && blocking ? 'error' : 'warning', message: `“${name}” ${message}`,
-    });
+    const issue = (at: string, code: string, message: string, blocking = true) =>
+      findings.push({
+        owner,
+        pointer: owner + at,
+        code: 'behaviour-' + code,
+        severity: only !== undefined && blocking ? 'error' : 'warning',
+        message: `“${name}” ${message}`,
+      });
     if (!formObject(behaviour)) {
       issue('', 'invalid-shape', 'needs a behaviour object.');
       continue;
@@ -153,9 +196,15 @@ export function analyseFormBehaviours(
         return;
       }
       for (const field of available) {
-        const entries = result.uses[field] ??= [];
+        const entries = (result.uses[field] ??= []);
         if (!entries.some(entry => entry.pointer === owner + at && entry.relation === kind)) {
-          entries.push({ pointer: owner + at, name, relation: kind, paused: behaviour.enabled === false, fallback: at.startsWith('/onError/') });
+          entries.push({
+            pointer: owner + at,
+            name,
+            relation: kind,
+            paused: behaviour.enabled === false,
+            fallback: at.startsWith('/onError/'),
+          });
         }
       }
     }
@@ -180,7 +229,10 @@ export function analyseFormBehaviours(
       issue('/enabled', 'invalid-shape', 'needs an enabled or paused status.');
     if (behaviour.runOnFormReady !== undefined && typeof behaviour.runOnFormReady !== 'boolean')
       issue('/condition', 'invalid-shape', 'has an invalid setting for when the form opens.');
-    if (behaviour.debounceMs !== undefined && (!Number.isSafeInteger(behaviour.debounceMs) || Number(behaviour.debounceMs) < 0))
+    if (
+      behaviour.debounceMs !== undefined &&
+      (!Number.isSafeInteger(behaviour.debounceMs) || Number(behaviour.debounceMs) < 0)
+    )
       issue('/debounceMs', 'invalid-shape', 'needs a nonnegative whole number for the wait.');
     const condition = behaviour.condition;
     const conditionKind = behaviour.conditionKind;
@@ -192,11 +244,17 @@ export function analyseFormBehaviours(
       if (condition.endsWith(changeEvent) && exactPointer.test(path) && !path.includes('*')) {
         const matches = knownEvents.get(path)?.filter(field => !!index.sources[field]?.data);
         const available = projected && matches?.filter(field => projected.has(field));
-        if (!matches?.length && !/\/\d+(?:\/|$)/.test(path)) issue('/condition', 'source-missing', 'needs a new source field. Its field was removed or cannot announce a change.');
-        else if (projected && matches?.length && !available?.length) issue('/condition', 'source-unavailable', 'has a source unavailable in Edit for the selected roles.');
+        if (!matches?.length && !/\/\d+(?:\/|$)/.test(path))
+          issue(
+            '/condition',
+            'source-missing',
+            'needs a new source field. Its field was removed or cannot announce a change.'
+          );
+        else if (projected && matches?.length && !available?.length)
+          issue('/condition', 'source-unavailable', 'has a source unavailable in Edit for the selected roles.');
         relation(matches, '/condition', 'Starts here');
         source = (available ?? matches)?.length === 1 ? (available ?? matches)![0] : undefined;
-        if (behaviour.enabled !== false) starters.set(path, [...starters.get(path) ?? [], position]);
+        if (behaviour.enabled !== false) starters.set(path, [...(starters.get(path) ?? []), position]);
       } else if (condition !== readyEvent) result.unresolved = true;
     } else issue('/condition', 'invalid-shape', 'has an unrecognised condition type.');
 
@@ -238,12 +296,17 @@ export function analyseFormBehaviours(
         }
         const cfg = at + '/config';
         if (step.type === 'runTemplate' || step.type === 'jsonataTransform') {
-          if (typeof config.template !== 'string' || !config.template.trim()) issue(cfg + '/template', 'invalid-shape', 'needs a formula for this step.');
+          if (typeof config.template !== 'string' || !config.template.trim())
+            issue(cfg + '/template', 'invalid-shape', 'needs a formula for this step.');
           else references(config.template, cfg + '/template');
           if (step.type === 'jsonataTransform' && config.template !== '$trim(value)') processedKind = undefined;
           if (step.type === 'runTemplate') {
-            if (config.resultKey !== undefined && (typeof config.resultKey !== 'string' ||
-                !/^[A-Za-z_]\w*$/.test(config.resultKey) || reservedNames.has(config.resultKey)))
+            if (
+              config.resultKey !== undefined &&
+              (typeof config.resultKey !== 'string' ||
+                !/^[A-Za-z_]\w*$/.test(config.resultKey) ||
+                reservedNames.has(config.resultKey))
+            )
               issue(cfg + '/resultKey', 'invalid-shape', 'needs a valid, non-reserved formula result name.');
             if (config.applyResults === true) result.unresolved = true;
             else if (config.resultKey === undefined) processedKind = undefined;
@@ -271,22 +334,34 @@ export function analyseFormBehaviours(
           }
           const target = ui ? entry.target : 'model.value';
           const group = target === 'form.enabledValidationGroups';
-          const pathRow = type === 'setUIProperties' && !Object.hasOwn(entry, 'fieldPath') && !Object.hasOwn(entry, 'hasFieldPathTemplate') ? config : entry;
+          const pathRow =
+            type === 'setUIProperties' &&
+            !Object.hasOwn(entry, 'fieldPath') &&
+            !Object.hasOwn(entry, 'hasFieldPathTemplate')
+              ? config
+              : entry;
           const path = emits ? entry.fieldId : pathRow.fieldPath;
-          const pathKind = emits ? 'componentJsonPointer' : pathRow.fieldPathKind ?? 'componentJsonPointer';
+          const pathKind = emits ? 'componentJsonPointer' : (pathRow.fieldPathKind ?? 'componentJsonPointer');
           const pathAt = rowAt + (emits ? '/fieldId' : '/fieldPath');
-          if (emits && (entry.eventType !== 'field.value.changed' || typeof entry.sourceId !== 'string' || !entry.sourceId))
+          if (
+            emits &&
+            (entry.eventType !== 'field.value.changed' || typeof entry.sourceId !== 'string' || !entry.sourceId)
+          )
             issue(rowAt, 'invalid-shape', 'needs an answer-change announcement and its source.');
-          if (!pathKinds.has(String(pathKind)) || (pathKind === 'logical' && list === 'onError')) {
+          if (!pathKinds.has(configText(pathKind)) || (pathKind === 'logical' && list === 'onError')) {
             issue(pathAt, 'invalid-shape', 'uses a field path that is unavailable in this step.');
             continue;
           }
-          if (entry.valueTemplate !== undefined && (typeof entry.valueTemplate !== 'string' || !entry.valueTemplate.trim()))
+          if (
+            entry.valueTemplate !== undefined &&
+            (typeof entry.valueTemplate !== 'string' || !entry.valueTemplate.trim())
+          )
             issue(rowAt + '/valueTemplate', 'invalid-shape', 'needs a value formula.');
           else references(entry.valueTemplate, rowAt + '/valueTemplate');
           if (pathKind === 'jsonata') {
             result.unresolved = true;
-            if (typeof path !== 'string' || !path.trim()) issue(pathAt, 'invalid-shape', 'needs a destination formula.');
+            if (typeof path !== 'string' || !path.trim())
+              issue(pathAt, 'invalid-shape', 'needs a destination formula.');
             else references(path, pathAt);
             continue;
           }
@@ -297,9 +372,11 @@ export function analyseFormBehaviours(
           }
           const matches = knownEvents.get(path);
           if (pathKind === 'logical') {
-            const repeatable = /\/\d+(?:\/|$)/.test(path) && Object.values(index.sources).some(
-              source => source.repeatable && path.startsWith(source.event + '/'));
-            if (!repeatable) issue(pathAt, 'invalid-shape', 'uses a logical path that does not identify a repeatable row.');
+            const repeatable =
+              /\/\d+(?:\/|$)/.test(path) &&
+              Object.values(index.sources).some(source => source.repeatable && path.startsWith(source.event + '/'));
+            if (!repeatable)
+              issue(pathAt, 'invalid-shape', 'uses a logical path that does not identify a repeatable row.');
             else result.unresolved = true;
             continue;
           }
@@ -307,13 +384,18 @@ export function analyseFormBehaviours(
           const available = projected && fields?.filter(field => projected.has(field));
           if (!fields?.length) {
             if (/\/\d+(?:\/|$)/.test(path)) result.unresolved = true;
-            else issue(pathAt, 'target-missing', 'needs a new destination. Its field was removed or has no answer control.');
+            else
+              issue(
+                pathAt,
+                'target-missing',
+                'needs a new destination. Its field was removed or has no answer control.'
+              );
           } else if (projected && !available?.length) {
             issue(pathAt, 'target-unavailable', 'has a destination unavailable for the selected roles and form modes.');
           }
           const kind = emits ? 'Announces change' : target === 'model.value' ? 'Fills answer' : 'Changes field display';
           relation(fields, pathAt, kind);
-          if (behaviour.enabled !== false && (emits || ui && target === 'model.value')) {
+          if (behaviour.enabled !== false && (emits || (ui && target === 'model.value'))) {
             const notificationPath = emits && entry.sourceId !== '*' ? String(entry.sourceId) : path;
             announcements.push({ index: position, path: notificationPath, pointer: owner + pathAt, name });
           }
@@ -329,25 +411,66 @@ export function analyseFormBehaviours(
           const mapping = typeof formula === 'string' ? generatedValues(formula) : undefined;
           const supplied = mapping?.map(item => item.value) ?? (literalValue !== undefined ? [literalValue] : []);
           const valueAt = rowAt + (formula === undefined && ui ? '/value' : '/valueTemplate');
-          if (typeof target === 'string' && readonlyTargets.has(target) && literalValue === true && answerKinds?.[resolved[0]] !== 'calculated') {
+          if (
+            typeof target === 'string' &&
+            readonlyTargets.has(target) &&
+            literalValue === true &&
+            answerKinds?.[resolved[0]] !== 'calculated'
+          ) {
             const pointer = owner + rowAt + '/target';
             const repair = { owner: resolved[0], changes: [{ pointer, before: target, after: 'field.readonly' }] };
-            findings.push({ owner, pointer, severity: 'warning', code: 'behaviour-disabled-stored-answer', fix: 'make-read-only',
-              repair, message: `“${caption}” stores an answer. Disabling it in “${name}” can leave its answer out when saving. Use Read-only instead.` });
+            findings.push({
+              owner,
+              pointer,
+              severity: 'warning',
+              code: 'behaviour-disabled-stored-answer',
+              fix: 'make-read-only',
+              repair,
+              message: `“${caption}” stores an answer. Disabling it in “${name}” can leave its answer out when saving. Use Read-only instead.`,
+            });
           }
-          const targetKind = ui && target !== 'model.value' ? (typeof target === 'string' && /\.(?:visible|readonly|disabled)$/.test(target) ? 'boolean' : undefined) : ruleValueKind(field);
-          if (targetKind && (supplied.some(value => shapeMismatch(targetKind, value)) ||
-              (formula === undefined && !ui && processedKind && processedKind !== targetKind))) {
-            issue(valueAt, 'wrong-value', `supplies the wrong answer type. “${caption}” expects ${shapeNames[targetKind]}.`);
-          } else if ((choices && supplied.some(value => [value].flat().some(code => typeof code === 'string' && code !== '' && !choices.has(code)))) ||
-              (sourceChoices && mapping?.some(item => typeof item.code === 'string' && !sourceChoices.has(item.code)))) {
+          const targetKind =
+            ui && target !== 'model.value'
+              ? typeof target === 'string' && /\.(?:visible|readonly|disabled)$/.test(target)
+                ? 'boolean'
+                : undefined
+              : ruleValueKind(field);
+          if (
+            targetKind &&
+            (supplied.some(value => shapeMismatch(targetKind, value)) ||
+              (formula === undefined && !ui && processedKind && processedKind !== targetKind))
+          ) {
+            issue(
+              valueAt,
+              'wrong-value',
+              `supplies the wrong answer type. “${caption}” expects ${shapeNames[targetKind]}.`
+            );
+          } else if (
+            (choices &&
+              supplied.some(value =>
+                [value].flat().some(code => typeof code === 'string' && code !== '' && !choices.has(code))
+              )) ||
+            (sourceChoices && mapping?.some(item => typeof item.code === 'string' && !sourceChoices.has(item.code)))
+          ) {
             issue(valueAt, 'wrong-option', `uses a choice unavailable for “${caption}”.`);
           }
-          if (only === undefined && target && !emits && behaviour.enabled !== false && Array.isArray(field.expressions)) {
+          if (
+            only === undefined &&
+            target &&
+            !emits &&
+            behaviour.enabled !== false &&
+            Array.isArray(field.expressions)
+          ) {
             for (const [ruleIndex, rule] of field.expressions.entries()) {
               if (!formObject(rule) || !formObject(rule.config) || rule.config.target !== target) continue;
-              findings.push({ owner, pointer: owner + pathAt, related: resolved[0] + '/expressions/' + ruleIndex,
-                severity: 'warning', code: 'behaviour-rule-writer', message: `“${name}” and rule “${rule.name ?? 'Rule ' + (ruleIndex + 1)}” change the same state on “${caption}”. The behaviour runs on its trigger and the rule on its own condition.` });
+              findings.push({
+                owner,
+                pointer: owner + pathAt,
+                related: resolved[0] + '/expressions/' + ruleIndex,
+                severity: 'warning',
+                code: 'behaviour-rule-writer',
+                message: `“${name}” and rule “${configText(rule.name, 'Rule ' + (ruleIndex + 1))}” change the same state on “${caption}”. The behaviour runs on its trigger and the rule on its own condition.`,
+              });
             }
           }
         }
@@ -364,7 +487,7 @@ function addCycleFindings(
   starters: Map<string, number[]>,
   announcements: Array<{ index: number; path: string; pointer: string; name: string }>,
   names: Map<number, string>,
-  findings: FormConfigFinding[],
+  findings: FormConfigFinding[]
 ): void {
   const notifying = new Map<string, Set<string>>();
   for (const [field, dependents] of Object.entries(index.uses)) {
@@ -377,7 +500,7 @@ function addCycleFindings(
       const to = index.sources[owner]?.event;
       if (to && rule?.config?.target === 'model.value') {
         let targets = notifying.get(from);
-        if (!targets) notifying.set(from, targets = new Set());
+        if (!targets) notifying.set(from, (targets = new Set()));
         targets.add(to);
       }
     }
@@ -391,14 +514,19 @@ function addCycleFindings(
       seen.add(path);
       for (const target of notifying.get(path) ?? []) pending.push(target);
     }
-    const destinations = [...new Set([...seen].flatMap(path => [...starters].flatMap(([trigger, ids]) =>
-      path === trigger || path.startsWith(trigger + '/') ? ids : [])))];
+    const destinations = [
+      ...new Set(
+        [...seen].flatMap(path =>
+          [...starters].flatMap(([trigger, ids]) => (path === trigger || path.startsWith(trigger + '/') ? ids : []))
+        )
+      ),
+    ];
     return { ...announcement, destinations };
   });
   const graph = new Map<number, Set<number>>();
   for (const edge of edges) {
     let targets = graph.get(edge.index);
-    if (!targets) graph.set(edge.index, targets = new Set());
+    if (!targets) graph.set(edge.index, (targets = new Set()));
     for (const id of edge.destinations) targets.add(id);
   }
   // Tarjan's algorithm assigns each behaviour to its strongly connected component.
@@ -432,10 +560,16 @@ function addCycleFindings(
   for (const edge of edges) {
     const recipient = edge.destinations.find(id => components.get(id) === components.get(edge.index));
     if (recipient === undefined) continue;
-    findings.push({ severity: 'warning', code: 'behaviour-circular-trigger', owner: '/behaviours/' + edge.index,
-      pointer: edge.pointer, related: '/behaviours/' + recipient + '/condition',
-      message: recipient === edge.index
-        ? `“${edge.name}” can announce a change that starts it again. ReDBox stops repeats within the same event chain.`
-        : `“${edge.name}” and “${names.get(recipient)}” can trigger a cycle. ReDBox stops repeats within the same event chain.` });
+    findings.push({
+      severity: 'warning',
+      code: 'behaviour-circular-trigger',
+      owner: '/behaviours/' + edge.index,
+      pointer: edge.pointer,
+      related: '/behaviours/' + recipient + '/condition',
+      message:
+        recipient === edge.index
+          ? `“${edge.name}” can announce a change that starts it again. ReDBox stops repeats within the same event chain.`
+          : `“${edge.name}” and “${names.get(recipient)}” can trigger a cycle. ReDBox stops repeats within the same event chain.`,
+    });
   }
 }

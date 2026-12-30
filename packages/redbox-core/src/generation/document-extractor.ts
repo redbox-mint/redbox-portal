@@ -21,7 +21,7 @@ export async function extractGenerationDocument(
   if (!bytes.length || bytes.length > Math.min(policy.maxFileBytes, limits.maxFileBytes)) {
     throw new GenerationError('GENERATION_DOCUMENT_LIMIT', 'Document exceeds its upload limit');
   }
-  const name = [...(filename.split(/[\\/]/).at(-1) ?? '')]
+  const name = Array.from(filename.split(/[\\/]/).at(-1) ?? '')
     .filter(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127)
     .join('')
     .slice(0, 150);

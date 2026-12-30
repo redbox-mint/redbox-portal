@@ -1,3 +1,4 @@
+import { configText } from '../forms/config-text.js';
 import {
   FormPathHelper,
   FormConfig,
@@ -38,7 +39,7 @@ export function profileFormFields(form: FormConfigFrame, translate: (text: strin
       const config = item.component?.config ?? {};
       const layout = item.layout?.config ?? {};
       const tokens = [...parents, ...FormPathHelper.metadataTokensForComponent(raw as FormComponentDefinitionOutline)];
-      const rawLabel = String(layout.label ?? config.label ?? 'ai-profiles-unnamed-field');
+      const rawLabel = configText(layout.label ?? config.label, 'ai-profiles-unnamed-field');
       const translated = translate(rawLabel);
       const label =
         plainText(

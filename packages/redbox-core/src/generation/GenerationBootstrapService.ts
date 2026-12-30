@@ -14,6 +14,7 @@ type Manifest = {
   key: string;
   name: string;
   description?: string;
+  documents?: Array<Partial<GenerationKnowledgeDocumentInput> & { file?: string }>;
   [key: string]: unknown;
 } & Partial<GenerationModelDeploymentAttributes> &
   Partial<GenerationBindingAttributes> &
@@ -171,7 +172,7 @@ export class GenerationBootstrapService {
     );
     if (!collection) throw new Error('Knowledge collection could not be created');
     const docs = await Promise.all(
-      ((manifest.documents ?? []) as Array<Record<string, unknown>>).map(async (doc, ordinal) => {
+      (manifest.documents ?? []).map(async (doc, ordinal) => {
         const relative = String(doc.file ?? '');
         const resolved = path.resolve(root, relative);
         if (!relative || !resolved.startsWith(`${root}${path.sep}`)) throw new Error('Knowledge file path is invalid');

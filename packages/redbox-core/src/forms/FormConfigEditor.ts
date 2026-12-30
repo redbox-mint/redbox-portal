@@ -1,3 +1,4 @@
+import { configText } from './config-text.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -30,9 +31,23 @@ import { analyseFormAnswerEditing, hasCalculatedAnswerCandidate } from './FormCo
 import type { FormAnswerKind } from '@researchdatabox/sails-ng-common';
 import { ConstructFormConfigVisitor } from '../visitor/construct.visitor.js';
 import type { Forms } from './Forms.js';
-import { collectFormPresentations, constructionFinding, inspectFormProjection, projectedConstructionFailures, projectedDuplicateNames, type FormPresentations } from './FormConfigConstruction.js';
+import {
+  collectFormPresentations,
+  constructionFinding,
+  inspectFormProjection,
+  projectedConstructionFailures,
+  projectedDuplicateNames,
+  type FormPresentations,
+} from './FormConfigConstruction.js';
 import { assertJsonValue } from '../persistence/cache/validation.js';
-import { formObject, formTranslationKey, lintFormConfig, preventsFormConfigPreview, walkFormConfig, type FormConfigFinding } from './FormConfigLint.js';
+import {
+  formObject,
+  formTranslationKey,
+  lintFormConfig,
+  preventsFormConfigPreview,
+  walkFormConfig,
+  type FormConfigFinding,
+} from './FormConfigLint.js';
 import type { RecordValidation } from './RecordValidation.js';
 import { simulationChoiceFields } from './FormConfigSimulationChoices.js';
 import type { PreviewLimitations } from './record-form-preview-policy.js';
@@ -40,11 +55,21 @@ import { unavailableRuleChoice, type RuleChoiceCheck } from './FormConfigRequire
 import { analyseFormBehaviours } from './FormConfigBehaviours.js';
 import type { FormRuleIndex } from './FormConfigRules.js';
 import type { RuleTemplateCompileInput } from '../visitor/template.visitor.js';
-import { behaviourCompileFindings, draftCompiler, draftSchemaFindings, projectedCompileFindings } from './FormConfigDraftAuthority.js';
+import {
+  behaviourCompileFindings,
+  draftCompiler,
+  draftSchemaFindings,
+  projectedCompileFindings,
+} from './FormConfigDraftAuthority.js';
 import { DataValueFormConfigVisitor } from '../visitor/data-value.visitor.js';
 import { VocabInlineFormConfigVisitor, type InlineVocabularyInput } from './VocabInlineFormConfigVisitor.js';
 import { isArrangementPreflight, preflightFormArrangement } from './FormConfigArrangement.js';
-import { componentCatalog, modelConfigKeys, validatorCatalog, vocabularyChoiceComponents } from './FormConfigCatalog.js';
+import {
+  componentCatalog,
+  modelConfigKeys,
+  validatorCatalog,
+  vocabularyChoiceComponents,
+} from './FormConfigCatalog.js';
 
 import { layoutSettings } from './FormConfigSettings.js';
 import { sanitizeNewFormContent } from './FormConfigContent.js';
@@ -81,7 +106,10 @@ export interface FormConfigEditorInput {
   log: ILogger;
   validators: FormValidatorDefinition[];
   vocabulary: InlineVocabularyInput & {
-    list(brandId: string, includeCounts?: boolean): Promise<Array<{ id: string; name: string; slug: string; count?: number }>>;
+    list(
+      brandId: string,
+      includeCounts?: boolean
+    ): Promise<Array<{ id: string; name: string; slug: string; count?: number }>>;
   };
   translationExists(key: string, locale: string, brand: string): boolean;
   reusableFormDefinitions?: ReusableFormDefinitions;
@@ -145,19 +173,27 @@ export class FormConfigEditor {
       this.input.vocabulary.list(brand.id, true),
     ]);
     const reusable = this.input.reusableFormDefinitions ?? {};
-    const vocabularyProviders = await Promise.all(vocabularies.map(async vocabulary => ({
-      ...vocabulary,
-      vocabularySearch: await vocabularyLookupSearch(this.input.vocabulary, brand.name ?? 'default', vocabulary.slug).catch(() => undefined),
-    })));
+    const vocabularyProviders = await Promise.all(
+      vocabularies.map(async vocabulary => ({
+        ...vocabulary,
+        vocabularySearch: await vocabularyLookupSearch(
+          this.input.vocabulary,
+          brand.name ?? 'default',
+          vocabulary.slug
+        ).catch(() => undefined),
+      }))
+    );
     const reusableNames = Object.keys(reusable).sort();
-    const reusableFields = Object.fromEntries(reusableNames.flatMap(name => {
-      try {
-        const fields = inspectSharedFields(reusable, name, this.input.log);
-        return fields.length ? [[name, fields] as const] : [];
-      } catch {
-        return [];
-      }
-    }));
+    const reusableFields = Object.fromEntries(
+      reusableNames.flatMap(name => {
+        try {
+          const fields = inspectSharedFields(reusable, name, this.input.log);
+          return fields.length ? [[name, fields] as const] : [];
+        } catch {
+          return [];
+        }
+      })
+    );
     return {
       forms: forms
         .map(form => this.summary(form, this.input.forms.registeredFormDefault(form.name), workflows))
@@ -173,7 +209,12 @@ export class FormConfigEditor {
       modelConfigKeys,
       reusableNames,
       reusableFields,
-      lookupProviders: await lookupProviderCatalog(brand.id, this.input.lookupConfig, this.input.repository.namedQueries, vocabularyProviders),
+      lookupProviders: await lookupProviderCatalog(
+        brand.id,
+        this.input.lookupConfig,
+        this.input.repository.namedQueries,
+        vocabularyProviders
+      ),
     };
   }
 
@@ -182,7 +223,13 @@ export class FormConfigEditor {
     return this.detail(brand, form, this.input.forms.registeredFormDefault(name), workflows, locale);
   }
 
-  async validate(brand: BrandRow, name: string, configuration: unknown, locale: string, arrangement?: unknown): Promise<FormConfigCheck> {
+  async validate(
+    brand: BrandRow,
+    name: string,
+    configuration: unknown,
+    locale: string,
+    arrangement?: unknown
+  ): Promise<FormConfigCheck> {
     if (arrangement !== undefined) {
       await this.load(brand.id, name);
       if (formObject(arrangement) && arrangement.kind === 'rule-projection')
@@ -192,26 +239,48 @@ export class FormConfigEditor {
       if (!isArrangementPreflight(arrangement)) throw new FormConfigEditorError(400, 'Invalid arrangement preflight.');
       assertJsonValue(configuration);
       assertJsonValue(arrangement.candidate);
-      return { findings: await preflightFormArrangement(
-        configuration, arrangement, this.input.log, this.input.reusableFormDefinitions
-      ), translations: {} };
+      return {
+        findings: await preflightFormArrangement(
+          configuration,
+          arrangement,
+          this.input.log,
+          this.input.reusableFormDefinitions
+        ),
+        translations: {},
+      };
     }
     const [form, workflows] = await Promise.all([this.load(brand.id, name), this.workflows(brand.id)]);
     return this.check(brand, form, configuration, workflows, locale);
   }
 
-  private async checkBehaviour(brand: BrandRow, configuration: unknown, request: Record<string, unknown>, locale: string): Promise<FormConfigCheck> {
+  private async checkBehaviour(
+    brand: BrandRow,
+    configuration: unknown,
+    request: Record<string, unknown>,
+    locale: string
+  ): Promise<FormConfigCheck> {
     assertJsonValue(configuration);
     const index = request.index;
-    if (!formObject(configuration) || !Array.isArray(configuration.behaviours) ||
-        typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= configuration.behaviours.length) {
+    if (
+      !formObject(configuration) ||
+      !Array.isArray(configuration.behaviours) ||
+      typeof index !== 'number' ||
+      !Number.isSafeInteger(index) ||
+      index < 0 ||
+      index >= configuration.behaviours.length
+    ) {
       throw new FormConfigEditorError(400, 'Choose a behaviour in the draft.');
     }
     const findings = await behaviourCompileFindings(configuration, this.input.log, draftCompiler(), index);
     if (findings.length) return { findings, translations: {} };
     const translate = this.translationResolver(locale, brand.name ?? 'default');
     let rules: FormRuleIndex | undefined;
-    lintFormConfig(configuration, String(configuration.name), new Map(), { translate, rules: result => { rules = result; } });
+    lintFormConfig(configuration, configText(configuration.name), new Map(), {
+      translate,
+      rules: result => {
+        rules = result;
+      },
+    });
     if (!rules) return { findings, translations: {} };
     let projected: Set<string> | undefined;
     if (request.roles !== undefined) {
@@ -219,14 +288,26 @@ export class FormConfigEditor {
       if (!Array.isArray(request.roles) || request.roles.some(role => !allowed.has(role)))
         throw new FormConfigEditorError(400, 'Choose roles for this brand.');
       const behaviour = configuration.behaviours[index];
-      const modes: FormModesConfig[] = formObject(behaviour) &&
-        behaviour.condition === '::form.definition.ready' && behaviour.runOnFormReady === true &&
-        (behaviour.conditionKind === undefined || behaviour.conditionKind === 'jsonpointer') ? ['edit', 'view'] : ['edit'];
+      const modes: FormModesConfig[] =
+        formObject(behaviour) &&
+        behaviour.condition === '::form.definition.ready' &&
+        behaviour.runOnFormReady === true &&
+        (behaviour.conditionKind === undefined || behaviour.conditionKind === 'jsonpointer')
+          ? ['edit', 'view']
+          : ['edit'];
       for (const mode of modes) {
         try {
           const form = await this.input.forms.buildClientFormConfig(
-            { ...configuration, behaviours: [] } as unknown as FormConfigFrame, mode, request.roles, {},
-            this.input.reusableFormDefinitions, brand.name ?? 'default', undefined, undefined, true, { preview: true }
+            { ...configuration, behaviours: [] } as unknown as FormConfigFrame,
+            mode,
+            request.roles,
+            {},
+            this.input.reusableFormDefinitions,
+            brand.name ?? 'default',
+            undefined,
+            undefined,
+            true,
+            { preview: true }
           );
           projected ??= new Set<string>();
           walkFormConfig(form as unknown as Record<string, unknown>, (node, _at, slot) => {
@@ -235,13 +316,25 @@ export class FormConfigEditor {
               projected!.add(origin.pointer);
           });
         } catch {
-          findings.push({ owner: '/behaviours/' + index, pointer: '/behaviours/' + index + '/condition',
-            severity: 'warning', code: 'behaviour-projection-unavailable',
-            message: `Check the available fields in Preview. ReDBox could not build the selected role’s ${mode === 'edit' ? 'Edit' : 'View'} form.` });
+          findings.push({
+            owner: '/behaviours/' + index,
+            pointer: '/behaviours/' + index + '/condition',
+            severity: 'warning',
+            code: 'behaviour-projection-unavailable',
+            message: `Check the available fields in Preview. ReDBox could not build the selected role’s ${mode === 'edit' ? 'Edit' : 'View'} form.`,
+          });
         }
       }
     }
-    analyseFormBehaviours(configuration, rules, findings, (_owner, node) => this.behaviourFieldLabel(node, translate), undefined, index, projected);
+    analyseFormBehaviours(
+      configuration,
+      rules,
+      findings,
+      (_owner, node) => this.behaviourFieldLabel(node, translate),
+      undefined,
+      index,
+      projected
+    );
     return { findings, translations: {} };
   }
 
@@ -249,53 +342,105 @@ export class FormConfigEditor {
     const layout = formObject(node.layout) && formObject(node.layout.config) ? node.layout.config : {};
     const component = formObject(node.component) && formObject(node.component.config) ? node.component.config : {};
     const label = layout.label ?? component.label;
-    return typeof label === 'string' ? (translate(label) ?? (label.startsWith('@') ? 'Field' : label))
-      : typeof node.name === 'string' ? node.name : 'Field';
+    return typeof label === 'string'
+      ? (translate(label) ?? (label.startsWith('@') ? 'Field' : label))
+      : typeof node.name === 'string'
+        ? node.name
+        : 'Field';
   }
 
-  private async checkRuleProjection(brand: BrandRow, configuration: unknown, request: Record<string, unknown>): Promise<FormConfigCheck> {
+  private async checkRuleProjection(
+    brand: BrandRow,
+    configuration: unknown,
+    request: Record<string, unknown>
+  ): Promise<FormConfigCheck> {
     assertJsonValue(configuration);
-    if (!formObject(configuration) || typeof configuration.name !== 'string' || !Array.isArray(configuration.componentDefinitions))
+    if (
+      !formObject(configuration) ||
+      typeof configuration.name !== 'string' ||
+      !Array.isArray(configuration.componentDefinitions)
+    )
       throw new FormConfigEditorError(400, 'Invalid form configuration for rule projection.');
     const availableRoles = new Set(brandRoles(brand).map(role => role.name));
     const { roles, sources, target } = request;
-    if (!Array.isArray(roles) || !roles.length || roles.some(role => !availableRoles.has(role)) ||
-        !Array.isArray(sources) || sources.length < 1 || sources.length > 3 ||
-        sources.some(source => !formObject(source) || !Array.isArray(source.path) || !source.path.length ||
+    if (
+      !Array.isArray(roles) ||
+      !roles.length ||
+      roles.some(role => !availableRoles.has(role)) ||
+      !Array.isArray(sources) ||
+      sources.length < 1 ||
+      sources.length > 3 ||
+      sources.some(
+        source =>
+          !formObject(source) ||
+          !Array.isArray(source.path) ||
+          !source.path.length ||
           source.path.some(segment => typeof segment !== 'string') ||
-          !['string', 'boolean', 'number', 'date', 'code-list', 'tree'].includes(String(source.kind))) ||
-        !formObject(target) || typeof target.name !== 'string' || (!target.edit && !target.view) ||
-        [target.edit, target.view].some(value => value !== undefined && typeof value !== 'string'))
+          !['string', 'boolean', 'number', 'date', 'code-list', 'tree'].includes(String(source.kind))
+      ) ||
+      !formObject(target) ||
+      typeof target.name !== 'string' ||
+      (!target.edit && !target.view) ||
+      [target.edit, target.view].some(value => value !== undefined && typeof value !== 'string')
+    )
       throw new FormConfigEditorError(400, 'Invalid rule projection request.');
     const proof = request as unknown as RuleProjectionPreflight;
     const findings: FormConfigFinding[] = [];
     for (const mode of ['edit', 'view'] as const) {
       const owner = proof.target[mode];
       if (!owner) continue;
-      const reason = (message: string) => findings.push({
-        code: 'rule-projection-unavailable-' + mode, severity: 'warning', pointer: owner, message,
-      });
+      const reason = (message: string) =>
+        findings.push({
+          code: 'rule-projection-unavailable-' + mode,
+          severity: 'warning',
+          pointer: owner,
+          message,
+        });
       try {
         let bindings: Map<string, RuleValueKind[]> | undefined;
         const form = await this.input.forms.buildClientFormConfig(
-          configuration as unknown as FormConfigFrame, mode, proof.roles, {}, this.input.reusableFormDefinitions,
-          brand.name ?? 'default', undefined, undefined, true,
-          { preview: true, captureRuleBindings: result => { bindings = result; } }
+          configuration as unknown as FormConfigFrame,
+          mode,
+          proof.roles,
+          {},
+          this.input.reusableFormDefinitions,
+          brand.name ?? 'default',
+          undefined,
+          undefined,
+          true,
+          {
+            preview: true,
+            captureRuleBindings: result => {
+              bindings = result;
+            },
+          }
         );
         let ruleMounted = false;
         walkFormConfig(form as unknown as Record<string, unknown>, (node, _at, slot) => {
           if (!slot) return;
-          if (!formObject(node.previewDefinition) || node.previewDefinition.pointer !== owner ||
-              !Array.isArray(node.expressions) || !Array.isArray(node.generatedRulePairs)) return;
+          if (
+            !formObject(node.previewDefinition) ||
+            node.previewDefinition.pointer !== owner ||
+            !Array.isArray(node.expressions) ||
+            !Array.isArray(node.generatedRulePairs)
+          )
+            return;
           const rules = node.expressions;
-          ruleMounted ||= node.generatedRulePairs.some(index =>
-            readGeneratedRulePair(rules, index, undefined, true)?.name === proof.target.name);
+          ruleMounted ||= node.generatedRulePairs.some(
+            index => readGeneratedRulePair(rules, index, undefined, true)?.name === proof.target.name
+          );
         });
-        if (!ruleMounted) reason(`The target rule is unavailable in ${mode === 'edit' ? 'Edit' : 'View'} for these roles.`);
-        else if (proof.sources.some(source => {
-          const matches = bindings?.get(JSON.stringify(source.path));
-          return matches?.length !== 1 || matches[0] !== source.kind;
-        })) reason(`A source does not have the same stored answer shape in ${mode === 'edit' ? 'Edit' : 'View'} for these roles.`);
+        if (!ruleMounted)
+          reason(`The target rule is unavailable in ${mode === 'edit' ? 'Edit' : 'View'} for these roles.`);
+        else if (
+          proof.sources.some(source => {
+            const matches = bindings?.get(JSON.stringify(source.path));
+            return matches?.length !== 1 || matches[0] !== source.kind;
+          })
+        )
+          reason(
+            `A source does not have the same stored answer shape in ${mode === 'edit' ? 'Edit' : 'View'} for these roles.`
+          );
       } catch {
         reason(`ReDBox could not check the ${mode === 'edit' ? 'Edit' : 'View'} projection for these roles.`);
       }
@@ -327,19 +472,26 @@ export class FormConfigEditor {
     const reusable = this.input.reusableFormDefinitions ?? {};
     const fields: NonNullable<FormConfigCheck['sharedFields']> = {};
     const inheritedByName = new Map<string, SharedField[]>();
-    if (formObject(configuration)) walkFormConfig(configuration, (node, at) => {
-      if (!formObject(node.component) || node.component.class !== 'ReusableComponent' || !formObject(node.overrides)) return;
-      const name = node.overrides.reusableFormName;
-      if (typeof name !== 'string' || !Object.hasOwn(reusable, name)) return;
-      try {
-        const inherited = inheritedByName.get(name) ?? inspectSharedFields(reusable, name, this.input.log);
-        inheritedByName.set(name, inherited);
-        const applied = inspectSharedFields(reusable, name, this.input.log, node as unknown as AvailableFormComponentDefinitionFrames);
-        fields[at] = { inherited, applied };
-      } catch {
-        // Unresolvable overrides stay available through the authored JSON.
-      }
-    });
+    if (formObject(configuration))
+      walkFormConfig(configuration, (node, at) => {
+        if (!formObject(node.component) || node.component.class !== 'ReusableComponent' || !formObject(node.overrides))
+          return;
+        const name = node.overrides.reusableFormName;
+        if (typeof name !== 'string' || !Object.hasOwn(reusable, name)) return;
+        try {
+          const inherited = inheritedByName.get(name) ?? inspectSharedFields(reusable, name, this.input.log);
+          inheritedByName.set(name, inherited);
+          const applied = inspectSharedFields(
+            reusable,
+            name,
+            this.input.log,
+            node as unknown as AvailableFormComponentDefinitionFrames
+          );
+          fields[at] = { inherited, applied };
+        } catch {
+          // Unresolvable overrides stay available through the authored JSON.
+        }
+      });
     return fields;
   }
 
@@ -364,12 +516,14 @@ export class FormConfigEditor {
     const translate = this.translationResolver(locale, brand.name ?? 'default');
     const findings = lintFormConfig(configuration, name, new Map(), {
       sharedFields: this.sharedFieldInspection(configuration),
-      validators: this.input.validators, translate,
+      validators: this.input.validators,
+      translate,
       reusableNames: new Set(Object.keys(this.input.reusableFormDefinitions ?? {})),
     });
     const compile = draftCompiler();
     findings.push(...draftSchemaFindings(configuration, translate, findings));
-    if (formObject(configuration)) findings.push(...await behaviourCompileFindings(configuration, this.input.log, compile));
+    if (formObject(configuration))
+      findings.push(...(await behaviourCompileFindings(configuration, this.input.log, compile)));
     if (findings.some(finding => preventsFormConfigPreview(finding, mode)))
       throw new FormConfigEditorError(422, 'Resolve the form configuration errors before previewing.', findings);
 
@@ -380,24 +534,43 @@ export class FormConfigEditor {
     let metadata: Record<string, unknown>;
     try {
       client = await this.input.forms.buildClientFormConfig(
-        configuration as FormConfigFrame, mode, roles, sample, this.input.reusableFormDefinitions,
-        brand.name, undefined, undefined, false, {
+        configuration as FormConfigFrame,
+        mode,
+        roles,
+        sample,
+        this.input.reusableFormDefinitions,
+        brand.name,
+        undefined,
+        undefined,
+        false,
+        {
           preview: true,
-          captureTemplates: entries => { templates = entries; },
-          captureAuthoredTemplates: (authored, entries) => {
-            authoredTemplateFailures = projectedCompileFindings(configuration, authored,
-              entries.filter(entry => entry.kind === 'handlebars'), mode, translate, compile);
+          captureTemplates: entries => {
+            templates = entries;
           },
-          capturePreviewLimitations: result => { limitations = result; },
+          captureAuthoredTemplates: (authored, entries) => {
+            authoredTemplateFailures = projectedCompileFindings(
+              configuration,
+              authored,
+              entries.filter(entry => entry.kind === 'handlebars'),
+              mode,
+              translate,
+              compile
+            );
+          },
+          capturePreviewLimitations: result => {
+            limitations = result;
+          },
         }
       );
-      metadata = sample ?? await new DataValueFormConfigVisitor(this.input.log).start({ form: client });
+      metadata = sample ?? (await new DataValueFormConfigVisitor(this.input.log).start({ form: client }));
     } catch (error) {
       const finding = constructionFinding(configuration, error, mode, translate, findings);
       throw new FormConfigEditorError(422, finding.message, [finding]);
     }
-    const constructionFailures = projectedConstructionFailures(client, mode, this.input.validators)
-      .map(error => constructionFinding(configuration, error, mode, translate, findings));
+    const constructionFailures = projectedConstructionFailures(client, mode, this.input.validators).map(error =>
+      constructionFinding(configuration, error, mode, translate, findings)
+    );
     constructionFailures.push(...projectedDuplicateNames(client, mode, configuration));
     if (constructionFailures.length)
       throw new FormConfigEditorError(422, constructionFailures[0].message, constructionFailures);
@@ -405,11 +578,9 @@ export class FormConfigEditor {
     for (const finding of authoredTemplateFailures) {
       if (!templateFailures.some(current => current.pointer === finding.pointer)) templateFailures.push(finding);
     }
-    if (templateFailures.length)
-      throw new FormConfigEditorError(422, templateFailures[0].message, templateFailures);
+    if (templateFailures.length) throw new FormConfigEditorError(422, templateFailures[0].message, templateFailures);
     const now = Date.now();
-    for (const [token, snapshot] of this.draftPreviews)
-      if (snapshot.expires <= now) this.draftPreviews.delete(token);
+    for (const [token, snapshot] of this.draftPreviews) if (snapshot.expires <= now) this.draftPreviews.delete(token);
     const recent = [...this.draftPreviews].filter(([, snapshot]) => snapshot.session === session);
     // Bound both a single admin session and the whole process. Keep a few
     // snapshots so overlapping reloads and other editor tabs can finish.
@@ -417,7 +588,13 @@ export class FormConfigEditor {
     while (this.draftPreviews.size >= 32) this.draftPreviews.delete(this.draftPreviews.keys().next().value!);
     const token = randomUUID();
     this.draftPreviews.set(token, {
-      session, brand: brand.id, portal, expires: now + 120_000, configuration: client, templates, sample: metadata,
+      session,
+      brand: brand.id,
+      portal,
+      expires: now + 120_000,
+      configuration: client,
+      templates,
+      sample: metadata,
     });
     return { token, limitations };
   }
@@ -426,14 +603,16 @@ export class FormConfigEditor {
     const snapshot = this.draftPreviews.get(token);
     const expired = snapshot !== undefined && snapshot.expires <= Date.now();
     if (expired) this.draftPreviews.delete(token);
-    if (!snapshot || expired ||
-        snapshot.brand !== brand || snapshot.portal !== portal || snapshot.session !== session)
+    if (!snapshot || expired || snapshot.brand !== brand || snapshot.portal !== portal || snapshot.session !== session)
       throw new FormConfigEditorError(404, 'This preview has expired. Refresh the draft preview.');
     return snapshot;
   }
 
   private async simulationSample(
-    brand: BrandRow, configuration: FormConfigFrame, metadata: Record<string, unknown>, roles: string[]
+    brand: BrandRow,
+    configuration: FormConfigFrame,
+    metadata: Record<string, unknown>,
+    roles: string[]
   ) {
     try {
       const effective = await new ConstructFormConfigVisitor(this.input.log).start({
@@ -443,7 +622,9 @@ export class FormConfigEditor {
         record: metadata,
       });
       await new VocabInlineFormConfigVisitor(this.input.log, this.input.vocabulary).resolveVocabs(
-        effective, brand.name ?? 'default', { includeHistoricalValues: true, resolveReferences: 'all' }
+        effective,
+        brand.name ?? 'default',
+        { includeHistoricalValues: true, resolveReferences: 'all' }
       );
       return applyDropdownSelections(simulationChoiceFields(effective.componentDefinitions, new Set(roles)), metadata);
     } catch {
@@ -468,8 +649,10 @@ export class FormConfigEditor {
     if (test.stage && !current) throw new FormConfigEditorError(400, 'Choose a workflow stage that uses this form.');
     if (test.targetStep && !steps.some(step => step.name === test.targetStep))
       throw new FormConfigEditorError(400, 'Choose a configured target stage.');
-    const sample = await this.simulationSample(brand, test.configuration as FormConfigFrame,
-      test.metadata, [test.role, ...(test.additionalRoles ?? [])]);
+    const sample = await this.simulationSample(brand, test.configuration as FormConfigFrame, test.metadata, [
+      test.role,
+      ...(test.additionalRoles ?? []),
+    ]);
     const patternDescriptions = new WeakMap<RecordSaveIssue, string>();
     const formValidatorMessages = new WeakMap<RecordSaveIssue, string>();
     // Simulate an update to the draft form. A production transition can select a different form.
@@ -498,7 +681,9 @@ export class FormConfigEditor {
       const key = issue.message.startsWith('@') ? this.translationKey(issue.message, locale, brandName) : undefined;
       const description = patternDescriptions.get(issue);
       const parameters = description === undefined ? issue.params : { ...issue.params, description };
-      const message = formValidatorMessages.get(issue) ?? (key ? this.input.translate(key, locale, brandName, parameters) : undefined);
+      const message =
+        formValidatorMessages.get(issue) ??
+        (key ? this.input.translate(key, locale, brandName, parameters) : undefined);
       return {
         ...issue,
         message: typeof message === 'string' ? message : issue.message,
@@ -514,17 +699,21 @@ export class FormConfigEditor {
       advisoryErrors: result.status === 'resolved' ? result.advisoryErrors.map(localize) : [],
       effectiveGroups: result.status === 'resolved' ? result.effectiveGroups : [],
       advisoryGroups: result.status === 'resolved' ? result.advisoryGroups : [],
-      ...(result.status === 'resolved' && result.requiredConditions?.length ? {
-        requiredConditions: result.requiredConditions.map(condition => ({
-          ...condition,
-          message: (condition.pass === 'advisory' ? 'Advisory · ' : '') + ({
-            applies: 'Required applies',
-            skipped: 'Condition not met · Required skipped',
-            invalid: 'Condition unavailable · Required applies',
-            'group-excluded': 'Validation group inactive · Required skipped',
-          }[condition.status]),
-        })),
-      } : {}),
+      ...(result.status === 'resolved' && result.requiredConditions?.length
+        ? {
+            requiredConditions: result.requiredConditions.map(condition => ({
+              ...condition,
+              message:
+                (condition.pass === 'advisory' ? 'Advisory · ' : '') +
+                {
+                  applies: 'Required applies',
+                  skipped: 'Condition not met · Required skipped',
+                  invalid: 'Condition unavailable · Required applies',
+                  'group-excluded': 'Validation group inactive · Required skipped',
+                }[condition.status],
+            })),
+          }
+        : {}),
     };
   }
 
@@ -621,7 +810,10 @@ export class FormConfigEditor {
     let hasLookup = false;
     const references = new Map<string, string>();
     const lookupVocabulary = new Map<string, { reference: string; config: Record<string, unknown> }>();
-    const requiredVocabularies = new Map<string, Array<{ at: string; tree: boolean; leafOnly: boolean; maxDepth: number }>>();
+    const requiredVocabularies = new Map<
+      string,
+      Array<{ at: string; tree: boolean; leafOnly: boolean; maxDepth: number }>
+    >();
     if (formObject(configuration)) {
       walkFormConfig(configuration, (node, at) => {
         const component = node.component;
@@ -631,47 +823,85 @@ export class FormConfigEditor {
           if (formObject(config) && config.sourceType === 'vocabulary' && typeof config.vocabRef === 'string')
             lookupVocabulary.set(at, { reference: config.vocabRef, config });
         }
-        if (!formObject(component) || typeof component.class !== 'string' || !vocabularyChoiceComponents.has(component.class)) return;
+        if (
+          !formObject(component) ||
+          typeof component.class !== 'string' ||
+          !vocabularyChoiceComponents.has(component.class)
+        )
+          return;
         const config = component.config;
         if (!formObject(config) || typeof config.vocabRef !== 'string' || !config.vocabRef.trim()) return;
         const reference = config.vocabRef.trim();
         references.set(at + '/component/config/vocabRef', reference);
         const model = formObject(node.model) ? node.model.config : undefined;
-        if (config.booleanMode === true || !formObject(model) || !Array.isArray(model.validators) ||
-            !model.validators.some(rule => formObject(rule) && rule.class === 'required' &&
-              isActiveRequiredRule({ class: rule.class, config: formObject(rule.config) ? rule.config : undefined }))) return;
+        if (
+          config.booleanMode === true ||
+          !formObject(model) ||
+          !Array.isArray(model.validators) ||
+          !model.validators.some(
+            rule =>
+              formObject(rule) &&
+              rule.class === 'required' &&
+              isActiveRequiredRule({ class: rule.class, config: formObject(rule.config) ? rule.config : undefined })
+          )
+        )
+          return;
         const fields = requiredVocabularies.get(reference) ?? [];
-        fields.push({ at, tree: component.class === 'CheckboxTreeComponent',
-          leafOnly: config.leafOnly !== false, maxDepth: Number(config.maxDepth) || 0 });
+        fields.push({
+          at,
+          tree: component.class === 'CheckboxTreeComponent',
+          leafOnly: config.leafOnly !== false,
+          maxDepth: Number(config.maxDepth) || 0,
+        });
         requiredVocabularies.set(reference, fields);
       });
     }
     const vocabularyAvailability = new Map<string, boolean | undefined>();
     const vocabularySearch = new Map<string, Awaited<ReturnType<typeof vocabularyLookupSearch>>>();
     const inliner = new VocabInlineFormConfigVisitor(this.input.log, this.input.vocabulary);
-    await Promise.all([...requiredVocabularies].map(async ([reference, fields]) => {
-      const results = await inliner.choiceAvailability(brandName, reference, fields);
-      fields.forEach(({ at }, index) => vocabularyAvailability.set(at, results[index]));
-    }));
+    await Promise.all(
+      [...requiredVocabularies].map(async ([reference, fields]) => {
+        const results = await inliner.choiceAvailability(brandName, reference, fields);
+        fields.forEach(({ at }, index) => vocabularyAvailability.set(at, results[index]));
+      })
+    );
     const pendingSearches = new Map<string, ReturnType<typeof vocabularyLookupSearch>>();
-    await Promise.all([...lookupVocabulary].map(async ([pointer, { reference, config }]) => {
-      const key = JSON.stringify([reference, config.valueMode, config.labelField, config.valueField, config.optionObjectFields, !!config.labelTemplate]);
-      const pending = pendingSearches.get(key) ?? vocabularyLookupSearch(this.input.vocabulary, brandName, reference, config).catch(() => undefined);
-      pendingSearches.set(key, pending);
-      vocabularySearch.set(pointer, await pending);
-    }));
+    await Promise.all(
+      [...lookupVocabulary].map(async ([pointer, { reference, config }]) => {
+        const key = JSON.stringify([
+          reference,
+          config.valueMode,
+          config.labelField,
+          config.valueField,
+          config.optionObjectFields,
+          !!config.labelTemplate,
+        ]);
+        const pending =
+          pendingSearches.get(key) ??
+          vocabularyLookupSearch(this.input.vocabulary, brandName, reference, config).catch(() => undefined);
+        pendingSearches.set(key, pending);
+        vocabularySearch.set(pointer, await pending);
+      })
+    );
     let rules: FormRuleIndex | undefined;
     const ruleChoiceChecks = new Map<string, RuleChoiceCheck[]>();
-    const lookupProviders = hasLookup && this.input.lookupConfig
-      ? await lookupProviderCatalog(brand.id, this.input.lookupConfig, this.input.repository.namedQueries,
-        await this.input.vocabulary.list(brand.id, false))
-      : undefined;
+    const lookupProviders =
+      hasLookup && this.input.lookupConfig
+        ? await lookupProviderCatalog(
+            brand.id,
+            this.input.lookupConfig,
+            this.input.repository.namedQueries,
+            await this.input.vocabulary.list(brand.id, false)
+          )
+        : undefined;
     const findings = lintFormConfig(configuration, form.name, contexts, {
       previousConfigurations: [...new Set([form.configuration, this.input.forms.registeredFormDefault(form.name)])],
       lookupProviders,
       reusableNames: new Set(Object.keys(reusable)),
       sharedFields,
-      rules: index => { rules = index; },
+      rules: index => {
+        rules = index;
+      },
       vocabularyAvailability,
       vocabularySearch,
       checkVocabulary: check => {
@@ -685,7 +915,7 @@ export class FormConfigEditor {
       translate: token => resolve(token),
       stageLabel: key => {
         const step = [...contexts.keys()].flatMap(type => workflows.get(type) ?? []).find(step => step.name === key);
-        return step ? resolve(stageLabel(step)) ?? stageLabel(step) : key;
+        return step ? (resolve(stageLabel(step)) ?? stageLabel(step)) : key;
       },
     });
     for (const [reference, checks] of ruleChoiceChecks) {
@@ -699,24 +929,35 @@ export class FormConfigEditor {
       const available = new Set(vocabularies.flatMap(vocabulary => [vocabulary.id, vocabulary.slug]));
       for (const [pointer, reference] of references) {
         if (!available.has(reference))
-          findings.push({ pointer, code: 'unknown-vocabulary', severity: 'warning', message: `Vocabulary “${reference}” is unavailable.` });
+          findings.push({
+            pointer,
+            code: 'unknown-vocabulary',
+            severity: 'warning',
+            message: `Vocabulary “${reference}” is unavailable.`,
+          });
       }
     }
     const compile = draftCompiler();
     if (construct) {
       const schema = draftSchemaFindings(configuration, resolve, findings);
       for (const finding of schema) {
-        const warning = findings.findIndex(previous => previous.pointer === finding.pointer && previous.severity === 'warning');
+        const warning = findings.findIndex(
+          previous => previous.pointer === finding.pointer && previous.severity === 'warning'
+        );
         if (warning < 0) findings.push(finding);
         else if (finding.severity === 'error') findings[warning] = finding;
       }
-      if (formObject(configuration)) findings.push(...await behaviourCompileFindings(configuration, this.input.log, compile));
+      if (formObject(configuration))
+        findings.push(...(await behaviourCompileFindings(configuration, this.input.log, compile)));
     }
     const presentations: FormPresentations = {};
     if (construct && formObject(configuration) && Array.isArray(configuration.componentDefinitions)) {
       const roles = brandRoles(brand).map(role => [role.name]);
       if (!roles.length) roles.push([]);
-      if (roles.length > 1 && findings.some(finding => finding.code === 'duplicate-field-name' && finding.severity === 'warning'))
+      if (
+        roles.length > 1 &&
+        findings.some(finding => finding.code === 'duplicate-field-name' && finding.severity === 'warning')
+      )
         roles.push(roles.flat());
       const failures = new Map<string, FormConfigFinding>();
       for (const mode of ['edit', 'view'] as const) {
@@ -730,17 +971,38 @@ export class FormConfigEditor {
           };
           let templates: RuleTemplateCompileInput[] = [];
           let authoredTemplateFailures: FormConfigFinding[] = [];
-          const effective = await inspectFormProjection(configuration as unknown as FormConfigFrame,
-            source => this.input.forms.buildClientFormConfig(
-              { ...source, behaviours: undefined }, mode, role, undefined, this.input.reusableFormDefinitions,
-              brandName, undefined, undefined, false, {
-                locateConstruction: true, captureTemplates: entries => { templates = entries; },
-                captureAuthoredTemplates: (authored, entries) => {
-                  authoredTemplateFailures = projectedCompileFindings(configuration, authored,
-                    entries.filter(entry => entry.kind === 'handlebars'), mode, resolve, compile);
-                },
-              },
-            ), locate);
+          const effective = await inspectFormProjection(
+            configuration as unknown as FormConfigFrame,
+            source =>
+              this.input.forms.buildClientFormConfig(
+                { ...source, behaviours: undefined },
+                mode,
+                role,
+                undefined,
+                this.input.reusableFormDefinitions,
+                brandName,
+                undefined,
+                undefined,
+                false,
+                {
+                  locateConstruction: true,
+                  captureTemplates: entries => {
+                    templates = entries;
+                  },
+                  captureAuthoredTemplates: (authored, entries) => {
+                    authoredTemplateFailures = projectedCompileFindings(
+                      configuration,
+                      authored,
+                      entries.filter(entry => entry.kind === 'handlebars'),
+                      mode,
+                      resolve,
+                      compile
+                    );
+                  },
+                }
+              ),
+            locate
+          );
           if (!effective) continue;
           collectFormPresentations(effective, mode, presentations);
           projectedConstructionFailures(effective, mode, this.input.validators).forEach(locate);
@@ -756,8 +1018,9 @@ export class FormConfigEditor {
         }
       }
       for (const failure of failures.values()) {
-        const current = findings.findIndex(finding => finding.pointer === failure.pointer &&
-          (!finding.mode || finding.mode === failure.mode));
+        const current = findings.findIndex(
+          finding => finding.pointer === failure.pointer && (!finding.mode || finding.mode === failure.mode)
+        );
         if (current >= 0) {
           if (findings[current].severity === 'warning') findings[current] = failure;
         } else if (failure.pointer || !findings.some(finding => preventsFormConfigPreview(finding, failure.mode))) {
@@ -768,21 +1031,26 @@ export class FormConfigEditor {
     let answerKinds: FormConfigCheck['answerKinds'];
     if (construct && !findings.some(finding => finding.severity === 'error')) {
       try {
-        const build = (source: unknown) => new ConstructFormConfigVisitor(this.input.log).start({
-          data: source as FormConfigFrame,
-          reusableFormDefs: this.input.reusableFormDefinitions,
-          formMode: 'edit',
-          record: {},
-          preview: true,
-          preserveDefaultValues: true,
-        });
+        const build = (source: unknown) =>
+          new ConstructFormConfigVisitor(this.input.log).start({
+            data: source as FormConfigFrame,
+            reusableFormDefs: this.input.reusableFormDefinitions,
+            formMode: 'edit',
+            record: {},
+            preview: true,
+            preserveDefaultValues: true,
+          });
         const effective = await build(configuration);
         let previous: unknown = null;
         if (hasCalculatedAnswerCandidate(effective)) {
           if (configuration === form.configuration) previous = effective;
           else {
             // If the previous form cannot be interpreted, answer history is unknown.
-            try { previous = await build(form.configuration); } catch { previous = undefined; }
+            try {
+              previous = await build(form.configuration);
+            } catch {
+              previous = undefined;
+            }
           }
         }
         const editing = analyseFormAnswerEditing(configuration, effective, previous, resolve);
@@ -790,24 +1058,30 @@ export class FormConfigEditor {
         findings.push(...editing.findings);
         // Reusable definitions can introduce rules and validation policy after the source walk.
         const effectiveOwners = new Map<string, string>();
-        if (formObject(effective)) walkFormConfig(effective, (node, pointer) => {
-          const provenance = node.previewDefinition;
-          if (formObject(provenance) && typeof provenance.pointer === 'string')
-            effectiveOwners.set(pointer, provenance.pointer);
-        });
+        if (formObject(effective))
+          walkFormConfig(effective, (node, pointer) => {
+            const provenance = node.previewDefinition;
+            if (formObject(provenance) && typeof provenance.pointer === 'string')
+              effectiveOwners.set(pointer, provenance.pointer);
+          });
         const expanded: Array<[string, FormRuleIndex['sources'][string]]> = [];
         const effectiveFindings = lintFormConfig(effective, form.name, contexts, {
           translate: resolve,
           rules: index => {
             for (const [pointer, source] of Object.entries(index.sources)) {
               const owner = effectiveOwners.get(pointer);
-              if (owner && JSON.stringify(rules?.sources[owner]) !== JSON.stringify(source)) expanded.push([owner, source]);
+              if (owner && JSON.stringify(rules?.sources[owner]) !== JSON.stringify(source))
+                expanded.push([owner, source]);
             }
           },
         });
         if (expanded.length && rules) {
           const authored = lintFormConfig(configuration, form.name, contexts, {
-            translate: resolve, rules: index => { rules = index; }, expandedRuleSources: expanded,
+            translate: resolve,
+            rules: index => {
+              rules = index;
+            },
+            expandedRuleSources: expanded,
           });
           for (let index = findings.length - 1; index >= 0; index--) {
             if (findings[index].code === 'rule-reference-missing') findings.splice(index, 1);
@@ -815,11 +1089,16 @@ export class FormConfigEditor {
           findings.push(...authored.filter(finding => finding.code === 'rule-reference-missing'));
         }
         for (const finding of effectiveFindings) {
-          if (findings.some(existing => existing.code === finding.code && existing.message === finding.message)) continue;
+          if (findings.some(existing => existing.code === finding.code && existing.message === finding.message))
+            continue;
           if (finding.code === 'rule-cannot-compile') {
             const owner = effectiveOwners.get(finding.owner ?? '') ?? '';
             findings.push({ ...finding, owner, pointer: owner });
-          } else if (['advisory-membership', 'advisory-groups', 'browser-only-expression', 'group-overlap'].includes(finding.code)) {
+          } else if (
+            ['advisory-membership', 'advisory-groups', 'browser-only-expression', 'group-overlap'].includes(
+              finding.code
+            )
+          ) {
             findings.push({ code: finding.code, severity: finding.severity, pointer: '', message: finding.message });
           }
         }
@@ -828,16 +1107,26 @@ export class FormConfigEditor {
       }
     }
     if (rules && formObject(configuration) && configuration.behaviours !== undefined) {
-      rules.behaviours = analyseFormBehaviours(configuration, rules, findings,
-        (_owner, node) => this.behaviourFieldLabel(node, resolve), answerKinds);
-      const behaviourWarnings = new Set(findings.filter(finding => finding.code === 'behaviour-disabled-stored-answer')
-        .map(finding => JSON.stringify([finding.pointer, finding.repair?.owner])));
+      rules.behaviours = analyseFormBehaviours(
+        configuration,
+        rules,
+        findings,
+        (_owner, node) => this.behaviourFieldLabel(node, resolve),
+        answerKinds
+      );
+      const behaviourWarnings = new Set(
+        findings
+          .filter(finding => finding.code === 'behaviour-disabled-stored-answer')
+          .map(finding => JSON.stringify([finding.pointer, finding.repair?.owner]))
+      );
       for (let index = findings.length - 1; index >= 0; index--) {
         const finding = findings[index];
-        if (finding.code === 'disabled-stored-answer' && behaviourWarnings.has(JSON.stringify([finding.pointer, finding.owner])))
+        if (
+          finding.code === 'disabled-stored-answer' &&
+          behaviourWarnings.has(JSON.stringify([finding.pointer, finding.owner]))
+        )
           findings.splice(index, 1);
       }
-
     }
     const workflowLabels = [...contexts.keys()].flatMap(type => (workflows.get(type) ?? []).map(stageLabel));
     return {
@@ -846,10 +1135,17 @@ export class FormConfigEditor {
       ...(answerKinds ? { answerKinds } : {}),
       ...(rules ? { rules } : {}),
       ...(Object.keys(sharedFields).length ? { sharedFields } : {}),
-      translations: this.translations([
-        configuration, sharedFields, workflowLabels, this.input.validators.map(rule => rule.message),
-        formLengthMessages.minLength.items, formLengthMessages.maxLength.items,
-      ], resolve),
+      translations: this.translations(
+        [
+          configuration,
+          sharedFields,
+          workflowLabels,
+          this.input.validators.map(rule => rule.message),
+          formLengthMessages.minLength.items,
+          formLengthMessages.maxLength.items,
+        ],
+        resolve
+      ),
     };
   }
 

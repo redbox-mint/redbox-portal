@@ -47,13 +47,10 @@ async function extract(input: ExtractionInput): Promise<Array<{ text: string; lo
       text = (await mammoth.extractRawText({ buffer: Buffer.from(input.bytes) })).value;
     } else {
       text = new TextDecoder('utf-8', { fatal: true }).decode(input.bytes);
-      if (
-        [...text].some(character => {
-          const code = character.charCodeAt(0);
-          return code < 9 || (code > 13 && code < 32);
-        })
-      )
-        throw new Error('unreadable');
+      for (const character of text) {
+        const code = character.charCodeAt(0);
+        if (code < 9 || (code > 13 && code < 32)) throw new Error('unreadable');
+      }
     }
     text.split(/\n\s*\n/).forEach((paragraph, index) => add(paragraph, `Paragraph ${index + 1}`));
   }

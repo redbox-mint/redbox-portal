@@ -1,5 +1,4 @@
 import lodash from 'lodash';
-const { cloneDeep, get, has, isEqual, set, unset } = lodash;
 import type { RecordPipelineInput } from '../records/Records.js';
 import { firstValueFrom } from 'rxjs';
 import { relatedDisplayPointerTokens, type RelatedFormDescriptors } from '@researchdatabox/sails-ng-common';
@@ -28,7 +27,7 @@ export class RelatedDisplayWriteError extends RBValidationError {
 function selected(metadata: unknown, contract: RelatedFormDescriptors, relationId: string, validate = true): boolean {
   const relation = contract.relations.find(item => item.relationId === relationId);
   if (!relation) throw new RelatedDisplayWriteError('related-display-contract-invalid');
-  const references = normalizeRelatedReferences(get(metadata, relation.referenceTokens), relation.oidTokens);
+  const references = normalizeRelatedReferences(lodash.get(metadata, relation.referenceTokens), relation.oidTokens);
   if (validate && references.invalidIndices.length) throw new RelatedDisplayWriteError('related-reference-invalid');
   return references.values.length > 0 || references.invalidIndices.length > 0;
 }
@@ -80,13 +79,16 @@ export function normalizeDisplayWrites(options: {
   for (const [pointer, state] of targets) {
     const path = relatedDisplayPointerTokens(pointer);
     if (state.active) {
-      if (has(input, path) && (!has(stored, path) || !isEqual(get(input, path), get(stored, path))))
+      if (
+        lodash.has(input, path) &&
+        (!lodash.has(stored, path) || !lodash.isEqual(lodash.get(input, path), lodash.get(stored, path)))
+      )
         throw new RelatedDisplayWriteError();
-      unset(input, path);
-      if (has(stored, path)) set(metadata, path, cloneDeep(get(stored, path)));
-      else unset(metadata, path);
-    } else if (state.wasActive && !has(options.localInput ?? input, path)) {
-      unset(metadata, path);
+      lodash.unset(input, path);
+      if (lodash.has(stored, path)) lodash.set(metadata, path, lodash.cloneDeep(lodash.get(stored, path)));
+      else lodash.unset(metadata, path);
+    } else if (state.wasActive && !lodash.has(options.localInput ?? input, path)) {
+      lodash.unset(metadata, path);
     }
   }
 }
@@ -148,9 +150,9 @@ export async function assertRelatedDisplayBatchAllowed(
   const rows = Array.isArray(type) ? type : Array.isArray(data) ? data : [];
   const contracts = new Map<string, RelatedFormDescriptors[]>();
   for (const row of rows) {
-    const recordTypeName = typeof type === 'string' ? type : get(row, 'metaMetadata.type');
+    const recordTypeName = typeof type === 'string' ? type : lodash.get(row, 'metaMetadata.type');
     if (!recordTypeName) continue;
-    const brandId = String(get(row, 'metaMetadata.brandId') ?? input.branding.getDefault()?.id ?? '');
+    const brandId = String(lodash.get(row, 'metaMetadata.brandId') ?? input.branding.getDefault()?.id ?? '');
     const key = JSON.stringify([brandId, recordTypeName]);
     let forms = contracts.get(key);
     if (!forms) {
@@ -163,12 +165,18 @@ export async function assertRelatedDisplayBatchAllowed(
         continue;
       }
       const steps = await firstValueFrom(input.workflows.getAllForRecordType(recordType));
-      const names = new Set(steps.map(step => String(get(step, 'config.form', ''))));
+      const names = new Set(steps.map(step => String(lodash.get(step, 'config.form', ''))));
       for (const candidate of rows) {
-        const candidateType = typeof type === 'string' ? type : get(candidate, 'metaMetadata.type');
-        const candidateBrand = String(get(candidate, 'metaMetadata.brandId') ?? input.branding.getDefault()?.id ?? '');
-        if (candidateType === recordTypeName && candidateBrand === brandId && get(candidate, 'metaMetadata.form')) {
-          names.add(get(candidate, 'metaMetadata.form'));
+        const candidateType = typeof type === 'string' ? type : lodash.get(candidate, 'metaMetadata.type');
+        const candidateBrand = String(
+          lodash.get(candidate, 'metaMetadata.brandId') ?? input.branding.getDefault()?.id ?? ''
+        );
+        if (
+          candidateType === recordTypeName &&
+          candidateBrand === brandId &&
+          lodash.get(candidate, 'metaMetadata.form')
+        ) {
+          names.add(lodash.get(candidate, 'metaMetadata.form'));
         }
       }
       if (!names.size) throw new RelatedDisplayWriteError('related-display-contract-invalid');
@@ -181,7 +189,7 @@ export async function assertRelatedDisplayBatchAllowed(
     }
     for (const contract of forms)
       for (const target of contract.displayTargets) {
-        if (selected(get(row, 'metadata', {}), contract, target.relationId))
+        if (selected(lodash.get(row, 'metadata', {}), contract, target.relationId))
           throw new RelatedDisplayWriteError('related-display-batch-not-supported');
       }
   }

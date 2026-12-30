@@ -1,17 +1,28 @@
+import { configText } from './config-text.js';
 import {
-  matchingStaticTypeaheadOptions, normalizeStaticTypeaheadOption, typeaheadCanStoreFreeText,
-  typeaheadMaxResults, typeaheadMinChars, typeaheadObjectFields, typeaheadSelectedObject, typeaheadStoredLabel,
-  type LookupProvider, type TypeaheadOption,
+  matchingStaticTypeaheadOptions,
+  normalizeStaticTypeaheadOption,
+  typeaheadCanStoreFreeText,
+  typeaheadMaxResults,
+  typeaheadMinChars,
+  typeaheadObjectFields,
+  typeaheadSelectedObject,
+  typeaheadStoredLabel,
+  type LookupProvider,
+  type TypeaheadOption,
 } from '@researchdatabox/sails-ng-common';
 import type { InlineVocabularyInput } from './VocabInlineFormConfigVisitor.js';
 
 export async function vocabularyLookupSearch(
-  input: InlineVocabularyInput, brand: string, reference: string, config: Record<string, unknown> = {},
+  input: InlineVocabularyInput,
+  brand: string,
+  reference: string,
+  config: Record<string, unknown> = {}
 ): Promise<LookupProvider['vocabularySearch']> {
   const objectMode = config.valueMode === 'optionObject';
   const mappings = typeaheadObjectFields(config.optionObjectFields);
-  const label = String(config.labelField ?? 'label').trim() || 'label';
-  const value = String(config.valueField ?? 'value').trim() || 'value';
+  const label = configText(config.labelField, 'label').trim() || 'label';
+  const value = configText(config.valueField, 'value').trim() || 'value';
   let maxLabelLength: number | null = null;
   let example: { label: string; value: string } | undefined;
   let offset = 0;
@@ -22,8 +33,15 @@ export async function vocabularyLookupSearch(
     for (const entry of page.entries) {
       if (entry.historical || !(entry.label || entry.value)) continue;
       if (objectMode) {
-        const answer = typeaheadSelectedObject({ label: entry.label, value: entry.value, sourceType: 'vocabulary', raw: entry }, mappings);
-        if (!Object.keys(answer).length || !config.labelTemplate && !typeaheadStoredLabel(answer, mappings, label, value).trim()) continue;
+        const answer = typeaheadSelectedObject(
+          { label: entry.label, value: entry.value, sourceType: 'vocabulary', raw: entry },
+          mappings
+        );
+        if (
+          !Object.keys(answer).length ||
+          (!config.labelTemplate && !typeaheadStoredLabel(answer, mappings, label, value).trim())
+        )
+          continue;
       } else if (!entry.value?.trim()) continue;
       if (!example && entry.label?.trim() && entry.value?.trim()) example = { label: entry.label, value: entry.value };
       const length = (entry.labelLower ?? entry.label?.toLowerCase() ?? '').trim().length;
@@ -36,13 +54,14 @@ export async function vocabularyLookupSearch(
 
 export function inspectFixedLookupChoices(config: Record<string, unknown>) {
   const objectMode = config.valueMode === 'optionObject';
-  const label = String(config.labelField ?? 'label').trim() || 'label';
-  const value = String(config.valueField ?? 'value').trim() || 'value';
+  const label = configText(config.labelField, 'label').trim() || 'label';
+  const value = configText(config.valueField, 'value').trim() || 'value';
   const mappings = typeaheadObjectFields(config.optionObjectFields);
   const minimum = typeaheadMinChars(config.minChars);
   const limit = typeaheadMaxResults(config.maxResults);
   const options = Array.isArray(config.staticOptions)
-    ? (config.staticOptions as TypeaheadOption[]).map(normalizeStaticTypeaheadOption) : [];
+    ? (config.staticOptions as TypeaheadOption[]).map(normalizeStaticTypeaheadOption)
+    : [];
   const enabled = options.filter(option => !option.disabled);
   const terms = (option: TypeaheadOption) => {
     const values = [option.label.trim(), option.value.trim()];
@@ -58,16 +77,27 @@ export function inspectFixedLookupChoices(config: Record<string, unknown>) {
     const answer = typeaheadSelectedObject(option, mappings);
     // A label template can supply a display value using record data. Confirm
     // the mapping itself is empty, otherwise let the record form evaluate it.
-    return Object.keys(answer).length > 0 && (!!config.labelTemplate || !!typeaheadStoredLabel(answer, mappings, label, value).trim());
+    return (
+      Object.keys(answer).length > 0 &&
+      (!!config.labelTemplate || !!typeaheadStoredLabel(answer, mappings, label, value).trim())
+    );
   };
   const usable = enabled.filter(storesAnswer);
-  const invalidMappings = objectMode && options.length ? Object.entries(mappings).flatMap(([name, path]) =>
-    options.some(option => Object.hasOwn(typeaheadSelectedObject(option, { [name]: path }), name)) ? [] : [name]) : [];
+  const invalidMappings =
+    objectMode && options.length
+      ? Object.entries(mappings).flatMap(([name, path]) =>
+          options.some(option => Object.hasOwn(typeaheadSelectedObject(option, { [name]: path }), name)) ? [] : [name]
+        )
+      : [];
   return {
     canType: config.requireSelection !== true && typeaheadCanStoreFreeText(config.valueMode, label, mappings),
     available: usable.some(reachable),
-    blockedBySearch: usable.length ? (usable.some(option => terms(option).length) ? 'maxResults' : 'minChars') : undefined,
+    blockedBySearch: usable.length
+      ? usable.some(option => terms(option).length)
+        ? 'maxResults'
+        : 'minChars'
+      : undefined,
     invalidMappings,
-    emptyValues: objectMode ? [] : options.flatMap((option, index) => option.value.trim() ? [] : [index]),
+    emptyValues: objectMode ? [] : options.flatMap((option, index) => (option.value.trim() ? [] : [index])),
   };
 }

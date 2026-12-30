@@ -1,3 +1,4 @@
+import { configText } from '../forms/config-text.js';
 import type { GenerationDependencies } from './dependencies.js';
 import {
   FormPathHelper,
@@ -118,7 +119,7 @@ export class GenerationSchemaService {
       for (const raw of items) {
         if (!raw || typeof raw !== 'object') continue;
         const item = raw as Record<string, unknown>;
-        const name = String(item.name ?? '').trim();
+        const name = configText(item.name, '').trim();
         const metadataTokens = FormPathHelper.metadataTokensForComponent(raw as FormComponentDefinitionOutline);
         const lineage = [...parents, ...metadataTokens];
         const component = (item.component ?? {}) as Record<string, unknown>;
@@ -127,7 +128,7 @@ export class GenerationSchemaService {
           const pointer = `/${lineage.map(part => part.replaceAll('~', '~0').replaceAll('/', '~1')).join('/')}`;
           result.set(pointer, {
             metadataPointer: pointer,
-            componentClass: String(component.class),
+            componentClass: configText(component.class),
             disabled: config.disabled === true || config.readonly === true || config.editMode === false,
           });
         }

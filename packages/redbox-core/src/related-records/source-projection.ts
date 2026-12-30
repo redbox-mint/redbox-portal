@@ -4,7 +4,6 @@ import type { Forms } from '../forms/Forms.js';
 import type { RecordTypes } from '../recordTypes/RecordTypes.js';
 import { firstValueFrom } from 'rxjs';
 import lodash from 'lodash';
-const { get } = lodash;
 import type { RecordModel } from '../model/storage/RecordModel.js';
 import type { RelatedRecordReadContext } from './types.js';
 import { compileRelatedDisplayContract } from './display-descriptors.js';
@@ -44,7 +43,7 @@ export async function projectRelatedSource(
   );
   for (const target of contract?.displayTargets ?? []) {
     const relation = contract!.relations.find(item => item.id === target.relationId)!;
-    const references = normalizeRelatedReferences(get(record, relation.localField!), relation.oidProperty);
+    const references = normalizeRelatedReferences(lodash.get(record, relation.localField!), relation.oidProperty);
     if (!references.values.length && !references.invalidIndices.length) continue;
     const targetTokens = projectionTokens(target.metadataPointer);
     if (

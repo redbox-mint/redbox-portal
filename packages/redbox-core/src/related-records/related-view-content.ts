@@ -1,5 +1,4 @@
 import lodash from 'lodash';
-const { cloneDeep, get, set } = lodash;
 import {
   FormPathHelper,
   jsonataEvaluateFunc,
@@ -21,7 +20,7 @@ export async function populateRelatedViewContent(
 ): Promise<void> {
   const contract = form.relatedRecords;
   if (!contract) return;
-  const values = projectRelatedDisplayMetadata(cloneDeep(metadata), contract);
+  const values = projectRelatedDisplayMetadata(lodash.cloneDeep(metadata), contract);
   type Node = FormComponentDefinitionOutline & {
     component: { class: string; config?: Record<string, unknown> };
     model?: { config?: Record<string, unknown> };
@@ -63,16 +62,16 @@ export async function populateRelatedViewContent(
           type: 'field.value.changed',
           fieldId: source.componentPointer,
           sourceId: source.componentPointer,
-          value: cloneDeep(source.initialResult),
+          value: lodash.cloneDeep(source.initialResult),
         };
         const value = config.template
           ? await jsonataEvaluateFunc(config.template)({
-              formData: cloneDeep(values),
+              formData: lodash.cloneDeep(values),
               event,
-              runtimeContext: cloneDeep(runtimeContext),
+              runtimeContext: lodash.cloneDeep(runtimeContext),
             })
           : event.value;
-        set(values, tokens, cloneDeep(value));
+        lodash.set(values, tokens, lodash.cloneDeep(value));
       }
     }
   }
@@ -80,7 +79,7 @@ export async function populateRelatedViewContent(
   // linked values become null, never a retained/default source snapshot.
   for (const { item, tokens } of nodes) {
     if (item.component.config?.relatedViewPreserved !== true) continue;
-    if (item.model?.config) item.model.config.value = cloneDeep(get(values, tokens, null));
+    if (item.model?.config) item.model.config.value = lodash.cloneDeep(lodash.get(values, tokens, null));
   }
   // Source payloads can contain fields denied by the target's nested controls.
   // Project again before groups/repeatables flatten those values into content.

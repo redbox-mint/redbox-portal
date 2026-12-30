@@ -1,5 +1,4 @@
 import lodash from 'lodash';
-const { cloneDeep, get } = lodash;
 import type {
   RelatedMetadata,
   RelatedMetadataEntry,
@@ -183,7 +182,7 @@ export async function resolveRelatedMetadata(
           publishEntry(selection.relationId, failure('configuration-error'));
           continue;
         }
-        const raw = get(root, relation.localField);
+        const raw = lodash.get(root, relation.localField);
         if (Buffer.byteLength(JSON.stringify(raw) ?? '') > RELATED_RESOLUTION_LIMITS.referenceBytes) {
           entry = failure('limit-exceeded');
         } else {
@@ -282,7 +281,7 @@ export async function resolveRelatedMetadata(
                         // Inspect declared values before copying the source or running browser preparation.
                         relatedOutputBytes(selectRelatedMetadata(record.metadata, fields).metadata, available);
                         check();
-                        const prepared = await dependencies.sourceMetadata(cloneDeep(record), fields);
+                        const prepared = await dependencies.sourceMetadata(lodash.cloneDeep(record), fields);
                         check();
                         const projection = projectRelatedMetadata(prepared, fields, available);
                         const source: RelatedMetadataRecord = {
@@ -300,7 +299,7 @@ export async function resolveRelatedMetadata(
                   relationBytes += projection.bytes;
                   if (relationBytes > remainingBytes) throw new RangeError('Related output limit');
                   const recordIndex = entry.records.length;
-                  entry.records.push(cloneDeep(projection.source));
+                  entry.records.push(lodash.cloneDeep(projection.source));
                   for (const fieldPointer of projection.absent)
                     entry.issues.push({ code: 'field-absent', recordIndex, fieldPointer });
                 }

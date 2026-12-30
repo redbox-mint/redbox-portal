@@ -36,7 +36,7 @@ export interface RouteFormSession {
   readonly rowKey?: () => Buffer | undefined;
 }
 export interface FormDeliveryInput {
-  readonly projection?: Pick<FormProjection,'buildEditSaveSchema'>;
+  readonly projection?: Pick<FormProjection, 'buildEditSaveSchema'>;
   figshareAdministrationEnabled?(name: string): boolean;
   readonly routeForms?: RouteFormInputs;
   readonly generation?: FormGenerationInput;
@@ -114,7 +114,7 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
       const policy = input.routeForms;
       if (
         !policy ||
-        !(await routeFormAllowed(policy, record, requested, step => hasTransitionRoleAuthorization(step, { ...user }, brand)))
+        !(await routeFormAllowed(policy, record, requested, step => hasTransitionRoleAuthorization(step, user, brand)))
       )
         throw new FormDeliveryError(409, 'form-definition-changed', 'form-definition-changed');
     }
@@ -210,12 +210,13 @@ export async function deliverForm(input: FormDeliveryInput, request: FormDeliver
   let rowMetadata;
   if (edit && request.rowEdits) {
     const key = session?.rowKey?.();
-    if (record && !key) throw new FormDeliveryError(403,'A session is required to edit repeatable rows.');
-    if (!input.projection) throw new FormDeliveryError(500,'Form projection unavailable.');
-    const schema=await input.projection.buildEditSaveSchema(data,input.reusableFormDefinitions);
-    rowMetadata={
+    if (record && !key) throw new FormDeliveryError(403, 'A session is required to edit repeatable rows.');
+    if (!input.projection) throw new FormDeliveryError(500, 'Form projection unavailable.');
+    const schema = await input.projection.buildEditSaveSchema(data, input.reusableFormDefinitions);
+    rowMetadata = {
       editableRowPaths: editableFormRowPaths(schema),
-      rowProofs: record && key ? loadedFormRowProofs(record.metadata,schema,formRowSigner(key,record.redboxOid)) : {},
+      rowProofs:
+        record && key ? loadedFormRowProofs(record.metadata, schema, formRowSigner(key, record.redboxOid)) : {},
     };
   }
   const representation = record ? recordRepresentationConcurrency(record) : undefined;

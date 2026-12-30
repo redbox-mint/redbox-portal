@@ -116,20 +116,26 @@ export function postgresqlPreviews(client: PostgresqlPrismaClient) {
       return new Date(row.expiresAt);
     },
     async read(key) {
-      const [row] = await postgresqlRows<Record<string, unknown>>(
+      const [row] = await postgresqlRows<{
+        state: PreviewDocument['state'];
+        expired: boolean;
+        expiresAt: string;
+        claimedAt: string | null;
+        review: string | null;
+      }>(
         client,
         `SELECT *, clock_timestamp()>="expiresAt" AS expired FROM ${table}
       WHERE ${match} AND COALESCE("retainUntil","claimedAt"+${retention},"expiresAt"+${retention})>clock_timestamp()`,
         params(key)
       );
       if (!row) return null;
-      const expiresAt = new Date(String(row.expiresAt));
+      const expiresAt = new Date(row.expiresAt);
       if (row.state === 'ready' && row.expired) return { ...key, state: 'expired', expiresAt };
       return {
         ...row,
         expiresAt,
-        claimedAt: row.claimedAt ? new Date(String(row.claimedAt)) : undefined,
-        review: row.review ? JSON.parse(String(row.review)) : undefined,
+        claimedAt: row.claimedAt ? new Date(row.claimedAt) : undefined,
+        review: row.review ? JSON.parse(row.review) : undefined,
       } as unknown as PreviewDocument;
     },
     async transition(key, next) {

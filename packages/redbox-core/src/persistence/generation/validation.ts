@@ -77,7 +77,7 @@ function validateConnection(values: Values) {
   if (containsEmbeddedSecret(values.nonSecretHeaders) || containsEmbeddedSecret(values.dataPolicy))
     invalid('Embedded secret values are prohibited. Use secretRef.');
   if (endpoint) {
-    const url = URL.parse(String(endpoint));
+    const url = typeof endpoint === 'string' ? URL.parse(endpoint) : null;
     if (!url || url.protocol !== 'https:' || !url.hostname || url.username || url.password)
       invalid('Generation connection endpoint must be a credential-free HTTPS URL');
     values.endpoint = url.toString().replace(/\/$/, '');
@@ -110,9 +110,10 @@ function normalize(collection: GenerationCollection, values: Values, patch: bool
     if (!values.key) invalid('Generation key must not be empty.');
   }
   if (typeof values.name === 'string' && collection !== 'generationmodeldeployment') {
-    values.name = values.name.trim();
-    if (!values.name) invalid('Generation name must not be empty.');
-    values.nameLower = String(values.name).toLowerCase();
+    const name = values.name.trim();
+    if (!name) invalid('Generation name must not be empty.');
+    values.name = name;
+    values.nameLower = name.toLowerCase();
   }
   switch (collection) {
     case 'generationbinding':
@@ -138,20 +139,24 @@ function normalize(collection: GenerationCollection, values: Values, patch: bool
           Number(values.diagnosticRetentionDays) > 30)
       )
         invalid('Generation run diagnostic retention must be between zero and thirty days');
-      if (String(values.errorSummary ?? '').length > 300) invalid('Generation run errorSummary exceeds 300 characters');
+      if (typeof values.errorSummary === 'string' && values.errorSummary.length > 300)
+        invalid('Generation run errorSummary exceeds 300 characters');
       break;
     case 'generationrunartifact':
       if (!patch || values.expiresAt !== undefined) {
-        const expiresAt = Date.parse(String(values.expiresAt ?? ''));
+        const expiresAt = Date.parse(typeof values.expiresAt === 'string' ? values.expiresAt : '');
         if (!Number.isFinite(expiresAt) || (!patch && expiresAt <= Date.now()))
           invalid('A valid future artifact expiry timestamp is required.');
         values.expiresAtDate = new Date(expiresAt);
       }
       break;
     case 'generationfieldprovenance':
-      if (values.metadataPointer !== undefined && !String(values.metadataPointer).startsWith('/'))
+      if (
+        values.metadataPointer !== undefined &&
+        (typeof values.metadataPointer !== 'string' || !values.metadataPointer.startsWith('/'))
+      )
         invalid('Invalid generation provenance metadata pointer.');
-      if (String(values.rationale ?? '').length > 500)
+      if (typeof values.rationale === 'string' && values.rationale.length > 500)
         invalid('Generation provenance rationale exceeds 500 characters');
       if (values.evidenceRefs !== undefined && (!Array.isArray(values.evidenceRefs) || values.evidenceRefs.length > 50))
         invalid('Invalid generation evidence references.');

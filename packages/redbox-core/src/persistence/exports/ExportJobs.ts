@@ -31,7 +31,7 @@ export interface ExportJobs {
 }
 
 export interface ExportJobStore extends Omit<ExportJobs, 'cleanupCandidates'> {
-  cleanupPage(criteria: ExportJobFilter, limit: number): Promise<ExportJobModel[]>;
+  cleanupPage: (criteria: ExportJobFilter, limit: number) => Promise<ExportJobModel[]>;
 }
 
 export function exportJobRow(value: Record<string, unknown>): ExportJobModel {

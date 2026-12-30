@@ -1,5 +1,4 @@
 import lodash from 'lodash';
-const { cloneDeep } = lodash;
 import { relatedOutputBytes } from './output-size.js';
 import { recordContractPointer, recordContractPointerTokens } from '../record-contract/json-pointer.js';
 
@@ -79,5 +78,5 @@ export function projectRelatedMetadata(
 } {
   const selected = selectRelatedMetadata(metadata, fields);
   if (maxBytes !== undefined) relatedOutputBytes(selected.metadata, maxBytes);
-  return { metadata: cloneDeep(selected.metadata), absent: selected.absent };
+  return { metadata: lodash.cloneDeep(selected.metadata), absent: selected.absent };
 }

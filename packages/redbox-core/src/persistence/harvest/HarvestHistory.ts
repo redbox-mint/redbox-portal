@@ -1,5 +1,6 @@
 import type { HarvestHistoryRetentionConfig } from '../../config/harvestRuns.config.js';
 import type { HarvestDocuments } from './PrismaHarvestRepositories.js';
+import type { HarvestRunRow } from './HarvestRepositories.js';
 import { harvestId } from './physical.js';
 
 export interface HarvestHistoryRetentionOptions {
@@ -76,7 +77,7 @@ export async function pruneHarvestHistory(
     for (const run of page) {
       await heartbeat?.();
       const _id = harvestId(String(run._id));
-      const { brandId, completedAt, lastChunkAt } = run;
+      const { brandId, completedAt, lastChunkAt }: Partial<HarvestRunRow> = run;
       if (!brandId || typeof brandId !== 'string' || typeof completedAt !== 'string') continue;
       const scope = { runId: String(_id), brandId };
       if (await documents.find('harvestrunchunk', { ...scope, status: 'processing' })) continue;

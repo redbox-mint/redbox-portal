@@ -1,3 +1,4 @@
+import { configText } from '../forms/config-text.js';
 import type { GenerationDependencies } from './dependencies.js';
 import { authorizeRun } from './authorize-run.js';
 import type {
@@ -78,7 +79,7 @@ export class GenerationRunService {
       sourceRefs: input.sourceOid
         ? [
             {
-              slotId: String(authorized.binding.sourceRelationship?.sourceSlotId ?? ''),
+              slotId: configText(authorized.binding.sourceRelationship?.sourceSlotId, ''),
               recordType: String(authorized.binding.sourceRecordType),
               oid: input.sourceOid,
             },
@@ -350,7 +351,7 @@ export class GenerationRunService {
         run.sourceRefs = input.sourceOid
           ? [
               {
-                slotId: String(binding.sourceRelationship?.sourceSlotId ?? ''),
+                slotId: configText(binding.sourceRelationship?.sourceSlotId, ''),
                 recordType: String(binding.sourceRecordType),
                 oid: input.sourceOid,
               },
