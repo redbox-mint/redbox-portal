@@ -245,6 +245,23 @@ export namespace Services {
       }
     }
 
+    private unsetIgnoredQueryParameter(
+      mongoQuery: Record<string, unknown>,
+      queryParam: QueryParameterDefinition
+    ): void {
+      const existing = this.getMongoQueryValue(mongoQuery, queryParam.path);
+      if (queryParam.type === DataType.Date && queryParam.queryType && _.isPlainObject(existing)) {
+        // Date bounds can share a path. Remove only this parameter's comparison,
+        // retaining supplied sibling bounds and unrelated static operators.
+        const remaining = _.omit(existing as Record<string, unknown>, queryParam.queryType);
+        if (!_.isEmpty(remaining)) {
+          this.setMongoQueryValue(mongoQuery, queryParam.path, remaining);
+          return;
+        }
+      }
+      this.unsetMongoQueryValue(mongoQuery, queryParam.path);
+    }
+
     private unsetMongoQueryValue(mongoQuery: Record<string, unknown>, path: string): void {
       if (Object.prototype.hasOwnProperty.call(mongoQuery, path)) {
         delete mongoQuery[path];
@@ -593,7 +610,7 @@ export namespace Services {
 
         if (_.isUndefined(value)) {
           if (queryParam.whenUndefined == NamedQueryWhenUndefinedOptions.ignore) {
-            this.unsetMongoQueryValue(mongoQuery, queryParam.path);
+            this.unsetIgnoredQueryParameter(mongoQuery, queryParam);
             continue;
           }
 
@@ -683,7 +700,7 @@ export namespace Services {
         }
 
         if (value == undefined && queryParam.whenUndefined == NamedQueryWhenUndefinedOptions.ignore) {
-          this.unsetMongoQueryValue(mongoQuery, queryParam.path);
+          this.unsetIgnoredQueryParameter(mongoQuery, queryParam);
         } else {
           const existingValue = this.getMongoQueryValue(mongoQuery, queryParam.path);
           if (_.isPlainObject(existingValue) && _.isPlainObject(value)) {

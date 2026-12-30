@@ -1147,6 +1147,24 @@ describe('NamedQueryService', function () {
   });
 
   describe('setParamsInQuery', function () {
+    for (const reverse of [false, true]) {
+      it(`keeps supplied date bounds and static operators when the sibling is omitted (reverse=${reverse})`, function () {
+        const date = { type: 'date', path: 'metadata.modified', whenUndefined: 'ignore' };
+        const from = { ...date, queryType: '$gte' };
+        const to = { ...date, queryType: '$lte' };
+        const definitions = reverse ? { to, from } : { from, to };
+        const instant = '2026-10-25T02:30:51.151Z';
+        for (const [name, op] of [
+          ['from', '$gte'],
+          ['to', '$lte'],
+        ]) {
+          const query = { 'metadata.modified': { $ne: null } };
+          NamedQueryService.setParamsInQuery(query, definitions, { [name]: instant });
+          expect(query).to.deep.equal({ 'metadata.modified': { $ne: null, [op]: instant } });
+        }
+      });
+    }
+
     it('rejects deeply nested decoded array operators with safe 400', function () {
       const value = '['.repeat(5000) + '{"$ne":"x"}' + ']'.repeat(5000);
       assert.throws(
