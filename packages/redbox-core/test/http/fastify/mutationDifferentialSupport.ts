@@ -357,3 +357,16 @@ export async function dashboardMutationPayload(f: Fixture, action: string) {
     acknowledgedWarningIds: valid.warnings.map(w => w.id),
   };
 }
+
+// userFromActor projects identity and roles, never the account's last login.
+// The old UserModel constructor added a fresh date to the projected audit user.
+// Only adjust those captured projections, preserving persisted account timestamps.
+export function mutationAuditExpectation(capture: unknown) {
+  const expected = structuredClone(capture) as {
+    state: { recordaudit: { user?: { username?: string; lastLogin?: string } }[] };
+  };
+  for (const { user } of expected.state.recordaudit) {
+    if (user?.username === 'pilot-admin' && user.lastLogin === '<time>') delete user.lastLogin;
+  }
+  return expected;
+}

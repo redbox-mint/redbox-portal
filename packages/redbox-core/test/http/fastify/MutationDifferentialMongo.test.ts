@@ -1,6 +1,5 @@
 import { authorizationWitness } from './authorizationRequests.js';
-import { goldenControls } from './goldenContracts.js';
-import { assertProductionContract } from './productionContracts.js';
+import { golden, goldenControls } from './goldenContracts.js';
 import type { ConfiguredAction } from '../../../src/http/actions/configuredActions.js';
 import { HarvestRunServiceError } from '../../../src/HarvestRunService.js';
 import { Services as Reports } from '../../../src/queries/Reports.js';
@@ -10,6 +9,7 @@ import {
   wire,
   session,
   seedMutationState,
+  mutationAuditExpectation,
   settleMutationWork,
   mutationJobs as jobs,
   type Fixture,
@@ -449,7 +449,11 @@ describe(mutationSuiteTitle, function () {
               : 200;
         for (const { wire } of values) assert.equal(wire.status, expectedStatus, test.key + ' ' + wire.text);
       }
-      assertProductionContract('mutation', test.key, values[0]);
+      assert.deepEqual(
+        values[0],
+        mutationAuditExpectation(golden('mutation', test.key)),
+        new assert.AssertionError({ message: 'Complete native mutation contract: ' + test.key })
+      );
       if (test.scenario === 'version-toString') {
         const control = observations.get(test.key.replace(/version-toString$/, 'safe-version'))!;
         assert.deepEqual(values[0], control[0]);

@@ -12,6 +12,7 @@ import {
   seedMutationState,
   settleMutationWork,
   normalizeMutation,
+  mutationAuditExpectation,
   type Wire,
 } from './mutationDifferentialSupport.js';
 import { assertGolden, golden, goldenControls } from './goldenContracts.js';
@@ -178,17 +179,8 @@ describe('Initial record ACL through the production host', function () {
             : { edit: ['fixture-editor'], view: ['fixture-reader'] };
         assert.deepEqual(inserted.authorization.edit, acl.edit);
         assert.deepEqual(inserted.authorization.view, acl.view);
-        // The bearer-only fixture has no login timestamp. UserModel no longer
-        // invents a login date when an audit entry materializes the actor.
-        const expected = structuredClone(golden(family, variant)) as {
-          state: { recordaudit: { user: { username: string; lastLogin?: string } }[] };
-        };
+        const expected = mutationAuditExpectation(golden(family, variant));
         assert.equal(expected.state.recordaudit.length, 2);
-        for (const audit of expected.state.recordaudit) {
-          assert.equal(audit.user.username, 'pilot-admin');
-          assert.equal(audit.user.lastLogin, '<time>');
-          delete audit.user.lastLogin;
-        }
         assert.deepEqual({ ...(await normalizeMutation(f, response)), acl }, expected);
       } finally {
         await f.close();

@@ -68,6 +68,8 @@ describe('Target isolation through the production host', function () {
     ] as const)
       it(`refuses ${label} in API ${version}`, async () => {
         const id = '000000000000000000000015';
+        // Reach the name guard with a schema-valid database definition.
+        const query = { collectionName: 'record' };
         const cases = {
           'account-self': [
             'POST',
@@ -76,15 +78,15 @@ describe('Target isolation through the production host', function () {
             400,
             /Cannot link a user account to itself/,
           ],
-          'named-reserved': ['PUT', '/api/named-query/collections', {}, 400, /Invalid or reserved definition name/],
+          'named-reserved': ['PUT', '/api/named-query/collections', query, 400, /Invalid or reserved definition name/],
           'named-mismatch': [
             'PUT',
             '/api/named-query/allowed',
-            { name: 'aDifferentName' },
+            { ...query, name: 'aDifferentName' },
             400,
             /Invalid or reserved definition name/,
           ],
-          'named-illegal': ['PUT', '/api/named-query/bad.name', {}, 400, /Invalid or reserved definition name/],
+          'named-illegal': ['PUT', '/api/named-query/bad.name', query, 400, /Invalid or reserved definition name/],
           'vocabulary-update': [
             'PUT',
             `/api/vocabulary/${foreignVocabulary}`,
