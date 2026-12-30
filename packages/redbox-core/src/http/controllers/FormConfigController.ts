@@ -32,15 +32,27 @@ export class FormConfigController {
   }
 
   prepareDraftPreview(request: FastifyRequest, reply: FastifyReply) {
-    return this.run(request, reply, (facts, name, locale, body) => {
-      const { mode, role, additionalRoles, sample, configuration } = body;
-      if (mode !== 'edit' && mode !== 'view') throw new FormConfigEditorError(400, 'Choose edit or view mode.');
-      const { brand, portal } = facts.context;
-      return this.input.formConfig.prepareDraftPreview(
-        brand, portal, previewSession(request), name, configuration, mode,
-        [String(role), ...(Array.isArray(additionalRoles) ? additionalRoles : [])], sample, locale
-      );
-    }, 'draft');
+    return this.run(
+      request,
+      reply,
+      (facts, name, locale, body) => {
+        const { mode, role, additionalRoles, sample, configuration } = body;
+        if (mode !== 'edit' && mode !== 'view') throw new FormConfigEditorError(400, 'Choose edit or view mode.');
+        const { brand, portal } = facts.context;
+        return this.input.formConfig.prepareDraftPreview(
+          brand,
+          portal,
+          previewSession(request),
+          name,
+          configuration,
+          mode,
+          [String(role), ...(Array.isArray(additionalRoles) ? additionalRoles : [])],
+          sample,
+          locale
+        );
+      },
+      'draft'
+    );
   }
 
   draftPreviewConfig(request: FastifyRequest, reply: FastifyReply) {
@@ -52,12 +64,17 @@ export class FormConfigController {
   }
 
   draftPreviewCompiled(request: FastifyRequest, reply: FastifyReply) {
-    return this.run(request, reply, async facts => {
-      const { brand, portal } = facts.context;
-      const { templates } = this.draftSnapshot(request, facts);
-      if (!this.input.renderDraftTemplates) throw new FormConfigEditorError(404, 'The record form is unavailable.');
-      return this.input.renderDraftTemplates(brand.name!, portal, templates);
-    }, 'compiled');
+    return this.run(
+      request,
+      reply,
+      async facts => {
+        const { brand, portal } = facts.context;
+        const { templates } = this.draftSnapshot(request, facts);
+        if (!this.input.renderDraftTemplates) throw new FormConfigEditorError(404, 'The record form is unavailable.');
+        return this.input.renderDraftTemplates(brand.name!, portal, templates);
+      },
+      'compiled'
+    );
   }
 
   private draftSnapshot(request: FastifyRequest, facts: ReferenceRequest) {
@@ -115,9 +132,17 @@ export class FormConfigController {
         const result = await action(facts, name, locale, formObject(valid.body) ? valid.body : {});
         const headers = previewResponse ? { 'Cache-Control': 'no-store, private' } : {};
         return previewResponse === 'compiled'
-          ? { kind: 'text', status: 200, body: result, headers: {
-              ...apiNoCacheHeaders, ...headers, 'Content-Type': 'text/javascript', 'X-Content-Type-Options': 'nosniff',
-            } }
+          ? {
+              kind: 'text',
+              status: 200,
+              body: result,
+              headers: {
+                ...apiNoCacheHeaders,
+                ...headers,
+                'Content-Type': 'text/javascript',
+                'X-Content-Type-Options': 'nosniff',
+              },
+            }
           : referenceData(facts, result, headers);
       },
       (facts, error) => {
@@ -145,5 +170,11 @@ export const formConfigController = defineController({
 export const browserFormConfigController = defineController({
   ...formConfigController,
   name: 'FormConfigController',
-  actions: [...formConfigController.actions, 'prepareDraftPreview', 'draftPreviewConfig', 'draftPreviewSample', 'draftPreviewCompiled'],
+  actions: [
+    ...formConfigController.actions,
+    'prepareDraftPreview',
+    'draftPreviewConfig',
+    'draftPreviewSample',
+    'draftPreviewCompiled',
+  ],
 });

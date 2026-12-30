@@ -1,31 +1,51 @@
 import {
-  formAnswerSegment, formVisibilityRules, requiredSourceKind,
-  type FormComponentDefinitionOutline, type FormConfigOutline, type RequiredSource,
+  formAnswerSegment,
+  formVisibilityRules,
+  requiredSourceKind,
+  type FormComponentDefinitionOutline,
+  type FormConfigOutline,
+  type RequiredSource,
 } from '@researchdatabox/sails-ng-common';
 
 type Definition = FormComponentDefinitionOutline;
 
 /** Index stored, unambiguous answer paths for the authoritative Edit definition. */
 export function requiredConditionSources(
-  form: FormConfigOutline, actorRoles: ReadonlySet<string>, metadata?: Readonly<Record<string, unknown>>
+  form: FormConfigOutline,
+  actorRoles: ReadonlySet<string>,
+  metadata?: Readonly<Record<string, unknown>>
 ) {
   const sources = new Map<string, RequiredSource | undefined>();
   function visit(items: readonly Definition[], prefix: string[], disabled: boolean) {
     for (const item of items) {
       const access = formVisibilityRules(item, false);
-      if (access.denyModes.includes('edit') || access.denyRoles.some(role => actorRoles.has(role)) ||
-          (access.allowRoles.length && !access.allowRoles.some(role => actorRoles.has(role)))) continue;
+      if (
+        access.denyModes.includes('edit') ||
+        access.denyRoles.some(role => actorRoles.has(role)) ||
+        (access.allowRoles.length && !access.allowRoles.some(role => actorRoles.has(role)))
+      )
+        continue;
       const path = [...prefix, ...formAnswerSegment(item)];
       const component = item.component;
-      const config = component?.config as {
-        disabled?: boolean;
-        componentDefinitions?: Definition[];
-        tabs?: Definition[];
-        panels?: Definition[];
-      } | undefined;
-      const unavailable = disabled || config?.disabled === true || item.model?.config?.disabled === true ||
-        item.layout?.config?.disabled === true || (item.expressions ?? []).some(rule =>
-          rule.config && 'target' in rule.config && /^(?:field|layout|component|model)\.disabled$/.test(rule.config.target ?? ''));
+      const config = component?.config as
+        | {
+            disabled?: boolean;
+            componentDefinitions?: Definition[];
+            tabs?: Definition[];
+            panels?: Definition[];
+          }
+        | undefined;
+      const unavailable =
+        disabled ||
+        config?.disabled === true ||
+        item.model?.config?.disabled === true ||
+        item.layout?.config?.disabled === true ||
+        (item.expressions ?? []).some(
+          rule =>
+            rule.config &&
+            'target' in rule.config &&
+            /^(?:field|layout|component|model)\.disabled$/.test(rule.config.target ?? '')
+        );
       if (item.model && item.name) {
         const key = JSON.stringify(path);
         const kind = unavailable ? undefined : requiredSourceKind(item);

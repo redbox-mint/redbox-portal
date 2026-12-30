@@ -39,7 +39,8 @@ export namespace Services {
      * @param inputs
      */
     public buildClientMapping<T extends TemplateCompileInput>(
-      inputs: T[], onInvalid?: (input: T) => void
+      inputs: T[],
+      onInvalid?: (input: T) => void
     ): TemplateCompileItem[] {
       const keys = inputs.map(i => buildKeyString(i.key));
       const keysUnique = new Set(keys);

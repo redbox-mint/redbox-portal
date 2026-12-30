@@ -110,20 +110,21 @@ export function referenceRepositories(documents: ReferenceDocuments): ReferenceR
   const remove = async (collection: ReferenceCollection, where: DefinitionValues, many = true): Promise<void> => {
     await documents.delete(collection, where, many);
   };
-  const consolidate = (collection: 'recordtype' | 'form' | 'workflowstep') =>
-    (kept: string, removed: readonly string[]) => referenceOperation(async () => {
-      if (!removed.length) return;
-      const duplicates = { $in: removed.map(id) };
-      if (collection !== 'workflowstep') {
-        const field = collection === 'form' ? 'form' : 'recordType';
-        const steps = await list<WorkflowDefinition>('workflowstep', { [field]: duplicates });
-        for (const step of steps) {
-          // A concurrent refresh may already have rebound or removed this stage.
-          await patch('workflowstep', { _id: id(step.id), [field]: duplicates }, { [field]: kept });
+  const consolidate =
+    (collection: 'recordtype' | 'form' | 'workflowstep') => (kept: string, removed: readonly string[]) =>
+      referenceOperation(async () => {
+        if (!removed.length) return;
+        const duplicates = { $in: removed.map(id) };
+        if (collection !== 'workflowstep') {
+          const field = collection === 'form' ? 'form' : 'recordType';
+          const steps = await list<WorkflowDefinition>('workflowstep', { [field]: duplicates });
+          for (const step of steps) {
+            // A concurrent refresh may already have rebound or removed this stage.
+            await patch('workflowstep', { _id: id(step.id), [field]: duplicates }, { [field]: kept });
+          }
         }
-      }
-      await remove(collection, { _id: duplicates });
-    });
+        await remove(collection, { _id: duplicates });
+      });
   const byBrand = (branding: string) => ({ branding: id(branding) });
   const byKey = (key: string) => ({ key: coercePersistenceQueryScalar(key, 'string') });
   return {

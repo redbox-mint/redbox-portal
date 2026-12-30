@@ -8,12 +8,15 @@ const packageRoot = path.resolve(__dirname, '..');
 const target = process.argv[2];
 if (!['dist-test', 'dist-scripts'].includes(target)) throw new Error('Expected dist-test or dist-scripts');
 const output = path.join(packageRoot, target, 'redbox-core');
-execFileSync(process.execPath, [
-  path.resolve(packageRoot, '../../support/documentation/form-config-schema.cjs'),
-  path.join(output, 'src/forms/form-config.schema.json'),
-  '--compact',
-], { stdio: 'inherit' });
-
+execFileSync(
+  process.execPath,
+  [
+    path.resolve(packageRoot, '../../support/documentation/form-config-schema.cjs'),
+    path.join(output, 'src/forms/form-config.schema.json'),
+    '--compact',
+  ],
+  { stdio: 'inherit' }
+);
 
 fs.copyFileSync(path.join(packageRoot, 'logfmt-transport.cjs'), path.join(output, 'logfmt-transport.cjs'));
 for (const folder of ['generated', 'storage-generated']) {

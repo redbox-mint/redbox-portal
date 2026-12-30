@@ -143,9 +143,12 @@ export function createNativePolicies(input: NativePolicyInput): NativePreHandler
         return missing();
       const brand = await input.branding.getBrand({ name: branding }, true);
       if (!brand?.id) return missing();
-      const route = (request.routeOptions.config as {redboxRoute?:import('./routes.js').RouteBinding})?.redboxRoute?.route.declaration;
-      if (route?.path === '/:branding/:portal/admin/integrations/figshare/sync' ||
-          route?.controller === 'webservice/FigshareAdminController') {
+      const route = (request.routeOptions.config as { redboxRoute?: import('./routes.js').RouteBinding })?.redboxRoute
+        ?.route.declaration;
+      if (
+        route?.path === '/:branding/:portal/admin/integrations/figshare/sync' ||
+        route?.controller === 'webservice/FigshareAdminController'
+      ) {
         if (!input.figshareAdministrationEnabled?.(branding)) return missing();
         if (!request.session?.get('passport')?.user || request.headers.authorization !== undefined)
           return reply.code(401).send();

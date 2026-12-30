@@ -44,9 +44,11 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
     await client.close();
   });
   it('commits a revision intent alongside Figshare and protects the newer save from a stale acknowledgement', async () => {
-    const save = (token: string) => service.updateMeta(brand, 'record', { metadata: { title: token } }, undefined, {
-      ...request(token), savedRevisionHookIntent: { token, modes: ['onUpdate'], actor: { username: 'researcher' } },
-    });
+    const save = (token: string) =>
+      service.updateMeta(brand, 'record', { metadata: { title: token } }, undefined, {
+        ...request(token),
+        savedRevisionHookIntent: { token, modes: ['onUpdate'], actor: { username: 'researcher' } },
+      });
     assert.equal((await save('first')).committedRevision, 1);
     assert.deepEqual(await service.pendingSavedRevisionHooks(50, ''), []);
     assert.equal(await service.markSavedRevisionHooksReady('record', 'first', 1), true);
@@ -56,7 +58,10 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
     assert.equal(await service.markSavedRevisionHooksReady('record', 'first', 2), false);
     await service.acknowledgeSavedRevisionHooks(old);
     // Simulate recovery after a process exited before the release call.
-    await service.recordCol.updateOne({ redboxOid: 'record' }, { $set: { 'savedRevisionHookIntent.dispatchAfter': 1 } });
+    await service.recordCol.updateOne(
+      { redboxOid: 'record' },
+      { $set: { 'savedRevisionHookIntent.dispatchAfter': 1 } }
+    );
     const [pending] = await service.pendingSavedRevisionHooks(50, '');
     assert.equal(pending.revision, 2);
     assert.equal(pending.intent.token, 'next');

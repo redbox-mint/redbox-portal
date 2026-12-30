@@ -27,9 +27,8 @@ const validator = new ajv.Ajv({ strict: false });
 const validators = new Map<string, ValidateFunction>();
 let document: Schema & { definitions: Record<string, Schema> };
 
-const dereference = (schema: Schema): Schema => schema.$ref
-  ? document.definitions[schema.$ref.slice('#/definitions/'.length)]
-  : schema;
+const dereference = (schema: Schema): Schema =>
+  schema.$ref ? document.definitions[schema.$ref.slice('#/definitions/'.length)] : schema;
 
 function checkValue(schema: Schema, value: unknown): Omit<FormSchemaProblem, 'pointer'> | undefined {
   const { type, const: literal, enum: choices } = schema;
@@ -43,8 +42,13 @@ function checkValue(schema: Schema, value: unknown): Omit<FormSchemaProblem, 'po
   }
   if (validate(value)) return;
   const names: Record<string, string> = {
-    string: 'text', number: 'a number', integer: 'a whole number', boolean: 'true or false',
-    array: 'a list', object: 'a JSON object', null: 'null',
+    string: 'text',
+    number: 'a number',
+    integer: 'a whole number',
+    boolean: 'true or false',
+    array: 'a list',
+    object: 'a JSON object',
+    null: 'null',
   };
   if (validate.errors?.[0]?.keyword === 'type') {
     const expected = (Array.isArray(type) ? type : [type!]).map(item => names[item] ?? item).join(' or ');
@@ -76,7 +80,9 @@ function chooseBranches(branches: Schema[], value: Record<string, unknown>): Sch
     if (narrowed.length) branches = narrowed;
   }
   // Optional discriminator fields select the variant that handles their omission.
-  const missing = branches.map(branch => (dereference(branch).required ?? []).filter(key => !Object.hasOwn(value, key)).length);
+  const missing = branches.map(
+    branch => (dereference(branch).required ?? []).filter(key => !Object.hasOwn(value, key)).length
+  );
   return branches.filter((_branch, index) => missing[index] === Math.min(...missing));
 }
 
@@ -101,8 +107,12 @@ function inspect(schema: Schema, value: unknown, pointer: string): FormSchemaPro
   }
   if (!formObject(value)) return [];
   return Object.entries(value).flatMap(([key, setting]) => {
-    const child = schema.properties && Object.hasOwn(schema.properties, key) ? schema.properties[key]
-      : typeof schema.additionalProperties === 'object' ? schema.additionalProperties : undefined;
+    const child =
+      schema.properties && Object.hasOwn(schema.properties, key)
+        ? schema.properties[key]
+        : typeof schema.additionalProperties === 'object'
+          ? schema.additionalProperties
+          : undefined;
     return child ? inspect(child, setting, pointer + '/' + escapePointerKey(key)) : [];
   });
 }

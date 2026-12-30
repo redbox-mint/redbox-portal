@@ -128,7 +128,10 @@ export async function executeStorageQuery(
     const check = (value: Record<string, unknown>) => {
       for (const [key, item] of Object.entries(value)) {
         if (key.split('.')[0] === 'savedRevisionHookIntent')
-          throw new PersistenceError('named-query-compatibility', 'Internal hook state is unavailable to record queries.');
+          throw new PersistenceError(
+            'named-query-compatibility',
+            'Internal hook state is unavailable to record queries.'
+          );
         if (['id', '_id'].includes(key.split('.')[0])) refuse();
         if ((key === '$and' || key === '$or') && Array.isArray(item)) item.forEach(check);
       }

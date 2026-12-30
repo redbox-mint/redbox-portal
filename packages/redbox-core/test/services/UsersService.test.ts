@@ -595,7 +595,9 @@ describe('UsersService', function () {
       configureModelMethod(mockUserLink.find, [
         { primaryUserId: 'primary', secondaryUserId: 'alias', brandId: 'brand-1', status: 'active' },
       ]);
-      const users = await UsersService.getUsersForBrand('brand-1', undefined, { includeAccountState: true }).toPromise();
+      const users = await UsersService.getUsersForBrand('brand-1', undefined, {
+        includeAccountState: true,
+      }).toPromise();
       sinon.assert.calledOnce(mockUserLink.find);
       sinon.assert.calledOnce(mockUser.find);
       expect(users[0].linkedAccountCount).to.equal(1);
@@ -610,9 +612,15 @@ describe('UsersService', function () {
       const ids = Array.from({ length: 5001 }, (_, index) => String(index + 1));
       const users = ids.map(id => ({ id: 'alias-' + id, username: 'alias-' + id, linkedPrimaryUserId: id, roles: [] }));
       users.push({ ...users[0], id: 'second-alias' });
-      configureModelMethod(mockUserLink.find, users.map(user => ({
-        brandId: 'brand-1', status: 'active', primaryUserId: user.linkedPrimaryUserId, secondaryUserId: user.id,
-      })));
+      configureModelMethod(
+        mockUserLink.find,
+        users.map(user => ({
+          brandId: 'brand-1',
+          status: 'active',
+          primaryUserId: user.linkedPrimaryUserId,
+          secondaryUserId: user.id,
+        }))
+      );
       mockUser.find.onFirstCall().returns(createQueryObject(users));
       mockUser.find.onSecondCall().returns(createQueryObject([{ id: '1', username: 'owner', loginDisabled: true }]));
       mockUser.find.onThirdCall().returns(createQueryObject([{ id: '5001', username: 'end' }]));

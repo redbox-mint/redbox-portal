@@ -1,5 +1,12 @@
 import { apiRoute } from '../route-factory.js';
-import { anyField, arrayField, objectField, responseField, stringField, validationOperationQueryField } from '../schemas/common.js';
+import {
+  anyField,
+  arrayField,
+  objectField,
+  responseField,
+  stringField,
+  validationOperationQueryField,
+} from '../schemas/common.js';
 
 const path = '/:branding/:portal/api/form-config';
 const controller = 'webservice/FormConfigController';
@@ -34,7 +41,14 @@ export const formConfigApiRoutes = [
     path + '/forms/:name/validate',
     controller,
     'validate',
-    { params, query, body: body({ configuration, arrangement: anyField('Optional draft arrangement and affected definition pointers') }, ['configuration']) },
+    {
+      params,
+      query,
+      body: body(
+        { configuration, arrangement: anyField('Optional draft arrangement and affected definition pointers') },
+        ['configuration']
+      ),
+    },
     response('Lint a draft form definition')
   ),
   apiRoute(
@@ -82,22 +96,55 @@ export const formConfigApiRoutes = [
 /** Session-authenticated aliases for the Angular admin page. */
 const browserPath = '/:branding/:portal/admin/form-config';
 const draftToken = objectField({ token: stringField('Session-bound draft token') }, ['token']);
-export const browserFormConfigRoutes = [...formConfigApiRoutes.map(route => ({
-  ...route,
-  path: route.path.replace('/api/', '/admin/'),
-  controller: 'FormConfigController',
-})),
-  apiRoute('post', browserPath + '/forms/:name/draft-preview', 'FormConfigController', 'prepareDraftPreview', {
-    params,
-    body: body({ configuration, mode: stringField(), role: stringField(), additionalRoles, sample: anyField() },
-      ['configuration', 'mode', 'role']),
-  }, response('Prepare an unsaved preview snapshot')),
-  apiRoute('get', browserPath + '/draft-preview/:token/config', 'FormConfigController', 'draftPreviewConfig',
-    { params: draftToken }, response('Read the projected preview configuration')),
-  apiRoute('get', browserPath + '/draft-preview/:token/sample', 'FormConfigController', 'draftPreviewSample',
-    { params: draftToken }, response('Read the preview sample answers')),
-  apiRoute('get', browserPath + '/draft-preview/:token/compiled', 'FormConfigController', 'draftPreviewCompiled',
-    { params: draftToken }, { tags, summary: 'Read the compiled preview items', responses: {
-      200: { description: 'Compiled JavaScript module', content: { 'text/javascript': { schema: stringField() } } },
-    } }),
+export const browserFormConfigRoutes = [
+  ...formConfigApiRoutes.map(route => ({
+    ...route,
+    path: route.path.replace('/api/', '/admin/'),
+    controller: 'FormConfigController',
+  })),
+  apiRoute(
+    'post',
+    browserPath + '/forms/:name/draft-preview',
+    'FormConfigController',
+    'prepareDraftPreview',
+    {
+      params,
+      body: body({ configuration, mode: stringField(), role: stringField(), additionalRoles, sample: anyField() }, [
+        'configuration',
+        'mode',
+        'role',
+      ]),
+    },
+    response('Prepare an unsaved preview snapshot')
+  ),
+  apiRoute(
+    'get',
+    browserPath + '/draft-preview/:token/config',
+    'FormConfigController',
+    'draftPreviewConfig',
+    { params: draftToken },
+    response('Read the projected preview configuration')
+  ),
+  apiRoute(
+    'get',
+    browserPath + '/draft-preview/:token/sample',
+    'FormConfigController',
+    'draftPreviewSample',
+    { params: draftToken },
+    response('Read the preview sample answers')
+  ),
+  apiRoute(
+    'get',
+    browserPath + '/draft-preview/:token/compiled',
+    'FormConfigController',
+    'draftPreviewCompiled',
+    { params: draftToken },
+    {
+      tags,
+      summary: 'Read the compiled preview items',
+      responses: {
+        200: { description: 'Compiled JavaScript module', content: { 'text/javascript': { schema: stringField() } } },
+      },
+    }
+  ),
 ];

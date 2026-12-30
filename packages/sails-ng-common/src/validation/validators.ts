@@ -23,10 +23,17 @@ export const formLengthMessages = {
   maxLength: { text: '@validator-error-max-length', items: '@validator-error-max-items' },
 } as const;
 
-function lengthErrorConfig(config: FormValidatorCreateConfig | null | undefined, rule: keyof typeof formLengthMessages, value: unknown) {
+function lengthErrorConfig(
+  config: FormValidatorCreateConfig | null | undefined,
+  rule: keyof typeof formLengthMessages,
+  value: unknown
+) {
   const defaults = formLengthMessages[rule];
-  return (Array.isArray(value) || value instanceof Set) && config?.usesDefaultMessage !== false && config?.message === defaults.text
-    ? { ...config, message: defaults.items } : config;
+  return (Array.isArray(value) || value instanceof Set) &&
+    config?.usesDefaultMessage !== false &&
+    config?.message === defaults.text
+    ? { ...config, message: defaults.items }
+    : config;
 }
 
 function hasMeaningfulValue(value: unknown): boolean {
@@ -274,15 +281,18 @@ export const formValidatorsSharedDefinitions: FormValidatorDefinition[] = [
           return null;
         }
         if (control.isChoiceDisabled) {
-          return formValidatorBuildError({ ...config, message: '@validator-error-required-retired-choice' }, {
-            required: optionRequiredValue,
-            actual: control.value,
-          });
+          return formValidatorBuildError(
+            { ...config, message: '@validator-error-required-retired-choice' },
+            {
+              required: optionRequiredValue,
+              actual: control.value,
+            }
+          );
         }
-        const isValid = (
+        const isValid =
           optionAnyOfFields.length > 0
             ? hasRequiredFieldValue(control.value, optionAnyOfFields)
-            : control.value != null && formValidatorLengthOrSize(control.value) !== 0);
+            : control.value != null && formValidatorLengthOrSize(control.value) !== 0;
         if (!isValid) {
           return formValidatorBuildError(config, {
             required: optionRequiredValue,

@@ -263,16 +263,14 @@ describe('I18nEntriesService', function () {
         },
       };
       mockI18nBundle.findOne.callsFake(async () => bundle);
-      sinon
-        .stub(I18nEntriesService, 'defaultValues')
-        .resolves({
-          same: 'Same',
-          change: 'Default',
-          added: 'Default',
-          label: 'Parent',
-          'label.help': 'Help',
-          rich: '<p>Before</p>',
-        });
+      sinon.stub(I18nEntriesService, 'defaultValues').resolves({
+        same: 'Same',
+        change: 'Default',
+        added: 'Default',
+        label: 'Parent',
+        'label.help': 'Help',
+        rich: '<p>Before</p>',
+      });
       sinon.stub(I18nEntriesService, 'loadCentralizedMeta').resolves({ rich: { contentFormat: 'html' } });
       mockI18nTranslation.find.returns({ sort: sinon.stub().resolves([{ key: 'rich', contentFormat: 'html' }]) });
     });

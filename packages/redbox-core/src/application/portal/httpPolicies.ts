@@ -19,7 +19,11 @@ export function portalHttpPolicies(): PoliciesConfig {
   config.DynamicAssetController = { '*': true };
   config.BrandingController = { '*': true, createPreview: [...pilotPolicyChain] };
   config.SavedGridController = ['noCache', 'brandingAndPortal', 'browserActor', 'brandActor', 'checkAuth'];
-  for (const controller of ['GenerationController', 'GenerationModelAdminController', 'GenerationProfileAdminController'])
+  for (const controller of [
+    'GenerationController',
+    'GenerationModelAdminController',
+    'GenerationProfileAdminController',
+  ])
     config[controller] = ['noCache', 'brandingAndPortal', 'browserActor', 'brandActor', 'checkAuth'];
   config.TranslationAdminController = ['noCache', 'brandingAndPortal', 'browserActor', 'brandActor', 'checkAuth'];
   config.TranslationController = {

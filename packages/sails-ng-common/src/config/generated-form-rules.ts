@@ -41,10 +41,11 @@ const targets = {
   'hide-when': 'field.visible',
   'read-only-when': 'field.readonly',
 } as const;
-const emptyTest = '($not($exists($v)) ? true : ($v = null ? true : ($type($v) = "string" ? $length($v) = 0 : ($type($v) = "array" ? $count($v) = 0 : false))))';
+const emptyTest =
+  '($not($exists($v)) ? true : ($v = null ? true : ($type($v) = "string" ? $length($v) = 0 : ($type($v) = "array" ? $count($v) = 0 : false))))';
 const kinds: RuleValueKind[] = ['string', 'number', 'boolean', 'date', 'code-list', 'tree'];
 const object = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 
 export function ruleValueKind(definition: unknown): RuleValueKind | undefined {
   const { component, model, module } = object(definition);
@@ -87,9 +88,10 @@ export function ruleTest({ path, kind, comparison, answer }: GeneratedRuleCondit
     test = comparison === 'is' ? match : `$not(${match})`;
   }
   if (comparison === 'includes') {
-    test = kind === 'tree'
-      ? `$type($v) = "array" ? $count($filter($v, function($item){$type($item) = "object" ? $lookup($item, "notation") = ${code} : false})) > 0 : false`
-      : `$type($v) = "array" ? (${code} in $v) : false`;
+    test =
+      kind === 'tree'
+        ? `$type($v) = "array" ? $count($filter($v, function($item){$type($item) = "object" ? $lookup($item, "notation") = ${code} : false})) > 0 : false`
+        : `$type($v) = "array" ? (${code} in $v) : false`;
   }
   if (comparison === 'before' || comparison === 'after') {
     const operator = comparison === 'before' ? '<' : '>';
@@ -99,7 +101,10 @@ export function ruleTest({ path, kind, comparison, answer }: GeneratedRuleCondit
 }
 
 export function generatedRulePair(
-  effect: RuleEffect, name: string, conditions: GeneratedRuleCondition[], editOnly = false
+  effect: RuleEffect,
+  name: string,
+  conditions: GeneratedRuleCondition[],
+  editOnly = false
 ): RuleDefinition[] {
   const tests = conditions.map(ruleTest);
   const condition = tests.length === 1 ? tests[0] : '(' + tests.join(' and ') + ')';
@@ -148,7 +153,10 @@ function conditionParts(condition: string): string[] {
   return [...parts, condition.slice(start, -1)];
 }
 
-function readCondition(source: string, resolveKind?: (path: string[]) => RuleValueKind | undefined): GeneratedRuleCondition | undefined {
+function readCondition(
+  source: string,
+  resolveKind?: (path: string[]) => RuleValueKind | undefined
+): GeneratedRuleCondition | undefined {
   const match = /^\(\$v := (.*?); (.*)\)$/.exec(source);
   if (!match) return;
   // A stored name may itself contain the separator.
@@ -157,15 +165,18 @@ function readCondition(source: string, resolveKind?: (path: string[]) => RuleVal
   const path = readLookup(source.slice(7, end));
   if (!path) return;
   const test = source.slice(end + 2, -1);
-  const candidates = [...test.matchAll(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|\b(?:true|false)\b/gi)]
-    .map(match => JSON.parse(match[0]) as RuleAnswer);
+  const candidates = [...test.matchAll(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|\b(?:true|false)\b/gi)].map(
+    match => JSON.parse(match[0]) as RuleAnswer
+  );
   const resolved = resolveKind?.(path);
   if (resolveKind && !resolved) return;
   for (const kind of resolved ? [resolved] : kinds) {
     for (const comparison of ruleComparisons(kind)) {
       const answerType = kind === 'number' || kind === 'boolean' ? kind : 'string';
-      const answers = comparison === 'empty' || comparison === 'not-empty' ? [undefined]
-        : candidates.filter(answer => typeof answer === answerType);
+      const answers =
+        comparison === 'empty' || comparison === 'not-empty'
+          ? [undefined]
+          : candidates.filter(answer => typeof answer === answerType);
       for (const answer of answers) {
         const condition = { path, kind, comparison, answer };
         if (ruleTest(condition) === source) return condition;
@@ -176,15 +187,27 @@ function readCondition(source: string, resolveKind?: (path: string[]) => RuleVal
 }
 
 export function readGeneratedRulePair(
-  rules: unknown[], index: number, resolveKind?: (path: string[]) => RuleValueKind | undefined, projected = false
+  rules: unknown[],
+  index: number,
+  resolveKind?: (path: string[]) => RuleValueKind | undefined,
+  projected = false
 ): { effect: RuleEffect; name: string; conditions: GeneratedRuleCondition[]; editOnly?: true } | undefined {
   const first = object(rules[index]);
   const second = object(rules[index + 1]);
-  if (typeof first.name !== 'string' || second.name !== first.name + '-otherwise' ||
-      rules.some((entry, position) => position !== index && position !== index + 1 &&
-        (object(entry).name === first.name || object(entry).name === second.name))) return;
-  const effect = (Object.keys(targets) as RuleEffect[])
-    .find(effect => first.name === effect || String(first.name).startsWith(effect + '-'));
+  if (
+    typeof first.name !== 'string' ||
+    second.name !== first.name + '-otherwise' ||
+    rules.some(
+      (entry, position) =>
+        position !== index &&
+        position !== index + 1 &&
+        (object(entry).name === first.name || object(entry).name === second.name)
+    )
+  )
+    return;
+  const effect = (Object.keys(targets) as RuleEffect[]).find(
+    effect => first.name === effect || String(first.name).startsWith(effect + '-')
+  );
   if (!effect) return;
   const config = object(first.config);
   if (typeof config.condition !== 'string' || object(second.config).condition !== `$not(${config.condition})`) return;
@@ -199,10 +222,14 @@ export function readGeneratedRulePair(
       const keys = Object.keys(object(expected.config));
       const actualConfig = object(actual.config);
       const clientMarker = projected && actualConfig.hasTemplate === true ? 1 : 0;
-      return Object.keys(actual).length === 2 && Object.keys(actualConfig).length === keys.length + clientMarker &&
-        keys.every(key => actualConfig[key] === object(expected.config)[key]);
+      return (
+        Object.keys(actual).length === 2 &&
+        Object.keys(actualConfig).length === keys.length + clientMarker &&
+        keys.every(key => actualConfig[key] === object(expected.config)[key])
+      );
     };
-    if (exact(first, expected[0]) && exact(second, expected[1])) return { effect, name: first.name, conditions, ...(editOnly && { editOnly: true }) };
+    if (exact(first, expected[0]) && exact(second, expected[1]))
+      return { effect, name: first.name, conditions, ...(editOnly && { editOnly: true }) };
   } catch {
     // Rules that cannot be reproduced exactly remain authored rules.
   }

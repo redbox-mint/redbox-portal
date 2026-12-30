@@ -1848,7 +1848,13 @@ function updateContextWithPublicBrand(
 
 function callerActor(caller: FormRecordAccessContext): RecordContractContextActor {
   const username = typeof caller.user?.username === 'string' ? caller.user.username.trim() : '';
-  const roles = [...new Set(brandRoleNames(caller.brand, caller.user).map(name => name.trim()).filter(Boolean))].sort(compareText);
+  const roles = [
+    ...new Set(
+      brandRoleNames(caller.brand, caller.user)
+        .map(name => name.trim())
+        .filter(Boolean)
+    ),
+  ].sort(compareText);
   return Object.freeze({
     authenticated: username.length > 0,
     roles: Object.freeze(roles),

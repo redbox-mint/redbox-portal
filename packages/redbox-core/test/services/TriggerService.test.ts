@@ -69,7 +69,9 @@ describe('TriggerService', function () {
     const metaMetadata = { brandId: 'brand-1', type: 'publication' };
     const record = { metaMetadata, metadata: { embargoUntil: null as string | null, citation: 'submitted' } };
     (collaborators.RecordsService.getMeta as sinon.SinonStub).resolves({
-      redboxOid: 'fixture', metaMetadata, metadata: { date: '2026-11-26T13:00:00Z' },
+      redboxOid: 'fixture',
+      metaMetadata,
+      metadata: { date: '2026-11-26T13:00:00Z' },
     });
     await TriggerService.patchRecordFields('fixture', record, {
       readSavedRecord: true,
@@ -84,8 +86,13 @@ describe('TriggerService', function () {
   });
 
   it('allows unchanged links and checks new links for same-brand view access', async function () {
-    const options = { field: 'metadata.source', recordType: 'dataset', requiredErrorCode: '@source-required',
-      errorCode: '@source-unavailable', skipIfUnchanged: true };
+    const options = {
+      field: 'metadata.source',
+      recordType: 'dataset',
+      requiredErrorCode: '@source-required',
+      errorCode: '@source-unavailable',
+      skipIfUnchanged: true,
+    };
     const makeRecord = (source: unknown) => ({ metadata: { source }, metaMetadata: { brandId: 'brand-1' } });
     (collaborators.BrandingService.getBrandById as sinon.SinonStub).returns({ id: 'brand-1' });
     const getMeta = collaborators.RecordsService.getMeta as sinon.SinonStub;
@@ -98,13 +105,19 @@ describe('TriggerService', function () {
     expect(getMeta.calledWith('existing')).to.equal(false);
     await TriggerService.validateRelatedRecordAccess('fixture', makeRecord({ redboxOid: 'viewable' }), options, {});
     expect(view.calledOnce).to.equal(true);
-    await rejects(TriggerService.validateRelatedRecordAccess('fixture', makeRecord('foreign'), options, {}),
-      (error: RBValidationError) => RBValidationError.classify(error) === 'authorization');
+    await rejects(
+      TriggerService.validateRelatedRecordAccess('fixture', makeRecord('foreign'), options, {}),
+      (error: RBValidationError) => RBValidationError.classify(error) === 'authorization'
+    );
     getMeta.withArgs('empty').resolves(makeRecord(null));
-    await rejects(TriggerService.validateRelatedRecordAccess('empty', makeRecord('  '), options, {}),
-      (error: RBValidationError) => error.displayErrors[0]?.code === 'source-required');
-    await rejects(TriggerService.validateRelatedRecordAccess('fixture', makeRecord(null), options, {}),
-      (error: RBValidationError) => RBValidationError.classify(error) === 'validation');
+    await rejects(
+      TriggerService.validateRelatedRecordAccess('empty', makeRecord('  '), options, {}),
+      (error: RBValidationError) => error.displayErrors[0]?.code === 'source-required'
+    );
+    await rejects(
+      TriggerService.validateRelatedRecordAccess('fixture', makeRecord(null), options, {}),
+      (error: RBValidationError) => RBValidationError.classify(error) === 'validation'
+    );
   });
 
   describe('transitionWorkflow', function () {

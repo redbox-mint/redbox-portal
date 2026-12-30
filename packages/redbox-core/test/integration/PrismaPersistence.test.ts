@@ -435,8 +435,11 @@ const url = process.env.PERSISTENCE_TEST_MONGO_URL;
   });
   it('claims and publishes each saved record rendition once', async () => {
     await ensurePersistenceIndex(app, {
-      datastore: 'redboxStorage', collection: 'recordrenditionjob',
-      name: 'brandId_1_oid_1_rendition_1_revision_1', keys: { brandId: 1, oid: 1, rendition: 1, revision: 1 }, unique: true,
+      datastore: 'redboxStorage',
+      collection: 'recordrenditionjob',
+      name: 'brandId_1_oid_1_rendition_1_revision_1',
+      keys: { brandId: 1, oid: 1, rendition: 1, revision: 1 },
+      unique: true,
     });
     await verifyRecordRenditions(persistence.getStorageRepositories(app).renditions);
   });

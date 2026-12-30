@@ -133,10 +133,7 @@ export function getCoreApiRouteMap() {
   return toRouteMap(registerCoreApiRoutes());
 }
 
-function buildApiOpenApiDocumentForRoutes(
-  routes: readonly ApiRouteDefinition[],
-  options: OpenApiBuildOptions = {}
-) {
+function buildApiOpenApiDocumentForRoutes(routes: readonly ApiRouteDefinition[], options: OpenApiBuildOptions = {}) {
   return buildOpenApiDocument(routes, apiDocumentInfo, options);
 }
 

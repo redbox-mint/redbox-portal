@@ -253,9 +253,12 @@ export const portalSchema = deploymentSchema
     appmode: z
       .object({
         bootstrapAlways: z.boolean(),
-        refreshConfiguredDefinitions: z.union([z.boolean(), z.string().transform(value =>
-          ['true', '1', 'yes'].includes(value.trim().toLowerCase())
-        )]).optional(),
+        refreshConfiguredDefinitions: z
+          .union([
+            z.boolean(),
+            z.string().transform(value => ['true', '1', 'yes'].includes(value.trim().toLowerCase())),
+          ])
+          .optional(),
         hidePlaceholderPages: z.boolean(),
         features: data.optional(),
         flags: data.optional(),

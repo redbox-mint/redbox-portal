@@ -41,7 +41,9 @@ function createValidation(dependencies: any) {
       },
       readers: dependencies,
       sanitizerState: () => environment.sanitizerState?.() ?? sanitizer.state(),
-      get vocabulary(){return environment.vocabulary},
+      get vocabulary() {
+        return environment.vocabulary;
+      },
       html: {
         sanitizeWithProfile: (value, profile) => sanitizer.sanitizeWithProfile(value, profile),
         htmlSanitizationMode: () => environment.config.record?.form?.htmlSanitizationMode ?? 'sanitize',
@@ -97,8 +99,11 @@ function resolutionEvents(): Record<string, unknown>[] {
 }
 
 function performanceEvents(): Record<string, unknown>[] {
- const verbose=environment.log.verbose as sinon.SinonStub<unknown[], void>;
- return verbose.args.flatMap(([,payload])=>{ const event=payload as Record<string,unknown> | undefined;return event?.event==='record_validation_performance'?[event]:[]; });
+  const verbose = environment.log.verbose as sinon.SinonStub<unknown[], void>;
+  return verbose.args.flatMap(([, payload]) => {
+    const event = payload as Record<string, unknown> | undefined;
+    return event?.event === 'record_validation_performance' ? [event] : [];
+  });
 }
 function latestResolutionEvent(): Record<string, unknown> {
   return resolutionEvents().at(-1) ?? {};
@@ -189,16 +194,20 @@ describe('RecordValidationService', function () {
       candidate: { metadata: { title: 'private-record-content' } },
     });
     fixture.dependencies.executeValidators = async (_form, groups) =>
-      validatorExecution(groups.includes('submit')
-        ? [validatorSummary({ id: 'private-field-name', message: 'private-validator-message' })]
-        : []);
-    const result = requireResolved(await createValidation(fixture.dependencies).resolve({
-      ...fixture.request,
-      validationOperation: 'submit',
-      phase: 'post-save',
-      requestParameters: { locale: 'private-request-parameter' },
-      runtimeContext: { token: 'private-runtime-context' },
-    }));
+      validatorExecution(
+        groups.includes('submit')
+          ? [validatorSummary({ id: 'private-field-name', message: 'private-validator-message' })]
+          : []
+      );
+    const result = requireResolved(
+      await createValidation(fixture.dependencies).resolve({
+        ...fixture.request,
+        validationOperation: 'submit',
+        phase: 'post-save',
+        requestParameters: { locale: 'private-request-parameter' },
+        runtimeContext: { token: 'private-runtime-context' },
+      })
+    );
     expect(result.blockingErrors).to.have.length(1);
     expect(result.blockingErrors[0].field).to.equal('private-field-name');
     expect(performanceEvents()).to.have.length(1);
@@ -216,9 +225,19 @@ describe('RecordValidationService', function () {
       deadline_overrun_ms: 0,
     });
     expect(event).to.have.all.keys(
-      'event', 'request_id', 'record_type', 'form', 'validation_operation', 'write_kind', 'mode',
-      'blocking_error_count', 'advisory_error_count', 'duration_ms', 'step_durations_ms',
-      'validation_budget_ms', 'deadline_overrun_ms'
+      'event',
+      'request_id',
+      'record_type',
+      'form',
+      'validation_operation',
+      'write_kind',
+      'mode',
+      'blocking_error_count',
+      'advisory_error_count',
+      'duration_ms',
+      'step_durations_ms',
+      'validation_budget_ms',
+      'deadline_overrun_ms'
     );
     expect(event.duration_ms).to.be.a('number').and.at.least(0);
     const durations = event.step_durations_ms as Record<string, unknown>;
@@ -245,18 +264,22 @@ describe('RecordValidationService', function () {
     environment.config.recordValidation.timeoutMs = 30;
     let sanitizerState: 'cold' | 'warm' = 'cold';
     const sanitizerSnapshot = sinon.spy(() => sanitizerState);
-    environment.sanitizerState=sanitizerSnapshot;
+    environment.sanitizerState = sanitizerSnapshot;
     let now = 100;
     const clock = sinon.stub(performance, 'now').callsFake(() => now);
     const timers = sinon.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     let markCollectionStarted: () => void;
-    const collectionStarted = new Promise<void>(resolve => { markCollectionStarted = resolve; });
+    const collectionStarted = new Promise<void>(resolve => {
+      markCollectionStarted = resolve;
+    });
     let releaseCollection: (() => void) | undefined;
     const fixture = createRecordValidationFixture();
     fixture.dependencies.collectTransformations = async () => {
       sanitizerState = 'warm';
       markCollectionStarted();
-      await new Promise<void>(resolve => { releaseCollection = resolve; });
+      await new Promise<void>(resolve => {
+        releaseCollection = resolve;
+      });
       return [];
     };
     try {
@@ -318,7 +341,9 @@ describe('RecordValidationService', function () {
         const result = await createValidation(fixture.dependencies).resolve(fixture.request);
 
         expect(result).to.deep.include({ status: 'unresolved', shouldBlock: !afterTransformations });
-        expect(result.transformedCandidate?.metadata.description).to.equal(afterTransformations ? cleanHtml : undefined);
+        expect(result.transformedCandidate?.metadata.description).to.equal(
+          afterTransformations ? cleanHtml : undefined
+        );
         expect(codes(result)).to.include(RECORD_VALIDATION_DIAGNOSTIC_CODES.blockingTimeout);
         expect(resolutionEvents()).to.have.length(1);
         expect(performanceEvents()).to.have.length(0);
@@ -362,17 +387,35 @@ describe('RecordValidationService', function () {
       },
       componentDefinitions: [
         {
-          name: 'title', component: { class: 'SimpleInputComponent' },
-          model: { class: 'SimpleInputModel', config: { validators: [{ class: 'required', groups: { include: ['draft'] } }] } },
+          name: 'title',
+          component: { class: 'SimpleInputComponent' },
+          model: {
+            class: 'SimpleInputModel',
+            config: { validators: [{ class: 'required', groups: { include: ['draft'] } }] },
+          },
         },
         {
-          name: 'formats', component: { class: 'CheckboxWithDetailsComponent', config: {
-            vocabRef: 'formats', detailFields: [{
-              name: 'volume', component: { class: 'SimpleInputComponent' },
-              model: { class: 'SimpleInputModel', config: { validators: [{ class: 'required', groups: { include: ['active'] } }] } },
-            }],
-          } },
-          model: { class: 'CheckboxWithDetailsModel', config: { validators: [{ class: 'required', groups: { include: ['active'] } }] } },
+          name: 'formats',
+          component: {
+            class: 'CheckboxWithDetailsComponent',
+            config: {
+              vocabRef: 'formats',
+              detailFields: [
+                {
+                  name: 'volume',
+                  component: { class: 'SimpleInputComponent' },
+                  model: {
+                    class: 'SimpleInputModel',
+                    config: { validators: [{ class: 'required', groups: { include: ['active'] } }] },
+                  },
+                },
+              ],
+            },
+          },
+          model: {
+            class: 'CheckboxWithDetailsModel',
+            config: { validators: [{ class: 'required', groups: { include: ['active'] } }] },
+          },
         },
       ],
     });
@@ -383,22 +426,24 @@ describe('RecordValidationService', function () {
       metadata: Record<string, unknown>,
       previousMetadata?: Record<string, unknown>,
       validationOperation = 'draft'
-    ) => service.resolve({
-      ...fixture.request,
-      candidate: { ...fixture.request.candidate, metadata },
-      previousMetadata,
-      validationOperation,
-      writeKind: previousMetadata ? 'update' : 'create',
-    });
+    ) =>
+      service.resolve({
+        ...fixture.request,
+        candidate: { ...fixture.request.candidate, metadata },
+        previousMetadata,
+        validationOperation,
+        writeKind: previousMetadata ? 'update' : 'create',
+      });
     const formats = [{ value: 'image', details: {} }];
     let lookups = 0;
     let available = false;
     {
-      environment.vocabulary = { defaultBrand:()=> 'default',
+      environment.vocabulary = {
+        defaultBrand: () => 'default',
         getEntries: () => {
           lookups++;
           return available
-            ? Promise.resolve({ meta:{total:1}, entries: [{ value: 'image', label: 'Images' }] })
+            ? Promise.resolve({ meta: { total: 1 }, entries: [{ value: 'image', label: 'Images' }] })
             : new Promise(() => undefined);
         },
       };
@@ -421,7 +466,10 @@ describe('RecordValidationService', function () {
       expect(otherField.shouldBlock).to.equal(true);
       for (const result of [
         await resolve({ title: 'New selection', formats }),
-        await resolve({ title: 'Changed details', formats: [{ value: 'image', details: { volume: '2 TB' } }] }, { formats }),
+        await resolve(
+          { title: 'Changed details', formats: [{ value: 'image', details: { volume: '2 TB' } }] },
+          { formats }
+        ),
         await resolve({ title: 'Active group', formats }, { formats }, 'activate'),
       ]) {
         expect(result.shouldBlock).to.equal(true);
@@ -432,16 +480,23 @@ describe('RecordValidationService', function () {
       const missingDetail = requireResolved(await resolve({ title: 'Active group', formats }, { formats }, 'activate'));
       expect(missingDetail.shouldBlock).to.equal(true);
       expect(missingDetail.blockingErrors.map(issue => issue.field)).to.deep.equal(['volume']);
-      const completed = requireResolved(await resolve({
-        title: 'Active group', formats: [{ value: 'image', details: { volume: '2 TB' } }],
-      }, { formats }, 'activate'));
+      const completed = requireResolved(
+        await resolve(
+          {
+            title: 'Active group',
+            formats: [{ value: 'image', details: { volume: '2 TB' } }],
+          },
+          { formats },
+          'activate'
+        )
+      );
       expect(completed.shouldBlock).to.equal(false);
     }
   });
 
-  it('warms the sanitizer once per domain, resets after close and supports lazy recovery',async()=>{
+  it('warms the sanitizer once per domain, resets after close and supports lazy recovery', async () => {
     expect(sanitizer.state()).to.equal('cold');
-    const use=sinon.stub(sanitizer,'getPurifier');
+    const use = sinon.stub(sanitizer, 'getPurifier');
     use.onFirstCall().throws(new Error('DOM unavailable'));
     use.callThrough();
     environment.log.warn.throws(new Error('logger unavailable'));
@@ -449,7 +504,7 @@ describe('RecordValidationService', function () {
     sanitizer.warm();
     expect(sanitizer.state()).to.equal('cold');
     expect(use.calledOnce).to.equal(true);
-    expect(sanitizer.sanitizeWithProfile('<p>Title</p><script>unsafe()</script>','html')).to.equal('<p>Title</p>');
+    expect(sanitizer.sanitizeWithProfile('<p>Title</p><script>unsafe()</script>', 'html')).to.equal('<p>Title</p>');
     expect(sanitizer.state()).to.equal('warm');
     await sanitizer.close();
     expect(sanitizer.state()).to.equal('cold');
@@ -2535,11 +2590,17 @@ describe('RecordValidationService', function () {
       model: { class: 'CheckboxInputModel' },
     };
     const text = (name: string, group: string, double: boolean) => ({
-      name, component: { class: 'SimpleInputComponent' },
-      model: { class: 'SimpleInputModel', config: {
-        validators: [{ class: 'required', groups: { include: [group] }, requiredWhen: required },
-          ...(double ? [{ class: 'required', groups: { include: [group] } }] : [])],
-      } },
+      name,
+      component: { class: 'SimpleInputComponent' },
+      model: {
+        class: 'SimpleInputModel',
+        config: {
+          validators: [
+            { class: 'required', groups: { include: [group] }, requiredWhen: required },
+            ...(double ? [{ class: 'required', groups: { include: [group] } }] : []),
+          ],
+        },
+      },
     });
     const run = async (metadata: Record<string, unknown>, options: { restricted?: boolean; double?: boolean } = {}) => {
       const form = validationForm({
@@ -2559,25 +2620,40 @@ describe('RecordValidationService', function () {
       });
       const fixture = createRecordValidationFixture({ form, candidate: { metadata } });
       const { constructForm: _construct, executeValidators: _execute, ...dependencies } = fixture.dependencies;
-      return requireResolved(await createValidation(dependencies).resolve({ ...fixture.request, validationOperation: 'submit' }));
+      return requireResolved(
+        await createValidation(dependencies).resolve({ ...fixture.request, validationOperation: 'submit' })
+      );
     };
     for (const visible of [false, true]) {
       const missing = await run({ visible });
       expect(missing.shouldBlock).to.equal(false);
-      expect(missing.requiredConditions?.map(item => item.status)).to.deep.equal(['skipped', 'group-excluded', 'group-excluded', 'skipped']);
+      expect(missing.requiredConditions?.map(item => item.status)).to.deep.equal([
+        'skipped',
+        'group-excluded',
+        'group-excluded',
+        'skipped',
+      ]);
 
       const blank = await run({ 'material.sources': ['other'], visible });
       expect(blank.shouldBlock).to.equal(true);
       expect(blank.blockingErrors.map(issue => issue.field)).to.deep.equal(['otherMaterial']);
       expect(blank.advisoryErrors.map(issue => issue.field)).to.deep.equal(['otherDescription']);
 
-      const answered = await run({ 'material.sources': ['other'], otherMaterial: 'Sample', otherDescription: 'Detail', visible });
+      const answered = await run({
+        'material.sources': ['other'],
+        otherMaterial: 'Sample',
+        otherDescription: 'Detail',
+        visible,
+      });
       expect(answered.shouldBlock).to.equal(false);
       expect(answered.blockingErrors).to.deep.equal([]);
       expect(answered.advisoryErrors).to.deep.equal([]);
     }
     expect((await run({ 'material.sources': [] }, { double: true })).shouldBlock).to.equal(true);
-    for (const result of [await run({ 'material.sources': [] }, { restricted: true }), await run({ 'material.sources': ['archive', 5] })]) {
+    for (const result of [
+      await run({ 'material.sources': [] }, { restricted: true }),
+      await run({ 'material.sources': ['archive', 5] }),
+    ]) {
       expect(result.shouldBlock).to.equal(true);
       expect(result.requiredConditions?.filter(item => item.status === 'invalid')).to.have.length(2);
       expect(codes(result)).to.include(RECORD_VALIDATION_DIAGNOSTIC_CODES.requiredConditionInvalid);

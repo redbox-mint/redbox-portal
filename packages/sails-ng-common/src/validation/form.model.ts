@@ -95,7 +95,10 @@ export interface FormValidatorControl {
 export class SimpleServerFormValidatorControl implements FormValidatorControl {
   value: unknown;
 
-  constructor(value: unknown, readonly isChoiceDisabled = false) {
+  constructor(
+    value: unknown,
+    readonly isChoiceDisabled = false
+  ) {
     this.value = value;
   }
 
@@ -104,7 +107,8 @@ export class SimpleServerFormValidatorControl implements FormValidatorControl {
     if (key === undefined) return null;
     const value = lodash.get(this.value, [key]);
     if (value === undefined) return null;
-    const child = value instanceof SimpleServerFormValidatorControl ? value : new SimpleServerFormValidatorControl(value);
+    const child =
+      value instanceof SimpleServerFormValidatorControl ? value : new SimpleServerFormValidatorControl(value);
     return rest.length ? child.get(rest) : child;
   }
 }
@@ -199,9 +203,14 @@ export type RequiredPredicate = { sourcePath: string[] } & (
 );
 
 /** All predicates must match. The supported list length is one to three. */
-export type RequiredWhen = RequiredPredicate | {
-  all: [RequiredPredicate] | [RequiredPredicate, RequiredPredicate] | [RequiredPredicate, RequiredPredicate, RequiredPredicate]
-};
+export type RequiredWhen =
+  | RequiredPredicate
+  | {
+      all:
+        | [RequiredPredicate]
+        | [RequiredPredicate, RequiredPredicate]
+        | [RequiredPredicate, RequiredPredicate, RequiredPredicate];
+    };
 
 export interface RequiredConditionResult {
   lineagePaths: LineagePaths;

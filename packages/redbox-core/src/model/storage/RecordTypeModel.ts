@@ -1,4 +1,8 @@
-import type { RecordTypeValidationConfig, RecordTypeWorkflowGuards, RecordTypeIntegrationStatusConfig } from '../../config/recordtype.config.js';
+import type {
+  RecordTypeValidationConfig,
+  RecordTypeWorkflowGuards,
+  RecordTypeIntegrationStatusConfig,
+} from '../../config/recordtype.config.js';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config.js';
 

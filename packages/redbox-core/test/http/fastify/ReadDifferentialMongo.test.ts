@@ -13,7 +13,13 @@ import { Readable } from 'node:stream';
 import { ObjectId } from 'mongodb';
 import { stringify } from 'qs';
 import { of, throwError } from 'rxjs';
-import { editorReadRoutes, pdfStatusRoute, recordQueryReadDeclarations, queryReadRoutes, recordSchemaReadRoutes } from '../../../src/http/readRoutes.js';
+import {
+  editorReadRoutes,
+  pdfStatusRoute,
+  recordQueryReadDeclarations,
+  queryReadRoutes,
+  recordSchemaReadRoutes,
+} from '../../../src/http/readRoutes.js';
 import { listHarvestRunsRoute, listHarvestRunEventsRoute } from '../../../src/api-routes/groups/harvest-runs.js';
 import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies.js';
 import { persistenceStatus } from '../../../src/persistence/runtime.js';
@@ -301,7 +307,16 @@ describe(actorRefusalSuite, function () {
 });
 function forRoute(route: Route): Scenario[] {
   // These routes postdate the captured host and have dedicated native HTTP suites.
-  if ([pdfStatusRoute, ...reportingApiRoutes, ...editorReadRoutes, ...recordGraphqlApiRoutes, ...relatedRecordsApiRoutes].some(item => item === route)) return [];
+  if (
+    [
+      pdfStatusRoute,
+      ...reportingApiRoutes,
+      ...editorReadRoutes,
+      ...recordGraphqlApiRoutes,
+      ...relatedRecordsApiRoutes,
+    ].some(item => item === route)
+  )
+    return [];
   // Background job mutations and stored downloads have their own Fastify suite.
   if (exportJobRoutes.some(job => job === route)) return [];
   const read = route.method === 'get' || route.method === 'all';
@@ -824,22 +839,50 @@ async function seed(f: Fixture) {
 function withViewerMetadata(route: Route, scenario: Scenario, expected: Wire): Wire {
   if (expected.status !== 200 || scenario.variant === 'serialize-once') return expected;
   const head = scenario.method === 'HEAD';
-  const source = head ? golden('read', key(route, { name: scenario.name.endsWith('v2') || scenario.name.endsWith('2.0') ? 'v2' : 'v1' })) as Wire : expected;
+  const source = head
+    ? (golden(
+        'read',
+        key(route, { name: scenario.name.endsWith('v2') || scenario.name.endsWith('2.0') ? 'v2' : 'v1' })
+      ) as Wire)
+    : expected;
   if (!source.text) return expected;
   const envelope = JSON.parse(source.text);
   const data = envelope.data ?? envelope;
   function usage(query: { name: string }) {
     const name = route.action === 'getQuery' ? 'records' : query.name;
-    const title = name === 'records' ? 'Records' :
-      /^(defaults|conversion)-/.test(name) ? 'Defaults ' + name.slice(name.indexOf('-') + 1) : '';
+    const title =
+      name === 'records'
+        ? 'Records'
+        : /^(defaults|conversion)-/.test(name)
+          ? 'Defaults ' + name.slice(name.indexOf('-') + 1)
+          : '';
     return { ...query, usedBy: title ? [{ type: 'report', name: title, path: '/admin/report/' + name }] : [] };
   }
-  const updated = route.action === 'listQueries' ? data.map(usage) : route.action === 'getQuery' ? usage(data) : {
-    title: data.title, name: data.name, reportSource: 'database', querySource: 'database', databaseQuery: { queryName: 'records' },
-    filter: data.filter, columns: data.columns.map((column: object) => ({ ...column, sortable: true })),
-  };
+  const updated =
+    route.action === 'listQueries'
+      ? data.map(usage)
+      : route.action === 'getQuery'
+        ? usage(data)
+        : {
+            title: data.title,
+            name: data.name,
+            reportSource: 'database',
+            querySource: 'database',
+            databaseQuery: { queryName: 'records' },
+            filter: data.filter,
+            columns: data.columns.map((column: object) => ({ ...column, sortable: true })),
+          };
   const text = JSON.stringify(envelope.data ? { ...envelope, data: updated } : updated);
-  return { ...expected, headers: { ...expected.headers, 'content-length': String(Number(expected.headers['content-length']) + Buffer.byteLength(text) - Buffer.byteLength(source.text)) }, text: head ? '' : text };
+  return {
+    ...expected,
+    headers: {
+      ...expected.headers,
+      'content-length': String(
+        Number(expected.headers['content-length']) + Buffer.byteLength(text) - Buffer.byteLength(source.text)
+      ),
+    },
+    text: head ? '' : text,
+  };
 }
 
 const readSuiteTitle = 'FM-024 production record/query/schema differential over raw HTTP';
@@ -1172,9 +1215,15 @@ describe(readSuiteTitle, function () {
             ),
           };
           assert.deepEqual(values[0], detail);
-        } else if (route.action === 'listQueries' || route.action === 'getQuery' ||
-          (route.controller === 'ReportController' && route.action === 'get')) {
-          assert.deepEqual(values[0], withViewerMetadata(route, scenario, golden('read', key(route, scenario)) as Wire));
+        } else if (
+          route.action === 'listQueries' ||
+          route.action === 'getQuery' ||
+          (route.controller === 'ReportController' && route.action === 'get')
+        ) {
+          assert.deepEqual(
+            values[0],
+            withViewerMetadata(route, scenario, golden('read', key(route, scenario)) as Wire)
+          );
         } else assertProductionContract('read', key(route, scenario), values[0]);
         if (scenario.conversion) {
           assert(values[0]);

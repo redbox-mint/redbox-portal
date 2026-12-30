@@ -1564,7 +1564,8 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect(migratedConfig.enabledValidationGroups).to.deep.equal(['all', 'transitionDraftToSubmitted']);
     expect(migratedConfig.disableWhenInvalid).to.equal(false);
     expect(migratedConfig.disableWhenPristine).to.equal(true);
-    expect((migrated.componentDefinitions[1].component.config as Record<string, unknown>).disableWhenPristine).to.be.undefined;
+    expect((migrated.componentDefinitions[1].component.config as Record<string, unknown>).disableWhenPristine).to.be
+      .undefined;
   });
 
   it('migrates the legacy workspace selector and preserves its configuration', async function () {

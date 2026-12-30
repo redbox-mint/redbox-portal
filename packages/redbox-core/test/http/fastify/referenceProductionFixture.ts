@@ -330,7 +330,8 @@ export async function referenceProductionFixture(
             branding,
             pathRules: data.reference.pathRules,
             figshareAdministrationEnabled: name =>
-              data.reference.appConfigs.get().getAppConfigurationForBrand(name).figsharePublishing?.administrationEnabled === true,
+              data.reference.appConfigs.get().getAppConfigurationForBrand(name).figsharePublishing
+                ?.administrationEnabled === true,
             defaultUnauthenticatedRole: () => undefined,
             emitRequestFailure: async (request, eventType, source) => {
               const context = requestContext(request);

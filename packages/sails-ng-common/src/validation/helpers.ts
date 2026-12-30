@@ -21,7 +21,10 @@ export function formValidatorLengthOrSize(value: null | string | unknown[] | Set
 }
 
 export class ValidatorSettingError extends Error {
-  constructor(readonly key: string, message: string) {
+  constructor(
+    readonly key: string,
+    message: string
+  ) {
     super(message);
   }
 }

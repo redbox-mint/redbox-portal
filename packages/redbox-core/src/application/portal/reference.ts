@@ -278,7 +278,11 @@ export function portalReferencePlan(
       vocabulary: {
         getEntries: (...args) => vocabulary.get().getEntries(...args),
         defaultBrand: () => branding.get().getDefault().name,
-        inspectNamedQueryLookup: (...args) => ports.queryPortal().data.lookups.get().inspectNamedQueryLookup(...args),
+        inspectNamedQueryLookup: (...args) =>
+          ports
+            .queryPortal()
+            .data.lookups.get()
+            .inspectNamedQueryLookup(...args),
       },
       formRegistry: () => ({ ...ports.formRegistry }),
       defaultBrand: () => branding.get().getDefault(),
@@ -450,7 +454,10 @@ export function portalReferencePlan(
       log,
     })
   );
-  const queries: PortalDomainPlan<ConstructorParameters<typeof Queries.NamedQueryService>[0], Queries.NamedQueryService> = portalDomain(
+  const queries: PortalDomainPlan<
+    ConstructorParameters<typeof Queries.NamedQueryService>[0],
+    Queries.NamedQueryService
+  > = portalDomain(
     'namedQueries',
     ['appConfigs'],
     (input: ConstructorParameters<typeof Queries.NamedQueryService>[0]) => new Queries.NamedQueryService(input),
@@ -593,14 +600,20 @@ export function portalReferencePlan(
         const stages = await workflows.get().bootstrap(allTypes);
         const brandingId = branding.get().getDefault().id;
         if (config.appmode.refreshConfiguredDefinitions) {
-          await forms.get().bootstrapConfiguredForms(brandingId, stages.map(step => String(step.config.form)));
+          await forms.get().bootstrapConfiguredForms(
+            brandingId,
+            stages.map(step => String(step.config.form))
+          );
         }
         for (const step of stages) {
           if (typeof step.config.form !== 'string' || !step.config.form)
             throw new Error('Persisted workflow stage has no form binding.');
-          await forms.get().bootstrap(
-            { id: step.id, starting: step.starting, form: step.form, config: { form: step.config.form } }, brandingId
-          );
+          await forms
+            .get()
+            .bootstrap(
+              { id: step.id, starting: step.starting, form: step.form, config: { form: step.config.form } },
+              brandingId
+            );
         }
         log.debug(`Workflow bootstrap completed (${stages.length} result groups).`);
       },

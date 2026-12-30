@@ -120,10 +120,23 @@ for (const [provider, url] of [
       await queries.createDefinition({ branding, name, ...database });
       const reviewed = await queries.findByKey(key);
       assert.ok(reviewed);
-      const attempts = await Promise.all(['a', 'b'].map(description => queries.reviseDefinition(key, {
-        source: 'graphql', description, graphql: operation,
-        mongoQuery: null, queryParams: null, resultObjectMapping: null, collectionName: null,
-      }, reviewed)));
+      const attempts = await Promise.all(
+        ['a', 'b'].map(description =>
+          queries.reviseDefinition(
+            key,
+            {
+              source: 'graphql',
+              description,
+              graphql: operation,
+              mongoQuery: null,
+              queryParams: null,
+              resultObjectMapping: null,
+              collectionName: null,
+            },
+            reviewed
+          )
+        )
+      );
       assert.equal(attempts.filter(Boolean).length, 1);
       const updated = await queries.findByKey(key);
       assert.ok(updated);

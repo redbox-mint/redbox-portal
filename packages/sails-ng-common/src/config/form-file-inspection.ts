@@ -3,7 +3,7 @@ import { allowsFormMode, formRoleAccess, hasUncoveredFormRoles, type FormRoleAcc
 import { formModesConfig, type FormModesConfig } from './shared.outline.js';
 
 function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 function versionEntry(value: unknown): string | number | undefined {
@@ -33,7 +33,8 @@ export function pdfVersionSourceKind(definition: { component?: unknown; model?: 
     if (config.type === 'hidden') {
       const modelConfig = object(model.config);
       const value = modelConfig.value ?? modelConfig.defaultValue;
-      if (Array.isArray(value) && value.length && value.every(item => versionEntry(item) !== undefined)) return 'List of versions';
+      if (Array.isArray(value) && value.length && value.every(item => versionEntry(item) !== undefined))
+        return 'List of versions';
       if (pdfVersionAt(value, 0) !== undefined && !Array.isArray(value)) return 'Number';
     }
   }
@@ -42,8 +43,12 @@ export function pdfVersionSourceKind(definition: { component?: unknown; model?: 
     const input = object(item.component);
     const type = object(input.config).type ?? 'text';
     const itemModel = object(item.model).class;
-    if (input.class === 'SimpleInputComponent' && (!itemModel || itemModel === 'SimpleInputModel') &&
-        (type === 'number' || type === 'text' || pdfVersionSourceKind(item) === 'Number')) return 'List of versions';
+    if (
+      input.class === 'SimpleInputComponent' &&
+      (!itemModel || itemModel === 'SimpleInputModel') &&
+      (type === 'number' || type === 'text' || pdfVersionSourceKind(item) === 'Number')
+    )
+      return 'List of versions';
   }
   return undefined;
 }
@@ -56,7 +61,7 @@ export interface PdfVersionAccess {
 /** View transforms to saved content remove Angular form controls from the projected tree. */
 export function pdfVersionAccess(
   definition: { component?: unknown; constraints?: unknown; overrides?: unknown; layout?: unknown },
-  parent?: PdfVersionAccess,
+  parent?: PdfVersionAccess
 ): PdfVersionAccess {
   const component = object(definition.component).class;
   const constraints = object(definition.constraints);
@@ -66,9 +71,17 @@ export function pdfVersionAccess(
   const modes = (parent?.modes ?? formModesConfig).filter(mode => {
     if (!allowsFormMode(constraints, mode)) return false;
     const transform = object(transforms[mode]);
-    if (mode === 'view' && component === 'GroupComponent' && object(definition.layout).class === 'ActionRowLayout') return true;
-    const target = transform.component ?? formModeTransformDefaults(String(component), mode, transform.template,
-      allowed, overrides.__forceViewTransform === true)?.component;
+    if (mode === 'view' && component === 'GroupComponent' && object(definition.layout).class === 'ActionRowLayout')
+      return true;
+    const target =
+      transform.component ??
+      formModeTransformDefaults(
+        String(component),
+        mode,
+        transform.template,
+        allowed,
+        overrides.__forceViewTransform === true
+      )?.component;
     return target !== 'ContentComponent';
   });
   return { modes, roles: formRoleAccess(constraints, parent?.roles) };
@@ -78,18 +91,28 @@ export function inheritPdfVersionAccess(access: PdfVersionAccess, parent?: PdfVe
   if (!parent) return access;
   return {
     modes: access.modes.filter(mode => parent.modes.includes(mode)),
-    roles: { required: [...parent.roles.required, ...access.roles.required], denied: [...parent.roles.denied, ...access.roles.denied] },
+    roles: {
+      required: [...parent.roles.required, ...access.roles.required],
+      denied: [...parent.roles.denied, ...access.roles.denied],
+    },
   };
 }
 
 export function pdfVersionSourceGap(pdf: PdfVersionAccess, sources: readonly PdfVersionAccess[]) {
   for (const mode of pdf.modes) {
     const available = sources.filter(source => source.modes.includes(mode));
-    if (!hasUncoveredFormRoles(pdf.roles, available.map(source => source.roles))) continue;
+    if (
+      !hasUncoveredFormRoles(
+        pdf.roles,
+        available.map(source => source.roles)
+      )
+    )
+      continue;
     const where = mode === 'view' ? 'View' : 'Edit';
     const roles = available.length > 0;
-    const reason = roles ? `some roles that can see the PDF list in ${where} cannot read this answer` :
-      `the PDF list cannot read this answer in ${where}`;
+    const reason = roles
+      ? `some roles that can see the PDF list in ${where} cannot read this answer`
+      : `the PDF list cannot read this answer in ${where}`;
     return { mode, roles, reason };
   }
   return undefined;
@@ -111,10 +134,16 @@ export const fileLimits = {
   maxNumberOfFiles: 'Maximum number of files',
 } as const;
 
-export function invalidFileLimits(config: Record<string, unknown>, pdf: boolean): Array<{ path: string; message: string }> {
-  const positive = (value: unknown, minimum: number) => typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
-  if (pdf) return config.recentPdfLimit === undefined || positive(config.recentPdfLimit, 1) ? [] :
-    [{ path: '/recentPdfLimit', message: 'Recent PDFs must be a whole number of at least 1.' }];
+export function invalidFileLimits(
+  config: Record<string, unknown>,
+  pdf: boolean
+): Array<{ path: string; message: string }> {
+  const positive = (value: unknown, minimum: number) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
+  if (pdf)
+    return config.recentPdfLimit === undefined || positive(config.recentPdfLimit, 1)
+      ? []
+      : [{ path: '/recentPdfLimit', message: 'Recent PDFs must be a whole number of at least 1.' }];
 
   if (config.restrictions != null && (typeof config.restrictions !== 'object' || Array.isArray(config.restrictions)))
     return [{ path: '/restrictions', message: 'File restrictions need a JSON object with types, size and count.' }];
@@ -122,36 +151,57 @@ export function invalidFileLimits(config: Record<string, unknown>, pdf: boolean)
   const issues = Object.entries(fileLimits).flatMap(([key, label]) => {
     const value = restrictions[key];
     const minimum = key.startsWith('min') ? 0 : 1;
-    return value == null || positive(value, minimum) ? [] : [{
-      path: '/restrictions/' + key, message: `${label} must be a whole number of at least ${minimum}.`,
-    }];
+    return value == null || positive(value, minimum)
+      ? []
+      : [
+          {
+            path: '/restrictions/' + key,
+            message: `${label} must be a whole number of at least ${minimum}.`,
+          },
+        ];
   });
-  for (const [min, max] of [['minFileSize', 'maxFileSize'], ['minNumberOfFiles', 'maxNumberOfFiles']]) {
+  for (const [min, max] of [
+    ['minFileSize', 'maxFileSize'],
+    ['minNumberOfFiles', 'maxNumberOfFiles'],
+  ]) {
     const lower = restrictions[min];
     const upper = restrictions[max];
     if (typeof lower === 'number' && typeof upper === 'number' && lower > upper)
       issues.push({ path: '/restrictions/' + max, message: 'The maximum must be at least the minimum.' });
   }
   const types = restrictions.allowedFileTypes;
-  if (types != null && (!Array.isArray(types) || !types.length || types.some(type => typeof type !== 'string' || !type.trim())))
-    issues.push({ path: '/restrictions/allowedFileTypes', message: 'Allowed types need at least one file type or Any type.' });
+  if (
+    types != null &&
+    (!Array.isArray(types) || !types.length || types.some(type => typeof type !== 'string' || !type.trim()))
+  )
+    issues.push({
+      path: '/restrictions/allowedFileTypes',
+      message: 'Allowed types need at least one file type or Any type.',
+    });
   return issues;
 }
 
 export function inspectFiles(config: Record<string, unknown>, pdf: boolean) {
-  if (pdf) return {
-    family: config.startsWith ?? 'rdmp-pdf',
-    recent: config.recentPdfLimit ?? 5,
-    version: config.showVersionColumn === true ? 'Shown' : 'Hidden',
-    ...(config.showVersionCounter === true ? { counter: 'Shown' } : {}),
-  };
+  if (pdf)
+    return {
+      family: config.startsWith ?? 'rdmp-pdf',
+      recent: config.recentPdfLimit ?? 5,
+      version: config.showVersionColumn === true ? 'Shown' : 'Hidden',
+      ...(config.showVersionCounter === true ? { counter: 'Shown' } : {}),
+    };
   const restrictions = object(config.restrictions);
   const sources = Array.isArray(config.enabledSources) ? config.enabledSources : [];
-  const cloud = Object.entries(uploadSources).filter(([key]) => sources.includes(key)).map(([, label]) => label);
+  const cloud = Object.entries(uploadSources)
+    .filter(([key]) => sources.includes(key))
+    .map(([, label]) => label);
   const companion = typeof config.companionUrl === 'string' && !!config.companionUrl.trim();
   return {
     types: restrictions.allowedFileTypes,
-    limits: Object.entries(fileLimits).map(([key, label]) => ({ label, value: restrictions[key], bytes: key.endsWith('Size') })),
+    limits: Object.entries(fileLimits).map(([key, label]) => ({
+      label,
+      value: restrictions[key],
+      bytes: key.endsWith('Size'),
+    })),
     timing: config.allowUploadWithoutSave === true ? 'Before or after the first save' : 'After the first save',
     sources: ['Device', ...(companion ? cloud : [])],
     inactiveSources: companion ? [] : cloud,

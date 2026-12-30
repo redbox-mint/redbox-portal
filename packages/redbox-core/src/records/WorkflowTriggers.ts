@@ -328,8 +328,7 @@ export namespace Services {
       const paths = parentOidPaths.length > 0 ? parentOidPaths : ['metadata.parentOid'];
       const allowedTypes = normalizeStringList(_.get(options, 'parentRecordType'));
       const requireParent = String(_.get(options, 'requireParent', true)) !== 'false';
-      const errorLanguageCode =
-        nonBlankString(options.errorLanguageCode) ?? defaultError;
+      const errorLanguageCode = nonBlankString(options.errorLanguageCode) ?? defaultError;
       const errorCode = nonBlankString(_.get(options, 'errorCode')) ?? 'parent-access';
       const errorPointer = nonBlankString(_.get(options, 'errorPointer')) ?? toJsonPointer(paths[0]);
 
@@ -580,7 +579,13 @@ export namespace Services {
       if (requiredAccess !== 'view' && requiredAccess !== 'edit') {
         throw invalidHookConfiguration('hydrateFromRelatedRecord: requiredAccess must be "view" or "edit".');
       }
-      const source = await this.authorizedParent(record, options, user, requiredAccess, '@related-record-access-denied');
+      const source = await this.authorizedParent(
+        record,
+        options,
+        user,
+        requiredAccess,
+        '@related-record-access-denied'
+      );
       if (!source) return record;
       const { brand, parent, parentOid } = source;
       const mappings = (_.get(options, 'mappings', []) ?? []) as Array<{
@@ -638,10 +643,14 @@ export namespace Services {
     }
 
     /** Accept date-only values and legacy ISO timestamps, then persist calendar dates. */
-    public normalizeDateOnlyFields(_oid: string, record: RecordLike, options: {
-      fields: string[];
-      errorCode: string;
-    }) {
+    public normalizeDateOnlyFields(
+      _oid: string,
+      record: RecordLike,
+      options: {
+        fields: string[];
+        errorCode: string;
+      }
+    ) {
       for (const path of options.fields) {
         const value: unknown = _.get(record, path);
         if (value == null || value === '') continue;
@@ -661,16 +670,21 @@ export namespace Services {
     }
 
     /** Require a linked record of the configured type to be visible in the same brand. */
-    public async validateRelatedRecordAccess(oid: string, record: RecordLike, options: {
-      field: string;
-      recordType: string;
-      requiredErrorCode: string;
-      errorCode: string;
-      skipIfUnchanged?: boolean;
-    }, user: UserLike) {
+    public async validateRelatedRecordAccess(
+      oid: string,
+      record: RecordLike,
+      options: {
+        field: string;
+        recordType: string;
+        requiredErrorCode: string;
+        errorCode: string;
+        skipIfUnchanged?: boolean;
+      },
+      user: UserLike
+    ) {
       const readOid = (source: unknown): string => {
         const value: unknown = _.get(source, options.field);
-        const candidate = _.isPlainObject(value) ? _.get(value, 'oid') ?? _.get(value, 'redboxOid') : value;
+        const candidate = _.isPlainObject(value) ? (_.get(value, 'oid') ?? _.get(value, 'redboxOid')) : value;
         return typeof candidate === 'string' ? candidate.trim() : '';
       };
       const relatedOid = readOid(record);
@@ -681,14 +695,17 @@ export namespace Services {
       const brandId = _.get(original ?? record, 'metaMetadata.brandId');
       const brand = typeof brandId === 'string' ? this.input.brand(brandId) : undefined;
       const related = await this.input.records.getMeta(relatedOid);
-      if (!brand || !related || related.metaMetadata?.brandId !== brand.id ||
-          related.metaMetadata.type !== options.recordType ||
-          !this.input.records.hasViewAccess(brand, user, user?.roles ?? [], related)) {
+      if (
+        !brand ||
+        !related ||
+        related.metaMetadata?.brandId !== brand.id ||
+        related.metaMetadata.type !== options.recordType ||
+        !this.input.records.hasViewAccess(brand, user, user?.roles ?? [], related)
+      ) {
         throw this.fieldGuardError(options.errorCode, options.field, 'authorization');
       }
       return record;
     }
-
 
     /**
      * Apply configured field changes before validation, optionally only when `triggerCondition` evaluates to 'true'.

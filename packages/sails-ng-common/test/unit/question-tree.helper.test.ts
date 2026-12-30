@@ -4,8 +4,13 @@ import type { QuestionTreeQuestion } from '../../src/config/component/question-t
 import { nothingLogger } from '../../src/logger.model.js';
 
 const helper = new QuestionTreeHelper(nothingLogger);
-const question = (id: string, rules: QuestionTreeQuestion['rules'] = { op: 'true' }): QuestionTreeQuestion =>
-  ({ id, answersMin: 1, answersMax: 1, answers: [{ value: 'yes' }], rules });
+const question = (id: string, rules: QuestionTreeQuestion['rules'] = { op: 'true' }): QuestionTreeQuestion => ({
+  id,
+  answersMin: 1,
+  answersMax: 1,
+  answers: [{ value: 'yes' }],
+  rules,
+});
 const refers = (q: string) => ({ op: 'in' as const, q, a: ['yes'] });
 
 describe('Question tree validation', () => {
@@ -25,7 +30,13 @@ describe('Question tree validation', () => {
     const result = helper.validateQuestions([question('start'), question('start'), question('__proto__')]);
     deepEqual([...result.duplicateQuestionIds], ['start']);
     equal(result.errors.length, 1);
-    const unknown = helper.validateQuestion(question('followup', refers('toString')), 0, [], {}, result.questionAnswerValuesMap);
+    const unknown = helper.validateQuestion(
+      question('followup', refers('toString')),
+      0,
+      [],
+      {},
+      result.questionAnswerValuesMap
+    );
     equal(unknown.length, 1);
     match(unknown[0], /invalid question id 'toString'/);
   });

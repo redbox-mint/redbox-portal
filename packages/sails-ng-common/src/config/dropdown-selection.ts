@@ -11,7 +11,6 @@ function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-
 export function applyDropdownSelections(fields: readonly ChoiceField[], sample: Record<string, unknown>) {
   function applyFields(items: readonly ChoiceField[], parent: Record<string, unknown> | undefined) {
     let result = parent;
@@ -28,8 +27,7 @@ export function applyDropdownSelections(fields: readonly ChoiceField[], sample: 
   }
 
   function applyField(field: ChoiceField, value: unknown): unknown {
-    if (field.componentClass === 'DropdownInputComponent')
-      return value ?? '';
+    if (field.componentClass === 'DropdownInputComponent') return value ?? '';
     if (field.item && Array.isArray(value)) {
       const item = field.item;
       const rows = value.map(row => {

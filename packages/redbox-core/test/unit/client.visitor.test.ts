@@ -144,26 +144,58 @@ describe('Client Visitor', async () => {
         name: 'generated-rule-pairs',
         componentDefinitions: [
           { name: 'pruned', component: { class: 'SimpleInputComponent' }, constraints: { denyModes: [mode] } },
-          { name: 'source', component: { class: 'SimpleInputComponent' }, constraints: { allowModes: ['edit', 'view'] } },
-          { name: 'target', component: { class: 'SimpleInputComponent' }, constraints: { allowModes: ['edit', 'view'] }, expressions: [
-            { name: 'legacy', description: 'Authored operation', config: { target: 'field.visible', template: 'true' } },
-            ...structuredClone(pair),
-          ] },
-          { name: 'legacy-target', component: { class: 'SimpleInputComponent' }, constraints: { allowModes: ['edit', 'view'] }, expressions: [
-            { ...structuredClone(pair[0]), description: 'Keep this authored description' }, structuredClone(pair[1]),
-          ] },
-          { name: 'authored-flag-target', component: { class: 'SimpleInputComponent' }, constraints: { allowModes: ['edit', 'view'] }, expressions: [
-            { ...pair[0], config: { ...pair[0].config, hasTemplate: false } }, structuredClone(pair[1]),
-          ] },
-          { name: 'custom-rule-target', component: { class: 'SimpleInputComponent' }, constraints: { allowModes: ['edit', 'view'] }, expressions: [
-            Object.assign({}, pair[0], { custom: 'Keep this pair in Advanced' }), structuredClone(pair[1]),
-          ] },
+          {
+            name: 'source',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+          },
+          {
+            name: 'target',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+            expressions: [
+              {
+                name: 'legacy',
+                description: 'Authored operation',
+                config: { target: 'field.visible', template: 'true' },
+              },
+              ...structuredClone(pair),
+            ],
+          },
+          {
+            name: 'legacy-target',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+            expressions: [
+              { ...structuredClone(pair[0]), description: 'Keep this authored description' },
+              structuredClone(pair[1]),
+            ],
+          },
+          {
+            name: 'authored-flag-target',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+            expressions: [{ ...pair[0], config: { ...pair[0].config, hasTemplate: false } }, structuredClone(pair[1])],
+          },
+          {
+            name: 'custom-rule-target',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+            expressions: [
+              Object.assign({}, pair[0], { custom: 'Keep this pair in Advanced' }),
+              structuredClone(pair[1]),
+            ],
+          },
         ],
       };
       const constructed = await new ConstructFormConfigVisitor(consoleLogger).start({ data, formMode: mode });
       const projected = await new ClientFormConfigVisitor(consoleLogger).start({ form: constructed, formMode: mode });
       expect(projected.componentDefinitions.map(node => node.name)).to.deep.equal([
-        'source', 'target', 'legacy-target', 'authored-flag-target', 'custom-rule-target',
+        'source',
+        'target',
+        'legacy-target',
+        'authored-flag-target',
+        'custom-rule-target',
       ]);
       expect(projected.componentDefinitions[1]).to.have.property('generatedRulePairs').deep.equal([1]);
       expect(projected.componentDefinitions[2]).not.to.have.property('generatedRulePairs');
@@ -183,22 +215,46 @@ describe('Client Visitor', async () => {
     const data: FormConfigFrame = {
       name: 'all-modes-visibility',
       componentDefinitions: [
-        { name: 'materials', component: { class: 'CheckboxInputComponent', config: {
-          options: [{ label: 'Other', value: 'other' }, { label: 'Archive', value: 'archive' }],
-        } } },
+        {
+          name: 'materials',
+          component: {
+            class: 'CheckboxInputComponent',
+            config: {
+              options: [
+                { label: 'Other', value: 'other' },
+                { label: 'Archive', value: 'archive' },
+              ],
+            },
+          },
+        },
         { name: 'yes', component: { class: 'CheckboxInputComponent', config: { booleanMode: true } } },
-        { name: 'restricted', constraints: { authorization: { allowRoles: ['Admin'] } },
-          component: { class: 'SimpleInputComponent' } },
+        {
+          name: 'restricted',
+          constraints: { authorization: { allowRoles: ['Admin'] } },
+          component: { class: 'SimpleInputComponent' },
+        },
         { name: 'details', component: { class: 'SimpleInputComponent' }, expressions: pair },
-        { name: 'raw', component: { class: 'TextAreaComponent' }, expressions: [{
-          name: 'raw-visibility', config: { target: 'layout.visible', template: '$lookup(formData, "restricted") = "yes"' },
-        }] },
+        {
+          name: 'raw',
+          component: { class: 'TextAreaComponent' },
+          expressions: [
+            {
+              name: 'raw-visibility',
+              config: { target: 'layout.visible', template: '$lookup(formData, "restricted") = "yes"' },
+            },
+          ],
+        },
       ],
     };
     for (const userRoles of [['Admin'], ['Researcher']]) {
-      for (const [materials, yes, expected] of [[['other'], true, true], [['archive'], true, false], [['other'], false, false]] as const) {
+      for (const [materials, yes, expected] of [
+        [['other'], true, true],
+        [['archive'], true, false],
+        [['other'], false, false],
+      ] as const) {
         const form = await new ConstructFormConfigVisitor(consoleLogger).start({
-          data: structuredClone(data), formMode: 'view',
+          data: structuredClone(data),
+          formMode: 'view',
           record: { materials: [...materials], yes, details: 'Saved answer', restricted: 'yes' },
         });
         const projected = await new ClientFormConfigVisitor(consoleLogger).start({ form, formMode: 'view', userRoles });
@@ -207,14 +263,19 @@ describe('Client Visitor', async () => {
         expect(target.component.config).to.have.property('content', 'Saved answer');
         expect(target).to.have.property('generatedRulePairs').deep.equal([0]);
         expect(target.expressions?.map(rule => rule.name)).to.deep.equal(pair.map(rule => rule.name));
-        expect(projected.componentDefinitions.find(node => node.name === 'raw')?.expressions?.[0].config)
-          .to.have.property('target', 'layout.visible');
+        expect(
+          projected.componentDefinitions.find(node => node.name === 'raw')?.expressions?.[0].config
+        ).to.have.property('target', 'layout.visible');
         const saved = (projected as ProjectedViewRuleData).viewRuleData;
         expect(saved).to.deep.equal({ materials, yes, ...(userRoles[0] === 'Admin' ? { restricted: 'yes' } : {}) });
-        expect(await jsonata(target.expressions![0].config.condition!).evaluate({ formData: saved })).to.equal(expected);
+        expect(await jsonata(target.expressions![0].config.condition!).evaluate({ formData: saved })).to.equal(
+          expected
+        );
         const entries = await new TemplateFormConfigVisitor(consoleLogger).start({ form: projected });
         const failures: unknown[] = [];
-        const mapping = new Templates.Template(consoleLogger).buildClientMapping(entries, entry => failures.push(entry));
+        const mapping = new Templates.Template(consoleLogger).buildClientMapping(entries, entry =>
+          failures.push(entry)
+        );
         expect(failures).to.be.empty;
         expect(mapping).not.to.be.empty;
         expect(entries.filter(entry => entry.key.at(-1) === 'condition')).to.have.length(2);
@@ -223,18 +284,29 @@ describe('Client Visitor', async () => {
   });
 
   it('keeps Edit-only visibility and read-only rules out of View', async () => {
-    const conditions: GeneratedRuleCondition[] = [{ path: ['source'], kind: 'string', comparison: 'is', answer: 'yes' }];
+    const conditions: GeneratedRuleCondition[] = [
+      { path: ['source'], kind: 'string', comparison: 'is', answer: 'yes' },
+    ];
     const rules = [
       ...generatedRulePair('show-when', 'show-when-source', conditions, true),
       ...generatedRulePair('read-only-when', 'read-only-when-source', conditions),
     ] as FormExpressionsConfigFrame[];
     for (const formMode of ['edit', 'view'] as const) {
       const form = await new ConstructFormConfigVisitor(consoleLogger).start({
-        data: { name: 'edit-only-rules', componentDefinitions: [
-          { name: 'source', component: { class: 'SimpleInputComponent' } },
-          { name: 'target', constraints: { allowModes: ['edit', 'view'] },
-            component: { class: 'SimpleInputComponent' }, expressions: rules },
-        ] }, formMode, record: { source: 'yes' },
+        data: {
+          name: 'edit-only-rules',
+          componentDefinitions: [
+            { name: 'source', component: { class: 'SimpleInputComponent' } },
+            {
+              name: 'target',
+              constraints: { allowModes: ['edit', 'view'] },
+              component: { class: 'SimpleInputComponent' },
+              expressions: rules,
+            },
+          ],
+        },
+        formMode,
+        record: { source: 'yes' },
       });
       const projected = await new ClientFormConfigVisitor(consoleLogger).start({ form, formMode });
       expect(projected.componentDefinitions[1].expressions?.length ?? 0).to.equal(formMode === 'edit' ? 4 : 0);

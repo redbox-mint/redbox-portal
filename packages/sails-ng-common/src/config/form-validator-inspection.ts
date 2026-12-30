@@ -6,7 +6,7 @@ const dateOrderBody = String.raw`$text := function($v) { $replace($trim($string(
 const presenceBody = "$present := function($v) { $type($v) = 'string' ? $length($trim($v)) > 0 : false }; ";
 
 function object(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 export interface InspectedFormValidator {
@@ -32,20 +32,32 @@ export interface SharedField {
 type ValidatorFieldPaths = Omit<LineagePathsPartial, 'dataModel'> & { dataModel?: readonly (string | null)[] };
 
 export function* validatorSharedFields(
-  parent: readonly (string | null)[], fields: readonly SharedField[], labels: string[] = [],
+  parent: readonly (string | null)[],
+  fields: readonly SharedField[],
+  labels: string[] = []
 ): Generator<{ dataModel: (string | null)[]; labels: string[]; pdfVersionSource?: SharedField['pdfVersionSource'] }> {
   for (const field of fields) {
     const ancestry = field.label ? [...labels, field.label] : labels;
-    yield { dataModel: [...parent, ...field.path], labels: ancestry,
-      ...(field.pdfVersionSource && { pdfVersionSource: field.pdfVersionSource }) };
+    yield {
+      dataModel: [...parent, ...field.path],
+      labels: ancestry,
+      ...(field.pdfVersionSource && { pdfVersionSource: field.pdfVersionSource }),
+    };
     yield* validatorSharedFields(parent, field.children, ancestry);
   }
 }
 
 /** A repeatable element template represents any nonnegative array index. */
-export function validatorAnswerMatches(requested: readonly (string | number)[], path: readonly (string | null)[]): boolean {
-  return requested.length === path.length && path.every((part, index) =>
-    part === null ? /^(0|[1-9]\d*)$/.test(String(requested[index])) : part === String(requested[index]));
+export function validatorAnswerMatches(
+  requested: readonly (string | number)[],
+  path: readonly (string | null)[]
+): boolean {
+  return (
+    requested.length === path.length &&
+    path.every((part, index) =>
+      part === null ? /^(0|[1-9]\d*)$/.test(String(requested[index])) : part === String(requested[index])
+    )
+  );
 }
 
 export function validatorTargetPaths(value: unknown): LineagePathsPartial {
@@ -61,8 +73,13 @@ export function validatorTargetIssue(value: unknown): InspectionIssue | undefine
   for (const key of targetKeys) {
     const parts = object(value)[key];
     if (parts === undefined) continue;
-    if (!Array.isArray(parts) || !parts.length || !parts.every(part =>
-      typeof part === 'string' ? !!part.trim() : typeof part === 'number' && Number.isSafeInteger(part) && part >= 0))
+    if (
+      !Array.isArray(parts) ||
+      !parts.length ||
+      !parts.every(part =>
+        typeof part === 'string' ? !!part.trim() : typeof part === 'number' && Number.isSafeInteger(part) && part >= 0
+      )
+    )
       return { path: [...path, key], message: 'Enter a non-empty field path made of names or indexes.' };
   }
   return;
@@ -72,15 +89,24 @@ export function validatorTargetMatches(target: LineagePathsPartial, field: Valid
   const { dataModel, ...lineage } = target;
   const { dataModel: answer, ...candidate } = field;
   const keys = Object.keys(lineage) as (keyof typeof lineage)[];
-  return (!!dataModel || keys.length > 0) && (!dataModel || !!answer && validatorAnswerMatches(dataModel, answer)) &&
-    keys.every(key => candidate[key] !== undefined) && isMatchingLineagePaths(lineage, candidate);
+  return (
+    (!!dataModel || keys.length > 0) &&
+    (!dataModel || (!!answer && validatorAnswerMatches(dataModel, answer))) &&
+    keys.every(key => candidate[key] !== undefined) &&
+    isMatchingLineagePaths(lineage, candidate)
+  );
 }
 
-export function validatorFieldPaths(formConfig: Path, dataModel: (string | null)[],
-  names: readonly (string | null)[]): ValidatorFieldPaths {
+export function validatorFieldPaths(
+  formConfig: Path,
+  dataModel: (string | null)[],
+  names: readonly (string | null)[]
+): ValidatorFieldPaths {
   const angularComponents = names.filter((name): name is string => !!name);
   return {
-    formConfig, angularComponents, layout: angularComponents.map(name => name + '-layout'),
+    formConfig,
+    angularComponents,
+    layout: angularComponents.map(name => name + '-layout'),
     dataModel,
   };
 }
@@ -94,7 +120,8 @@ export function validatorInspectionIssues(value: unknown, groupExists: (name: st
   if (rule.message !== undefined) check(['message'], typeof rule.message === 'string', 'Enter a text message.');
   if (rule.name !== undefined) check(['name'], typeof rule.name === 'string', 'Enter a text name.');
   const groups = object(rule.groups);
-  if (rule.groups !== undefined) check(['groups'], groups === rule.groups, 'Enter include and exclude lists in a JSON object.');
+  if (rule.groups !== undefined)
+    check(['groups'], groups === rule.groups, 'Enter include and exclude lists in a JSON object.');
   for (const key of ['include', 'exclude']) {
     const list = groups[key];
     if (list === undefined) continue;
@@ -102,8 +129,13 @@ export function validatorInspectionIssues(value: unknown, groupExists: (name: st
       check(['groups', key], false, 'Enter an array of validation group names.');
       continue;
     }
-    list.forEach((name, index) => check(['groups', key, index], typeof name === 'string' && groupExists(name) &&
-      (key !== 'include' || name !== 'none'), 'Choose a validation group available for this list.'));
+    list.forEach((name, index) =>
+      check(
+        ['groups', key, index],
+        typeof name === 'string' && groupExists(name) && (key !== 'include' || name !== 'none'),
+        'Choose a validation group available for this list.'
+      )
+    );
   }
   const target = validatorTargetIssue(rule.targetField);
   if (target) issues.push(target);
@@ -111,8 +143,10 @@ export function validatorInspectionIssues(value: unknown, groupExists: (name: st
   if (rule.class === 'different-values' && config.controlNames !== undefined) {
     const names = config.controlNames;
     if (!Array.isArray(names)) check(['config', 'controlNames'], false, 'Enter an array of field names.');
-    else names.forEach((name, index) => check(['config', 'controlNames', index], typeof name === 'string' && !!name.trim(),
-      'Enter a field name.'));
+    else
+      names.forEach((name, index) =>
+        check(['config', 'controlNames', index], typeof name === 'string' && !!name.trim(), 'Enter a field name.')
+      );
   }
   if (rule.class === 'jsonata-expression' && config.expression !== undefined)
     check(['config', 'expression'], typeof config.expression === 'string', 'Enter a JSONata expression as text.');
@@ -128,32 +162,48 @@ export function inspectFormValidator(value: unknown): InspectedFormValidator {
     if (generated) return { name: formValidatorTemplateNames[generated.kind], fields: generated.paths };
     const dates = /^\(\s*\$s := \$lookup\(\$, '([^'\\]+)'\); \$e := \$lookup\(\$, '([^'\\]+)'\); /.exec(expression);
     if (dates && expression.slice(dates[0].length).replace(/\s*\)$/, '') === dateOrderBody)
-      return { name: 'End date after Start date', fields: [[dates[1]], [dates[2]]], advanced: hasOtherSettings(rule, config, 'expression') };
+      return {
+        name: 'End date after Start date',
+        fields: [[dates[1]], [dates[2]]],
+        advanced: hasOtherSettings(rule, config, 'expression'),
+      };
     if (expression.startsWith('(' + presenceBody)) {
-      const fields = /^\$present\(([a-zA-Z_][\w]*)\) or \$present\(([a-zA-Z_][\w]*)\)\)$/
-        .exec(expression.slice(presenceBody.length + 1));
-      if (fields) return { name: 'At least one answer', fields: [[fields[1]], [fields[2]]],
-        advanced: hasOtherSettings(rule, config, 'expression') };
+      const fields = /^\$present\(([a-zA-Z_][\w]*)\) or \$present\(([a-zA-Z_][\w]*)\)\)$/.exec(
+        expression.slice(presenceBody.length + 1)
+      );
+      if (fields)
+        return {
+          name: 'At least one answer',
+          fields: [[fields[1]], [fields[2]]],
+          advanced: hasOtherSettings(rule, config, 'expression'),
+        };
     }
   }
   if (rule.class === 'different-values') {
     const names = config.controlNames;
-    const fields = Array.isArray(names) ? names.filter(
-      (field): field is string => typeof field === 'string') : [];
-    return { name: 'Different answers', fields: fields.map(field => [field]),
-      advanced: !Array.isArray(names) || fields.length !== names.length || hasOtherSettings(rule, config, 'controlNames') };
+    const fields = Array.isArray(names) ? names.filter((field): field is string => typeof field === 'string') : [];
+    return {
+      name: 'Different answers',
+      fields: fields.map(field => [field]),
+      advanced:
+        !Array.isArray(names) || fields.length !== names.length || hasOtherSettings(rule, config, 'controlNames'),
+    };
   }
   return { name: 'Custom validator', fields: [], advanced: true };
 }
 
 function hasOtherSettings(rule: Record<string, unknown>, config: Record<string, unknown>, described: string): boolean {
-  return Object.keys(config).some(key => key !== described) ||
-    Object.keys(rule).some(key => !['class', 'config', 'message', 'targetField'].includes(key));
+  return (
+    Object.keys(config).some(key => key !== described) ||
+    Object.keys(rule).some(key => !['class', 'config', 'message', 'targetField'].includes(key))
+  );
 }
 
 /** Angular uses a literal control name first, then a dot-separated control path. */
 export function resolveValidatorField<T>(
-  rule: unknown, path: readonly string[], find: (path: readonly string[]) => T | undefined,
+  rule: unknown,
+  path: readonly string[],
+  find: (path: readonly string[]) => T | undefined
 ): T | undefined {
   const direct = find(path);
   if (direct !== undefined || object(rule).class !== 'different-values' || path.length !== 1) return direct;

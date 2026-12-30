@@ -1802,7 +1802,7 @@ export class PrismaStorage implements StorageService, DatastreamService {
     )) as unknown as DeletedRecordModel[];
   }
 
-  public async scanFigshareRecords(afterOid: string, limit: number, brandId?:string): Promise<RecordModel[]> {
+  public async scanFigshareRecords(afterOid: string, limit: number, brandId?: string): Promise<RecordModel[]> {
     return this.recordCol.list<RecordModel>(
       { redboxOid: { $gt: afterOid }, ...(brandId ? { 'metaMetadata.brandId': brandId } : {}) },
       { sort: { redboxOid: 1 }, limit }
@@ -1840,14 +1840,17 @@ export class PrismaStorage implements StorageService, DatastreamService {
   }
 
   public async pendingSavedRevisionHooks(limit: number, afterOid: string): Promise<SavedRevisionHookWork[]> {
-    const rows = await this.recordCol.list({
-      redboxOid: { $gt: afterOid },
-      'savedRevisionHookIntent.token': { $exists: true },
-      $or: [
-        { 'savedRevisionHookIntent.dispatchAfter': { $lte: Date.now() } },
-        { 'savedRevisionHookIntent.dispatchAfter': { $exists: false } },
-      ],
-    }, { sort: { redboxOid: 1 }, limit });
+    const rows = await this.recordCol.list(
+      {
+        redboxOid: { $gt: afterOid },
+        'savedRevisionHookIntent.token': { $exists: true },
+        $or: [
+          { 'savedRevisionHookIntent.dispatchAfter': { $lte: Date.now() } },
+          { 'savedRevisionHookIntent.dispatchAfter': { $exists: false } },
+        ],
+      },
+      { sort: { redboxOid: 1 }, limit }
+    );
     return rows.map(row => ({
       oid: row.redboxOid,
       brandId: String(row.metaMetadata?.brandId ?? ''),
@@ -1857,19 +1860,27 @@ export class PrismaStorage implements StorageService, DatastreamService {
   }
 
   public async markSavedRevisionHooksReady(oid: string, token: string, revision: number): Promise<boolean> {
-    const result = await this.recordCol.updateOne({
-      redboxOid: oid, revision, 'savedRevisionHookIntent.token': token,
-    }, { $set: { 'savedRevisionHookIntent.revision': revision, 'savedRevisionHookIntent.dispatchAfter': 0 } });
+    const result = await this.recordCol.updateOne(
+      {
+        redboxOid: oid,
+        revision,
+        'savedRevisionHookIntent.token': token,
+      },
+      { $set: { 'savedRevisionHookIntent.revision': revision, 'savedRevisionHookIntent.dispatchAfter': 0 } }
+    );
     return result.matchedCount === 1;
   }
 
   public async acknowledgeSavedRevisionHooks(work: SavedRevisionHookWork): Promise<void> {
-    await this.recordCol.updateOne({
-      redboxOid: work.oid,
-      'metaMetadata.brandId': work.brandId,
-      'savedRevisionHookIntent.token': work.intent.token,
-      'savedRevisionHookIntent.revision': work.revision,
-    }, { $unset: { savedRevisionHookIntent: '' } });
+    await this.recordCol.updateOne(
+      {
+        redboxOid: work.oid,
+        'metaMetadata.brandId': work.brandId,
+        'savedRevisionHookIntent.token': work.intent.token,
+        'savedRevisionHookIntent.revision': work.revision,
+      },
+      { $unset: { savedRevisionHookIntent: '' } }
+    );
   }
 
   public async pendingFigshareIntents(limit: number, afterOid = ''): Promise<RecordModel[]> {
@@ -3396,10 +3407,12 @@ export class PrismaStorage implements StorageService, DatastreamService {
       const prior = current.figshareSyncIntent ?? {};
       const intent = options.figshareIntent;
       const requestedAt = new Date().toISOString();
-      const next = intent && derived({ ...intent, generation: (prior.generation ?? 0) + 1, pending: true, requestedAt }, [
-        ...savesOf(prior),
-        { saveToken: intent.saveToken, readiness: intent.readiness, requestedAt, intents: intent.intents },
-      ]);
+      const next =
+        intent &&
+        derived({ ...intent, generation: (prior.generation ?? 0) + 1, pending: true, requestedAt }, [
+          ...savesOf(prior),
+          { saveToken: intent.saveToken, readiness: intent.readiness, requestedAt, intents: intent.intents },
+        ]);
       const result = await collection.findOneAndUpdate(
         {
           $and: [
@@ -3417,11 +3430,15 @@ export class PrismaStorage implements StorageService, DatastreamService {
             ...candidate,
             lastSaveDate: requestedAt,
             ...(next ? { figshareSyncIntent: next } : {}),
-            ...(options.savedRevisionHookIntent ? { savedRevisionHookIntent: {
-              ...options.savedRevisionHookIntent,
-              revision: (current.revision ?? INITIAL_RECORD_REVISION) + 1,
-              dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS,
-            } } : {}),
+            ...(options.savedRevisionHookIntent
+              ? {
+                  savedRevisionHookIntent: {
+                    ...options.savedRevisionHookIntent,
+                    revision: (current.revision ?? INITIAL_RECORD_REVISION) + 1,
+                    dispatchAfter: Date.now() + SAVED_REVISION_HOOK_RECOVERY_GRACE_MS,
+                  },
+                }
+              : {}),
             revision: (current.revision ?? INITIAL_RECORD_REVISION) + 1,
             recordVersion: (current.recordVersion ?? 0) + 1,
           },

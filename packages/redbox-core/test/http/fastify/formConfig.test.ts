@@ -6,7 +6,10 @@ import { registerCoreApiRoutes, buildCoreApiOpenApiDocument } from '../../../src
 import { coreRouteName } from '../../../src/http/fastify/routes.js';
 import { mutationDeclarations } from '../../../src/http/mutationRoutes.js';
 import { referenceReadDeclarations } from '../../../src/http/referenceRoutes.js';
-import { browserFormConfigController, formConfigController } from '../../../src/http/controllers/FormConfigController.js';
+import {
+  browserFormConfigController,
+  formConfigController,
+} from '../../../src/http/controllers/FormConfigController.js';
 import { FormConfigEditor, FormConfigEditorError } from '../../../src/forms/FormConfigEditor.js';
 import { resolveRequestActor, resolveRequestBrand } from '../../../src/http/context.js';
 import type { ApiRouteSource, RouteBinding } from '../../../src/http/fastify/routes.js';
@@ -124,21 +127,43 @@ describe('admin form configuration Fastify routes', () => {
   it('serves only the Admin session’s draft config, sample and compiled module', async () => {
     const token = '00000000-0000-4000-8000-000000000000';
     const snapshot = {
-      session: 'originating', brand: 'bound-brand', portal: 'rdmp', expires: Date.now() + 1000,
+      session: 'originating',
+      brand: 'bound-brand',
+      portal: 'rdmp',
+      expires: Date.now() + 1000,
       configuration: { name: 'draft-form' } as ReturnType<FormConfigEditor['getDraftPreview']>['configuration'],
-      sample: { title: 'Sample only' }, templates: [],
+      sample: { title: 'Sample only' },
+      templates: [],
     };
     class Editor extends FormConfigEditor {
       override async prepareDraftPreview(
-        ...[brand, portal, session, name, configuration, mode, roles, sample]: Parameters<FormConfigEditor['prepareDraftPreview']>
+        ...[brand, portal, session, name, configuration, mode, roles, sample]: Parameters<
+          FormConfigEditor['prepareDraftPreview']
+        >
       ): Promise<{ token: typeof token }> {
-        assert.deepEqual([brand.id, portal, session, name, configuration, mode, roles, sample],
-          ['bound-brand', 'rdmp', 'originating', 'draft-form', { name: 'draft-form' }, 'view', ['Researcher'], snapshot.sample]);
+        assert.deepEqual(
+          [brand.id, portal, session, name, configuration, mode, roles, sample],
+          [
+            'bound-brand',
+            'rdmp',
+            'originating',
+            'draft-form',
+            { name: 'draft-form' },
+            'view',
+            ['Researcher'],
+            snapshot.sample,
+          ]
+        );
         return { token };
       }
 
       override getDraftPreview(brand: string, portal: string, session: string, suppliedToken: string) {
-        if (brand === snapshot.brand && portal === snapshot.portal && session === snapshot.session && suppliedToken === token)
+        if (
+          brand === snapshot.brand &&
+          portal === snapshot.portal &&
+          session === snapshot.session &&
+          suppliedToken === token
+        )
           return snapshot;
         throw new FormConfigEditorError(404, 'Preview unavailable.');
       }
@@ -150,8 +175,11 @@ describe('admin form configuration Fastify routes', () => {
     const server = Fastify();
     for (const declaration of browserFormConfigRoutes.filter(route => route.path.includes('/draft-preview'))) {
       const binding = { route: { declaration: { api: declaration } } } as RouteBinding;
-      const handler = controller[declaration.action as
-        'prepareDraftPreview' | 'draftPreviewConfig' | 'draftPreviewSample' | 'draftPreviewCompiled'];
+      const handler =
+        controller[
+          declaration.action as
+            'prepareDraftPreview' | 'draftPreviewConfig' | 'draftPreviewSample' | 'draftPreviewCompiled'
+        ];
       server.route({
         method: declaration.method === 'get' ? 'GET' : 'POST',
         url: declaration.path,
@@ -159,10 +187,13 @@ describe('admin form configuration Fastify routes', () => {
         handler: async (request, reply) => {
           resolveRequestBrand(request, { name: 'default', id: 'bound-brand' }, 'rdmp');
           resolveRequestActor(request, {
-            id: 'actor', username: 'test',
+            id: 'actor',
+            username: 'test',
             roles: [{ brandId: 'bound-brand', id: 'role', name: String(request.headers['x-test-role'] ?? 'Admin') }],
           });
-          request.session = { sessionId: String(request.headers['x-test-session'] ?? 'originating') } as typeof request.session;
+          request.session = {
+            sessionId: String(request.headers['x-test-session'] ?? 'originating'),
+          } as typeof request.session;
           return handler.call(controller, request, reply);
         },
       });
@@ -171,17 +202,27 @@ describe('admin form configuration Fastify routes', () => {
       const root = '/default/rdmp/admin/form-config';
       const headers = { 'x-redbox-api-version': '2.0' };
       const prepared = await server.inject({
-        method: 'POST', url: root + '/forms/draft-form/draft-preview', headers,
+        method: 'POST',
+        url: root + '/forms/draft-form/draft-preview',
+        headers,
         payload: { mode: 'view', role: 'Researcher', configuration: { name: 'draft-form' }, sample: snapshot.sample },
       });
       assert.equal(prepared.statusCode, 200);
       assert.deepEqual(prepared.json().data, { token });
       for (const [part, expected] of [
-        ['config', snapshot.configuration], ['sample', snapshot.sample], ['compiled', 'export function evaluate() {}'],
+        ['config', snapshot.configuration],
+        ['sample', snapshot.sample],
+        ['compiled', 'export function evaluate() {}'],
       ] as const) {
         const url = root + '/draft-preview/' + token + '/' + part;
-        assert.equal((await server.inject({ url, headers: { ...headers, 'x-test-role': 'Researcher' } })).statusCode, 403);
-        assert.equal((await server.inject({ url, headers: { ...headers, 'x-test-session': 'other' } })).statusCode, 404);
+        assert.equal(
+          (await server.inject({ url, headers: { ...headers, 'x-test-role': 'Researcher' } })).statusCode,
+          403
+        );
+        assert.equal(
+          (await server.inject({ url, headers: { ...headers, 'x-test-session': 'other' } })).statusCode,
+          404
+        );
         const response = await server.inject({ url, headers });
         assert.equal(response.statusCode, 200);
         assert.match(response.headers['cache-control'] as string, /no-store/);

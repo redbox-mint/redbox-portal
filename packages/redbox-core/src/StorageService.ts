@@ -139,7 +139,7 @@ export interface StorageService {
     recordType: string,
     brandId?: string
   ): Promise<Record<string, unknown>[]>;
-  scanFigshareRecords?(afterOid: string, limit: number, brandId?:string): Promise<RecordModel[]>;
+  scanFigshareRecords?(afterOid: string, limit: number, brandId?: string): Promise<RecordModel[]>;
   findFigshareArticleRecords?(path: string, articleId: string): Promise<RecordModel[]>;
   setRecordFields?(
     oid: string,

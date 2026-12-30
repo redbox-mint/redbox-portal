@@ -1,7 +1,13 @@
 import { deepStrictEqual, strictEqual } from 'node:assert';
 import {
-  allowsFormMode, allowsFormRoles, formRoleAccess, formVisibilityAccess, formVisibilityBinding,
-  formVisibilityRules, hasUncoveredFormRoles, widensFormVisibility,
+  allowsFormMode,
+  allowsFormRoles,
+  formRoleAccess,
+  formVisibilityAccess,
+  formVisibilityBinding,
+  formVisibilityRules,
+  hasUncoveredFormRoles,
+  widensFormVisibility,
 } from '../../src/config/form-visibility.js';
 
 describe('Projected field access', () => {
@@ -17,7 +23,9 @@ describe('Projected field access', () => {
 
 describe('formVisibilityBinding', () => {
   const edit = {
-    name: 'title', model: { class: 'SimpleInputModel' }, constraints: { allowModes: ['edit'] },
+    name: 'title',
+    model: { class: 'SimpleInputModel' },
+    constraints: { allowModes: ['edit'] },
   };
   const heading = {
     name: 'ContentComponent-fields-0',
@@ -37,8 +45,10 @@ describe('formVisibilityBinding', () => {
   it('resolves a nested source against the record data path and preserves literal lookup keys', () => {
     const project = { name: 'project', component: { class: 'GroupComponent' } };
     const nested = {
-      ...heading, component: {
-        ...heading.component, config: { ...heading.component.config, content: 'project.title' },
+      ...heading,
+      component: {
+        ...heading.component,
+        config: { ...heading.component.config, content: 'project.title' },
       },
     };
     deepStrictEqual(formVisibilityBinding(edit, [project]), { key: '["project","title"]', mode: 'edit' });
@@ -50,8 +60,11 @@ describe('formVisibilityBinding', () => {
   it('does not pair static content even if its name and content match an Edit field', () => {
     for (const template of ['', '<h1>{{content}}</h1>']) {
       const staticHeading = {
-        ...heading, name: 'title', component: {
-          ...heading.component, config: { ...heading.component.config, template },
+        ...heading,
+        name: 'title',
+        component: {
+          ...heading.component,
+          config: { ...heading.component.config, template },
         },
       };
       strictEqual(formVisibilityBinding(staticHeading, []), undefined);
@@ -68,8 +81,14 @@ describe('formVisibilityBinding', () => {
 
   it('distinguishes repeatable rows and literal dotted names from root fields and nested paths', () => {
     const repeatable = { name: 'title', model: {}, component: { class: 'RepeatableComponent' } };
-    deepStrictEqual(formVisibilityBinding({ ...edit, name: null }, [repeatable]), { key: '["title",null]', mode: 'edit' });
-    deepStrictEqual(formVisibilityBinding({ ...edit, name: 'project.title' }, []), { key: '["project.title"]', mode: 'edit' });
+    deepStrictEqual(formVisibilityBinding({ ...edit, name: null }, [repeatable]), {
+      key: '["title",null]',
+      mode: 'edit',
+    });
+    deepStrictEqual(formVisibilityBinding({ ...edit, name: 'project.title' }, []), {
+      key: '["project.title"]',
+      mode: 'edit',
+    });
   });
 
   it('excludes storage-only inputs and groups that render their child fields separately', () => {
@@ -90,9 +109,12 @@ describe('formVisibilityBinding', () => {
 });
 
 describe('widensFormVisibility', () => {
-  const policy = (...clauses: string[][]) => formVisibilityAccess(clauses.map(allowRoles => ({
-    constraints: { authorization: { allowRoles } },
-  })));
+  const policy = (...clauses: string[][]) =>
+    formVisibilityAccess(
+      clauses.map(allowRoles => ({
+        constraints: { authorization: { allowRoles } },
+      }))
+    );
 
   it('compares two authored role policies as sets, including unrelated role names', () => {
     strictEqual(widensFormVisibility(policy(['Admin']), policy(['Researcher'])), true);

@@ -66,8 +66,10 @@ type InstalledContributions = {
 export interface PortalPdfInput {
   readonly config: { readonly appUrl: string; readonly loginPath: string };
   readonly log: ILogger;
-  readonly datastreams: Pick<ReturnType<ReturnType<typeof portalDataPlan>['datastream']['get']>,
-    'addDatastream' | 'listDatastreams' | 'removeDatastream'>;
+  readonly datastreams: Pick<
+    ReturnType<ReturnType<typeof portalDataPlan>['datastream']['get']>,
+    'addDatastream' | 'listDatastreams' | 'removeDatastream'
+  >;
   readonly renditions: import('../../record-rendition-job.js').RecordRenditionRepository;
   getRecord(oid: string): Promise<RecordModel | undefined>;
   wake(job: string): Promise<unknown>;
@@ -81,7 +83,13 @@ export interface PortalPdfInput {
   stagingDisk(): ReturnType<ReturnType<ReturnType<typeof portalDataPlan>['disks']['get']>['stagingDisk']>;
 }
 export interface PortalPdfModule extends ApplicationModule {
-  queueSavedVersionPdf(oid: string, record: RecordModel, options: Record<string, unknown>, user: unknown, revision?: number): Promise<unknown>;
+  queueSavedVersionPdf(
+    oid: string,
+    record: RecordModel,
+    options: Record<string, unknown>,
+    user: unknown,
+    revision?: number
+  ): Promise<unknown>;
   processSavedVersionPdf(): Promise<void>;
   createPDF(oid: string, record: RecordModel, options: Record<string, unknown>, user: unknown): Observable<unknown>;
 }
@@ -418,14 +426,17 @@ async function buildPortalApplication<R extends LifecycleResolution>(
   const migrations = [
     ...data.reference.migrations,
     ...(config.generation.enabled
-      ? [{
-          name: '20261230T010000-v6-generation-artifact-expiry',
-          source: 'core',
-          up: async () => {
-            const { migrateGenerationArtifactExpiry } = await import('../../persistence/generation/migrateArtifactExpiry.js');
-            await migrateGenerationArtifactExpiry(owner);
+      ? [
+          {
+            name: '20261230T010000-v6-generation-artifact-expiry',
+            source: 'core',
+            up: async () => {
+              const { migrateGenerationArtifactExpiry } =
+                await import('../../persistence/generation/migrateArtifactExpiry.js');
+              await migrateGenerationArtifactExpiry(owner);
+            },
           },
-        }]
+        ]
       : []),
     {
       name: QUEUED_PAYLOAD_OPERATIONS_MIGRATION_NAME,

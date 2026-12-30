@@ -166,12 +166,15 @@ describe('internal late-listening Fastify host', function () {
     const vocabulary = '/root/:branding/:portal/vocab/:vocabIdOrSlug';
     const node = { id: 'agriculture', label: 'Agricultural sciences' };
     const blockedReads = [
-      '/record/search', '/query/vocab/named-query', '/external/vocab/ror', '/service/vocab/lookup',
-      '/vocab/anzsrc-2020-for/entries?search=agri', '/extension/vocab/anzsrc-2020-for/children',
+      '/record/search',
+      '/query/vocab/named-query',
+      '/external/vocab/ror',
+      '/service/vocab/lookup',
+      '/vocab/anzsrc-2020-for/entries?search=agri',
+      '/extension/vocab/anzsrc-2020-for/children',
     ];
     const { host } = compose([], async app => {
-      for (const path of blockedReads)
-        app.get(scope + path.split('?')[0], async () => ({ reads: ++reads }));
+      for (const path of blockedReads) app.get(scope + path.split('?')[0], async () => ({ reads: ++reads }));
       for (const action of ['children', 'expandPath']) {
         const declaration = formVocabularyRoutes.find(route => route.action === action)!;
         const binding = { route: { provider: 'fixture', declaration: { ...declaration, name: 'fixture-' + action } } };

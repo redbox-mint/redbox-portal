@@ -18,7 +18,11 @@ import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import type { HarvestOperation, HarvestOutcome } from '../../model/storage/HarvestRunModel.js';
 import type { HarvestRunStatus } from '../../model/storage/HarvestRunModel.js';
 import type { HarvestChunkStatus } from '../../model/storage/HarvestRunModel.js';
-import type { RecordTypeValidationConfig, RecordTypeWorkflowGuards, RecordTypeIntegrationStatusConfig } from '../../config/recordtype.config.js';
+import type {
+  RecordTypeValidationConfig,
+  RecordTypeWorkflowGuards,
+  RecordTypeIntegrationStatusConfig,
+} from '../../config/recordtype.config.js';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
 import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config.js';
 export type JsonMap = Record<string, unknown>;

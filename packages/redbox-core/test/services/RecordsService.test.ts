@@ -325,11 +325,13 @@ describe('RecordsService', function () {
     Object.assign(collaborators, { FormsService: mockFormsService });
     collaborators.RolesService = {
       getAdminFromBrand: sinon.stub().returns({ id: 'role-admin', name: 'Admin' }),
-      getRole: sinon.stub().callsFake((brand: { id?: string }, name: string) =>
-        brand?.id === 'brand-1' && ['Publisher', 'Archivist', 'Approver'].includes(name)
-          ? { id: 'role-' + name.toLowerCase(), name }
-          : null
-      ),
+      getRole: sinon
+        .stub()
+        .callsFake((brand: { id?: string }, name: string) =>
+          brand?.id === 'brand-1' && ['Publisher', 'Archivist', 'Approver'].includes(name)
+            ? { id: 'role-' + name.toLowerCase(), name }
+            : null
+        ),
     };
     collaborators.UsersService = {
       hasRole: sinon.stub().returns(true),
@@ -3875,7 +3877,7 @@ describe('RecordsService', function () {
 
       // Save recomputation resolves the same authoritative form identity and
       // contract again, producing exactly the value issued at delivery.
-      collaborators.FormsService.getFormByName.returns(of({...deliveredForm, id: "reseeded"}));
+      collaborators.FormsService.getFormByName.returns(of({ ...deliveredForm, id: 'reseeded' }));
       collaborators.FormsService.getFormByName.resetHistory();
       const result = await update(record(4, 'Fingerprinted edit'), {
         expectedRevision: 4,
@@ -4008,7 +4010,9 @@ describe('RecordsService', function () {
         fingerprint = issued,
         routeForm: RecordRouteForm | null = grant,
         routeFamily: 'browser' | 'api' = 'browser',
-        targetStep = 'finalised', metadata: Record<string, unknown> = { title: 'Finalised title' }, options: {recordToSave?: Stored; saveRequestId?: string} = {}
+        targetStep = 'finalised',
+        metadata: Record<string, unknown> = { title: 'Finalised title' },
+        options: { recordToSave?: Stored; saveRequestId?: string } = {}
       ) =>
         RecordsService.updateMeta(
           { id: 'brand-1' },
@@ -4124,39 +4128,65 @@ describe('RecordsService', function () {
           mockStorageService.getMeta.callsFake(async (oid: string) => _.cloneDeep(records.get(oid)));
           const firstWriteReached = Promise.withResolvers<void>();
           const releaseFirstWrite = Promise.withResolvers<void>();
-          mockStorageService.updateMeta.callsFake(async (_brand: unknown, oid: string, candidate: Stored, _user: unknown, options: {precondition:{expectedRevision:number}}) => {
-            if (oid === stored.redboxOid) {
-              firstWriteReached.resolve();
-              await releaseFirstWrite.promise;
+          mockStorageService.updateMeta.callsFake(
+            async (
+              _brand: unknown,
+              oid: string,
+              candidate: Stored,
+              _user: unknown,
+              options: { precondition: { expectedRevision: number } }
+            ) => {
+              if (oid === stored.redboxOid) {
+                firstWriteReached.resolve();
+                await releaseFirstWrite.promise;
+              }
+              const current = records.get(oid);
+              assert(current);
+              expect(options.precondition.expectedRevision).to.equal(current.revision);
+              const committed = { ..._.cloneDeep(candidate), redboxOid: oid, revision: current.revision + 1 };
+              records.set(oid, committed);
+              return {
+                success: true,
+                oid,
+                applicationState: 'applied',
+                committedRevision: committed.revision,
+                committedRecord: _.cloneDeep(committed),
+              };
             }
-            const current = records.get(oid);
-            assert(current);
-            expect(options.precondition.expectedRevision).to.equal(current.revision);
-            const committed = { ..._.cloneDeep(candidate), redboxOid: oid, revision: current.revision + 1 };
-            records.set(oid, committed);
-            return {
-              success: true,
-              oid,
-              applicationState: 'applied',
-              committedRevision: committed.revision,
-              committedRecord: _.cloneDeep(committed),
-            };
-          });
+          );
 
-          const firstSave = save(4, issued, null, 'browser', 'finalised', { title: 'First' }, {
-            recordToSave: stored,
-            saveRequestId: requestId,
-          });
+          const firstSave = save(
+            4,
+            issued,
+            null,
+            'browser',
+            'finalised',
+            { title: 'First' },
+            {
+              recordToSave: stored,
+              saveRequestId: requestId,
+            }
+          );
           let secondResult;
           try {
             await Promise.race([
               firstWriteReached.promise,
-              firstSave.then((result:{outcome:string}) => assert.fail(`First save completed before the write barrier: ${result.outcome}`)),
+              firstSave.then((result: { outcome: string }) =>
+                assert.fail(`First save completed before the write barrier: ${result.outcome}`)
+              ),
             ]);
-            secondResult = await save(8, secondIssued, null, 'browser', 'draft', { title: 'Second' }, {
-              recordToSave: second,
-              saveRequestId: requestId,
-            });
+            secondResult = await save(
+              8,
+              secondIssued,
+              null,
+              'browser',
+              'draft',
+              { title: 'Second' },
+              {
+                recordToSave: second,
+                saveRequestId: requestId,
+              }
+            );
           } finally {
             releaseFirstWrite.resolve();
           }
@@ -5266,7 +5296,8 @@ describe('RecordsService', function () {
       });
       const draftForm = {
         id: 'original-draft-row',
-        name: 'default-form', branding: 'brand-1',
+        name: 'default-form',
+        branding: 'brand-1',
         configuration: { name: 'default-form', componentDefinitions: [] },
       };
       mockFormsService.getFormByName.withArgs('default-form').returns(of(draftForm));
@@ -5307,7 +5338,9 @@ describe('RecordsService', function () {
       expect(stored.workflow.stage).to.equal('published');
       expect(stored.metaMetadata.form).to.equal('published-form');
       expect(result.concurrency?.formFingerprint).not.to.equal(issued);
-      expect(result.concurrency?.formFingerprint).to.equal(await RecordsService.getRecordFormFingerprint(stored, recordType));
+      expect(result.concurrency?.formFingerprint).to.equal(
+        await RecordsService.getRecordFormFingerprint(stored, recordType)
+      );
 
       reseededDraftForm.configuration.name = 'Updated draft configuration';
       const stale = await RecordsService.create(
@@ -5779,31 +5812,52 @@ describe('RecordsService', function () {
 
     beforeEach(function () {
       collaborators.RecordTypesService.get.returns(of(type));
-      mockStorageService.getCapabilities = sinon.stub().returns({ recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION });
+      mockStorageService.getCapabilities = sinon
+        .stub()
+        .returns({ recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION });
       mockStorageService.getMeta.callsFake(async () => structuredClone(snapshot));
       mockStorageService.updateMeta.resolves({ success: true, oid, applicationState: 'applied', committedRevision: 8 });
-      mockFormsService.getFormByName.returns(of({
-        id: 'default-form', name: 'default-form', branding: brand.id,
-        configuration: {
-          name: 'default-form', componentDefinitions: [],
-          metadataWritePolicy: {
-            'legacy:key': { readOnly: true },
-            previouslyAbsent: { readOnly: true },
-            adminOnly: { editRoles: ['Admin'] },
-            scratch: { transient: true },
+      mockFormsService.getFormByName.returns(
+        of({
+          id: 'default-form',
+          name: 'default-form',
+          branding: brand.id,
+          configuration: {
+            name: 'default-form',
+            componentDefinitions: [],
+            metadataWritePolicy: {
+              'legacy:key': { readOnly: true },
+              previouslyAbsent: { readOnly: true },
+              adminOnly: { editRoles: ['Admin'] },
+              scratch: { transient: true },
+            },
           },
-        },
-      }));
+        })
+      );
     });
 
-    for (const [routeFamily, mode] of [['api', 'replace'], ['browser', 'merge']] as const) {
+    for (const [routeFamily, mode] of [
+      ['api', 'replace'],
+      ['browser', 'merge'],
+    ] as const) {
       it(`keeps the stored values and absence on ${routeFamily} ${mode} before pre-save hooks`, async function () {
-        const metadata = { title: 'Updated', previouslyAbsent: 'attempt', adminOnly: 'attempt', scratch: { view: 'state' } };
+        const metadata = {
+          title: 'Updated',
+          previouslyAbsent: 'attempt',
+          adminOnly: 'attempt',
+          scratch: { view: 'state' },
+        };
         const actor = { username: 'editor', roles: [{ id: 'other-brand-admin', name: 'Admin' }] };
         const trigger = sinon.spy(RecordsService, 'triggerPreSaveTriggers');
         const result = await RecordsService.updateMeta(
-          brand, oid, { ...structuredClone(snapshot), metaMetadata: { ...snapshot.metaMetadata, form: 'forged-form' } },
-          actor, true, false, {}, { metadata, mode },
+          brand,
+          oid,
+          { ...structuredClone(snapshot), metaMetadata: { ...snapshot.metaMetadata, form: 'forged-form' } },
+          actor,
+          true,
+          false,
+          {},
+          { metadata, mode },
           createRecordSaveContext({ routeFamily, operation: 'update' }),
           { kind: 'record-schema-service' }
         );
@@ -5819,36 +5873,57 @@ describe('RecordsService', function () {
     it('permits an admin field edit using the current brand role ID', async function () {
       const metadata = { 'legacy:key': 'attempt', adminOnly: 'updated' };
       const result = await RecordsService.updateMeta(
-        brand, oid, structuredClone(snapshot), { username: 'editor', roles: [{ id: 'local-admin' }] },
-        true, false, {}, { metadata, mode: 'replace' }, createRecordSaveContext({ routeFamily: 'api' })
+        brand,
+        oid,
+        structuredClone(snapshot),
+        { username: 'editor', roles: [{ id: 'local-admin' }] },
+        true,
+        false,
+        {},
+        { metadata, mode: 'replace' },
+        createRecordSaveContext({ routeFamily: 'api' })
       );
       expect(result.wasPersisted(), JSON.stringify(result)).to.equal(true);
       expect(mockStorageService.updateMeta.firstCall.args[2].metadata).to.deep.equal({
-        'legacy:key': { name: 'saved' }, adminOnly: 'updated',
+        'legacy:key': { name: 'saved' },
+        adminOnly: 'updated',
       });
     });
 
     it('accepts a trusted service change to a locked field and still removes transient metadata', async function () {
-      const record = { ...structuredClone(snapshot), metadata: { ...snapshot.metadata, 'legacy:key': { name: 'new' } } };
+      const record = {
+        ...structuredClone(snapshot),
+        metadata: { ...snapshot.metadata, 'legacy:key': { name: 'new' } },
+      };
       const result = await RecordsService.updateMetaInternal({
-        actor: { kind: 'service', id: 'example.integration' }, authorization: { kind: 'service' },
-        mutationClass: 'full-record', oid, record, brand, user: { username: 'editor' },
+        actor: { kind: 'service', id: 'example.integration' },
+        authorization: { kind: 'service' },
+        mutationClass: 'full-record',
+        oid,
+        record,
+        brand,
+        user: { username: 'editor' },
         triggerPostSaveTriggers: false,
       });
       expect(result.wasPersisted(), JSON.stringify(result)).to.equal(true);
       expect(mockStorageService.updateMeta.firstCall.args[2].metadata).to.deep.equal({
-        'legacy:key': { name: 'new' }, adminOnly: 'old',
+        'legacy:key': { name: 'new' },
+        adminOnly: 'old',
       });
     });
-
 
     for (const storedFormName of ['retained-form', 'generated-view-only']) {
       it(`applies the configured baseline to a record saved with ${storedFormName}`, async function () {
         fixture.config.workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
         if (storedFormName === 'retained-form') {
-          mockFormsService.getFormByName.withArgs(storedFormName).returns(of({
-            id: storedFormName, name: storedFormName, branding: brand.id, configuration: { name: storedFormName, componentDefinitions: [] },
-          }));
+          mockFormsService.getFormByName.withArgs(storedFormName).returns(
+            of({
+              id: storedFormName,
+              name: storedFormName,
+              branding: brand.id,
+              configuration: { name: storedFormName, componentDefinitions: [] },
+            })
+          );
         }
         const oldRecord = structuredClone(snapshot);
         oldRecord.metaMetadata.form = storedFormName;
@@ -5858,12 +5933,18 @@ describe('RecordsService', function () {
           authorization: { kind: 'service' },
           mutationClass: 'full-record',
           enforceWorkflowGuards: true,
-          oid, record: oldRecord, brand, user: { username: 'editor' }, triggerPostSaveTriggers: false,
+          oid,
+          record: oldRecord,
+          brand,
+          user: { username: 'editor' },
+          triggerPostSaveTriggers: false,
           metadata: { 'legacy:key': { name: 'incoming' }, adminOnly: 'incoming', title: 'Updated' },
         });
         expect(result.wasPersisted(), JSON.stringify(result)).to.equal(true);
         expect(mockStorageService.updateMeta.firstCall.args[2].metadata).to.deep.equal({
-          'legacy:key': { name: 'saved' }, adminOnly: 'old', title: 'Updated',
+          'legacy:key': { name: 'saved' },
+          adminOnly: 'old',
+          title: 'Updated',
         });
         expect(mockFormsService.getFormByName.calledWith('default-form', true, brand.id)).to.equal(true);
       });
@@ -5871,70 +5952,120 @@ describe('RecordsService', function () {
 
     it('combines retained-form restrictions with the current workflow forms', async function () {
       fixture.config.workflow = { rdmp: { draft: { config: { form: 'default-form' } } } };
-      mockFormsService.getFormByName.withArgs('retained-form').returns(of({
-        id: 'retained-form', name: 'retained-form', branding: brand.id,
-        configuration: { name: 'retained-form', componentDefinitions: [], metadataWritePolicy: { historical: { readOnly: true } } },
-      }));
+      mockFormsService.getFormByName.withArgs('retained-form').returns(
+        of({
+          id: 'retained-form',
+          name: 'retained-form',
+          branding: brand.id,
+          configuration: {
+            name: 'retained-form',
+            componentDefinitions: [],
+            metadataWritePolicy: { historical: { readOnly: true } },
+          },
+        })
+      );
       const oldRecord = {
-        ...structuredClone(snapshot), metadata: { ...snapshot.metadata, historical: 'kept' },
+        ...structuredClone(snapshot),
+        metadata: { ...snapshot.metadata, historical: 'kept' },
         metaMetadata: { ...snapshot.metaMetadata, form: 'retained-form' },
       };
       mockStorageService.getMeta.callsFake(async () => structuredClone(oldRecord));
       const result = await RecordsService.updateMeta(
-        brand, oid, oldRecord, { username: 'editor' }, true, false, {},
-        { metadata: { historical: 'attempt', adminOnly: 'attempt' }, mode: 'replace' }, createRecordSaveContext({ routeFamily: 'api' })
+        brand,
+        oid,
+        oldRecord,
+        { username: 'editor' },
+        true,
+        false,
+        {},
+        { metadata: { historical: 'attempt', adminOnly: 'attempt' }, mode: 'replace' },
+        createRecordSaveContext({ routeFamily: 'api' })
       );
       expect(result.wasPersisted(), JSON.stringify(result)).to.equal(true);
       expect(mockStorageService.updateMeta.firstCall.args[2].metadata).to.deep.equal({
-        'legacy:key': { name: 'saved' }, adminOnly: 'old', historical: 'kept',
+        'legacy:key': { name: 'saved' },
+        adminOnly: 'old',
+        historical: 'kept',
       });
     });
 
     it('keeps a transfer exception within configured nested paths and role cascades', async function () {
-      collaborators.RecordTypesService.get.returns(of({
-        ...type,
-        transferResponsibility: { fields: {
-          owner: { fieldNames: { email: 'legacy:key.email' }, updateAlso: ['delegate'] },
-          delegate: { updateField: 'previouslyAbsent' },
-        } },
-      }));
+      collaborators.RecordTypesService.get.returns(
+        of({
+          ...type,
+          transferResponsibility: {
+            fields: {
+              owner: { fieldNames: { email: 'legacy:key.email' }, updateAlso: ['delegate'] },
+              delegate: { updateField: 'previouslyAbsent' },
+            },
+          },
+        })
+      );
       const record = {
         ...structuredClone(snapshot),
-        metadata: { 'legacy:key': { name: 'injected', email: 'new@example.test' }, adminOnly: 'attempt', previouslyAbsent: 'new' },
+        metadata: {
+          'legacy:key': { name: 'injected', email: 'new@example.test' },
+          adminOnly: 'attempt',
+          previouslyAbsent: 'new',
+        },
       };
       const result = await RecordsService.updateMetaInternal({
-        actor: { kind: 'service', id: 'example.transfer' }, authorization: { kind: 'service' },
-        mutationClass: 'full-record', oid, record, brand, user: { username: 'editor' },
-        transferResponsibilityRole: 'owner', triggerPostSaveTriggers: false,
+        actor: { kind: 'service', id: 'example.transfer' },
+        authorization: { kind: 'service' },
+        mutationClass: 'full-record',
+        oid,
+        record,
+        brand,
+        user: { username: 'editor' },
+        transferResponsibilityRole: 'owner',
+        triggerPostSaveTriggers: false,
       });
       expect(result.wasPersisted(), JSON.stringify(result)).to.equal(true);
       expect(mockStorageService.updateMeta.firstCall.args[2].metadata).to.deep.equal({
-        'legacy:key': { name: 'saved', email: 'new@example.test' }, adminOnly: 'old', previouslyAbsent: 'new',
+        'legacy:key': { name: 'saved', email: 'new@example.test' },
+        adminOnly: 'old',
+        previouslyAbsent: 'new',
       });
     });
 
     it('rejects the last-write-wins candidate when a transfer advanced the restored field revision', async function () {
       let stored = structuredClone(snapshot);
       mockStorageService.getMeta.callsFake(async () => structuredClone(stored));
-      mockStorageService.updateMeta.callsFake(async (_brand: unknown, _oid: string, candidate: typeof snapshot, _user: unknown, options: { precondition: {expectedRevision: number} }) => {
-        if (options.precondition.expectedRevision !== stored.revision) {
-          return { success: false, oid, applicationState: 'not-applied', nonApplicationReason: 'stale-revision' };
+      mockStorageService.updateMeta.callsFake(
+        async (
+          _brand: unknown,
+          _oid: string,
+          candidate: typeof snapshot,
+          _user: unknown,
+          options: { precondition: { expectedRevision: number } }
+        ) => {
+          if (options.precondition.expectedRevision !== stored.revision) {
+            return { success: false, oid, applicationState: 'not-applied', nonApplicationReason: 'stale-revision' };
+          }
+          stored = { ...candidate, revision: stored.revision + 1 };
+          return { success: true, oid, applicationState: 'applied', committedRevision: stored.revision };
         }
-        stored = { ...candidate, revision: stored.revision + 1 };
-        return { success: true, oid, applicationState: 'applied', committedRevision: stored.revision };
-      });
+      );
       sinon.stub(RecordsService, 'triggerPreSaveTriggers').callsFake(async (_oid: unknown, candidate: unknown) => {
         stored = { ...stored, revision: 8, metadata: { ...stored.metadata, 'legacy:key': { name: 'successor' } } };
         return candidate;
       });
       const result = await RecordsService.updateMeta(
-        brand, oid, structuredClone(snapshot), { username: 'editor' }, true, false, {},
-        { metadata: { title: 'Unrelated edit' }, mode: 'merge' }, createRecordSaveContext({ routeFamily: 'api' })
+        brand,
+        oid,
+        structuredClone(snapshot),
+        { username: 'editor' },
+        true,
+        false,
+        {},
+        { metadata: { title: 'Unrelated edit' }, mode: 'merge' },
+        createRecordSaveContext({ routeFamily: 'api' })
       );
       expect(result.wasPersisted(), JSON.stringify(result)).to.equal(false);
       expect(result.problems[0].issues[0].code).to.equal('record-revision-stale');
       expect(mockStorageService.updateMeta.firstCall.args[4].precondition).to.deep.equal({
-        requireRevision: true, expectedRevision: 7,
+        requireRevision: true,
+        expectedRevision: 7,
       });
       expect(stored.metadata['legacy:key']).to.deep.equal({ name: 'successor' });
     });
@@ -5943,19 +6074,33 @@ describe('RecordsService', function () {
       const metadata = { 'legacy:key': 'initial', adminOnly: 'initial', scratch: { view: 'state' } };
       mockStorageService.create.resolves({ success: true, applicationState: 'applied' });
       const result = await RecordsService.create(
-        brand, { metadata, authorization: { edit: ['editor'] } }, type, { username: 'editor' }, true, false, undefined,
+        brand,
+        { metadata, authorization: { edit: ['editor'] } },
+        type,
+        { username: 'editor' },
+        true,
+        false,
+        undefined,
         createRecordSaveContext({ routeFamily: 'api' })
       );
       expect(result.wasPersisted(), JSON.stringify(result)).to.equal(true);
       expect(mockStorageService.create.firstCall.args[1].metadata).to.deep.equal({
-        'legacy:key': 'initial', adminOnly: 'initial',
+        'legacy:key': 'initial',
+        adminOnly: 'initial',
       });
     });
 
     it('requires the authoritative form for opted-in record types', async function () {
       mockFormsService.getFormByName.returns(of(null));
       const result = await RecordsService.updateMeta(
-        brand, oid, structuredClone(snapshot), { username: 'editor' }, true, false, {}, undefined,
+        brand,
+        oid,
+        structuredClone(snapshot),
+        { username: 'editor' },
+        true,
+        false,
+        {},
+        undefined,
         createRecordSaveContext({ routeFamily: 'api' })
       );
       expect(result.wasPersisted()).to.equal(false);
@@ -6792,14 +6937,19 @@ describe('RecordsService', function () {
 
       beforeEach(function () {
         collaborators.RolesService.getRole.callsFake((_brand: unknown, name: string) => ({ id: `role-${name}`, name }));
-        collaborators.WorkflowStepsService.getFirst.returns(of({
-          name: 'draft',
-          config: {
-            form: 'default-form',
-            workflow: { stage: 'draft' },
-            authorization: { viewRoles: ['Admin', 'Researcher', 'Librarians'], editRoles: ['Researcher', 'Librarians'] },
-          },
-        }));
+        collaborators.WorkflowStepsService.getFirst.returns(
+          of({
+            name: 'draft',
+            config: {
+              form: 'default-form',
+              workflow: { stage: 'draft' },
+              authorization: {
+                viewRoles: ['Admin', 'Researcher', 'Librarians'],
+                editRoles: ['Researcher', 'Librarians'],
+              },
+            },
+          })
+        );
         collaborators.WorkflowStepsService.get.returns(of(target));
         mockRecordValidationService.resolve.resolves(allowResult());
       });
@@ -6820,7 +6970,13 @@ describe('RecordsService', function () {
           if (denied === 'undeclared' || denied === 'role-denied') {
             expect(await RecordsService.hasCreateAccess(brand, user, user.roles, 'rdmp', 'published')).to.equal(false);
             const created = await RecordsService.create(
-              brand, { metadata: {} }, recordType, user, true, false, 'published',
+              brand,
+              { metadata: {} },
+              recordType,
+              user,
+              true,
+              false,
+              'published',
               recordSchemaContext({ routeFamily: 'api', operation: 'create' })
             );
             expect(created.problems[0]?.issues[0]?.code).to.equal('record-validation-transition-unauthorized');
@@ -6832,7 +6988,13 @@ describe('RecordsService', function () {
           if (denied === 'same-stage') stored.workflow.stage = 'published';
           installAuthoritativeStorage(stored);
           const updated = await RecordsService.updateMeta(
-            brand, stored.redboxOid, stored, user, true, false, denied === 'save' ? {} : target,
+            brand,
+            stored.redboxOid,
+            stored,
+            user,
+            true,
+            false,
+            denied === 'save' ? {} : target,
             { metadata: { title: 'Edited' }, mode: 'merge' },
             recordSchemaContext({ routeFamily: 'api', operation: denied === 'save' ? 'update' : 'transition' })
           );
@@ -6851,7 +7013,9 @@ describe('RecordsService', function () {
             enableRecordSchema();
             fixture.collaborators.recordschemaservice = {
               resolveCreate: sinon.stub().resolves(createSchemaResolution('resolved')),
-              validateResolvedArtifact: sinon.stub().returns({ kind: 'validated', valid: true, issues: [], truncated: false }),
+              validateResolvedArtifact: sinon
+                .stub()
+                .returns({ kind: 'validated', valid: true, issues: [], truncated: false }),
               persistSaveUsageReference: recordedSchemaUsage(),
             };
           }
@@ -6864,7 +7028,9 @@ describe('RecordsService', function () {
               transitions: { draft: { published: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
             },
             hooks: {
-              onCreate: { pre: [{ function: registerHook((_oid, record) => ({ ...record, metadata: { ready: true } })) }] },
+              onCreate: {
+                pre: [{ function: registerHook((_oid, record) => ({ ...record, metadata: { ready: true } })) }],
+              },
             },
           };
           collaborators.RecordTypesService.get.returns(of(recordType));
@@ -6872,8 +7038,14 @@ describe('RecordsService', function () {
             const user = actor(name);
             expect(await RecordsService.hasCreateAccess(brand, user, user.roles, 'rdmp', step)).to.equal(allowed);
             const result = await RecordsService.create(
-              brand, { metadata: {}, authorization: { viewRoles: [], editRoles: [] } }, recordType, user, true, false,
-              step === 'draft' ? undefined : step, recordSchemaContext({ routeFamily: 'api', operation: 'create' })
+              brand,
+              { metadata: {}, authorization: { viewRoles: [], editRoles: [] } },
+              recordType,
+              user,
+              true,
+              false,
+              step === 'draft' ? undefined : step,
+              recordSchemaContext({ routeFamily: 'api', operation: 'create' })
             );
             expect(result.wasPersisted(), JSON.stringify(result.problems)).to.equal(allowed);
             if (!allowed) expect(result.problems[0]?.issues[0]?.code).to.equal('record-validation-edit-unauthorized');
@@ -6909,9 +7081,15 @@ describe('RecordsService', function () {
               transitions: { draft: { published: rule } },
               saves: operation === 'update' ? { draft: rule } : {},
             },
-            hooks: postSync ? {
-              onUpdate: { postSync: [{ function: registerHook((_oid, record) => ({ ...record, workflow: { stage: "published" } })) }] },
-            } : {},
+            hooks: postSync
+              ? {
+                  onUpdate: {
+                    postSync: [
+                      { function: registerHook((_oid, record) => ({ ...record, workflow: { stage: 'published' } })) },
+                    ],
+                  },
+                }
+              : {},
           };
           collaborators.RecordTypesService.get.returns(of(recordType));
           mockRecordValidationService.resolve.callsFake(async ({ candidate, phase }: RecordValidationRequest) => {
@@ -6925,17 +7103,35 @@ describe('RecordsService', function () {
 
           const metadata = { description: '<script>ignored()</script>' };
           const user = actor('Reviewer');
-          const result = operation === 'create'
-            ? await RecordsService.create(
-                brand, { metadata, authorization: stored.authorization }, recordType, user, true, false, 'published',
-                recordSchemaContext({ routeFamily: 'api', operation: 'create' })
-              )
-            : await RecordsService.updateMeta(
-                brand, stored.redboxOid, stored, user, true, postSync, operation === 'transition' ? target : {},
-                { metadata, mode: 'merge' },
-                recordSchemaContext({ routeFamily: 'api', operation: operation === 'transition' ? 'transition' : 'update' })
-              );
-          expect(result.outcome, JSON.stringify(result.problems)).to.equal(postSync ? 'saved-with-warnings' : 'not-saved');
+          const result =
+            operation === 'create'
+              ? await RecordsService.create(
+                  brand,
+                  { metadata, authorization: stored.authorization },
+                  recordType,
+                  user,
+                  true,
+                  false,
+                  'published',
+                  recordSchemaContext({ routeFamily: 'api', operation: 'create' })
+                )
+              : await RecordsService.updateMeta(
+                  brand,
+                  stored.redboxOid,
+                  stored,
+                  user,
+                  true,
+                  postSync,
+                  operation === 'transition' ? target : {},
+                  { metadata, mode: 'merge' },
+                  recordSchemaContext({
+                    routeFamily: 'api',
+                    operation: operation === 'transition' ? 'transition' : 'update',
+                  })
+                );
+          expect(result.outcome, JSON.stringify(result.problems)).to.equal(
+            postSync ? 'saved-with-warnings' : 'not-saved'
+          );
           expect(result.problems[0]?.issues[0]?.message).to.equal('@description-required');
           expect(mockStorageService.create.notCalled).to.equal(true);
           expect(mockStorageService.updateMeta.callCount).to.equal(postSync ? 1 : 0);
@@ -6947,21 +7143,40 @@ describe('RecordsService', function () {
         enableInternalRecordMutationStorage();
         const stored = { ...baseRecord(), revision: 1 };
         const { commit } = installAuthoritativeStorage(stored);
-        collaborators.RecordTypesService.get.returns(of({
-          name: 'rdmp',
-          workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
-          hooks: { onUpdate: { postSync: [{ function: registerHook((_oid, record) => ({ ...record, metadata: { ready: false } })) }] } },
-        }));
+        collaborators.RecordTypesService.get.returns(
+          of({
+            name: 'rdmp',
+            workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
+            hooks: {
+              onUpdate: {
+                postSync: [{ function: registerHook((_oid, record) => ({ ...record, metadata: { ready: false } })) }],
+              },
+            },
+          })
+        );
         mockStorageService.updateMeta.callsFake(
-          async (_brand: unknown, oid: string, candidate: object, _user: unknown, options: { precondition: { expectedRevision: number } }) => {
+          async (
+            _brand: unknown,
+            oid: string,
+            candidate: object,
+            _user: unknown,
+            options: { precondition: { expectedRevision: number } }
+          ) => {
             const committedRevision = options.precondition.expectedRevision + 1;
             commit(oid, { ...candidate, revision: committedRevision });
             return { success: true, applicationState: 'applied', committedRevision };
           }
         );
         const result = await RecordsService.updateMeta(
-          brand, stored.redboxOid, stored, actor('Researcher'), true, true, {},
-          { metadata: { ready: true }, mode: 'merge' }, recordSchemaContext({ routeFamily: 'api', operation: 'update' })
+          brand,
+          stored.redboxOid,
+          stored,
+          actor('Researcher'),
+          true,
+          true,
+          {},
+          { metadata: { ready: true }, mode: 'merge' },
+          recordSchemaContext({ routeFamily: 'api', operation: 'update' })
         );
         expect(result.outcome, JSON.stringify(result.problems)).to.equal('saved');
         expect(mockStorageService.updateMeta.calledTwice).to.equal(true);
@@ -6972,15 +7187,28 @@ describe('RecordsService', function () {
         enableInternalRecordMutationStorage();
         const stored = { ...baseRecord(), revision: 1 };
         installAuthoritativeStorage(stored);
-        collaborators.RecordTypesService.get.returns(of({
-          name: 'rdmp',
-          workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
-          hooks: { onUpdate: { pre: [{ function: registerHook((_oid, record) => ({ ...record, metadata: { ready: true } })) }] } },
-        }));
+        collaborators.RecordTypesService.get.returns(
+          of({
+            name: 'rdmp',
+            workflowGuards: { saves: { draft: { condition: "<%= metadata.ready ? 'true' : '@not-ready' %>" } } },
+            hooks: {
+              onUpdate: {
+                pre: [{ function: registerHook((_oid, record) => ({ ...record, metadata: { ready: true } })) }],
+              },
+            },
+          })
+        );
         mockStorageService.updateMeta.resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
         const result = await RecordsService.updateMeta(
-          brand, stored.redboxOid, stored, actor('Researcher'), true, false, {},
-          { metadata: { ready: false }, mode: 'merge' }, recordSchemaContext({ routeFamily: 'api', operation: 'update' })
+          brand,
+          stored.redboxOid,
+          stored,
+          actor('Researcher'),
+          true,
+          false,
+          {},
+          { metadata: { ready: false }, mode: 'merge' },
+          recordSchemaContext({ routeFamily: 'api', operation: 'update' })
         );
         expect(result.wasPersisted(), JSON.stringify(result.problems)).to.equal(true);
         expect(mockStorageService.updateMeta.firstCall.args[2].metadata.ready).to.equal(true);
@@ -12154,7 +12382,10 @@ describe('RecordsService', function () {
           { id: 'brand-1' },
           'record-123',
           baseRecord('Primary metadata update'),
-          { username: 'user-1', roles: [{ id: scenario.permitted ? 'role-publisher' : 'other-publisher', name: 'Publisher' }] },
+          {
+            username: 'user-1',
+            roles: [{ id: scenario.permitted ? 'role-publisher' : 'other-publisher', name: 'Publisher' }],
+          },
           true,
           true
         );
@@ -15719,9 +15950,9 @@ describe('RecordsService', function () {
       await (RecordsService as any).finishSave(tracker, user, 'updated', false);
 
       expect(tracker.result.concurrency).to.deep.include({ savedRevision: 8, revision: 9 });
-      expect(dispatchPost.calledOnceWithExactly('tracker-oid', authoritative, recordType, 'onUpdate', user, 8)).to.equal(
-        true
-      );
+      expect(
+        dispatchPost.calledOnceWithExactly('tracker-oid', authoritative, recordType, 'onUpdate', user, 8)
+      ).to.equal(true);
     });
 
     it('recovers only the opted-in saved-revision hooks after a transient committed reload failure', async function () {
@@ -15729,17 +15960,26 @@ describe('RecordsService', function () {
       tracker.setConcurrencyMetadata({ mode: 'strict', revision: 8, currentRevision: 8 });
       const service = RecordsService;
       const operation = service.registerSaveHookOperation(
-        tracker, service.createHookExecutionOperation('onUpdate', undefined, 'tracker-oid')
+        tracker,
+        service.createHookExecutionOperation('onUpdate', undefined, 'tracker-oid')
       );
       const versioned = sinon.stub().resolves(undefined);
       const ordinary = sinon.stub().resolves(undefined);
-      const recordType = { hooks: { onUpdate: { post: [
-        { function: registerHook(versioned), options: { includeSavedRevision: true } },
-        { function: registerHook(ordinary) },
-      ] } } };
+      const recordType = {
+        hooks: {
+          onUpdate: {
+            post: [
+              { function: registerHook(versioned), options: { includeSavedRevision: true } },
+              { function: registerHook(ordinary) },
+            ],
+          },
+        },
+      };
       collaborators.RecordTypesService.get.returns(of(recordType));
       const record = {
-        redboxOid: 'tracker-oid', revision: 8, metadata: { title: 'Saved' },
+        redboxOid: 'tracker-oid',
+        revision: 8,
+        metadata: { title: 'Saved' },
         metaMetadata: { brandId: 'brand-1', type: 'rdmp' },
       };
       RecordsService.triggerPostSaveTriggers('tracker-oid', record, recordType, 'onUpdate', {}, operation);
@@ -15752,7 +15992,9 @@ describe('RecordsService', function () {
       const payload = mockQueueService.now.firstCall.args[1];
       expect(payload.savedRevisionHookModes).to.deep.equal(['onUpdate']);
       await RecordsService.reconcilePostCommitSave({ attrs: { data: payload } });
-      expect(versioned.calledOnceWithExactly('tracker-oid', record, { includeSavedRevision: true }, {}, 8)).to.equal(true);
+      expect(versioned.calledOnceWithExactly('tracker-oid', record, { includeSavedRevision: true }, {}, 8)).to.equal(
+        true
+      );
       expect(ordinary.notCalled).to.equal(true);
 
       mockStorageService.getMeta.resolves({ ...record, revision: 9 });
@@ -15764,12 +16006,14 @@ describe('RecordsService', function () {
       const service = RecordsService;
       const versioned = sinon.stub().onFirstCall().rejects(new Error('registration unavailable'));
       versioned.resolves(undefined);
-      const recordType = { hooks: { onUpdate: { post: [
-        { function: registerHook(versioned), options: { includeSavedRevision: true } },
-      ] } } };
+      const recordType = {
+        hooks: { onUpdate: { post: [{ function: registerHook(versioned), options: { includeSavedRevision: true } }] } },
+      };
       collaborators.RecordTypesService.get.returns(of(recordType));
       const record = {
-        redboxOid: 'tracker-oid', revision: 8, metadata: { title: 'Saved' },
+        redboxOid: 'tracker-oid',
+        revision: 8,
+        metadata: { title: 'Saved' },
         metaMetadata: { brandId: 'brand-1', type: 'rdmp' },
       };
       mockStorageService.getMeta.resolves(record);
@@ -15782,12 +16026,15 @@ describe('RecordsService', function () {
       const context = persistedTracker().context;
       try {
         service.prepareSavedRevisionHooks(context, recordType, ['onUpdate'], {
-          username: 'researcher', email: 'researcher@example.test', password: 'secret',
+          username: 'researcher',
+          email: 'researcher@example.test',
+          password: 'secret',
           roles: [{ id: 'role-1', name: 'Researcher', branding: { id: 'brand-1', token: 'secret' }, token: 'secret' }],
         });
         const intent = service.recordMutationOptions(context).savedRevisionHookIntent;
         expect(intent.actor).to.deep.equal({
-          username: 'researcher', email: 'researcher@example.test',
+          username: 'researcher',
+          email: 'researcher@example.test',
           roles: [{ id: 'role-1', name: 'Researcher', branding: { id: 'brand-1' } }],
         });
         expect(intent.modes).to.deep.equal(['onUpdate']);
@@ -15799,7 +16046,13 @@ describe('RecordsService', function () {
         expect(acknowledge.notCalled).to.equal(true);
         await RecordsService.dispatchSavedRevisionHooks();
         expect(acknowledge.calledOnceWithExactly(work)).to.equal(true);
-        expect(versioned.lastCall.args).to.deep.equal(['tracker-oid', record, { includeSavedRevision: true }, intent.actor, 8]);
+        expect(versioned.lastCall.args).to.deep.equal([
+          'tracker-oid',
+          record,
+          { includeSavedRevision: true },
+          intent.actor,
+          8,
+        ]);
       } finally {
         delete storage.pendingSavedRevisionHooks;
         delete storage.acknowledgeSavedRevisionHooks;
@@ -16159,8 +16412,7 @@ describe('RecordsService', function () {
               function: 'workflow.patchRecordFields',
               options: {
                 readSavedRecord: true,
-                patch:
-                  '<%= JSON.stringify({ "metadata.title": original === undefined ? "new" : "existing" }) %>',
+                patch: '<%= JSON.stringify({ "metadata.title": original === undefined ? "new" : "existing" }) %>',
               },
             },
           ],
@@ -16321,9 +16573,9 @@ describe('RecordsService', function () {
         expect(result.outcome).to.equal('saved');
         expect(mockStorageService.updateMeta.calledOnce).to.equal(true);
         expect(parent.metadata.workspaces).to.equal(undefined);
-        expect(
-          fixture.log.warn.calledWithMatch(sinon.match.string, sinon.match(/no longer has edit access/))
-        ).to.equal(true);
+        expect(fixture.log.warn.calledWithMatch(sinon.match.string, sinon.match(/no longer has edit access/))).to.equal(
+          true
+        );
       });
     });
 
@@ -16970,9 +17222,11 @@ describe('RecordsService', function () {
               .stub(RecordsService, 'triggerPreSaveTransitionWorkflowTriggers')
               .callsFake(async (_oid: any, record: any) => activate(record));
           } else {
-            mockRecordValidationService.resolve.callsFake(async (request: any) => buildResolvedRecordValidationResult(request,{
-              transformedCandidate: activate(request.candidate),
-            }));
+            mockRecordValidationService.resolve.callsFake(async (request: any) =>
+              buildResolvedRecordValidationResult(request, {
+                transformedCandidate: activate(request.candidate),
+              })
+            );
           }
           const result =
             kind === 'create'
@@ -17184,9 +17438,14 @@ describe('RecordsService', function () {
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
     });
     it('rejects validator transformations that introduce transient values', async function () {
-      mockRecordValidationService.resolve.callsFake(async (request: any) => buildResolvedRecordValidationResult(request,{
-        transformedCandidate: { ...request.candidate, metadata: { ...request.candidate.metadata, display: 'fetched' } },
-      }));
+      mockRecordValidationService.resolve.callsFake(async (request: any) =>
+        buildResolvedRecordValidationResult(request, {
+          transformedCandidate: {
+            ...request.candidate,
+            metadata: { ...request.candidate.metadata, display: 'fetched' },
+          },
+        })
+      );
       const result = await update({ local: 'new' }, 'merge');
       expect(result.problems[0].issues[0].code).to.equal('related-display-field-not-writable');
       expect(mockStorageService.updateMeta.notCalled).to.equal(true);
@@ -17277,14 +17536,27 @@ describe('RecordsService', function () {
           workflowGuards: { initialStages: ['draft', 'reviewing'] },
         })
       );
-      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
-        of({ name: 'draft', starting: true, config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] } } })
-      );
-      collaborators.WorkflowStepsService.get = sinon.stub().returns(
-        of({ name: 'published', config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'], transitionRoles: ['Admin'] } } })
-      );
+      collaborators.WorkflowStepsService.getFirst = sinon
+        .stub()
+        .returns(
+          of({
+            name: 'draft',
+            starting: true,
+            config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] } },
+          })
+        );
+      collaborators.WorkflowStepsService.get = sinon
+        .stub()
+        .returns(
+          of({
+            name: 'published',
+            config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'], transitionRoles: ['Admin'] } },
+          })
+        );
 
-      expect(await RecordsService.hasCreateAccess(brand, user, [adminRole], 'guardedType', 'published')).to.equal(false);
+      expect(await RecordsService.hasCreateAccess(brand, user, [adminRole], 'guardedType', 'published')).to.equal(
+        false
+      );
       expect(await RecordsService.hasCreateAccess(brand, user, [adminRole], 'guardedType', 'draft')).to.equal(true);
     });
 
@@ -17313,27 +17585,47 @@ describe('RecordsService', function () {
         applicationState: 'applied',
         removedRecord: stored,
       });
-      mockStorageService.writeTombstone = sinon.stub().resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
-      mockStorageService.restoreTombstone = sinon.stub().resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
-      mockStorageService.removeTombstone = sinon.stub().resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
-      mockStorageService.updateTombstone = sinon.stub().resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+      mockStorageService.writeTombstone = sinon
+        .stub()
+        .resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+      mockStorageService.restoreTombstone = sinon
+        .stub()
+        .resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+      mockStorageService.removeTombstone = sinon
+        .stub()
+        .resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
+      mockStorageService.updateTombstone = sinon
+        .stub()
+        .resolves({ success: true, applicationState: 'applied', committedRevision: 2 });
 
       const asLibrarian = await RecordsService.delete(
-        'oid-del-1', false, stored, recordType, { username: 'librarian', roles: [librarianRole] },
+        'oid-del-1',
+        false,
+        stored,
+        recordType,
+        { username: 'librarian', roles: [librarianRole] },
         createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'delete' })
       );
       expect(asLibrarian.wasPersisted()).to.equal(false);
       expect(asLibrarian.problems[0]?.issues[0]?.code).to.equal('record-validation-delete-unauthorized');
 
       const asForeignAdmin = await RecordsService.delete(
-        'oid-del-1', false, stored, recordType, { username: 'foreign-admin', roles: [{ id: 'other-admin', name: 'Admin' }] },
+        'oid-del-1',
+        false,
+        stored,
+        recordType,
+        { username: 'foreign-admin', roles: [{ id: 'other-admin', name: 'Admin' }] },
         createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'delete' })
       );
       expect(asForeignAdmin.wasPersisted()).to.equal(false);
       expect(asForeignAdmin.problems[0]?.issues[0]?.code).to.equal('record-validation-delete-unauthorized');
 
       const asBrandAdmin = await RecordsService.delete(
-        'oid-del-1', false, stored, recordType, { username: 'admin', roles: [adminRole] },
+        'oid-del-1',
+        false,
+        stored,
+        recordType,
+        { username: 'admin', roles: [adminRole] },
         createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'delete' })
       );
       expect(asBrandAdmin.wasPersisted()).to.equal(true);
@@ -17342,7 +17634,10 @@ describe('RecordsService', function () {
     it('replaces only workflowGuards.managedRoles while preserving other roles on transition', function () {
       const record = {
         workflow: { stage: 'draft' },
-        authorization: { viewRoles: ['Admin', 'Librarians', 'CustomRole'], editRoles: ['Admin', 'Librarians', 'CustomRole'] },
+        authorization: {
+          viewRoles: ['Admin', 'Librarians', 'CustomRole'],
+          editRoles: ['Admin', 'Librarians', 'CustomRole'],
+        },
       };
       const reviewingStep = {
         name: 'reviewing',
@@ -17403,40 +17698,86 @@ describe('RecordsService', function () {
         getForm: sinon.stub().resolves({ name: 'form-1', configuration: { componentDefinitions: [] } }),
         getFormByName: sinon.stub().returns(of({ name: 'form-1', configuration: { componentDefinitions: [] } })),
       };
-      const publishedStep = { name: 'published', config: { form: 'form-1', workflow: { stage: 'published' }, authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] } } };
+      const publishedStep = {
+        name: 'published',
+        config: {
+          form: 'form-1',
+          workflow: { stage: 'published' },
+          authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] },
+        },
+      };
       collaborators.WorkflowStepsService.get = sinon.stub().returns(of(publishedStep));
 
       // Condition fails for Admin when ready is false
       const failedCondition = await RecordsService.updateMeta(
-        brand, 'oid-guard-1', JSON.parse(JSON.stringify(current)), { username: 'admin', roles: [adminRole] },
-        false, false, publishedStep, { metadata: { ready: false }, mode: 'merge' },
-        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'transition', targetStep: 'published' })
+        brand,
+        'oid-guard-1',
+        JSON.parse(JSON.stringify(current)),
+        { username: 'admin', roles: [adminRole] },
+        false,
+        false,
+        publishedStep,
+        { metadata: { ready: false }, mode: 'merge' },
+        createRecordSaveContext({
+          routeFamily: 'api',
+          portal: 'rdmp',
+          operation: 'transition',
+          targetStep: 'published',
+        })
       );
       expect(failedCondition.wasPersisted()).to.equal(false);
       expect(failedCondition.problems[0]?.issues[0]?.message).to.equal('@not-ready');
 
       // Transition succeeds when ready is true for Admin
       const ok = await RecordsService.updateMeta(
-        brand, 'oid-guard-1', JSON.parse(JSON.stringify(current)), { username: 'admin', roles: [adminRole] },
-        false, false, publishedStep, { metadata: { ready: true }, mode: 'merge' },
-        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'transition', targetStep: 'published' })
+        brand,
+        'oid-guard-1',
+        JSON.parse(JSON.stringify(current)),
+        { username: 'admin', roles: [adminRole] },
+        false,
+        false,
+        publishedStep,
+        { metadata: { ready: true }, mode: 'merge' },
+        createRecordSaveContext({
+          routeFamily: 'api',
+          portal: 'rdmp',
+          operation: 'transition',
+          targetStep: 'published',
+        })
       );
       expect(ok.wasPersisted()).to.equal(true);
       expect(current.workflow.stage).to.equal('published');
 
       // Same-stage transition is rejected as stale
       const stale = await RecordsService.updateMeta(
-        brand, 'oid-guard-1', JSON.parse(JSON.stringify(current)), { username: 'admin', roles: [adminRole] },
-        false, false, publishedStep, { metadata: { ready: true }, mode: 'merge' },
-        createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'transition', targetStep: 'published' })
+        brand,
+        'oid-guard-1',
+        JSON.parse(JSON.stringify(current)),
+        { username: 'admin', roles: [adminRole] },
+        false,
+        false,
+        publishedStep,
+        { metadata: { ready: true }, mode: 'merge' },
+        createRecordSaveContext({
+          routeFamily: 'api',
+          portal: 'rdmp',
+          operation: 'transition',
+          targetStep: 'published',
+        })
       );
       expect(stale.wasPersisted()).to.equal(false);
       expect(stale.problems[0]?.issues[0]?.code).to.equal('record-revision-stale');
 
       // Ordinary edit by non-Admin in published stage is rejected by saves rule
       const blockedSave = await RecordsService.updateMeta(
-        brand, 'oid-guard-1', JSON.parse(JSON.stringify(current)), { username: 'researcher', roles: [] },
-        false, false, {}, { metadata: { ready: true }, mode: 'merge' },
+        brand,
+        'oid-guard-1',
+        JSON.parse(JSON.stringify(current)),
+        { username: 'researcher', roles: [] },
+        false,
+        false,
+        {},
+        { metadata: { ready: true }, mode: 'merge' },
         createRecordSaveContext({ routeFamily: 'api', portal: 'rdmp', operation: 'update' })
       );
       expect(blockedSave.wasPersisted()).to.equal(false);

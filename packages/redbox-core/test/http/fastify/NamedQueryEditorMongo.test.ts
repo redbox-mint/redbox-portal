@@ -11,7 +11,12 @@ describe('Named query editing on the native host', function () {
     const f = await referenceProductionFixture(true, undefined, undefined, { declarations: editorReadRoutes });
     try {
       const login = await session(f);
-      const headers = { ...login, Origin: referenceOrigin, 'Content-Type': 'application/json', 'X-ReDBox-Api-Version': '2.0' };
+      const headers = {
+        ...login,
+        Origin: referenceOrigin,
+        'Content-Type': 'application/json',
+        'X-ReDBox-Api-Version': '2.0',
+      };
       const api = f.url + '/default/rdmp/api/';
       const base = api + 'named-query/editor/';
       const targets = await wire(base + 'schema-targets', 'GET', headers);
@@ -20,11 +25,17 @@ describe('Named query editing on the native host', function () {
       const fields = await wire(base + 'fields?collectionName=record', 'GET', headers);
       assert.equal(fields.status, 200, fields.text);
       const definition = {
-        name: 'only-in-the-editor', collectionName: 'record', mongoQuery: {}, queryParams: {},
-        resultObjectMapping: {}, expandRelations: false,
+        name: 'only-in-the-editor',
+        collectionName: 'record',
+        mongoQuery: {},
+        queryParams: {},
+        resultObjectMapping: {},
+        expandRelations: false,
       };
       const payload = JSON.stringify({ definition });
-      const withoutToken = Object.fromEntries(Object.entries(headers).filter(([key]) => key.toLowerCase() !== 'x-csrf-token'));
+      const withoutToken = Object.fromEntries(
+        Object.entries(headers).filter(([key]) => key.toLowerCase() !== 'x-csrf-token')
+      );
       assert.equal((await wire(base + 'preview', 'POST', withoutToken, payload)).status, 403);
       for (const op of ['describe', 'validate', 'preview']) {
         const response = await wire(base + op, 'POST', headers, payload);
@@ -37,7 +48,12 @@ describe('Named query editing on the native host', function () {
           assert.ok(data.records.length <= data.limits.rows);
         }
       }
-      const denied = await wire(base + 'preview', 'POST', headers, JSON.stringify({ definition: { ...definition, expandRelations: true } }));
+      const denied = await wire(
+        base + 'preview',
+        'POST',
+        headers,
+        JSON.stringify({ definition: { ...definition, expandRelations: true } })
+      );
       assert.equal(denied.status, 200, denied.text);
       assert.equal(JSON.parse(denied.text).data.valid, false);
       for (const path of ['named-query/', 'report-config/named-query/']) {
@@ -58,7 +74,12 @@ describe('Named query editing on the native host', function () {
       configuration: { recordGraphql: { enabled: true, cursorSecret: 'named-query-fixture-cursor-secret-0001' } },
     });
     try {
-      const headers = { ...await session(f), Origin: referenceOrigin, 'Content-Type': 'application/json', 'X-ReDBox-Api-Version': '2.0' };
+      const headers = {
+        ...(await session(f)),
+        Origin: referenceOrigin,
+        'Content-Type': 'application/json',
+        'X-ReDBox-Api-Version': '2.0',
+      };
       const api = f.url + '/default/rdmp/api/';
       const base = api + 'named-query';
       const schema = await wire(base + '/editor/graphql-schema', 'GET', headers);
@@ -81,8 +102,12 @@ describe('Named query editing on the native host', function () {
           resultPath: ['records', 'nodes'],
           mappings: { oid: ['oid'], title: ['workflowStep'], metadata: [] },
           lookup: {
-            mode: 'firstPage', collectionPath: ['records'], hasNextPagePath: ['records', 'hasNextPage'],
-            endCursorPath: ['records', 'endCursor'], firstVariable: 'first', afterVariable: 'after',
+            mode: 'firstPage',
+            collectionPath: ['records'],
+            hasNextPagePath: ['records', 'hasNextPage'],
+            endCursorPath: ['records', 'endCursor'],
+            firstVariable: 'first',
+            afterVariable: 'after',
             searchParameter: 'search',
           },
         },
@@ -95,11 +120,19 @@ describe('Named query editing on the native host', function () {
       const get = await wire(base + '/' + definition.name, 'GET', headers);
       assert.equal(get.status, 200, get.text);
       assert.equal(JSON.parse(get.text).data.graphql.document, definition.graphql.document);
-      const execution = await wire(api + 'report/namedQuery?search=reference&queryName=' + definition.name, 'GET', headers);
+      const execution = await wire(
+        api + 'report/namedQuery?search=reference&queryName=' + definition.name,
+        'GET',
+        headers
+      );
       assert.equal(execution.status, 200, execution.text);
       assert.equal(JSON.parse(execution.text).data.source, 'graphql');
-      const review = await wire(base + '/' + definition.name + '/review-update', 'POST', headers,
-        JSON.stringify({ definition: { ...definition, description: 'Display only' } }));
+      const review = await wire(
+        base + '/' + definition.name + '/review-update',
+        'POST',
+        headers,
+        JSON.stringify({ definition: { ...definition, description: 'Display only' } })
+      );
       assert.equal(review.status, 200, review.text);
       assert.equal(JSON.parse(review.text).data.required, false);
     } finally {

@@ -7,20 +7,29 @@ export type TemplateNameProblem = { kind: 'helper' | 'partial'; name: string; su
  * same template renders with representative text and with the saved fields.
  */
 export function lookupTemplateShapeIssue(
-  template: string, childPath: readonly string[], list: boolean, fields: Record<string, string> | undefined, sourceType: string,
+  template: string,
+  childPath: readonly string[],
+  list: boolean,
+  fields: Record<string, string> | undefined,
+  sourceType: string
 ): 'prints-object' | 'needs-object' | undefined {
   const example = 'ReDBox example answer';
-  const object = fields && Object.keys(fields).length
-    ? Object.fromEntries(Object.entries(fields).map(([key, path]) => [key, path === 'sourceType' ? sourceType : example]))
-    : { label: example, value: example, sourceType };
+  const object =
+    fields && Object.keys(fields).length
+      ? Object.fromEntries(
+          Object.entries(fields).map(([key, path]) => [key, path === 'sourceType' ? sourceType : example])
+        )
+      : { label: example, value: example, sourceType };
   try {
     const render = handlebarsInstance().compile(normaliseVisual(template));
-    const withAnswer = (answer: unknown) => render({
-      content: childPath.reduceRight<unknown>((value, key) => ({ [key]: value }), list ? [answer] : answer),
-    });
+    const withAnswer = (answer: unknown) =>
+      render({
+        content: childPath.reduceRight<unknown>((value, key) => ({ [key]: value }), list ? [answer] : answer),
+      });
     const objectDisplay = withAnswer(object);
     const textDisplay = withAnswer(example);
-    if (fields && objectDisplay.includes('[object Object]') && !textDisplay.includes('[object Object]')) return 'prints-object';
+    if (fields && objectDisplay.includes('[object Object]') && !textDisplay.includes('[object Object]'))
+      return 'prints-object';
     if (!fields && objectDisplay.includes(example) && textDisplay === withAnswer(undefined)) return 'needs-object';
   } catch {
     // The template checker reports invalid templates at the authored setting.
@@ -35,7 +44,8 @@ function closestName(name: string, choices: Iterable<string>): string | undefine
   const left = name.toLowerCase();
   for (const choice of choices) {
     const right = choice.toLowerCase();
-    if (left.length >= 4 && right.startsWith(left) && (!completion || choice.length < completion.length)) completion = choice;
+    if (left.length >= 4 && right.startsWith(left) && (!completion || choice.length < completion.length))
+      completion = choice;
     if (Math.abs(left.length - right.length) >= distance) continue;
     let row = Array.from({ length: right.length + 1 }, (_, index) => index);
     for (let i = 0; i < left.length; i++) {
@@ -94,8 +104,10 @@ export function checkHandlebarsTemplate(value: unknown): TemplateNameProblem[] {
     }
     for (const [key, child] of Object.entries(candidate)) {
       if (key === 'loc') continue;
-      const scope = node.type === 'PartialBlockStatement' && key === 'program'
-        ? new Set([...partials, '@partial-block']) : partials;
+      const scope =
+        node.type === 'PartialBlockStatement' && key === 'program'
+          ? new Set([...partials, '@partial-block'])
+          : partials;
       for (const entry of Array.isArray(child) ? child : [child]) visit(entry, scope);
     }
   }

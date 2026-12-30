@@ -143,9 +143,14 @@ describe('baseline configuration acceptance and production consumers', function 
   });
 
   it('allows Angular to load English fallback resources for other portal languages', () => {
-    const { i18NextOpts } = clientConfiguration({
-      i18n: { next: { init: { fallbackLng: 'de' } } },
-    }, 'institution', 'rdmp', 'fr');
+    const { i18NextOpts } = clientConfiguration(
+      {
+        i18n: { next: { init: { fallbackLng: 'de' } } },
+      },
+      'institution',
+      'rdmp',
+      'fr'
+    );
     assert.deepEqual(i18NextOpts.supportedLngs, ['fr', 'de', 'en']);
     assert.deepEqual(i18NextOpts.fallbackLng, ['de', 'en']);
     assert.deepEqual(i18NextOpts.preload, ['fr']);

@@ -103,7 +103,7 @@ export async function deliverDynamicAsset(
       brandRoleNames(brand, { roles }),
       record?.metadata ?? null,
       input.config.reusableFormDefinitions,
-      {brand:modelBrand,user:userFromActor(actor!),record:record ?? undefined}
+      { brand: modelBrand, user: userFromActor(actor!), record: record ?? undefined }
     );
   } else if (action === 'getAdminReportTemplates') {
     entries = await input.reports.extractReportTemplates(modelBrand, p('reportName'));
@@ -132,9 +132,5 @@ export async function deliverDynamicAsset(
       throw error;
     }
   }
-  sendAssetBytes(
-    req,
-    assetMediaType(res, 'text/javascript'),
-    renderCompiledItems(input, brand.name!, portal, entries)
-  );
+  sendAssetBytes(req, assetMediaType(res, 'text/javascript'), renderCompiledItems(input, brand.name!, portal, entries));
 }

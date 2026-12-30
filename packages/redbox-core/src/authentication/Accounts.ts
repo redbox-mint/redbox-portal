@@ -549,10 +549,14 @@ export class AuthenticationAccounts {
   }
   public checkAuthorizedEmail(email: string, branding: string, authType: string): boolean {
     const result = evaluateAuthorizedEmail(email, this.input.authorizedEmails(branding), authType);
-    this.updateChronicle({
-      usersEmailAccessOutcome: result.reason,
-      ...(result.reason === 'denied' ? { usersAuthProvider: authType } : {}),
-    }, [], !result.allowed || result.reason === 'disabled' ? 'warn' : 'info');
+    this.updateChronicle(
+      {
+        usersEmailAccessOutcome: result.reason,
+        ...(result.reason === 'denied' ? { usersAuthProvider: authType } : {}),
+      },
+      [],
+      !result.allowed || result.reason === 'disabled' ? 'warn' : 'info'
+    );
     return result.allowed;
   }
 }

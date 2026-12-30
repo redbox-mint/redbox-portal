@@ -7,7 +7,12 @@ export function raidConnectionOptions(connection: Connection, token: string) {
 export function raidOAuthRequest(oauth: Connection['oauth']) {
   return {
     url: oauth.url,
-    data: new URLSearchParams({ grant_type: 'password', client_id: oauth.clientId, username: oauth.username, password: oauth.password }),
+    data: new URLSearchParams({
+      grant_type: 'password',
+      client_id: oauth.clientId,
+      username: oauth.username,
+      password: oauth.password,
+    }),
     timeout: oauth.timeoutMs + 5000,
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
   };

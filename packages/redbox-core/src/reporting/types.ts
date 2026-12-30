@@ -9,7 +9,13 @@ export interface ReportingPrincipal {
   readonly user: ReportingUser;
   readonly roles: RoleModel[];
 }
-export type { ReportingOperation, ReportingFieldDefinition, ReportingFieldOverride, RecordTypeReportingConfig, ReportingLimits } from '../config/recordTypeReporting.js';
+export type {
+  ReportingOperation,
+  ReportingFieldDefinition,
+  ReportingFieldOverride,
+  RecordTypeReportingConfig,
+  ReportingLimits,
+} from '../config/recordTypeReporting.js';
 import type { ReportingFieldDefinition, ReportingLimits } from '../config/recordTypeReporting.js';
 export interface ReportingSchema {
   recordType: string;

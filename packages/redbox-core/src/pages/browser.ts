@@ -64,7 +64,9 @@ export const editPage: BrowserPageOperation = async (state): ReturnType<BrowserP
         !session ||
         !actor?.username ||
         !policy ||
-        !(await routeFormAllowed(policy, record, formName, step => hasTransitionRoleAuthorization(step, { ...actor }, Object.assign(new BrandingModel(), brand))))
+        !(await routeFormAllowed(policy, record, formName, step =>
+          hasTransitionRoleAuthorization(step, { ...actor }, Object.assign(new BrandingModel(), brand))
+        ))
       ) {
         const code = 'form-definition-changed';
         return {

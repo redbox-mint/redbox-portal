@@ -11,7 +11,10 @@ import { nativePolicyNames } from '../../../src/http/fastify/policies.js';
 
 // The FM-002 snapshot predates the form configuration editor and deleted-record batches.
 const historicalDeclarations = mutationDeclarations.filter(
-  route => !route.path.includes('/form-config/') && route.action !== 'bulkDeletedRecords' && !route.path.includes('/admin/appconfig/')
+  route =>
+    !route.path.includes('/form-config/') &&
+    route.action !== 'bulkDeletedRecords' &&
+    !route.path.includes('/admin/appconfig/')
 );
 
 describe('FM-026 production mutation scope and bindings', () => {

@@ -33,7 +33,10 @@ describe('Form expression context', () => {
       },
     } as unknown as FormDeliveryInput;
     return getForm(input, {
-      context: { actor: { roles: [{ name: 'Researcher', brandId: 'brand' }] }, brand: { id: 'brand', name: 'default' } },
+      context: {
+        actor: { roles: [{ name: 'Researcher', brandId: 'brand' }] },
+        brand: { id: 'brand', name: 'default' },
+      },
       params: { name: 'untrusted', ...(existing ? { oid: 'sample' } : {}) },
       headers: {},
       query: { edit: String(edit), apiVersion, hasEditAccess: 'true', recordType: 'spoof', roles: ['Admin'] },

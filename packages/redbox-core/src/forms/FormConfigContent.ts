@@ -9,7 +9,8 @@ export function sanitizeNewFormContent(configuration: unknown, installed: unknow
     const component = definition.component;
     if (!formObject(component) || component.class !== 'ContentComponent' || !formObject(component.config)) return;
     const config = component.config;
-    if (!config.template && config.contentIsTranslationCode !== true && typeof config.content === 'string') return config;
+    if (!config.template && config.contentIsTranslationCode !== true && typeof config.content === 'string')
+      return config;
     return undefined;
   };
   if (formObject(installed)) {

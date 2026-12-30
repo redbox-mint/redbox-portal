@@ -1,15 +1,25 @@
 import { savedGridContext } from './savedGrids.js';
 import { SavedGridError, savedGridId, savedGridListOptions } from '../../services/SavedGridService.js';
 import { GraphqlReportError } from '../../services/reports/graphql.js';
-import { GraphqlNamedQueryExecutionError, GRAPHQL_NAMED_QUERY_ROWS } from '../../services/named-query/graphql-execution.js';
+import {
+  GraphqlNamedQueryExecutionError,
+  GRAPHQL_NAMED_QUERY_ROWS,
+} from '../../services/named-query/graphql-execution.js';
 import { GraphqlNamedQueryInputError } from '../../services/named-query/graphql-input.js';
 import { GraphqlNamedQueryValidationError, graphqlDiagnostic } from '../../services/named-query/graphql-validation.js';
 import { NamedQueryDefinitionError } from '../../services/named-query/definition.js';
-import { NamedQueryUpdateConflictError, NamedQueryUpdateConfirmationError } from '../../services/named-query/update-review.js';
+import {
+  NamedQueryUpdateConflictError,
+  NamedQueryUpdateConfirmationError,
+} from '../../services/named-query/update-review.js';
 import { userFromActor } from '../actors.js';
 import type { NamedQueryEditor } from '../../queries/NamedQueryEditor.js';
 import type { NamedQueryPreviewRequest } from '@researchdatabox/sails-ng-common';
-import { boundedJsonBytes, NamedQueryAssistanceError, NAMED_QUERY_PREVIEW_LIMITS } from '../../utilities/NamedQueryPreview.js';
+import {
+  boundedJsonBytes,
+  NamedQueryAssistanceError,
+  NAMED_QUERY_PREVIEW_LIMITS,
+} from '../../utilities/NamedQueryPreview.js';
 import { FieldDescriptionError } from '../../recordSchema/FieldDescriptions.js';
 import { assertNamedQueryParameterSafe, NamedQueryParameterError } from '../../queries/namedQueryParameters.js';
 import { ReportConfig } from '../../model/config/ReportConfig.js';
@@ -41,11 +51,24 @@ export interface QueryReadInput {
   readonly rootContext: string;
   readonly queries: Pick<
     NamedQueries.NamedQueryService,
-    'reviewUpdate' | 'list' | 'getUsage' | 'getSupportedCollections' | 'getNamedQueryConfig' | 'performNamedQueryFromConfig'
+    | 'reviewUpdate'
+    | 'list'
+    | 'getUsage'
+    | 'getSupportedCollections'
+    | 'getNamedQueryConfig'
+    | 'performNamedQueryFromConfig'
   >;
   readonly reports: Pick<
     Reports.Reports,
-    'get' | 'getReportDto' | 'getResults' | 'getCSVResult' | 'listConfigs' | 'getConfig' | 'previewConfig' | 'validateConfig' | 'describeQuery'
+    | 'get'
+    | 'getReportDto'
+    | 'getResults'
+    | 'getCSVResult'
+    | 'listConfigs'
+    | 'getConfig'
+    | 'previewConfig'
+    | 'validateConfig'
+    | 'describeQuery'
   >;
   readonly harvest: Pick<
     HarvestHistory,
@@ -69,10 +92,19 @@ class QueryActorRequiredError extends Error {}
 export function namedQueryRequestCaller(request: ReferenceRequest) {
   const actor = requireQueryActor(request);
   const user = userFromActor(actor);
-  return { brand: Object.assign(new BrandingModel(), request.context.brand), portal: request.context.portal, user: { ...user }, roles: user.roles };
+  return {
+    brand: Object.assign(new BrandingModel(), request.context.brand),
+    portal: request.context.portal,
+    user: { ...user },
+    roles: user.roles,
+  };
 }
 
-export function namedQueryError(request: ReferenceRequest, error: unknown, saving = false): ReferenceResult | undefined {
+export function namedQueryError(
+  request: ReferenceRequest,
+  error: unknown,
+  saving = false
+): ReferenceResult | undefined {
   let status: number;
   let detail: string;
   let meta: Record<string, unknown> | undefined;
@@ -82,21 +114,28 @@ export function namedQueryError(request: ReferenceRequest, error: unknown, savin
     if (error instanceof NamedQueryUpdateConfirmationError) meta = { review: error.review };
   } else if (error instanceof GraphqlNamedQueryValidationError || error instanceof GraphqlNamedQueryInputError) {
     status = error instanceof GraphqlNamedQueryInputError || saving ? 400 : 422;
-    const diagnostics = error instanceof GraphqlNamedQueryValidationError ? error.diagnostics :
-      [graphqlDiagnostic(error.code, error.field, 'Provide a value that satisfies the declared input type.')];
+    const diagnostics =
+      error instanceof GraphqlNamedQueryValidationError
+        ? error.diagnostics
+        : [graphqlDiagnostic(error.code, error.field, 'Provide a value that satisfies the declared input type.')];
     meta = { diagnostics };
     const first = diagnostics[0];
     detail = first ? first.field.slice(0, 256) + ': ' + first.reason.slice(0, 512) : error.code;
   } else if (error instanceof NamedQueryDefinitionError) {
     status = 400;
     detail = error.code;
-  } else if (error instanceof GraphqlNamedQueryExecutionError || error instanceof GraphqlReportError || error instanceof SavedGridError) {
+  } else if (
+    error instanceof GraphqlNamedQueryExecutionError ||
+    error instanceof GraphqlReportError ||
+    error instanceof SavedGridError
+  ) {
     status = error.status;
     detail = error.code;
   } else return undefined;
   const response = referenceErrors(request, status, [{ code: error.code, detail }]);
   return meta && response.body && typeof response.body === 'object' && 'meta' in response.body
-    ? { ...response, body: { ...response.body, meta } } : response;
+    ? { ...response, body: { ...response.body, meta } }
+    : response;
 }
 function requireQueryActor(request: ReferenceRequest) {
   const actor = request.context.actor;
@@ -230,8 +269,21 @@ export async function getConfig(
   return referenceData(request, result);
 }
 
-type EditorAction = 'savedExplorations' | 'prepareSavedExploration' | 'preparePromotion' | 'reviewUpdate' | 'graphqlSchema' | 'schemaTargets' | 'describeFields' | 'describeSaved' | 'validateDraft' | 'previewDraft' | 'describeDraft' |
-  'validateConfig' | 'describeQuery' | 'previewConfig';
+type EditorAction =
+  | 'savedExplorations'
+  | 'prepareSavedExploration'
+  | 'preparePromotion'
+  | 'reviewUpdate'
+  | 'graphqlSchema'
+  | 'schemaTargets'
+  | 'describeFields'
+  | 'describeSaved'
+  | 'validateDraft'
+  | 'previewDraft'
+  | 'describeDraft'
+  | 'validateConfig'
+  | 'describeQuery'
+  | 'previewConfig';
 
 export async function assist(
   input: Pick<QueryReadInput, 'editor' | 'reports'> & Partial<Pick<QueryReadInput, 'queries'>>,
@@ -248,13 +300,19 @@ export async function assist(
   const draft = body as NamedQueryPreviewRequest;
   const run = () => {
     switch (action) {
-      case 'graphqlSchema': return editor.graphqlSchema(brand, portal, caller);
+      case 'graphqlSchema':
+        return editor.graphqlSchema(brand, portal, caller);
       case 'reviewUpdate': {
         if (!input.queries) throw new NamedQueryAssistanceError('FORBIDDEN', 403);
         return input.queries.reviewUpdate(brand, scalar('name'), draft.definition, namedQueryRequestCaller(request));
       }
-      case 'preparePromotion': return editor.preparePromotion((body as { exploration?: unknown })?.exploration, savedGridContext(request).caller);
-      case 'prepareSavedExploration': return editor.prepareSavedExploration(body, savedGridContext(request).caller);
+      case 'preparePromotion':
+        return editor.preparePromotion(
+          (body as { exploration?: unknown })?.exploration,
+          savedGridContext(request).caller
+        );
+      case 'prepareSavedExploration':
+        return editor.prepareSavedExploration(body, savedGridContext(request).caller);
       case 'savedExplorations': {
         const { caller: viewer } = savedGridContext(request);
         const { q, mode, after } = valid.query;
@@ -263,27 +321,57 @@ export async function assist(
           throw new SavedGridError(400, 'invalid-definition');
         return editor.savedExplorations(viewer, typeof after === 'string' ? after : undefined, options.data);
       }
-      case 'schemaTargets': return editor.schemaTargets(brand, caller);
-      case 'describeFields': return editor.describeFields(brand, portal, caller, { collectionName: scalar('collectionName'), ...guidance });
-      case 'describeSaved': return editor.describeSaved(brand, portal, caller, scalar('name'), guidance);
-      case 'validateDraft': return editor.validateDraft(brand, portal, caller, draft);
-      case 'previewDraft': return editor.previewDraft(brand, portal, caller, draft);
-      case 'describeDraft': return editor.describeDraft(brand, portal, caller, draft);
-      case 'describeQuery': return input.reports.describeQuery(brand, portal, caller, scalar('name'), scalar('property'), scalar('multivalue') === 'true', guidance, editor);
-      case 'validateConfig': return input.reports.validateConfig(brand, portal, caller, body, editor);
-      case 'previewConfig': return input.reports.previewConfig(brand, body as ReportConfigDto, parameters, { portal, caller, graphqlCaller: namedQueryRequestCaller(request) }, editor);
+      case 'schemaTargets':
+        return editor.schemaTargets(brand, caller);
+      case 'describeFields':
+        return editor.describeFields(brand, portal, caller, { collectionName: scalar('collectionName'), ...guidance });
+      case 'describeSaved':
+        return editor.describeSaved(brand, portal, caller, scalar('name'), guidance);
+      case 'validateDraft':
+        return editor.validateDraft(brand, portal, caller, draft);
+      case 'previewDraft':
+        return editor.previewDraft(brand, portal, caller, draft);
+      case 'describeDraft':
+        return editor.describeDraft(brand, portal, caller, draft);
+      case 'describeQuery':
+        return input.reports.describeQuery(
+          brand,
+          portal,
+          caller,
+          scalar('name'),
+          scalar('property'),
+          scalar('multivalue') === 'true',
+          guidance,
+          editor
+        );
+      case 'validateConfig':
+        return input.reports.validateConfig(brand, portal, caller, body, editor);
+      case 'previewConfig':
+        return input.reports.previewConfig(
+          brand,
+          body as ReportConfigDto,
+          parameters,
+          { portal, caller, graphqlCaller: namedQueryRequestCaller(request) },
+          editor
+        );
     }
   };
   const result = await run();
   const limit = NAMED_QUERY_PREVIEW_LIMITS.responseBytes;
-  if (boundedJsonBytes({ data: result, meta: {} }, limit) > limit) throw new NamedQueryAssistanceError('RESPONSE_LIMIT', 413);
+  if (boundedJsonBytes({ data: result, meta: {} }, limit) > limit)
+    throw new NamedQueryAssistanceError('RESPONSE_LIMIT', 413);
   return referenceData(request, result, { 'Cache-Control': 'no-store' });
 }
 
 export function assistanceFailure(request: ReferenceRequest, error: unknown): ReferenceResult {
   const known = error instanceof NamedQueryAssistanceError || error instanceof FieldDescriptionError;
-  const result = known ? referenceErrors(request, error instanceof NamedQueryAssistanceError ? error.status :
-    error.code === 'FORBIDDEN' ? 403 : 400, [{ code: error.code, detail: error.code }]) : queryReadFailure(request, error);
+  const result = known
+    ? referenceErrors(
+        request,
+        error instanceof NamedQueryAssistanceError ? error.status : error.code === 'FORBIDDEN' ? 403 : 400,
+        [{ code: error.code, detail: error.code }]
+      )
+    : queryReadFailure(request, error);
   return { ...result, headers: { ...result.headers, 'Cache-Control': 'no-store' } };
 }
 
@@ -317,7 +405,15 @@ export async function getResults(
   const chronicle = { addInfo: request.observe };
   chronicle?.addInfo?.({ reportName: scalar('name'), reportPagingStart: start, reportPagingRows: rows });
   try {
-    const found = await input.reports.getResults(brand, scalar('name'), parameters, start, rows, user, namedQueryRequestCaller(request));
+    const found = await input.reports.getResults(
+      brand,
+      scalar('name'),
+      parameters,
+      start,
+      rows,
+      user,
+      namedQueryRequestCaller(request)
+    );
     result = found ? { ...found, success: true } : { status: false, message: null };
     if (found)
       chronicle?.addInfo?.({
@@ -330,7 +426,12 @@ export async function getResults(
         },
       });
   } catch (error) {
-    if (error instanceof QueryInputError || error instanceof NamedQueryParameterError || namedQueryError(request, error)) throw error;
+    if (
+      error instanceof QueryInputError ||
+      error instanceof NamedQueryParameterError ||
+      namedQueryError(request, error)
+    )
+      throw error;
     request.recordFailure?.();
     result = { status: false, message: queryFailure(error).message };
   }
@@ -347,13 +448,21 @@ export async function downloadCSV(
   request.observe?.({ reportName: scalar('name') });
   // The route policies have already resolved the brand and portal. CSV links
   // must use that context even if a query parameter has the same name.
-  const csv = await input.reports.getCSVResult(brand, scalar('name'), {
-    param(name) {
-      if (name === 'branding') return brand.name;
-      if (name === 'portal') return portal;
-      return parameters.param(name);
+  const csv = await input.reports.getCSVResult(
+    brand,
+    scalar('name'),
+    {
+      param(name) {
+        if (name === 'branding') return brand.name;
+        if (name === 'portal') return portal;
+        return parameters.param(name);
+      },
     },
-  }, undefined, undefined, user, namedQueryRequestCaller(request));
+    undefined,
+    undefined,
+    user,
+    namedQueryRequestCaller(request)
+  );
   return {
     kind: 'text',
     status: 200,
@@ -381,7 +490,9 @@ export async function executeNamedQuery(
     brand,
     integer(query.start, 0, 0),
     config.source === 'graphql' ? integer(query.rows, GRAPHQL_NAMED_QUERY_ROWS) : integer(query.rows, 10, 1, 100),
-    caller.user, undefined, caller
+    caller.user,
+    undefined,
+    caller
   );
 
   return referenceData(request, result);
@@ -395,7 +506,10 @@ export async function listQueries(
   const { brand } = prepare(request, valid, false, false);
   const [queries, usage] = await Promise.all([input.queries.list(brand), input.queries.getUsage(brand)]);
   const decorated = await input.editor.withSources(brand, request.context.portal, queries);
-  return referenceData(request, decorated.map(query => ({ ...query, usedBy: usage[query.name ?? ''] ?? [] })));
+  return referenceData(
+    request,
+    decorated.map(query => ({ ...query, usedBy: usage[query.name ?? ''] ?? [] }))
+  );
 }
 
 export async function getCollections(

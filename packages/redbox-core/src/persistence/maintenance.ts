@@ -136,8 +136,13 @@ export async function prepareSelectedPersistenceIndexes(
   // Standalone maintenance can prepare indexes before the feature is enabled.
   const generation = app.config.generation;
   if (!generation || typeof generation !== 'object' || Reflect.get(generation, 'enabled') !== false) {
-    const { inspectGenerationPersistence, ensureGenerationPersistenceIndexes } = await import('./generation/preflight.js');
-    scopes.push({ group: 'generation', inspect: inspectGenerationPersistence, ensure: ensureGenerationPersistenceIndexes });
+    const { inspectGenerationPersistence, ensureGenerationPersistenceIndexes } =
+      await import('./generation/preflight.js');
+    scopes.push({
+      group: 'generation',
+      inspect: inspectGenerationPersistence,
+      ensure: ensureGenerationPersistenceIndexes,
+    });
   }
   if (selected.agenda)
     scopes.push({

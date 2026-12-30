@@ -322,7 +322,7 @@ function ports(trace: string[], state: string) {
     sockets: { issue: call('grant', 'grant'), emit: call('emit', undefined) },
   };
   const views = new RecordAuditViews({
-    integrationScope:async()=>undefined,
+    integrationScope: async () => undefined,
     records: result.storage as any,
     forms: {} as any,
     integrations: {} as any,

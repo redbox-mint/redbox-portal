@@ -130,8 +130,13 @@ export function updateQuery(
 ) {
   return write(input, req, contract, true, false, async (brand, name, body) => {
     const confirmation = req.headers?.['x-redbox-named-query-confirmation'];
-    await input.queries.update(brand, name, body as unknown as NamedQueryDefinition, namedQueryRequestCaller(req),
-      typeof confirmation === 'string' ? confirmation : undefined);
+    await input.queries.update(
+      brand,
+      name,
+      body as unknown as NamedQueryDefinition,
+      namedQueryRequestCaller(req),
+      typeof confirmation === 'string' ? confirmation : undefined
+    );
     return { name };
   });
 }

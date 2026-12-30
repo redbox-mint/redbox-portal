@@ -1,5 +1,10 @@
 import { evaluateAuthorizedEmail } from '../../utilities/AuthorizedEmailAccess.js';
-import { resetAppConfigBody, authorizedEmailTestBody, integrationKeySchema, integrationConnectionBody } from '../../api-routes/groups/appconfig.js';
+import {
+  resetAppConfigBody,
+  authorizedEmailTestBody,
+  integrationKeySchema,
+  integrationConnectionBody,
+} from '../../api-routes/groups/appconfig.js';
 import { administratorRefusal } from '../actors.js';
 import type { AppConfigs } from '../../configuration/AppConfigs.js';
 import type { I18nEntries } from '../../translations/I18nEntries.js';
@@ -20,7 +25,10 @@ import {
 } from './reference.js';
 
 export interface ConfigurationWriteInput {
-  readonly appConfigs: Pick<AppConfigs, 'createOrUpdateConfig' | 'resetConfigOverride' | 'resetConfig' | 'testConnection' | 'getAppConfigurationForBrand'>;
+  readonly appConfigs: Pick<
+    AppConfigs,
+    'createOrUpdateConfig' | 'resetConfigOverride' | 'resetConfig' | 'testConnection' | 'getAppConfigurationForBrand'
+  >;
   readonly translations: Pick<I18nEntries, 'setEntry' | 'deleteEntry' | 'setBundle' | 'updateBundleEnabled'>;
   readonly dashboardConfig: Pick<
     Dashboard.DashboardConfig,
@@ -160,9 +168,14 @@ export async function administerAppConfig(
   const refusal = administratorRefusal(actor, req.context.brand.id);
   if (refusal) return referenceErrors(req, refusal.status, [{ detail: refusal.detail }]);
   // Validate the original JSON before generic extraction can discard unknown keys.
-  const schema = action === 'resetAppConfig' ? resetAppConfigBody :
-    action === 'testConnection' ? integrationConnectionBody : authorizedEmailTestBody;
-  if (!schema.safeParse(req.body).success) return jsonResult({ message: 'Invalid configuration request' }, 400, apiNoCacheHeaders);
+  const schema =
+    action === 'resetAppConfig'
+      ? resetAppConfigBody
+      : action === 'testConnection'
+        ? integrationConnectionBody
+        : authorizedEmailTestBody;
+  if (!schema.safeParse(req.body).success)
+    return jsonResult({ message: 'Invalid configuration request' }, 400, apiNoCacheHeaders);
   const facts = prepare(req, contract, action);
   if ('refusal' in facts) return facts.refusal;
   const { brand, scalar, body } = facts;
@@ -182,8 +195,16 @@ export async function administerAppConfig(
       ? jsonResult(result, 429, { ...apiNoCacheHeaders, 'Retry-After': String(retryAfter) })
       : jsonResult(result, 200, apiNoCacheHeaders);
   } catch {
-    return jsonResult({ ok: false, status: 'misconfigured', latencyMs: 0,
-      message: 'Unable to read connection settings. Check the integration configuration.' }, 200, apiNoCacheHeaders);
+    return jsonResult(
+      {
+        ok: false,
+        status: 'misconfigured',
+        latencyMs: 0,
+        message: 'Unable to read connection settings. Check the integration configuration.',
+      },
+      200,
+      apiNoCacheHeaders
+    );
   }
 }
 

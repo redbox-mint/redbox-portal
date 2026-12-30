@@ -902,21 +902,19 @@ describe('FormsService', function () {
 
     it('removes readiness sources flattened into view content after hydration', async function () {
       collaborators.RecordTypesService = {
-        get: sinon
-          .stub()
-          .returns(
-            of({
-              relatedTo: [
-                {
-                  id: 'activity',
-                  recordType: 'activity',
-                  localField: 'metadata.details.reference',
-                  foreignField: 'redboxOid',
-                  resolution: { metadataFields: ['/title'] },
-                },
-              ],
-            })
-          ),
+        get: sinon.stub().returns(
+          of({
+            relatedTo: [
+              {
+                id: 'activity',
+                recordType: 'activity',
+                localField: 'metadata.details.reference',
+                foreignField: 'redboxOid',
+                resolution: { metadataFields: ['/title'] },
+              },
+            ],
+          })
+        ),
       };
       const item: FormConfigFrame = {
         name: 'flattened-source',
@@ -980,21 +978,19 @@ describe('FormsService', function () {
 
     it('keeps canonical display targets while removing readiness sources excluded by role pruning', async function () {
       collaborators.RecordTypesService = {
-        get: sinon
-          .stub()
-          .returns(
-            of({
-              relatedTo: [
-                {
-                  id: 'activities',
-                  recordType: 'activity',
-                  localField: 'metadata.activities',
-                  foreignField: 'redboxOid',
-                  resolution: { metadataFields: ['/title'] },
-                },
-              ],
-            })
-          ),
+        get: sinon.stub().returns(
+          of({
+            relatedTo: [
+              {
+                id: 'activities',
+                recordType: 'activity',
+                localField: 'metadata.activities',
+                foreignField: 'redboxOid',
+                resolution: { metadataFields: ['/title'] },
+              },
+            ],
+          })
+        ),
       };
       const item: FormConfigFrame = {
         name: 'plan',
@@ -1068,21 +1064,19 @@ describe('FormsService', function () {
         ],
       };
       collaborators.RecordTypesService = {
-        get: sinon
-          .stub()
-          .returns(
-            of({
-              relatedTo: [
-                {
-                  id: 'activity',
-                  recordType: 'activity',
-                  localField: 'metadata.group.reference',
-                  foreignField: 'redboxOid',
-                  resolution: { metadataFields: ['/title'] },
-                },
-              ],
-            })
-          ),
+        get: sinon.stub().returns(
+          of({
+            relatedTo: [
+              {
+                id: 'activity',
+                recordType: 'activity',
+                localField: 'metadata.group.reference',
+                foreignField: 'redboxOid',
+                resolution: { metadataFields: ['/title'] },
+              },
+            ],
+          })
+        ),
       };
       const visitor =
         require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
@@ -1106,11 +1100,11 @@ describe('FormsService', function () {
         for (const removed of ['secret', 'SECRET', 'editOnly', 'EDIT_ONLY', 'ROW_SECRET', 'ROW_EDIT_ONLY']) {
           expect(serialized, removed).not.to.contain(removed);
         }
-        const container: any = result.componentDefinitions.find((field: {name?:string}) => field.name === 'group');
+        const container: any = result.componentDefinitions.find((field: { name?: string }) => field.name === 'group');
         expect(container.component.class).to.equal('ContentComponent');
         expect(container.model).not.to.exist;
         expect(container.component.config.content).to.deep.equal({ reference: 'A' });
-        const rows: any = result.componentDefinitions.find((field: {name?:string}) => field.name === 'rows');
+        const rows: any = result.componentDefinitions.find((field: { name?: string }) => field.name === 'rows');
         expect(rows.component.class).to.equal('ContentComponent');
         expect(rows.component.config.content).to.deep.equal([]);
       } finally {
@@ -1177,21 +1171,19 @@ describe('FormsService', function () {
         ],
       };
       collaborators.RecordTypesService = {
-        get: sinon
-          .stub()
-          .returns(
-            of({
-              relatedTo: [
-                {
-                  id: 'activity',
-                  recordType: 'activity',
-                  localField: 'metadata.outer.nested.reference',
-                  foreignField: 'redboxOid',
-                  resolution: { metadataFields: ['/title'] },
-                },
-              ],
-            })
-          ),
+        get: sinon.stub().returns(
+          of({
+            relatedTo: [
+              {
+                id: 'activity',
+                recordType: 'activity',
+                localField: 'metadata.outer.nested.reference',
+                foreignField: 'redboxOid',
+                resolution: { metadataFields: ['/title'] },
+              },
+            ],
+          })
+        ),
       };
       const visitor =
         require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
@@ -1217,7 +1209,7 @@ describe('FormsService', function () {
               expect(serialized, denied).not.to.contain(denied);
             }
           }
-          const outer: any = result.componentDefinitions.find((field: {name?:string}) => field.name === 'outer');
+          const outer: any = result.componentDefinitions.find((field: { name?: string }) => field.name === 'outer');
           const expected =
             role === 'Admin' ? snapshot : { reference: 'A', secretPublic: 'PUBLIC', 'literal/key~name': 'LITERAL' };
           expect(outer.component.class).to.equal('ContentComponent');
@@ -1292,21 +1284,19 @@ describe('FormsService', function () {
         ],
       };
       collaborators.RecordTypesService = {
-        get: sinon
-          .stub()
-          .returns(
-            of({
-              relatedTo: [
-                {
-                  id: 'activity',
-                  recordType: 'activity',
-                  localField: 'metadata.outer.reference',
-                  foreignField: 'redboxOid',
-                  resolution: { metadataFields: ['/title'] },
-                },
-              ],
-            })
-          ),
+        get: sinon.stub().returns(
+          of({
+            relatedTo: [
+              {
+                id: 'activity',
+                recordType: 'activity',
+                localField: 'metadata.outer.reference',
+                foreignField: 'redboxOid',
+                resolution: { metadataFields: ['/title'] },
+              },
+            ],
+          })
+        ),
       };
       const visitor =
         require('../../src/visitor/related-object-data-inline.visitor').RelatedObjectDataInlineFormConfigVisitor;
@@ -1432,21 +1422,19 @@ describe('FormsService', function () {
         ],
       };
       collaborators.RecordTypesService = {
-        get: sinon
-          .stub()
-          .returns(
-            of({
-              relatedTo: [
-                {
-                  id: 'activity',
-                  recordType: 'activity',
-                  localField: 'metadata.reference',
-                  foreignField: 'redboxOid',
-                  resolution: { metadataFields: ['/title', '/option'] },
-                },
-              ],
-            })
-          ),
+        get: sinon.stub().returns(
+          of({
+            relatedTo: [
+              {
+                id: 'activity',
+                recordType: 'activity',
+                localField: 'metadata.reference',
+                foreignField: 'redboxOid',
+                resolution: { metadataFields: ['/title', '/option'] },
+              },
+            ],
+          })
+        ),
       };
       const savedVocabulary = collaborators.VocabularyService;
       collaborators.VocabularyService = {
@@ -1611,21 +1599,19 @@ describe('FormsService', function () {
         ],
       };
       collaborators.RecordTypesService = {
-        get: sinon
-          .stub()
-          .returns(
-            of({
-              relatedTo: [
-                {
-                  id: 'activity',
-                  recordType: 'activity',
-                  localField: 'metadata.reference',
-                  foreignField: 'redboxOid',
-                  resolution: { metadataFields: ['/title', '/option', '/end', '/person', '/rows'] },
-                },
-              ],
-            })
-          ),
+        get: sinon.stub().returns(
+          of({
+            relatedTo: [
+              {
+                id: 'activity',
+                recordType: 'activity',
+                localField: 'metadata.reference',
+                foreignField: 'redboxOid',
+                resolution: { metadataFields: ['/title', '/option', '/end', '/person', '/rows'] },
+              },
+            ],
+          })
+        ),
       };
       const resultEntry = {
         status: 'resolved',
@@ -1713,21 +1699,19 @@ describe('FormsService', function () {
 
     it('delivers safe initial results for a visually hidden source and skips them for projection builds', async function () {
       collaborators.RecordTypesService = {
-        get: sinon
-          .stub()
-          .returns(
-            of({
-              relatedTo: [
-                {
-                  id: 'activities',
-                  recordType: 'activity',
-                  localField: 'metadata.activities',
-                  foreignField: 'redboxOid',
-                  resolution: { metadataFields: ['/title'] },
-                },
-              ],
-            })
-          ),
+        get: sinon.stub().returns(
+          of({
+            relatedTo: [
+              {
+                id: 'activities',
+                recordType: 'activity',
+                localField: 'metadata.activities',
+                foreignField: 'redboxOid',
+                resolution: { metadataFields: ['/title'] },
+              },
+            ],
+          })
+        ),
       };
       const entry = {
         status: 'resolved',

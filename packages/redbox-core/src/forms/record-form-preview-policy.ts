@@ -40,14 +40,16 @@ export function restrictRecordFormPreview(form: FormConfigOutline, limitations: 
 
   function unavailable(definition: AvailableFormComponentDefinitionOutlines): string | undefined {
     const componentClass = definition.previewDefinition?.componentClass ?? definition.component.class;
-    if (definition.module === 'custom' ||
-        !Object.hasOwn(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY, componentClass) ||
-        !Object.hasOwn(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY, definition.component.class) ||
-        unavailableComponents.has(componentClass) || unavailableComponents.has(definition.component.class) ||
-        (definition.layout && !FieldLayoutDefinitionMap.has(definition.layout.class)) ||
-        (definition.model && !FieldModelDefinitionMap.has(definition.model.class))) {
-      return formConfigComponents.get(componentClass)?.displayName
-        ?? componentClass.replace(/Component$/, '');
+    if (
+      definition.module === 'custom' ||
+      !Object.hasOwn(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY, componentClass) ||
+      !Object.hasOwn(CORE_RECORD_CONTRACT_COMPONENT_INVENTORY, definition.component.class) ||
+      unavailableComponents.has(componentClass) ||
+      unavailableComponents.has(definition.component.class) ||
+      (definition.layout && !FieldLayoutDefinitionMap.has(definition.layout.class)) ||
+      (definition.model && !FieldModelDefinitionMap.has(definition.model.class))
+    ) {
+      return formConfigComponents.get(componentClass)?.displayName ?? componentClass.replace(/Component$/, '');
     }
     const config = definition.component.config;
     if (formObject(config) && formObject(config.elementTemplate) && formObject(config.elementTemplate.component)) {
@@ -73,8 +75,10 @@ export function restrictRecordFormPreview(form: FormConfigOutline, limitations: 
         template: '<p class="text-muted">{{content}} {{t "form-preview-component-unavailable"}}</p>',
         visible,
       });
-      if (placeholder.layout) placeholder.layout.config = Object.assign(new DefaultFieldLayoutConfig(), { label, visible });
-      if (definition.previewDefinition) placeholder.previewDefinition = { ...definition.previewDefinition, unavailable: omitted };
+      if (placeholder.layout)
+        placeholder.layout.config = Object.assign(new DefaultFieldLayoutConfig(), { label, visible });
+      if (definition.previewDefinition)
+        placeholder.previewDefinition = { ...definition.previewDefinition, unavailable: omitted };
       return placeholder;
     }
     if (definition.expressions) {
@@ -109,13 +113,18 @@ export function restrictRecordFormPreview(form: FormConfigOutline, limitations: 
 
 /** The form runtime supports local transforms and record metadata reads. Preview keeps local pipelines. */
 export function previewBehaviours<T extends { name: string; processors?: ReadonlyArray<{ type: string }> }>(
-  behaviours: T[] | undefined, limitations: PreviewLimitations
+  behaviours: T[] | undefined,
+  limitations: PreviewLimitations
 ): T[] | undefined {
   return behaviours?.filter((behaviour, index) => {
-    const unsupported = behaviour.processors?.filter(processor => processor.type !== FormBehaviourProcessorType.JSONataTransform);
+    const unsupported = behaviour.processors?.filter(
+      processor => processor.type !== FormBehaviourProcessorType.JSONataTransform
+    );
     if (!unsupported?.length) return true;
     const name = (typeof behaviour.name === 'string' && behaviour.name.trim()) || 'Behaviour ' + (index + 1);
-    const reason = unsupported.some(processor => processor.type === FormBehaviourProcessorType.FetchMetadata) ? 'record-lookup' : 'unknown-step';
+    const reason = unsupported.some(processor => processor.type === FormBehaviourProcessorType.FetchMetadata)
+      ? 'record-lookup'
+      : 'unknown-step';
     (limitations.skippedBehaviours ??= []).push({ index, name, reason });
     limitations.behaviours++;
     return false;

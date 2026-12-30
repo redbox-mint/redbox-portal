@@ -71,7 +71,10 @@ export function portalReadHttpInputs(portal: PortalApplicationContext) {
         graphql: portalRecordGraphql(portal),
         recordTypes: config.recordtype,
         canCreate(brand, name, roles) {
-          const rules = ref.pathRules.getRulesFromPath(`${config.server.rootContext}/${brand.name}/${name}/api/named-query`, brand);
+          const rules = ref.pathRules.getRulesFromPath(
+            `${config.server.rootContext}/${brand.name}/${name}/api/named-query`,
+            brand
+          );
           return !!rules?.length && ref.pathRules.canWrite(rules, roles, brand.name ?? '');
         },
       });
@@ -91,7 +94,12 @@ export function portalReadHttpInputs(portal: PortalApplicationContext) {
     },
     get audit() {
       return new RecordAuditViews({
-        integrationScope: async (brand,name)=>(await firstValueFrom<import('../../model/storage/RecordTypeModel.js').RecordTypeModel>(ref.types.get().get(brand,name)))?.integrationStatus,
+        integrationScope: async (brand, name) =>
+          (
+            await firstValueFrom<import('../../model/storage/RecordTypeModel.js').RecordTypeModel>(
+              ref.types.get().get(brand, name)
+            )
+          )?.integrationStatus,
         records: data.records.get(),
         forms: ref.forms.get(),
         integrations: portal.providers.audits.get(),
@@ -205,7 +213,11 @@ export function portalReadControllers(
     bindControllerFactory(c.apiIntegrationAuditReadController, inputs.queries),
     bindControllerFactory(c.pdfStatusController, request =>
       recordPdfStatus(
-        { records: portal.data.records.get(), datastreams: portal.data.datastream.get(), storage: portal.data.storage() },
+        {
+          records: portal.data.records.get(),
+          datastreams: portal.data.datastream.get(),
+          storage: portal.data.storage(),
+        },
         request
       )
     ),

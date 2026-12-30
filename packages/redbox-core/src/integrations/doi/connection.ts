@@ -12,5 +12,7 @@ export function doiConnectionOptions(connection: DoiPublishingConfigData['connec
 }
 
 export function doiConnectionPassword(password: string): string {
-  return resolveDoiConnectionPassword(password, { fallbackEnvVarNames: ['DOI_CONNECTION_PASSWORD', 'DATACITE_PASSWORD'] });
+  return resolveDoiConnectionPassword(password, {
+    fallbackEnvVarNames: ['DOI_CONNECTION_PASSWORD', 'DATACITE_PASSWORD'],
+  });
 }

@@ -154,10 +154,12 @@ export function portalIntegrationControllers(
       : bindControllerFactory(c.brandingController, input.branding),
     bindControllerFactory(c.apiFigshareCrosswalkController, input.figshare),
     bindControllerFactory(figshareAdminController, {
-      service:()=>portal.providers.figshare.get().administration,
-      brand:id=>portal.data.reference.branding.get().getBrandById(id),
-      translate:(brand,key,language)=>portal.data.reference.translation.get().t(key,{},language,brand),
-      enabled:name=>portal.data.reference.appConfigs.get().getAppConfigurationForBrand(name).figsharePublishing?.administrationEnabled===true,
+      service: () => portal.providers.figshare.get().administration,
+      brand: id => portal.data.reference.branding.get().getBrandById(id),
+      translate: (brand, key, language) => portal.data.reference.translation.get().t(key, {}, language, brand),
+      enabled: name =>
+        portal.data.reference.appConfigs.get().getAppConfigurationForBrand(name).figsharePublishing
+          ?.administrationEnabled === true,
     }),
     bindControllerFactory(partyImportController, input.parties),
     bindControllerFactory(savedGridController, () => portalSavedGrids(portal)),

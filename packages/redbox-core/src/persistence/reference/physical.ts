@@ -234,17 +234,20 @@ export const referenceFields: Record<ReferenceCollection, Record<string, Field>>
       nullable: true,
     },
     brandIdFieldPath: {
-      type: 'string', nullable: true,
+      type: 'string',
+      nullable: true,
     },
     sort: {
-      type: 'string', nullable: true,
+      type: 'string',
+      nullable: true,
     },
     expandRelations: {
       type: 'boolean',
       default: false,
     },
     relatedRecordFilters: {
-      type: 'string', nullable: true,
+      type: 'string',
+      nullable: true,
     },
   },
   workspacetype: {

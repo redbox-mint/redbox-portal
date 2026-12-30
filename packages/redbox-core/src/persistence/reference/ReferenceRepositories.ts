@@ -112,7 +112,11 @@ export interface NamedQueryRepository {
   listForBrand(branding: string): Promise<NamedQueryDefinitionRow[]>;
   findByKey(key: string): Promise<NamedQueryDefinitionRow | null>;
   createDefinition(values: DefinitionValues): Promise<NamedQueryDefinitionRow>;
-  reviseDefinition(key: string, values: DefinitionValues, reviewed?: NamedQueryDefinitionRow): Promise<NamedQueryDefinitionRow | null>;
+  reviseDefinition(
+    key: string,
+    values: DefinitionValues,
+    reviewed?: NamedQueryDefinitionRow
+  ): Promise<NamedQueryDefinitionRow | null>;
   removeByKey(key: string): Promise<NamedQueryDefinitionRow | null>;
 }
 export interface WorkspaceTypeRepository {
