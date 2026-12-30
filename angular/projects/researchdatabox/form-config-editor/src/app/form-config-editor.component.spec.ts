@@ -3162,20 +3162,28 @@ describe('FormConfigEditorComponent', () => {
     const page: HTMLElement = fixture.nativeElement;
     const heading = page.querySelector<HTMLElement>('.fc-matrix-scroll thead th:nth-child(4)')!;
     const cell = page.querySelector<HTMLTableCellElement>('.fc-matrix-cell:has(input[aria-label^="submit for "])')!;
+    const input = cell.querySelector('input')!;
+    const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    // Headless Chrome can update activeElement without firing focus in an inactive window.
+    // Let any native focus scroll finish, then exercise the template listener for both headings.
+    heading.style.position = 'static';
+    input.focus();
+    await nextFrame();
+    expect(document.activeElement).toBe(input);
+
     spyOn(heading, 'getBoundingClientRect').and.returnValue(new DOMRect(0, -320, 80, 30));
     const scrollIntoView = spyOn(cell, 'scrollIntoView');
-    const scroll = spyOn(window, 'scrollBy');
-    const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-    heading.style.position = 'static';
-    cell.querySelector('input')!.focus();
+    const scroll = spyOn(window as { scrollBy(options: ScrollToOptions): void }, 'scrollBy');
+    input.dispatchEvent(new FocusEvent('focus'));
     await nextFrame();
-    expect(scrollIntoView).toHaveBeenCalledWith(jasmine.objectContaining({ behavior: 'instant' }));
+    expect(scrollIntoView).toHaveBeenCalledOnceWith({ inline: 'nearest', block: 'nearest', behavior: 'instant' });
     expect(scroll).not.toHaveBeenCalled();
 
     heading.style.position = 'sticky';
-    component.scrollMatrixCell(cell);
+    input.dispatchEvent(new FocusEvent('focus'));
     await nextFrame();
-    expect(scroll.calls.mostRecent().args as unknown[]).toEqual([jasmine.objectContaining({ top: -324 })]);
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(scroll).toHaveBeenCalledOnceWith({ top: -324, behavior: 'instant' });
   });
 
   it('shows a muted placeholder in the draft column for a removed value', async () => {
