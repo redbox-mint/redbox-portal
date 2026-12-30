@@ -2261,11 +2261,12 @@ export class PrismaStorage implements StorageService, DatastreamService {
       const escapedFilterString = this.escapeRegExp(filterString);
       this.collaborators.log.verbose('escapedFilterString ' + escapedFilterString);
       for (const filterField of filterFields) {
+        const storedField = filterField === 'title' ? 'deletedRecordMetadata.metadata.title' : filterField;
         const filterQuery = {};
         if (filterMode == 'equal') {
-          filterQuery[filterField] = filterString;
+          filterQuery[storedField] = filterString;
         } else if (filterMode == 'regex') {
-          filterQuery[filterField] = new RegExp(`.*${escapedFilterString}.*`);
+          filterQuery[storedField] = new RegExp(`.*${escapedFilterString}.*`);
           this.collaborators.log.verbose(filterQuery);
         }
         andArray.push(filterQuery);
