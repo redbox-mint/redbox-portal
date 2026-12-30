@@ -322,6 +322,24 @@ export class AppConfigMutationController extends refs.AppConfigFormController {
   constructor(protected override readonly input: AppConfigMutationControllerInput) {
     super(input);
   }
+  private administer(request: FastifyRequest, reply: FastifyReply, action: 'testConnection' | 'testAuthorizedEmail' | 'resetAppConfig') {
+    const contract = resolvedRequestContract(request);
+    return readAction(
+      request, reply,
+      facts => c.administerAppConfig(this.input, facts, contract, action),
+      (facts, error) => c.configurationWriteFailure(facts, error, false, true, action),
+      true
+    );
+  }
+  testAuthorizedEmail(request: FastifyRequest, reply: FastifyReply) {
+    return this.administer(request, reply, 'testAuthorizedEmail');
+  }
+  testConnection(request: FastifyRequest, reply: FastifyReply) {
+    return this.administer(request, reply, 'testConnection');
+  }
+  resetAppConfig(request: FastifyRequest, reply: FastifyReply) {
+    return this.administer(request, reply, 'resetAppConfig');
+  }
   saveAppConfig(request: FastifyRequest, reply: FastifyReply) {
     const contract = resolvedRequestContract(request);
     return readAction(
@@ -335,7 +353,7 @@ export class AppConfigMutationController extends refs.AppConfigFormController {
 }
 export const appConfigMutationController = defineController({
   name: 'AppConfigController',
-  actions: [...refs.appConfigFormController.actions, 'saveAppConfig'],
+  actions: [...refs.appConfigFormController.actions, 'saveAppConfig', 'resetAppConfig', 'testConnection', 'testAuthorizedEmail'],
   create: (input: AppConfigMutationControllerInput) => new AppConfigMutationController(input),
 });
 

@@ -6,6 +6,18 @@ import type { RoutePrecedence } from './routes.js';
  */
 export const coreRoutePrecedence: readonly RoutePrecedence[] = [
   {
+    name: 'appconfig-connection-before-edit-page',
+    winner: 'core-http-post-003773ea76064cb2',
+    over: 'core-http-get-bf60a55b50bdbece',
+    reason: 'Decode the integration on the connection test route before selecting the edit page by method.',
+  },
+  {
+    name: 'appconfig-reset-before-edit-page',
+    winner: 'core-http-post-63120e713e63c4c6',
+    over: 'core-http-get-bf60a55b50bdbece',
+    reason: 'Decode the configuration key for reset before selecting the edit page by method.',
+  },
+  {
     name: 'create-export-before-list',
     winner: 'core-http-post-b4a94690aa12c43e',
     over: 'core-http-get-b4a94690aa12c43e',

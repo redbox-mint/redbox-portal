@@ -1,3 +1,6 @@
+import { normalizeAuthorizedRule } from '../utilities/AuthorizedEmailAccess.js';
+import { testIntegrationConnection } from '../integrations/IntegrationConnectionTest.js';
+import { integrationKeySchema, type IntegrationConnectionResult, type IntegrationKey } from '../api-routes/groups/appconfig.js';
 import type { ConfigurationRepositories } from '../persistence/configuration/ConfigurationRepositories.js';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import _ from 'lodash';
@@ -341,6 +344,19 @@ export class AppConfigs {
   private prepareConfigModelForSave(configKey: string, model: unknown): AppConfigData {
     const formAdapter = this.input.models.getModelInfo(configKey)?.formAdapter?.fromForm;
     const transformed = typeof formAdapter === 'function' ? formAdapter(_.cloneDeep(model)) : _.cloneDeep(model);
+      if (configKey === 'authorizedDomainsEmails') {
+        if (!transformed || typeof transformed !== 'object' || Array.isArray(transformed)) {
+          throw Object.assign(new Error('Invalid authorized domains and emails configuration'), { status: 400 });
+        }
+        for (const key of ['domainsAaf', 'emailsAaf', 'domainsOidc', 'emailsOidc']) {
+          const rules = (transformed as AppConfigData)[key];
+          if (rules === undefined) continue;
+          if (!Array.isArray(rules) || rules.some(rule => typeof rule !== 'string')) {
+            throw Object.assign(new Error('Authorized rules must be lists of strings'), { status: 400 });
+          }
+          (transformed as AppConfigData)[key] = [...new Set(rules.map(rule => normalizeAuthorizedRule(rule, key.startsWith('domains'))))];
+        }
+      }
     return transformed as AppConfigData;
   }
 
@@ -519,6 +535,55 @@ export class AppConfigs {
   public async hasConfigOverride(brandId: string, configKey: string): Promise<boolean> {
     return (await this.findLatestConfigRecord(brandId, configKey)) != null;
   }
+
+  private readonly connectionAttempts = new Map<string, number>();
+    /** Delete only this brand's override, including legacy duplicate rows. */
+    public async resetConfig(branding: BrandingModel, configKey: string): Promise<{ reset: boolean }> {
+      this.assertWritableConfigKey(configKey);
+      if (!this.input.models.getModelInfo(configKey)) {
+        throw Object.assign(new Error('Unknown app config'), { status: 400 });
+      }
+      return this.withConfigWriteLock(String(branding.id), configKey, async (existing, lease) => {
+        const defaults = _.get(this.createDefaultConfiguration(), [configKey]) as AppConfigData;
+        const hydrated = await this.hydrateSecretFields(configKey, defaults);
+        if (lease) await this.getSecretStore().checkBundleSave(lease);
+        await this.input.repository.appConfigs.removeForBrandAndKey(String(branding.id), configKey);
+        // Publish after persistence; rebase so concurrent writes to other keys survive.
+        const next = this.prepareBrandingCache(branding, configKey, hydrated!);
+        const presentKeys: Set<string> = Reflect.get(next, APP_CONFIG_PRESENT_KEYS_SYMBOL);
+        presentKeys.delete(configKey);
+        this.brandingAppConfigMap[branding.name] = next;
+        return { reset: existing != null };
+      });
+    }
+
+    /** Tests only the hydrated runtime config shown in the form, without changing its cache or storage. */
+    public async testConnection(brandName: string, userId: string, key: IntegrationKey, draft: Record<string, unknown> = {}): Promise<{ result: IntegrationConnectionResult; retryAfter?: number }> {
+      const started = Date.now();
+      if (!integrationKeySchema.safeParse(key).success || !userId || !brandName) throw new Error('Invalid connection test scope');
+      // Bound idle entries, and reserve synchronously before any asynchronous work.
+      for (const [scope, at] of this.connectionAttempts) if (started - at >= 5000) this.connectionAttempts.delete(scope);
+      const scope = JSON.stringify([brandName, userId]);
+      const previous = this.connectionAttempts.get(scope);
+      if (previous !== undefined) return { retryAfter: Math.max(1, Math.ceil((5000 - (started - previous)) / 1000)), result: {
+        ok: false, status: 'misconfigured', latencyMs: 0, message: 'Please wait five seconds between connection tests.',
+      } };
+      this.connectionAttempts.set(scope, started);
+      const info = this.input.models.getModelInfo(key)!;
+      const ctor = info.class as { new(): object };
+      const saved = _.get(this.getAppConfigurationForBrand(brandName), [key], new ctor());
+      const merged = _.mergeWith({}, saved, draft, (_value, source) => Array.isArray(source) ? _.cloneDeep(source) : undefined);
+      for (const path of this.getSecretPaths(key, merged, true)) {
+        const value = _.get(merged, path);
+        if (value != null && typeof value !== 'string') return { result: {
+          ok: false, status: 'misconfigured', latencyMs: Date.now() - started, message: 'Secret fields must contain text values.',
+        } };
+        // Blank inputs in the editor mean keep the current stored secret.
+        if (value === '' || value === APP_CONFIG_SECRET_MASK) _.set(merged, path, _.get(saved, path));
+        if (value === APP_CONFIG_SECRET_CLEAR) _.unset(merged, path);
+      }
+      return { result: await testIntegrationConnection(key, merged) };
+    }
 
   /** Remove this brand's stored override and immediately reload its defaults. */
   public async resetConfigOverride(branding: BrandingModel, configKey: string): Promise<unknown> {

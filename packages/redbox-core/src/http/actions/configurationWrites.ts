@@ -1,3 +1,6 @@
+import { evaluateAuthorizedEmail } from '../../utilities/AuthorizedEmailAccess.js';
+import { resetAppConfigBody, authorizedEmailTestBody, integrationKeySchema, integrationConnectionBody } from '../../api-routes/groups/appconfig.js';
+import { administratorRefusal } from '../actors.js';
 import type { AppConfigs } from '../../configuration/AppConfigs.js';
 import type { I18nEntries } from '../../translations/I18nEntries.js';
 import { Services as Dashboard } from '../../dashboards/DashboardConfig.js';
@@ -17,7 +20,7 @@ import {
 } from './reference.js';
 
 export interface ConfigurationWriteInput {
-  readonly appConfigs: Pick<AppConfigs, 'createOrUpdateConfig' | 'resetConfigOverride'>;
+  readonly appConfigs: Pick<AppConfigs, 'createOrUpdateConfig' | 'resetConfigOverride' | 'resetConfig' | 'testConnection' | 'getAppConfigurationForBrand'>;
   readonly translations: Pick<I18nEntries, 'setEntry' | 'deleteEntry' | 'setBundle' | 'updateBundleEnabled'>;
   readonly dashboardConfig: Pick<
     Dashboard.DashboardConfig,
@@ -60,8 +63,8 @@ export function configurationWriteFailure(
   if (error instanceof ConfigurationInputError || error instanceof SiemConfigurationError)
     return referenceErrors(req, 400, [{ detail: error.message }]);
   if (dashboard) return dashboardReadError(req, error);
-  if (browser && error instanceof Error && Reflect.get(error, 'status') === 410)
-    return jsonResult({ message: error.message }, 410);
+  if (browser && error instanceof Error && [400, 410].includes(Reflect.get(error, 'status')))
+    return jsonResult({ message: error.message }, Reflect.get(error, 'status'));
   throw error;
 }
 type Contract = Pick<ApiRouteDefinition, 'request'>;
@@ -147,6 +150,43 @@ export function resetAppConfig(
     { 'X-ReDBox-Config-Source': 'default' }
   );
 }
+export async function administerAppConfig(
+  input: Pick<ConfigurationWriteInput, 'appConfigs'>,
+  req: ReferenceRequest,
+  contract: Contract,
+  action: 'resetAppConfig' | 'testConnection' | 'testAuthorizedEmail'
+): Promise<ReferenceResult> {
+  const actor = req.context.actor;
+  const refusal = administratorRefusal(actor, req.context.brand.id);
+  if (refusal) return referenceErrors(req, refusal.status, [{ detail: refusal.detail }]);
+  // Validate the original JSON before generic extraction can discard unknown keys.
+  const schema = action === 'resetAppConfig' ? resetAppConfigBody :
+    action === 'testConnection' ? integrationConnectionBody : authorizedEmailTestBody;
+  if (!schema.safeParse(req.body).success) return jsonResult({ message: 'Invalid configuration request' }, 400, apiNoCacheHeaders);
+  const facts = prepare(req, contract, action);
+  if ('refusal' in facts) return facts.refusal;
+  const { brand, scalar, body } = facts;
+  if (action === 'testAuthorizedEmail') {
+    const { email, provider, draft } = authorizedEmailTestBody.parse(body);
+    const config = draft ?? input.appConfigs.getAppConfigurationForBrand(brand.name).authorizedDomainsEmails ?? {};
+    return jsonResult(evaluateAuthorizedEmail(email, config, provider), 200, apiNoCacheHeaders);
+  }
+  if (action === 'resetAppConfig') {
+    return jsonResult(await input.appConfigs.resetConfig(brand, scalar('appConfigId')), 200, apiNoCacheHeaders);
+  }
+  const key = integrationKeySchema.parse(scalar('integration'));
+  const { draft } = integrationConnectionBody.parse(body);
+  try {
+    const { result, retryAfter } = await input.appConfigs.testConnection(brand.name, actor!.id, key, draft);
+    return retryAfter
+      ? jsonResult(result, 429, { ...apiNoCacheHeaders, 'Retry-After': String(retryAfter) })
+      : jsonResult(result, 200, apiNoCacheHeaders);
+  } catch {
+    return jsonResult({ ok: false, status: 'misconfigured', latencyMs: 0,
+      message: 'Unable to read connection settings. Check the integration configuration.' }, 200, apiNoCacheHeaders);
+  }
+}
+
 export function setEntry(
   input: Pick<ConfigurationWriteInput, 'translations' | 'reloadTranslations'>,
   req: ReferenceRequest,

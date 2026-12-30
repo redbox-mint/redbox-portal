@@ -1,3 +1,4 @@
+import { evaluateAuthorizedEmail } from '../utilities/AuthorizedEmailAccess.js';
 import _ from 'lodash';
 import { type Observable, of, firstValueFrom, isObservable, defer, Subscription } from 'rxjs';
 import { mergeMap as flatMap, map } from 'rxjs/operators';
@@ -540,67 +541,11 @@ export class AuthenticationAccounts {
     );
   }
   public checkAuthorizedEmail(email: string, branding: string, authType: string): boolean {
-    // Must pass email.
-    if (!email) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'missing-email' }, [], 'warn');
-      return false;
-    }
-
-    // Assess email address.
-    const emailParts = email.includes('@') ? email.split('@') : [];
-    if (emailParts.length !== 2) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'invalid-address' }, [], 'warn');
-      return false;
-    }
-
-    // Get the configuration data.
-    const brandingAwareData = { authorizedDomainsEmails: this.input.authorizedEmails(branding) };
-    const authorizedDomainsEmails = _.get(
-      brandingAwareData,
-      'authorizedDomainsEmails',
-      {}
-    ) as Partial<AuthorizedDomainsEmails>;
-
-    if (authorizedDomainsEmails.enabled?.toString() !== 'true') {
-      this.updateChronicle({ usersEmailAccessOutcome: 'disabled' }, [], 'warn');
-      return true;
-    }
-
-    const domains = [];
-    const emails = [];
-    if (authType === 'aaf') {
-      domains.push(...(authorizedDomainsEmails.domainsAaf || []));
-      emails.push(...(authorizedDomainsEmails.emailsAaf || []));
-    } else if (authType === 'oidc') {
-      domains.push(...(authorizedDomainsEmails.domainsOidc || []));
-      emails.push(...(authorizedDomainsEmails.emailsOidc || []));
-    } else {
-      this.updateChronicle({ usersEmailAccessOutcome: 'unsupported-provider' }, [], 'warn');
-      return false;
-    }
-
-    // Check configuration.
-    if (domains.length === 0 && emails.length === 0) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'unrestricted' });
-      return true;
-    }
-
-    // Assess domains and exceptions.
-    const emailDomain = emailParts[1];
-    const isAllowedDomain = domains.indexOf(emailDomain) !== -1;
-    if (isAllowedDomain) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'allowed-domain' });
-      return true;
-    }
-
-    const isAllowedException = emails.indexOf(email) !== -1;
-    if (isAllowedException) {
-      this.updateChronicle({ usersEmailAccessOutcome: 'allowed-exception' });
-      return true;
-    }
-
-    // Checks did not pass, so email is not allowed.
-    this.updateChronicle({ usersEmailAccessOutcome: 'denied', usersAuthProvider: authType }, [], 'warn');
-    return false;
+    const result = evaluateAuthorizedEmail(email, this.input.authorizedEmails(branding), authType);
+    this.updateChronicle({
+      usersEmailAccessOutcome: result.reason,
+      ...(result.reason === 'denied' ? { usersAuthProvider: authType } : {}),
+    }, [], !result.allowed || result.reason === 'disabled' ? 'warn' : 'info');
+    return result.allowed;
   }
 }
