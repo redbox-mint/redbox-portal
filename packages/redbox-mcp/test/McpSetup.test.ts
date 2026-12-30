@@ -19,6 +19,7 @@ const librarianRole = Object.assign(new RoleModel(), { id: 'librarian', name: 'L
 const adminRole = Object.assign(new RoleModel(), { id: 'admin', name: 'Admin', branding: brand });
 brand.roles = [role, adminRole, librarianRole];
 const user = Object.assign(new UserModel(), { id: 'alice', username: 'alice', type: 'oidc', roles: [role] });
+const userWith = (overrides: Partial<UserModel>) => Object.assign(new UserModel(), user, overrides);
 const principal = reportingPrincipal(brand, user);
 const configuration = {
   ...mcp,
@@ -84,7 +85,7 @@ describe('MCP deployment and user setup', () => {
   });
 
   it('reports malformed callback URLs as configuration diagnostics instead of throwing', async () => {
-    const admin = reportingPrincipal(brand, { ...user, roles: [adminRole] });
+    const admin = reportingPrincipal(brand, userWith({ roles: [adminRole] }));
     const result = await connectionSetup(
       configuration,
       { clients: { codex: { callbackUrl: 'invalid URL' } } },
@@ -112,7 +113,7 @@ describe('MCP deployment and user setup', () => {
   });
 
   it('reports missing identity bindings as configuration work without claiming the account is ready', async () => {
-    const admin = reportingPrincipal(brand, { ...user, roles: [adminRole] });
+    const admin = reportingPrincipal(brand, userWith({ roles: [adminRole] }));
     for (const identityBindings of [
       [],
       [{ issuer: 'https://other.example', subject: 'alice-subject', username: 'alice' }],
@@ -129,7 +130,7 @@ describe('MCP deployment and user setup', () => {
       (await connectionSetup(configuration, {}, false, ['rdmp'], principal, api)).state,
       'reporting-disabled'
     );
-    const local = reportingPrincipal(brand, { ...user, type: 'local' });
+    const local = reportingPrincipal(brand, userWith({ type: 'local' }));
     assert.equal((await connectionSetup(configuration, {}, true, ['rdmp'], local, api)).state, 'oidc-required');
     assert.deepEqual(schemaCalls, []);
     assert.equal(
@@ -144,19 +145,21 @@ describe('MCP deployment and user setup', () => {
     assert.equal(ordinary.state, 'needs-configuration');
     assert.equal(ordinary.connection, undefined);
     assert.equal('configurationProblems' in ordinary, false);
-    const admin = reportingPrincipal(brand, { ...user, roles: [adminRole] });
+    const admin = reportingPrincipal(brand, userWith({ roles: [adminRole] }));
     const result = await connectionSetup(invalid, {}, true, ['rdmp'], admin, api);
     assert.deepEqual(result.configurationProblems, ['mcp.issuer']);
     assert.ok(!JSON.stringify(result).includes('secret-invalid-value'));
-    const forged = reportingPrincipal(brand, {
-      ...user,
-      roles: [Object.assign(new RoleModel(), { id: 'other-role', name: 'Admin' })],
-    });
+    const forged = reportingPrincipal(
+      brand,
+      userWith({
+        roles: [Object.assign(new RoleModel(), { id: 'other-role', name: 'Admin' })],
+      })
+    );
     assert.equal((await connectionSetup(invalid, {}, true, [], forged, api)).isAdmin, false);
   });
 
   it('recognizes a linked OIDC identity on a local primary account and rechecks disabled aliases', async () => {
-    const localUser = { ...user, type: 'local' };
+    const localUser = userWith({ type: 'local' });
     const local = reportingPrincipal(brand, localUser);
     let disabled = false;
 
@@ -212,7 +215,7 @@ describe('MCP deployment and user setup', () => {
       resolvePrincipal: async (name, id) => {
         assert.equal(name, brand.name);
         assert.equal(id, user.id);
-        return reportingPrincipal(brand, { ...user, roles, loginDisabled: disabled });
+        return reportingPrincipal(brand, userWith({ roles, loginDisabled: disabled }));
       },
       resolveUsername: async () => principal,
       linkedAccounts: async () => [],

@@ -1417,9 +1417,7 @@ describe('View metadata provenance', () => {
         name: 'value',
         component: {
           class: className,
-          config: {
-            ...(className === 'GroupComponent' ? { componentDefinitions: [] } : {}),
-          },
+          config: className === 'GroupComponent' ? { componentDefinitions: [] } : {},
         },
         model: { config: { value: className === 'RepeatableComponent' ? [] : {} } },
       };

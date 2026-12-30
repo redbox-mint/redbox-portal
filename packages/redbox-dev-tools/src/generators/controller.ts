@@ -165,35 +165,29 @@ export class ControllerGenerator extends Generator {
         }
       }
 
-      if (this.navigation.length > 0) {
-        for (const nav of this.navigation) {
-          const actionName =
-            nav.action ||
-            (this.routes.length === 1
-              ? this.routes[0].action
-              : this.actions.length === 1
-                ? this.actions[0]
-                : undefined);
-          if (!actionName) {
-            console.warn('  [NAV] Navigation mapping missing action and cannot be inferred. Skipping.');
-            continue;
-          }
-          const routeMapping = this.routes.find(r => r.action === actionName);
-          if (!routeMapping) {
-            console.warn(`  [NAV] No route mapping found for action '${actionName}'. Skipping.`);
-            continue;
-          }
-          await updateNavigationConfig({
-            project: this.project,
-            paths: this.paths,
-            root: this.root,
-            mapping: {
-              ...nav,
-              href: routeMapping.path,
-            },
-            dryRun: this.dryRun,
-          });
+      for (const nav of this.navigation) {
+        const actionName =
+          nav.action ||
+          (this.routes.length === 1 ? this.routes[0].action : this.actions.length === 1 ? this.actions[0] : undefined);
+        if (!actionName) {
+          console.warn('  [NAV] Navigation mapping missing action and cannot be inferred. Skipping.');
+          continue;
         }
+        const routeMapping = this.routes.find(r => r.action === actionName);
+        if (!routeMapping) {
+          console.warn(`  [NAV] No route mapping found for action '${actionName}'. Skipping.`);
+          continue;
+        }
+        await updateNavigationConfig({
+          project: this.project,
+          paths: this.paths,
+          root: this.root,
+          mapping: {
+            ...nav,
+            href: routeMapping.path,
+          },
+          dryRun: this.dryRun,
+        });
       }
 
       if (this.languageDefaults.length > 0) {

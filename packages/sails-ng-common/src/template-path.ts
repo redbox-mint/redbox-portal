@@ -1,8 +1,15 @@
 import { safeSchemaKey } from './schema-utils.js';
 
+function isControlCharacter(char: string): boolean {
+  return char.charCodeAt(0) < 32;
+}
+
 /** Handlebars segment literals have no escape for a closing bracket. */
 export function templateSegment(key: string): string | null {
-  if (!safeSchemaKey(key) || !key || /[\]\r\n\x00-\x1f]/.test(key)) return null;
+  if (!safeSchemaKey(key) || !key) return null;
+  for (const char of key) {
+    if (char === ']' || isControlCharacter(char)) return null;
+  }
   return /^[A-Za-z_$][\w$-]*$/.test(key) && !['this', 'true', 'false', 'null', 'undefined'].includes(key)
     ? key
     : `[${key}]`;
@@ -58,7 +65,7 @@ export function templatePathTokenEnd(source: string): number {
   for (; end < source.length; end++) {
     const char = source[end];
     if (bracket) {
-      if (/[\r\n\x00-\x1f]/.test(char) || source.startsWith('}}', end)) break;
+      if (isControlCharacter(char) || source.startsWith('}}', end)) break;
       if (source.startsWith('{{', end)) return -1;
       if (char === '[') return -1; // Ambiguous unfinished/nested literal: do not replace.
       if (char === ']') bracket = false;
@@ -67,7 +74,13 @@ export function templatePathTokenEnd(source: string): number {
       // before treating }} as a boundary of an unfinished segment. Never
       // consume a second opener, even if a later ] could close this literal.
       let close = end + 1;
-      while (close < source.length && !/[\[\]\r\n\x00-\x1f]/.test(source[close]) && !source.startsWith('{{', close))
+      while (
+        close < source.length &&
+        source[close] !== '[' &&
+        source[close] !== ']' &&
+        !isControlCharacter(source[close]) &&
+        !source.startsWith('{{', close)
+      )
         close++;
       if (source[close] === ']') {
         end = close;

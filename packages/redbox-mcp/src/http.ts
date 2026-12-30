@@ -201,7 +201,8 @@ export function reportingMcpHttpHandler(...args: Parameters<typeof reportingMcpH
       body(req, args[0].maxRequestBytes)
     );
     const vary = res.getHeader('Vary');
-    if (vary && response.headers.has('Vary')) response.headers.set('Vary', `${vary}, ${response.headers.get('Vary')}`);
+    if (vary && response.headers.has('Vary'))
+      response.headers.set('Vary', `${String(vary)}, ${response.headers.get('Vary')}`);
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(Buffer.from(await response.arrayBuffer()));
   };

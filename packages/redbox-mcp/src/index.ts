@@ -29,8 +29,11 @@ export const createMcpAdapter: CreateMcpAdapter = input => {
       const configuration = JSON.stringify(parsed.data);
       let cached = handlers.get(brand);
       if (cached?.configuration !== configuration) {
-        const auth = new McpAuthenticator(parsed.data, input.resolveUsername);
-        cached = { configuration, handle: reportingMcpHandler(parsed.data, input.reporting, auth, input.audit) };
+        const auth = new McpAuthenticator(parsed.data, input.resolveUsername.bind(input));
+        cached = {
+          configuration,
+          handle: reportingMcpHandler(parsed.data, input.reporting, auth, input.audit.bind(input)),
+        };
         handlers.set(brand, cached);
       }
       return cached.handle(request);

@@ -111,6 +111,12 @@ export const viewMetadataSource = Symbol('viewMetadataSource');
 /** An authored component change can affect which children a view presents. */
 export const explicitViewComponentTransform = Symbol('explicitViewComponentTransform');
 
+function compareComponentNames(left: string | null, right: string | null): number {
+  const a = String(left);
+  const b = String(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export class FormOverride {
   private logName = 'FormOverride';
   private propertiesHelper: PropertiesHelper;
@@ -341,7 +347,7 @@ export class FormOverride {
             `Names '${extraAdditionalItems.map(i => i.name)}' did not match any reusable form config items. ` +
             `Available names are '${expandedItems
               .map(i => i.name)
-              .sort()
+              .sort(compareComponentNames)
               .join(', ')}'.`
         );
       }
@@ -357,7 +363,7 @@ export class FormOverride {
             'Invalid usage of reusable form config. ' +
               `Each item in the ${ReusableComponentName} componentDefinitions must have a unique name. ` +
               `These names were not unique '${Array.from(new Set(additionalItemsMatched.map(i => i.name)))
-                .sort()
+                .sort(compareComponentNames)
                 .join(', ')}'.`
           );
         }

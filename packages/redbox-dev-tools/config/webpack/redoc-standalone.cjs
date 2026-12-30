@@ -52,7 +52,7 @@ function elementOptions(element) {
 }
 
 function resolveArgs(specOrUrl, options, element) {
-  const { router, basePath, fetchSpec, ...settings } = { ...options, ...elementOptions(element) };
+  const { router, basePath, fetchSpec: _fetchSpec, ...settings } = { ...options, ...elementOptions(element) };
   const isUrl =
     typeof specOrUrl === 'string' &&
     !specOrUrl.includes('\n') &&

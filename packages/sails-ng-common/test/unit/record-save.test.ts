@@ -12,36 +12,34 @@ import {
 } from '../../src/index.js';
 import type { RecordSaveCompletion, RecordSaveProblem } from '../../src/index.js';
 
-function assertRecordSaveProblemProvenanceTypes(): void {
-  const schemaProblem: RecordSaveProblem = {
+function _assertRecordSaveProblemProvenanceTypes(): void {
+  const _schemaProblem: RecordSaveProblem = {
     kind: 'validation',
     source: 'schema',
     phase: 'schema',
     issues: [{ message: '@record-schema.type' }],
   };
-  const lifecycleProblem: RecordSaveProblem = {
+  const _lifecycleProblem: RecordSaveProblem = {
     kind: 'processing',
     phase: 'pre-save',
     issues: [{ message: '@record-save-failed' }],
   };
   // @ts-expect-error Schema provenance is valid only in the schema phase.
-  const schemaSourceWithLifecyclePhase: RecordSaveProblem = {
+  const _schemaSourceWithLifecyclePhase: RecordSaveProblem = {
     kind: 'validation',
     source: 'schema',
     phase: 'pre-save',
     issues: [{ message: '@record-schema.type' }],
   };
   // @ts-expect-error The schema phase requires schema provenance.
-  const schemaPhaseWithoutSource: RecordSaveProblem = {
+  const _schemaPhaseWithoutSource: RecordSaveProblem = {
     kind: 'validation',
     phase: 'schema',
     issues: [{ message: '@record-schema.type' }],
   };
-  void [schemaProblem, lifecycleProblem, schemaSourceWithLifecyclePhase, schemaPhaseWithoutSource];
 }
 
 describe('record-save contracts', function () {
-  void assertRecordSaveProblemProvenanceTypes;
   before(async function () {
     expect = (await import('chai')).expect;
   });

@@ -132,7 +132,7 @@ describe('MCP brand configuration and browser isolation', () => {
     const brand = brands.alpha;
     const role = Object.assign(new RoleModel(), { id: 'alpha-researcher', name: 'Researcher', branding: brand });
     const user = Object.assign(new UserModel(), { id: 'alice', username: 'alice', type: 'oidc', roles: [role] });
-    const principal = reportingPrincipal({ ...brand, roles: [role] }, user);
+    const principal = reportingPrincipal(Object.assign(new BrandingModel(), brand, { roles: [role] }), user);
     const api: ReportingApi = {
       async getReportingSchema() {
         throw new Error('Must not reach reporting');

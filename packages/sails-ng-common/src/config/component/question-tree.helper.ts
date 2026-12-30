@@ -17,11 +17,8 @@ import { guessType } from '../helpers.js';
 
 export class QuestionTreeHelper {
   private readonly logName = 'QuestionTreeHelper';
-  private readonly logger: ILogger;
 
-  constructor(logger: ILogger) {
-    this.logger = logger;
-  }
+  constructor(_logger: ILogger) {}
 
   public validateQuestions(questions: QuestionTreeQuestion[]) {
     // Prepare question and answer info to assist checking for valid structure
@@ -114,7 +111,11 @@ export class QuestionTreeHelper {
             `Answer ${answerIndex + 1} uses a tag group that does not exist (${metaKey}). Choose a configured group.`
           );
         }
-        if (Object.hasOwn(availableMeta, metaKey) && availableMeta[metaKey] && !Object.hasOwn(availableMeta[metaKey], metaValue)) {
+        if (
+          Object.hasOwn(availableMeta, metaKey) &&
+          availableMeta[metaKey] &&
+          !Object.hasOwn(availableMeta[metaKey], metaValue)
+        ) {
           report(
             `${msgQ} answer ${answerIndex + 1} '${answer.value}' meta key '${metaKey}' has unknown value '${metaValue}', available are '${Object.keys(availableMeta[metaKey]).join(', ')}'.`,
             `Answer ${answerIndex + 1} uses a tag that does not exist (${metaValue}). Choose a tag from ${metaKey}.`
@@ -141,8 +142,10 @@ export class QuestionTreeHelper {
         case 'notin':
         case 'only':
           if (!Object.hasOwn(questionAnswerValuesMap, currentRule.q)) {
-            report(`${msgQ} rule op '${currentRule.op}' references an invalid question id '${currentRule.q}'.`,
-              `This rule refers to a question that does not exist (${currentRule.q}). Choose an existing question.`);
+            report(
+              `${msgQ} rule op '${currentRule.op}' references an invalid question id '${currentRule.q}'.`,
+              `This rule refers to a question that does not exist (${currentRule.q}). Choose an existing question.`
+            );
             break;
           }
           const questionAnswers = questionAnswerValuesMap[currentRule.q];
@@ -159,7 +162,10 @@ export class QuestionTreeHelper {
           // Setting currentRule to a variable typed with never ensures that all possible switch cases
           // are present. TypeScript compile will fail if there are any possible cases missing.
           const _unexpected: never = currentRule;
-          report(`${msgQ} unknown rule ${JSON.stringify(_unexpected)}.`, 'Replace the unrecognised rule with a supported condition.');
+          report(
+            `${msgQ} unknown rule ${JSON.stringify(_unexpected)}.`,
+            'Replace the unrecognised rule with a supported condition.'
+          );
           break;
       }
     }
@@ -211,9 +217,14 @@ export class QuestionTreeHelper {
     // build reusable component
     const hasOneAnswer = answersMax === 1;
     const componentOptions = answers.map(a => {
-      return { value: a.value, label: a.label?.trim() ? a.label : a.labelKey || questionTreeTextKey(name, id, 'label', a.value) };
+      return {
+        value: a.value,
+        label: a.label?.trim() ? a.label : a.labelKey || questionTreeTextKey(name, id, 'label', a.value),
+      };
     });
-    const questionLabel = question.label?.trim() ? question.label : question.labelKey || questionTreeTextKey(name, id, 'label');
+    const questionLabel = question.label?.trim()
+      ? question.label
+      : question.labelKey || questionTreeTextKey(name, id, 'label');
     const questionHelpText = question.help ?? question.helpKey ?? questionTreeTextKey(name, id, 'help');
     const componentAnswerOne: AvailableFormComponentDefinitionFrames = {
       overrides: { reusableFormName: 'questiontree-answer-one' },
@@ -257,7 +268,6 @@ export class QuestionTreeHelper {
     };
     return hasOneAnswer ? componentAnswerOne : componentAnswerMore;
   }
-
 }
 
 export function questionTreeTextKey(name: string, id: string, type: 'label' | 'help', value?: string): string {
@@ -367,9 +377,9 @@ export function isQuestionTreeQuestionRuleTrue(
 }
 
 /** Walk the leaf conditions of a question rule in their authored order. */
-export function* questionTreeConditions(rule: QuestionTreeQuestionRules): Generator<
-  Extract<QuestionTreeQuestionRules, { q: string }>
-> {
+export function* questionTreeConditions(
+  rule: QuestionTreeQuestionRules
+): Generator<Extract<QuestionTreeQuestionRules, { q: string }>> {
   if (!rule || typeof rule !== 'object') return;
   if ('q' in rule) yield rule;
   else if ('args' in rule && Array.isArray(rule.args)) {
@@ -378,21 +388,25 @@ export function* questionTreeConditions(rule: QuestionTreeQuestionRules): Genera
 }
 
 function questionTreeCycles(questions: QuestionTreeQuestion[]): Set<string> {
-  const dependencies = new Map(questions.map(question => [
-    question.id, [...questionTreeConditions(question.rules)].map(rule => rule.q),
-  ]));
-  return new Set([...dependencies].filter(([id, upstream]) => {
-    const pending = [...upstream];
-    const visited = new Set<string>();
-    while (pending.length) {
-      const next = pending.pop()!;
-      if (next === id) return true;
-      if (visited.has(next)) continue;
-      visited.add(next);
-      pending.push(...(dependencies.get(next) ?? []));
-    }
-    return false;
-  }).map(([id]) => id));
+  const dependencies = new Map(
+    questions.map(question => [question.id, [...questionTreeConditions(question.rules)].map(rule => rule.q)])
+  );
+  return new Set(
+    [...dependencies]
+      .filter(([id, upstream]) => {
+        const pending = [...upstream];
+        const visited = new Set<string>();
+        while (pending.length) {
+          const next = pending.pop()!;
+          if (next === id) return true;
+          if (visited.has(next)) continue;
+          visited.add(next);
+          pending.push(...(dependencies.get(next) ?? []));
+        }
+        return false;
+      })
+      .map(([id]) => id)
+  );
 }
 
 /**

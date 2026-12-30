@@ -39,16 +39,14 @@ function getHandlebarsOptions(value: unknown): unknown {
   let err = undefined;
   try {
     const args = value as unknown[];
-    const hbOpts: any = args[args.length - 1];
+    const hbOpts = args[args.length - 1];
 
     // The handlebars helper options is always an object.
     const isObj = hbOpts !== null && typeof hbOpts === 'object' && !Array.isArray(hbOpts);
 
     // The only documented property of the helper options object is the 'lookupProperty' function.
     // Require it to be present.
-    const hasLookupProperty = 'lookupProperty' in hbOpts && lodash.isFunction(hbOpts.lookupProperty);
-
-    if (isObj && hasLookupProperty) {
+    if (isObj && 'lookupProperty' in hbOpts && lodash.isFunction(hbOpts.lookupProperty)) {
       return hbOpts;
     }
   } catch (error) {
@@ -355,8 +353,9 @@ export const dateModifyPlusUnits = [
 ] as const;
 export type DateModifyOperations = (typeof dateModifyOperations)[number];
 
-function isIn<T>(values: readonly T[], x: any): x is T {
-  return values.includes(x);
+function isIn<T>(values: readonly T[], x: unknown): x is T {
+  const candidates: readonly unknown[] = values;
+  return candidates.includes(x);
 }
 
 /**
@@ -476,8 +475,8 @@ export const handlebarsHelperDefinitions = {
    *    2. Then the first 'plus' operation duration unit, or the operation name, or the handlebars options.
    *    3. Then the duration unit, or duration value (allows multiple pairs), or handlebars options.
    */
-  dateModify: function (...args: unknown[]): string | Date | unknown {
-    const hbOpts = getHandlebarsOptions(arguments);
+  dateModify: function (...args: unknown[]): unknown {
+    getHandlebarsOptions(arguments);
     args.pop();
 
     const dateValue = args.length > 0 ? args[0] : '';
@@ -704,7 +703,7 @@ export const handlebarsHelperDefinitions = {
     getHandlebarsOptions(arguments);
     args.pop();
 
-    return args.length > 0 && args.some(Boolean);
+    return args.some(Boolean);
   },
 
   /**
@@ -804,7 +803,7 @@ export const handlebarsHelperDefinitions = {
    * @example {{trimArray {aProp: ['value']}}} -> {aProp: ['value']}
    * @param value
    */
-  trimArray: function (value: unknown): string[] | unknown {
+  trimArray: function (value: unknown): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       return [];
@@ -1169,7 +1168,7 @@ export const handlebarsHelperDefinitions = {
    * @example {{filterArray undefined}} -> undefined
    * @param value The array to filter.
    */
-  filterArray: function (value: unknown): unknown[] | unknown {
+  filterArray: function (value: unknown): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       value = [];
@@ -1228,7 +1227,7 @@ export const handlebarsHelperDefinitions = {
     honorificOrOptions?: string[],
     givenOrOptions?: string[],
     familyOrOptions?: string[]
-  ): string[] | unknown {
+  ): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       value = [];
@@ -1247,7 +1246,7 @@ export const handlebarsHelperDefinitions = {
    * @example {{sort {text_full_name: 'My Name'} }} -> {text_full_name: 'My Name'}
    * @param value
    */
-  sort: function (value: unknown): any[] | unknown {
+  sort: function (value: unknown): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       value = [];
@@ -1263,7 +1262,7 @@ export const handlebarsHelperDefinitions = {
    * A non-array is returned without changes.
    * @param value
    */
-  unique: function (value: unknown): string[] | unknown {
+  unique: function (value: unknown): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       value = [];

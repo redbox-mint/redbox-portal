@@ -340,7 +340,7 @@ describe('MCP OAuth resource-server and HTTP boundary', () => {
     );
     await assert.rejects(otherAuth.authenticate(`Bearer ${await token()}`), McpAuthError);
     assert.equal(mapped, 0);
-    const otherBrand = Object.assign(new BrandingModel(), { ...brand, id: 'brand-b', name: 'b' });
+    const otherBrand = Object.assign(new BrandingModel(), brand, { id: 'brand-b', name: 'b' });
     const wrongPrincipal = reportingPrincipal(otherBrand, user);
     const auth = new McpAuthenticator(config, async () => wrongPrincipal, keys);
     await assert.rejects(auth.authenticate(`Bearer ${await token()}`), McpAuthError);

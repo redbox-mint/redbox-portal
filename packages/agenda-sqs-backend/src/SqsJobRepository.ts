@@ -29,7 +29,6 @@ export class SqsJobRepository implements JobRepository {
   private readonly waitTimeSeconds: number;
   private readonly receiveBatchSize: number;
   private readonly visibilityTimeoutSeconds: number;
-  private readonly unknownJobPolicy: NonNullable<SqsBackendConfig['unknownJobPolicy']>;
   private readonly fifoEnabled: boolean;
   private readonly fifoConfig: SqsBackendConfig['fifo'];
   private readonly messageBuffer = new Map<string, JobParameters[]>();
@@ -42,7 +41,6 @@ export class SqsJobRepository implements JobRepository {
     this.waitTimeSeconds = config.waitTimeSeconds ?? 20;
     this.receiveBatchSize = config.receiveBatchSize ?? 10;
     this.visibilityTimeoutSeconds = config.visibilityTimeoutSeconds ?? 300;
-    this.unknownJobPolicy = config.unknownJobPolicy ?? 'release';
     this.fifoEnabled = config.fifo?.enabled ?? config.queueUrl.endsWith('.fifo');
     this.fifoConfig = config.fifo;
   }

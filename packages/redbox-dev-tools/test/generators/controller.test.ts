@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { compileFunction } from 'node:vm';
 import ts from 'typescript';
 import { ControllerGenerator } from '../../src/generators/controller.js';
 import { parseRoutes } from '../../src/cli-parsers.js';
@@ -13,7 +14,7 @@ describe('ControllerGenerator API2', () => {
   const routes = () => {
     const source = fs.readFileSync(path.join(paths.coreTypes, 'src/config/extensionRoutes.ts'), 'utf8');
     const output = { exports: {} as { routes?: import('@researchdatabox/redbox-core/http').HttpRouteDeclaration[] } };
-    new Function('exports', ts.transpile(source, { module: ts.ModuleKind.CommonJS }))(output.exports);
+    compileFunction(ts.transpile(source, { module: ts.ModuleKind.CommonJS }), ['exports'])(output.exports);
     return output.exports.routes!;
   };
   beforeEach(() => {

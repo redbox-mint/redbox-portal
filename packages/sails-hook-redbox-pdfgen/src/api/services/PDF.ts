@@ -265,6 +265,12 @@ export namespace Services {
       const readinessStrategy = this.getOption<string>(brand, options, 'readinessStrategy', 'networkIdle');
       const pdfPrefix = this.getOption(brand, options, 'pdfPrefix', 'pdf');
 
+      const releaseOwned = this.releaseOwned.bind(this);
+      const logWarn = this.logWarn.bind(this);
+      const logDebug = this.logDebug.bind(this);
+      const waitForPageReady = (page: Page) => this.waitForPageReady(page, brand, options, readinessStrategy);
+      const verifyVersion = this.verifyRenderedVersion.bind(this);
+      const datastreams = () => this.DatastreamService ?? this.dependencies.datastreams;
       const work = Effect.scoped(
         Effect.gen(this, function* () {
           if (readinessStrategy === 'selector' || readinessStrategy === 'networkIdle+selector') {
@@ -287,7 +293,7 @@ export namespace Services {
 
           const token = this.getOption(brand, options, 'token');
           if (!token) {
-            yield* this.logWarn(`PDFService::API token for PDF generation is not set. Skipping generation: ${oid}`);
+            yield* logWarn(`PDFService::API token for PDF generation is not set. Skipping generation: ${oid}`);
             return yield* Effect.fail(new MissingTokenError(oid));
           }
 
@@ -308,7 +314,7 @@ export namespace Services {
           );
 
           if (!claimedRequest) {
-            yield* this.logWarn(
+            yield* logWarn(
               `PDFService::PDF generation already in progress for record ${oid}, skipping duplicate request.`
             );
             return {
@@ -321,7 +327,7 @@ export namespace Services {
               try: () => fs.mkdtemp(path.join(os.tmpdir(), 'pdfgen')),
               catch: cause => new BrowserError(oid, '', cause),
             }),
-            dir => Effect.promise(() => this.releaseOwned(dir, () => fs.rm(dir, { recursive: true, force: true })))
+            dir => Effect.promise(() => releaseOwned(dir, () => fs.rm(dir, { recursive: true, force: true })))
           );
 
           const executablePath =
@@ -340,7 +346,7 @@ export namespace Services {
                 }),
               catch: cause => new BrowserError(oid, '', cause),
             }),
-            instance => Effect.promise(() => this.releaseOwned(instance, () => instance.close()))
+            instance => Effect.promise(() => releaseOwned(instance, () => instance.close()))
           );
 
           const page = yield* Effect.acquireRelease(
@@ -348,7 +354,7 @@ export namespace Services {
               try: () => browser.newPage(),
               catch: cause => new BrowserError(oid, '', cause),
             }),
-            instance => Effect.promise(() => this.releaseOwned(instance, () => instance.close()))
+            instance => Effect.promise(() => releaseOwned(instance, () => instance.close()))
           );
 
           const expectedUrl = yield* Effect.try({
@@ -432,7 +438,7 @@ export namespace Services {
             });
           }
 
-          yield* this.logDebug(`PDFService::Chromium loading record: ${oid}`);
+          yield* logDebug(`PDFService::Chromium loading record: ${oid}`);
 
           yield* Effect.tryPromise({
             try: () => page.emulateMediaType('print'),
@@ -497,7 +503,7 @@ export namespace Services {
           });
 
           yield* Effect.tryPromise({
-            try: () => this.waitForPageReady(page, brand, options, readinessStrategy),
+            try: () => waitForPageReady(page),
             catch: cause => new BrowserError(oid, currentURL, cause),
           }).pipe(
             Effect.withSpan('waitForPageReady', {
@@ -521,7 +527,7 @@ export namespace Services {
 
           const verifyRenderedVersion = savedVersion
             ? Effect.tryPromise({
-                try: () => this.verifyRenderedVersion(page, savedVersion),
+                try: () => verifyVersion(page, savedVersion),
                 catch: cause =>
                   cause instanceof SupersededPdfError ? cause : new BrowserError(oid, currentURL, cause),
               })
@@ -546,7 +552,7 @@ export namespace Services {
           }).pipe(Effect.withSpan('renderPDFBuffer', { attributes: { oid, attempt } }));
 
           yield* verifyRenderedVersion;
-          yield* this.logDebug(`PDFService::Generated PDF buffer`);
+          yield* logDebug(`PDFService::Generated PDF buffer`);
           yield* Effect.sync(() => this.dependencies.log.verbose(`PDFService::Saving PDF: ${oid}`));
 
           const stagingDisk = this.dependencies.stagingDisk();
@@ -558,11 +564,7 @@ export namespace Services {
               try {
                 await stagingDisk.put(fileId, pdfBuffer);
                 if (lease && !(await lease.renew())) return false;
-                await (this.DatastreamService ?? this.dependencies.datastreams).addDatastream(
-                  oid,
-                  datastream,
-                  stagingDisk
-                );
+                await datastreams().addDatastream(oid, datastream, stagingDisk);
                 if (savedVersion && !(await this.dependencies.datastreams.listDatastreams(oid, fileId)).length)
                   throw new Error('The generated PDF is not available in the record datastream.');
                 complete = true;
@@ -578,7 +580,7 @@ export namespace Services {
           );
           if (!promoted) return { outcome: 'duplicateSuppressed' as const };
 
-          yield* this.logDebug(`PDFService::Saved PDF to storage: ${oid}`);
+          yield* logDebug(`PDFService::Saved PDF to storage: ${oid}`);
 
           return {
             outcome: 'generated' as const,
@@ -879,6 +881,7 @@ export namespace Services {
 
     public createPDF(oid: string, record: PdfRecord, options: PdfOptions, _user: unknown) {
       if (!this.active || this.stopping) throw new Error('PDF processing requires active application admission.');
+      const cancelPendingRetry = this.cancelPendingRetry.bind(this);
       const effect = Effect.gen(this, function* () {
         const brand = yield* this.getBrandingEffect({ ...record, oid });
         const maxRetries = this.getOption(brand, options, 'maxRetries', 2);
@@ -986,7 +989,7 @@ export namespace Services {
                   closeParent('skipped');
                   return;
                 }
-                this.cancelPendingRetry(currentURL);
+                cancelPendingRetry(currentURL);
                 closeParent('success');
               }),
             onFailure: (error: PDFError) => {

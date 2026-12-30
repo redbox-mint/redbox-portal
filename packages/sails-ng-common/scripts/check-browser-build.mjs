@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { runInThisContext } from 'node:vm';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { build } from 'esbuild';
@@ -184,9 +185,9 @@ try {
   try {
     assert.equal(compiler.compile('{{directCompilerHook name}}')({ name: 'Ada' }), 'direct:Ada');
     assert.equal(compiler.compile('{{> explicitCompilerPartial}}')({ name: 'Ada' }), 'hook:Ada');
-    const partialSpec = Function(`return ${compiler.precompile('{{> explicitCompilerPartial}}')}`)();
+    const partialSpec = runInThisContext(`(${compiler.precompile('{{> explicitCompilerPartial}}')})`);
     assert.equal(runtime.handlebarsTemplate(partialSpec)({ name: 'Ada' }), 'hook:Ada');
-    const spec = Function(`return ${compiler.precompile('{{explicitCompilerHook name}}')}`)();
+    const spec = runInThisContext(`(${compiler.precompile('{{explicitCompilerHook name}}')})`);
     const originalFunction = globalThis.Function;
     try {
       globalThis.Function = () => {

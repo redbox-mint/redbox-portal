@@ -8,7 +8,6 @@ import {
   loadMarkdownParser,
 } from '../../src/index.js';
 import { Settings, DateTime } from 'luxon';
-import * as sinon from 'sinon';
 
 describe('Shared Handlebars Helpers', async function () {
   let expect: Chai.ExpectStatic;
