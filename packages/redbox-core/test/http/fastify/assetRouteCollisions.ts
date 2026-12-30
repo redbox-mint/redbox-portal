@@ -2,7 +2,8 @@ import { createRequire } from 'node:module';
 import { sourcePath } from '../../support/source-paths.js';
 import { authorizationWitness } from './authorizationRequests.js';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
-import { assertGolden, goldenControls } from './goldenContracts.js';
+import { assetCollisionExpectations } from './assetCollisionExpectations.js';
+import { goldenControls } from './goldenContracts.js';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile, readFile, utimes } from 'node:fs/promises';
 import path from 'node:path';
@@ -291,7 +292,12 @@ export function declareAssetRouteCollisions(wire: typeof assetWire, normalize: (
           it(c.name, () => {
             const native = results[index]!;
             const nativeBase = baseline[index]!;
-            assertGolden('asset-collisions', profile.name + ':' + c.name, { native, baseline: nativeBase });
+            const key = profile.name + ':' + c.name;
+            assert.deepEqual(
+              { native, baseline: nativeBase },
+              assetCollisionExpectations(key, profile.root, c.row.target, c.method),
+              new assert.AssertionError({ message: 'Complete native collision contract: ' + key })
+            );
             const expected = responseContracts[profile.name]![c.name]!;
             const staticFile = (value: Wire) =>
               value.status === 200 &&
