@@ -82,8 +82,9 @@ describe('production email callback ownership', () => {
           await app.stop();
           return;
         }
+        let sending!: Promise<unknown>;
         await runAcceptedPersistenceWork(owner, async () => {
-          await email.sendRecordNotification('oid', {}, { onNotifySuccess: [{ function: 'callback' }] }, {}, {});
+          sending = email.sendRecordNotification('oid', {}, { onNotifySuccess: [{ function: 'callback' }] }, {}, {});
           await entered.promise;
         });
         await assert.rejects(app.stop({ deadlineMs: 15 }), /deadline/);
@@ -93,6 +94,7 @@ describe('production email callback ownership', () => {
           /draining/
         );
         release.resolve();
+        await sending;
         await app.stop({ deadlineMs: 1000 });
         assert.equal(writes, 1);
         assert.equal(persistenceStatus(owner).operations, 0);

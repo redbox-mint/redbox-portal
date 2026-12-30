@@ -351,8 +351,8 @@ export namespace Services {
         if (sendResult.success) {
           this.updateChronicle({ emailNotificationOutcome: 'sent' });
           const postSendHooks = _.get(options, 'onNotifySuccess', null);
-          if (postSendHooks) {
-            _.each(postSendHooks, (postSendHook: Record<string, unknown>) => {
+          if (Array.isArray(postSendHooks)) {
+            for (const postSendHook of postSendHooks) {
               const postSendHookFnName = _.get(postSendHook, 'function', null);
               if (typeof postSendHookFnName === 'string' && postSendHookFnName.length > 0) {
                 this.updateChronicle({ emailNotificationHookOutcome: 'processing' });
@@ -369,19 +369,19 @@ export namespace Services {
                 };
                 const postSendHookResult = this.input.runAcceptedWork ? this.input.runAcceptedWork(invoke) : invoke();
 
-                this.input.retainFollowup(
-                  postSendHookResult
-                    .then(() => {
-                      this.updateChronicle({ emailNotificationHookOutcome: 'success' });
-                    })
-                    .catch(error => {
-                      this.updateChronicle({ emailNotificationHookOutcome: 'failure' }, [error]);
-                    })
-                );
+                const outcome = postSendHookResult
+                  .then(() => {
+                    this.updateChronicle({ emailNotificationHookOutcome: 'success' });
+                  })
+                  .catch(error => {
+                    this.updateChronicle({ emailNotificationHookOutcome: 'failure' }, [error]);
+                  });
+                this.input.retainFollowup(outcome);
                 // Preserve the original synchronous callback failure boundary.
                 if (synchronousFailure) throw synchronousFailure.error;
+                await outcome;
               }
-            });
+            }
           }
         }
         if (!_.isEmpty(response)) {
