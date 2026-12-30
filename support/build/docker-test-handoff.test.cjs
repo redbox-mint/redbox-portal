@@ -137,3 +137,53 @@ void test('each workspace consumer verifies the archive and each producer persis
     assert.ok(config.includes(' - docker-images/redbox-portal-' + tag + '.tar.sha256\n'));
   }
 });
+
+const root = join(__dirname, '../..');
+function imageStage(name) {
+  const stages = readFileSync(join(root, 'Dockerfile'), 'utf8').split(/^FROM /m);
+  const stage = stages.find(text => text.split('\n', 1)[0].endsWith(' AS ' + name));
+  assert.ok(stage, 'Missing Docker stage ' + name);
+  return stage;
+}
+
+void test('the runtime receives compiled entry points for all production workspaces, including lazy adapters', () => {
+  const { packages } = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
+  const copies = Array.from(
+    imageStage('production_dependencies').matchAll(/\/opt\/redbox-portal\/\.\/(packages\/\S+)/g),
+    match => match[1]
+  );
+  // Follow only production edges. npm also links development workspaces at the root.
+  const pending = new Set(['']);
+  for (const from of pending) {
+    for (const name of Object.keys(packages[from].dependencies ?? {})) {
+      const link = packages['node_modules/' + name];
+      if (!link?.link || pending.has(link.resolved)) continue;
+      const directory = link.resolved;
+      pending.add(directory);
+      const manifest = JSON.parse(readFileSync(join(root, directory, 'package.json'), 'utf8'));
+      const entry = directory + '/' + (manifest.main ?? manifest.exports['.'].default).replace(/^\.\//, '');
+      assert.ok(
+        copies.some(source => entry === source || entry.startsWith(source + '/')),
+        'Missing runtime entry: ' + entry
+      );
+    }
+  }
+});
+
+void test('only the test image replaces the production form with the inspectable Playwright bundle', () => {
+  const development = imageStage('angular_test_builder');
+  assert.match(development, /ng build @researchdatabox\/form --configuration development/);
+  const builder = imageStage('builder');
+  assert.match(builder, /COPY --from=angular_builder .*\/assets\/angular \.\/assets\/angular/);
+  assert.doesNotMatch(builder, /--from=angular_test_builder/);
+  assert.doesNotMatch(imageStage('runtime'), /--from=angular_test_builder/);
+  const image = imageStage('test');
+  for (const target of ['./assets/angular/form', './.tmp/public/angular/form']) {
+    assert.ok(
+      image.includes('COPY --from=angular_test_builder /opt/redbox-portal/assets/angular/form ' + target + '\n'),
+      target
+    );
+  }
+  const runner = readFileSync(join(root, 'support/integration-testing/run-playwright-redbox.sh'), 'utf8');
+  assert.ok(runner.includes('cat angular/.nvmrc'), 'Mounted Playwright must select the Angular toolchain');
+});

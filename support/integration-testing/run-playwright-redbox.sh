@@ -67,7 +67,7 @@ if [[ "$mode" == "mount" ]]; then (
   # The server build clears output left in the mount by earlier checkouts.
   npm run compile:server
   (
-      angular_node_version="$(cat .nvmrc)"
+      angular_node_version="$(cat angular/.nvmrc)"
       if [[ -x "/opt/redbox-build-node/v${angular_node_version}/bin/node" ]]; then
         export PATH="/opt/redbox-build-node/v${angular_node_version}/bin:$PATH"
       elif [[ -s "$HOME/.nvm/nvm.sh" ]]; then

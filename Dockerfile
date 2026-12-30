@@ -50,6 +50,12 @@ COPY angular ./angular
 COPY support/build/compileProductionAngular.sh support/build/angular-bundle-stats.cjs ./support/build/
 RUN --mount=type=cache,target=/root/.npm bash support/build/compileProductionAngular.sh
 
+# Only the Playwright image needs Angular's component inspection API for
+# related-record refresh and dirty-state checks.
+FROM angular_builder AS angular_test_builder
+RUN cd angular && . "$NVM_DIR/nvm.sh" && nvm use \
+ && node_modules/.bin/ng build @researchdatabox/form --configuration development
+
 # Build the server from the original strict workspace install. The Angular
 # install uses its own lock and may change the linked workspace dependencies.
 FROM dependencies AS builder
@@ -77,6 +83,7 @@ COPY --parents --from=builder \
     /opt/redbox-portal/./packages/agenda-sqs-backend/dist \
     /opt/redbox-portal/./packages/raido/dist \
     /opt/redbox-portal/./packages/redbox-core/dist \
+    /opt/redbox-portal/./packages/redbox-mcp/dist \
     /opt/redbox-portal/./packages/redbox-prisma-postgres/dist \
     /opt/redbox-portal/./packages/redbox-core/types \
     /opt/redbox-portal/./packages/redbox-core/bin \
@@ -125,6 +132,9 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=5 \
 USER node
 
 RUN node --input-type=module -e "import assert from 'node:assert/strict'; import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); for (const id of ['@researchdatabox/redbox-core', '@researchdatabox/redbox-core/portal', '@researchdatabox/sails-hook-redbox-storage-mongo']) assert.equal((await import(id)).default, require(id), id); createRequire(require.resolve('@researchdatabox/redbox-core'))('@uppy/companion')"
+
+# Core loads the optional reporting adapter lazily after portal initialization.
+RUN node --input-type=module -e "import assert from 'node:assert/strict'; import { createMcpAdapter } from '@researchdatabox/redbox-mcp'; assert.equal(typeof createMcpAdapter, 'function')"
 
 CMD ["node", "app.mjs"]
 
@@ -213,6 +223,10 @@ RUN node --input-type=module -e "import assert from 'node:assert/strict'; import
 # This target includes build tools and runs as root for the existing mounted CI
 # workflows; release qualification separately exercises the node-user runtime.
 FROM builder AS test
+# Replace both copies so hashed production chunks cannot mask the test bundle.
+RUN rm -rf assets/angular/form .tmp/public/angular/form
+COPY --from=angular_test_builder /opt/redbox-portal/assets/angular/form ./assets/angular/form
+COPY --from=angular_test_builder /opt/redbox-portal/assets/angular/form ./.tmp/public/angular/form
 # Keep Angular tools in the test image for the mounted Playwright workflows.
 COPY --from=angular_builder /root/.nvm/versions/node /root/.nvm/versions/node
 COPY --from=angular_builder /opt/redbox-portal/angular ./angular
