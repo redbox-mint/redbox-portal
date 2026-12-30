@@ -109,6 +109,10 @@ describe('CheckboxWithDetailsComponent', () => {
       'text',
       'textarea',
     ]);
+    const detailLabels = inputs
+      .filter(input => input.type !== 'checkbox')
+      .map(input => document.getElementById(input.getAttribute('aria-labelledby')!)?.textContent?.trim());
+    expect(detailLabels).toEqual(['Volume — Tables', 'Volume — Images', 'Volume — Other', 'Describe — Other']);
     expect(new Set(Array.from(root.querySelectorAll('input[id], textarea[id]')).map(input => input.id)).size).toBe(
       root.querySelectorAll('input[id], textarea[id]').length
     );
