@@ -7,6 +7,12 @@ import { BrandingModel } from '../../model/storage/BrandingModel.js';
 import { referenceErrors, type ReferenceRequest, type ReferenceResult } from './reference.js';
 import { apiNoCacheHeaders, safeApiVersion } from '../apiResponses.js';
 import { jsonResult, referenceValue } from './reference.js';
+import { namedQueryRequestCaller } from './queryReads.js';
+import { NamedQueryParameterError } from '../../queries/namedQueryParameters.js';
+import { GraphqlNamedQueryExecutionError } from '../../services/named-query/graphql-execution.js';
+import { GraphqlNamedQueryInputError } from '../../services/named-query/graphql-input.js';
+import { GraphqlNamedQueryValidationError } from '../../services/named-query/graphql-validation.js';
+
 export interface FormVocabularyInput {
   readonly vocabulary: Pick<
     Vocabulary.VocabularyService,
@@ -54,6 +60,23 @@ export function formVocabularyFailure(
   action: string
 ): ReferenceResult {
   input.log.error('Form vocabulary lookup failed');
+  if (action === 'getRecords') {
+    if (error instanceof NamedQueryParameterError)
+      return referenceErrors(req, error.status, [{ code: 'invalid-query-params', detail: 'invalid-query-params' }]);
+    if (
+      error instanceof GraphqlNamedQueryExecutionError ||
+      error instanceof GraphqlNamedQueryValidationError ||
+      error instanceof GraphqlNamedQueryInputError
+    ) {
+      const status =
+        error instanceof GraphqlNamedQueryExecutionError
+          ? error.status
+          : error instanceof GraphqlNamedQueryInputError
+            ? 400
+            : 422;
+      return referenceErrors(req, status, [{ code: error.code, detail: error.code }]);
+    }
+  }
   const known = new Set([
     'query-vocab-not-configured',
     'service-lookup-not-configured',
@@ -177,7 +200,8 @@ export function getRecords(input: FormVocabularyInput, req: ReferenceRequest): P
       text(q.search),
       integer(q.start, 0),
       integer(q.rows, 25, 1),
-      user
+      user,
+      namedQueryRequestCaller(req)
     );
     return { data };
   });

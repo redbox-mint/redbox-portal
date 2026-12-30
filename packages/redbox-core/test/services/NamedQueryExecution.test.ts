@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
-import type { GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
+import { nothingLogger, type GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
+import { Services as Vocabulary } from '../../src/vocabulary/FormVocabulary.js';
+import { GraphqlNamedQueryConfig } from '../../src/queries/NamedQueries.js';
+import type { VocabQuery } from '../../src/config/vocab.config.js';
+import { formVocabularyFailure, getRecords, type FormVocabularyInput } from '../../src/http/actions/formVocabulary.js';
+import type { ReferenceRequest } from '../../src/http/actions/reference.js';
 import { gridHarness, gridCaller } from '../fixtures/record-grid.fixtures.js';
 import { metadataTypeName } from '../../src/record-graphql/renderer.js';
 import {
@@ -69,6 +74,111 @@ describe('GraphQL named query execution boundary', () => {
     rows: number | undefined = 25,
     caller = gridCaller
   ) => executeGraphqlNamedQuery(engine, input, params, gridCaller.brand, start, rows, caller);
+
+  describe('form vocabulary lookup', () => {
+    const actor = {
+      id: 'viewer',
+      username: 'viewer',
+      roles: [{ id: 'reader', name: 'Reader', brandId: gridCaller.brand.id }],
+    };
+    const request = (): ReferenceRequest => ({
+      context: { brand: gridCaller.brand, portal: gridCaller.portal, actor },
+      params: { queryId: 'plans' },
+      query: { apiVersion: '2.0', search: 'a', rows: '2', username: 'ignored', portal: 'ignored' },
+    });
+    const fixture = (overrides: Partial<VocabQuery> = {}) => {
+      const queries = namedQueryFixture({ recordGraphql: { ...engine, getBootstrapReadSchema: sinon.stub() } });
+      const getConfig = sinon.stub(queries, 'getNamedQueryConfig').resolves(new GraphqlNamedQueryConfig(definition()));
+      const plans: VocabQuery = {
+        querySource: 'database',
+        databaseQuery: { queryName: 'grid' },
+        queryField: { type: 'text', property: 'search' },
+        ...overrides,
+      };
+      const lookups = new Vocabulary.FormVocabulary({
+        config: { queries: { plans }, services: {}, external: {} },
+        log: nothingLogger,
+        queries,
+        search: { searchAdvanced: sinon.stub().throws() },
+        resolveLookup: () => undefined,
+      });
+      const input: FormVocabularyInput = {
+        log: nothingLogger,
+        lookups,
+        vocabulary: {
+          getByIdOrSlug: sinon.stub(),
+          getEntries: sinon.stub(),
+          getChildren: sinon.stub(),
+          expandPaths: sinon.stub(),
+        },
+        users: { findUsersWithName: sinon.stub() },
+      };
+      const lookup = (req: ReferenceRequest = request()) =>
+        getRecords(input, req).catch(error => formVocabularyFailure(input, req, error, 'getRecords'));
+      return { lookup, getConfig, lookups };
+    };
+    it('uses the authenticated actor and portal, respecting record visibility on every request', async () => {
+      const { lookup, getConfig } = fixture({ resultObjectMapping: {} });
+      const response = await lookup();
+      assert.equal(response.status, 200);
+      assert.equal(getConfig.firstCall.args[1], 'grid');
+      const caller: ReadCaller = engine.execute.firstCall.args[0];
+      assert.equal(caller.user.username, actor.username);
+      assert.equal(caller.brand.id, gridCaller.brand.id);
+      assert.equal(caller.portal, gridCaller.portal);
+      assert.deepEqual(
+        caller.roles.map(role => Reflect.get(role, 'id')),
+        ['reader']
+      );
+      assert.equal(engine.execute.firstCall.args[1].variables.search, 'a');
+      assert.equal((response.body as { data: { records: unknown[] } }).data.records.length, 2);
+      h.records.forEach(record => h.denied.add(record.redboxOid));
+      const denied = await lookup();
+      assert.equal(denied.status, 200);
+      assert.deepEqual((denied.body as { data: { records: unknown[] } }).data.records, []);
+    });
+    it('refuses anonymous and foreign-brand actors before resolving the named query', async () => {
+      const { lookup, getConfig, lookups } = fixture();
+      const req = request();
+      assert.equal((await lookup({ ...req, context: { ...req.context, actor: undefined } })).status, 401);
+      const foreign = { ...actor, roles: [{ id: 'admin', name: 'Admin', brandId: 'other' }] };
+      assert.equal((await lookup({ ...req, context: { ...req.context, actor: foreign } })).status, 403);
+      assert.equal(getConfig.called, false);
+      await assert.rejects(
+        lookups.findRecords('plans', gridCaller.brand, '', 0, 25, actor),
+        code('GRAPHQL_CONTEXT_REQUIRED', 401)
+      );
+      assert.equal(engine.getReadSchema.called, false);
+      assert.equal(engine.execute.called, false);
+    });
+    it('returns an empty first page for blank input and rejects offsets or invalid aliases without querying', async () => {
+      const req = request();
+      req.query.search = '  ';
+      const { lookup } = fixture();
+      assert.deepEqual((await lookup(req)).body, {
+        data: {
+          source: 'graphql',
+          records: [],
+          summary: { numFound: null, start: 0, page: 1 },
+          pagination: { mode: 'firstPage', hasNextPage: false },
+        },
+        meta: {},
+      });
+      req.query.start = '1';
+      assert.equal((await lookup(req)).status, 400);
+      const invalid = fixture({ queryField: { type: 'text', property: 'other' } });
+      const result = await invalid.lookup();
+      assert.equal(result.status, 422);
+      assert.deepEqual(result.body, {
+        errors: [{ code: 'GRAPHQL_LOOKUP_CONFIG_INVALID', detail: 'GRAPHQL_LOOKUP_CONFIG_INVALID' }],
+        meta: {},
+      });
+      const mapped = fixture({ resultObjectMapping: { oid: 'id' } });
+      assert.equal((await mapped.lookup()).status, 422);
+      assert.equal(engine.getReadSchema.called, false);
+      assert.equal(engine.execute.called, false);
+    });
+  });
 
   it('uses in-process Yoga with alias mappings, clamps pages and overrides operation paging defaults', async () => {
     for (const requested of [undefined, 25, 1000, 3]) {

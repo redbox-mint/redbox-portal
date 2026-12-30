@@ -85,14 +85,27 @@ for further pages and CSV.
 
 The form route `/:branding/:portal/query/vocab/:queryId` has a separate
 [adapter](../../packages/redbox-core/src/vocabulary/FormVocabulary.ts).
-It passes no GraphQL caller context. Keep `vocab.queries` aliases on database
-or Solr queries. For example, merge this alias into `vocab.queries` and use
-`sourceType: "namedQuery"` and `queryId: "planTitle"` on the form. The
+It runs GraphQL lookups as the authenticated user in the current brand and
+portal. The user needs a role in that brand and permission to view each
+returned record. Empty or whitespace-only searches return an empty first
+page without executing GraphQL.
+
+Set `sourceType: "namedQuery"` on the form and use the alias from
+`vocab.queries` as `queryId`. For a saved GraphQL lookup, keep
+`querySource: "database"` to resolve the named query by name. Set the text
+field's `property` to its `lookup.searchParameter` and leave
+`resultObjectMapping` unset. The saved query supplies the mappings.
+For example, `planOid` below uses the GraphQL example above. The
 [database seed](../resources/development/bootstrap-data/namedqueries/listRDMPRecords.json)
-accepts the search text as `title`.
+for `planTitle` accepts the search text as `title`.
 
 ```json
 {
+  "planOid": {
+    "querySource": "database",
+    "databaseQuery": {"queryName": "planByOid"},
+    "queryField": {"type": "text", "property": "search"}
+  },
   "planTitle": {
     "querySource": "database",
     "databaseQuery": {"queryName": "listRDMPRecords"},

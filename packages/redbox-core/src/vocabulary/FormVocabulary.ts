@@ -31,6 +31,8 @@ import _ from 'lodash';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { VocabConfig } from '../config/vocab.config.js';
 import type { Services as Queries } from '../queries/NamedQueries.js';
+import type { ReadCaller } from '../record-graphql/read-record.js';
+import { completeGraphqlCaller, GraphqlNamedQueryExecutionError } from '../services/named-query/graphql-execution.js';
 import axios = require('axios');
 
 export namespace Services {
@@ -73,7 +75,8 @@ export namespace Services {
       searchString: string,
       start: number,
       rows: number,
-      user: FormVocabularyUserContext
+      user: FormVocabularyUserContext,
+      caller?: ReadCaller
     ): Promise<Record<string, unknown> | Array<Record<string, unknown>>> {
       const normalizedSourceType = String(sourceType ?? '').trim();
       const queryConfig = this.input.config.queries?.[normalizedSourceType] as VocabQueryConfig | undefined;
@@ -100,14 +103,44 @@ export namespace Services {
             `Query vocabulary '${normalizedSourceType}' references unknown named query '${queryName}'.`
           );
         }
+        if (namedQueryConfig.source === 'graphql') {
+          if (!completeGraphqlCaller(caller, brand))
+            throw new GraphqlNamedQueryExecutionError('GRAPHQL_CONTEXT_REQUIRED', 401);
+          if (Object.keys(queryConfig.resultObjectMapping ?? {}).length)
+            throw new GraphqlNamedQueryExecutionError('GRAPHQL_VOCAB_MAPPING_UNSUPPORTED');
+          const lookup = namedQueryConfig.graphql.lookup;
+          if (
+            !lookup ||
+            queryConfig.queryField?.type !== 'text' ||
+            queryConfig.queryField.property !== lookup.searchParameter
+          )
+            throw new GraphqlNamedQueryExecutionError('GRAPHQL_LOOKUP_CONFIG_INVALID');
+          // Never turn empty form text into an unrestricted search. For nonempty
+          // text the executor validates schema and paging within its own deadline.
+          if (!searchString.trim()) {
+            if (start !== 0) throw new GraphqlNamedQueryExecutionError('GRAPHQL_OFFSET_UNSUPPORTED', 400);
+            if (!Number.isSafeInteger(rows) || rows < 1)
+              throw new GraphqlNamedQueryExecutionError('GRAPHQL_PAGE_INVALID', 400);
+            return {
+              source: 'graphql',
+              records: [],
+              summary: { numFound: null, start: 0, page: 1 },
+              pagination: { mode: 'firstPage', hasNextPage: false },
+            };
+          }
+        }
         const paramMap = this.buildNamedQueryParamMap(queryConfig, searchString, user);
         const dbResults = await this.input.queries.performNamedQueryFromConfig(
           namedQueryConfig,
           paramMap,
           brand,
           start,
-          rows
+          rows,
+          user,
+          undefined,
+          caller
         );
+        if (dbResults.source === 'graphql') return { ...dbResults };
         if (queryConfig.resultObjectMapping) {
           return this.getResultObjectMappings(dbResults as unknown as Record<string, unknown>, queryConfig);
         } else {
