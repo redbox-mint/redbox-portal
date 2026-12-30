@@ -2170,22 +2170,20 @@ describe('Figshare administration HTTP boundary', () => {
         expect(query('.alert-success h3').textContent).toContain('figshare-admin-outcome-confirm-publication-return');
         expect(content()).not.toContain('figshare-admin-outcome-confirm-publication-return-next');
         expect(content()).not.toContain('figshare-admin-return-queued');
-        http
-          .expectOne(url)
-          .flush({
-            data: {
-              ...data,
-              publish: null,
-              availableActions: ['inspect', 'resume', 'relink'],
-              actionBlocks: { ...data.actionBlocks, relink: null, [returnAction]: 'no_publication' },
-              summary: {
-                ...data.summary,
-                status: 'queued',
-                blockingReason: ready ? 'source_pending' : null,
-                nextAction: 'inspect',
-              },
+        http.expectOne(url).flush({
+          data: {
+            ...data,
+            publish: null,
+            availableActions: ['inspect', 'resume', 'relink'],
+            actionBlocks: { ...data.actionBlocks, relink: null, [returnAction]: 'no_publication' },
+            summary: {
+              ...data.summary,
+              status: 'queued',
+              blockingReason: ready ? 'source_pending' : null,
+              nextAction: 'inspect',
             },
-          });
+          },
+        });
         fixture.detectChanges();
         expect(query('.alert-success').textContent).toContain('figshare-admin-return-queued');
         expect(content()).not.toContain('figshare-admin-outcome-confirm-publication-return-next');

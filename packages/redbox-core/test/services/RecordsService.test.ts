@@ -17536,23 +17536,19 @@ describe('RecordsService', function () {
           workflowGuards: { initialStages: ['draft', 'reviewing'] },
         })
       );
-      collaborators.WorkflowStepsService.getFirst = sinon
-        .stub()
-        .returns(
-          of({
-            name: 'draft',
-            starting: true,
-            config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] } },
-          })
-        );
-      collaborators.WorkflowStepsService.get = sinon
-        .stub()
-        .returns(
-          of({
-            name: 'published',
-            config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'], transitionRoles: ['Admin'] } },
-          })
-        );
+      collaborators.WorkflowStepsService.getFirst = sinon.stub().returns(
+        of({
+          name: 'draft',
+          starting: true,
+          config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] } },
+        })
+      );
+      collaborators.WorkflowStepsService.get = sinon.stub().returns(
+        of({
+          name: 'published',
+          config: { authorization: { viewRoles: ['Admin'], editRoles: ['Admin'], transitionRoles: ['Admin'] } },
+        })
+      );
 
       expect(await RecordsService.hasCreateAccess(brand, user, [adminRole], 'guardedType', 'published')).to.equal(
         false

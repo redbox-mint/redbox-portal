@@ -38,8 +38,12 @@ import { Component, EventEmitter, Input, Output } from '@angular/core';
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-outline-secondary" (click)="cancel.emit()">
-              {{ 'admin-navigation-cancel' | i18next }}</button
-            ><button type="button" class="btn btn-primary" [disabled]="!valid" (click)="save.emit()">
+              {{ 'admin-navigation-cancel' | i18next }}</button><button
+              type="button"
+              class="btn btn-primary"
+              [disabled]="!valid"
+              (click)="save.emit()"
+            >
               {{ 'admin-navigation-apply' | i18next }}
             </button>
           </div>
