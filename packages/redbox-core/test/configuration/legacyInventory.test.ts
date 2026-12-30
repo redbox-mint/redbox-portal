@@ -1,13 +1,26 @@
 import { sourceDirectory } from '../support/source-paths.js';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { loadPortalConfiguration } from '../../src/configuration/portal.js';
 import { baselineConfigurationFixtures } from './legacyInventoryTypes.js';
 
 const evidence = resolve(sourceDirectory(import.meta.dirname), '../../../../test/fixtures/sails-retirement');
-const inventory = JSON.parse(readFileSync(resolve(evidence, 'configuration-inventory.json'), 'utf8'));
-const ledger = JSON.parse(readFileSync(resolve(evidence, 'configuration-acceptance.json'), 'utf8'));
+function readBaseline(file: string, sha256: string) {
+  const bytes = gunzipSync(readFileSync(resolve(evidence, file)));
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), sha256, file);
+  return JSON.parse(bytes.toString('utf8'));
+}
+const inventory = readBaseline(
+  'configuration-inventory.json.gz',
+  '8bce631364b05cdd32782ec2e003b7f0c14d361bb1f9b92c6d5f97d12cbee90a'
+);
+const ledger = readBaseline(
+  'configuration-acceptance.json.gz',
+  '8b5f20d38e26656df8ab8fe6b91787d5f821b272e2c0fa220a605b5bbafe4e96'
+);
 const env = { REDBOX_SESSION_SECRET: 'configuration-inventory-synthetic-secret' };
 const load = (config: Record<string, unknown>) =>
   loadPortalConfiguration({

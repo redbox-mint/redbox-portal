@@ -236,7 +236,7 @@ W/P/P/W/W/P order, **7,500 primary timed CRUD operations/backend**, plus identic
 warmup, service workloads and two retained-memory repetitions/process. Each
 preview generates **10,158 bytes** of actual CSS. No workload failure or logged
 persistence error occurs, including warmup/retention repetitions.
-[Raw samples and distributions](evidence/p5/operational.json),
+[Raw samples and distributions](../fixture-history/README.md#persistence "evidence/p5/operational.json"),
 [environment](evidence/p5/operational-environment.log),
 [bounded inputs](evidence/p5/harness/README.md).
 

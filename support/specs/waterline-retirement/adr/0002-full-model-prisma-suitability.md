@@ -26,8 +26,8 @@ renewed evidence, not an assumed gate opening.
 
 ## Evidence and new full-graph concerns
 
-[Inventory](../evidence/inventory.json) allocates 40 core + 6 storage declarations exactly once.
-[Actual Sails/Waterline capture](../evidence/waterline-mongo8.ejson) loads those sources on isolated standalone MongoDB
+[Inventory](../../fixture-history/README.md#persistence "../evidence/inventory.json") allocates 40 core + 6 storage declarations exactly once.
+[Actual Sails/Waterline capture](../../fixture-history/README.md#persistence "../evidence/waterline-mongo8.ejson") loads those sources on isolated standalone MongoDB
 8.0.34/FCV 8.0; mappings, defaults, callbacks, raw documents/BSON types and safe-mode indexes are observed separately
 from source index intent. It discovers generated `role_users__user_roles` **and `archive`**, so the declared 46 are not
 the entire generated persistence surface. Private institution hooks/stored queries/historical archive data remain

@@ -4,6 +4,7 @@ const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
+const { gunzipSync } = require('node:zlib');
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 function grep(...args) {
   try {
@@ -41,6 +42,11 @@ const forbidden = name => {
     leaf.startsWith('waterline-')
   );
 };
+// Git's text search skips binary data. Include exactly these two historical JSON inputs in both modes.
+const compressedFixtures = new Set([
+  'test/fixtures/sails-retirement/configuration-inventory.json.gz',
+  'test/fixtures/sails-retirement/configuration-acceptance.json.gz',
+]);
 let files, read;
 if (!tree) {
   files = git('ls-tree', '-r', '--name-only', commit).trim().split('\n');
@@ -55,7 +61,9 @@ if (!tree) {
       '.'
     ).map(file => file.slice(commit.length + 1))
   );
-  files = files.filter(file => candidates.has(file) || /package(?:-lock)?\.json$/.test(file));
+  files = files.filter(
+    file => compressedFixtures.has(file) || candidates.has(file) || /package(?:-lock)?\.json$/.test(file)
+  );
   read = file => git('show', `${commit}:${file}`);
 } else {
   files = [];
@@ -92,7 +100,8 @@ if (!tree) {
             } else if (!entry.startsWith('.')) inspectPackage(installed, name + '/' + entry);
           }
         } else walk(full, name);
-      } else if (/\.(?:[cm]?js|tsx?|json|hbs|sh|ya?ml|ejs|template)$/.test(name)) files.push(name);
+      } else if (compressedFixtures.has(name) || /\.(?:[cm]?js|tsx?|json|hbs|sh|ya?ml|ejs|template)$/.test(name))
+        files.push(name);
     }
   }
   function manifests(directory, relative) {
@@ -132,25 +141,26 @@ const wsuConversionNames = {
 };
 // These permanent JSON inputs contain historical source data, never executable code.
 const dataFixtures = new Set([
-  'test/fixtures/sails-retirement/configuration-inventory.json',
-  'test/fixtures/sails-retirement/configuration-acceptance.json',
-  'test/fixtures/sails-retirement/http-acceptance.json',
   'test/fixtures/sails-retirement/released-v5-upgrade-fixture.json',
-  'test/fixtures/sails-retirement/released-v5-p4-results.json',
   'support/tooling/sails-retirement/source-inventory.json',
 ]);
 const doc = file => /(^|\/)(?:support\/(?:specs|wiki|docs)\/|skills\/)/.test(file) || /\.md(?:\.hbs)?$/.test(file);
 for (const file of files) {
-  const source = read(file);
-  if (dataFixtures.has(file)) {
+  if (dataFixtures.has(file) || compressedFixtures.has(file)) {
     try {
-      JSON.parse(source);
+      if (compressedFixtures.has(file)) {
+        const bytes = tree
+          ? fs.readFileSync(path.join(tree, file))
+          : execFileSync('git', ['show', commit + ':' + file], { maxBuffer: 64 * 1024 * 1024 });
+        JSON.parse(gunzipSync(bytes).toString('utf8'));
+      } else JSON.parse(read(file));
       classified.push({ file, reason: 'Parsed historical JSON fixture data; no executable source is exempted' });
     } catch {
       violations.push({ file, reason: 'Historical data fixture must remain valid JSON' });
     }
     continue;
   }
+  const source = read(file);
   if (/package\.json$/.test(file)) {
     const pkg = JSON.parse(source);
     // Only owned manifests must pin declared dependencies. Third-party manifests are not rewritten.

@@ -4,10 +4,10 @@ Reviewed 2026-10-19 against production source `441d87304cbb820ead569a9fcab405f11
 assessment. Security/domain/operations agreement is **pending**, so P0.5 remains unchecked. Source behavior is
 distinguished from the programme's stronger required atomic units. No transaction or recovery guarantee was added in P0.
 
-The complete lexical transaction call list is in [inventory.json](inventory.json) (`surfaces.transaction`); precisely
+The complete lexical transaction call list is in [inventory.json](../../fixture-history/README.md#persistence "inventory.json") (`surfaces.transaction`); precisely
 four services import TransactionUtils.
 [TransactionUtils](../../../../packages/redbox-core/src/utilities/TransactionUtils.ts) tries the adapter, catches its
-unsupported-transaction error, then runs once without a connection. The [real capture](waterline-mongo8.ejson) proves
+unsupported-transaction error, then runs once without a connection. The [real capture](../../fixture-history/README.md#persistence "waterline-mongo8.ejson") proves
 this path: warning, undefined connection, injected second-step failure and retained first write. This is evidence of
 partial execution, never rollback evidence.
 

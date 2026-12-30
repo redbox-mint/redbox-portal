@@ -23,7 +23,7 @@ R_SOURCE_COMMIT=cb874201e2c0215c003ae0a78a4ca637a4e789dc \
 The runner uses a random loopback port and removes only its returned container
 and anonymous volumes. No existing container or institution database is used.
 [Actual loaded mappings, raw writes and query inventory](evidence/p3-r/spike.txt)
-renew the [P0 physical capture](evidence/waterline-mongo8.ejson).
+renew the [P0 physical capture](../fixture-history/README.md#persistence "evidence/waterline-mongo8.ejson").
 
 All eight identities and association references are physical BSON ObjectIds,
 with string-facing IDs and ISO string timestamps. Optional strings default to

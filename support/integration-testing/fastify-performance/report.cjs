@@ -202,7 +202,7 @@ function buildReport(root, { rawRoot = root, saveResources = false, verifyRaw = 
 if (require.main === module) {
   const args = process.argv.slice(2);
   const root = path.resolve(
-    args[0] && !args[0].startsWith('--') ? args.shift() : 'support/specs/fastify-migration/evidence/FM-007-data'
+    args[0] && !args[0].startsWith('--') ? args.shift() : process.env.FM007_OUTPUT || '.tmp/fastify-performance'
   );
   const options = {};
   while (args.length) {

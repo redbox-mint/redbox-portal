@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { test } = require('node:test');
+const { gzipSync } = require('node:zlib');
 const auditor = path.resolve(__dirname, '../../support/tooling/sails-retirement/retirement-closure.cjs');
 
 for (const [label, source, count] of [
@@ -231,8 +232,18 @@ for (const [label, suffix, count] of [
   });
 }
 for (const [label, filename, source, count] of [
-  ['historical JSON', 'configuration-inventory.json', JSON.stringify({ baseline: 'sails.config.appUrl' }), 0],
-  ['invalid JSON', 'configuration-inventory.json', 'sails.lift();', 1],
+  ['historical JSON', 'released-v5-upgrade-fixture.json', JSON.stringify({ baseline: 'sails.config.appUrl' }), 0],
+  ['invalid JSON', 'released-v5-upgrade-fixture.json', 'sails.lift();', 1],
+  ['compressed inventory', 'configuration-inventory.json.gz', gzipSync('{"baseline":"sails.config.appUrl"}'), 0],
+  ['compressed ledger', 'configuration-acceptance.json.gz', gzipSync('{"baseline":"sails.config.appUrl"}'), 0],
+  ['invalid compressed JSON', 'configuration-inventory.json.gz', gzipSync('sails.lift();'), 1],
+  ['invalid gzip', 'configuration-acceptance.json.gz', 'sails.lift();', 1],
+  ...['configuration-inventory', 'configuration-acceptance', 'released-v5-p4-results', 'http-acceptance'].map(name => [
+    'retired path ' + name,
+    name + '.json',
+    '{"baseline":"sails.config.appUrl"}',
+    1,
+  ]),
   ['adjacent executable', 'fixture.cjs', 'sails.lift();', 1],
 ]) {
   test(`retirement audit checks permanent fixture ${label}`, () => {
