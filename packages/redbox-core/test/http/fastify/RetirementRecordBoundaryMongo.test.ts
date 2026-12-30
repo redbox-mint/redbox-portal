@@ -36,7 +36,13 @@ describe('Multipart conflict recovery isolates tenant records on the production 
         const observe = sinon.createSandbox();
         const oid = 'reference-record';
         try {
+          // The seed tombstone submits a Solr delete in the background. A queue drain
+          // can only see jobs once their MongoDB insert has finished.
+          const submissions = observe.spy(f.data.queue.get(), 'now');
           await seedMutationState(f, await session(f));
+          await Promise.all(submissions.returnValues);
+          submissions.restore();
+          await settleMutationWork(f);
           await getReferenceRepositories(f.owner).recordTypes.reviseDefinition('000000000000000000000021', {
             concurrentModification: { mode: 'strict' },
           });

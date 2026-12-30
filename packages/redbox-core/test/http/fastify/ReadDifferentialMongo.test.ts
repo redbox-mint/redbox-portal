@@ -289,10 +289,20 @@ describe(actorRefusalSuite, function () {
             assert(values && values.length === modes.length);
             // The newer harvest endpoints use the same controller and actor policy as listRuns.
             const contract = ['listRunChunks', 'getStatistics'].includes(route.action) ? listHarvestRunsRoute : route;
-            assertProductionContract('read-actor', id(profile, contract, subject, version), values[0]);
-
             const actorGuardReached =
               profile === 'reduced-query' || (profile === 'reduced-report' && route.controller === 'ReportController');
+            const contractId = id(profile, contract, subject, version);
+            if (actorGuardReached && route.action === 'previewConfig' && subject === 'missing-actor') {
+              // Report preview now uses the editor's no-store policy even on a denial.
+              // Earlier authentication and CSRF refusals retain their original headers.
+              const expected = golden('read-actor', contractId) as Wire;
+              assert.equal(expected.headers['cache-control'], 'no-cache, private');
+              assert.deepEqual(values[0], {
+                ...expected,
+                headers: { ...expected.headers, 'cache-control': 'no-store' },
+              });
+            } else assertProductionContract('read-actor', contractId, values[0]);
+
             if (actorGuardReached && (route.method === 'get' || subject === 'missing-actor')) {
               assert.equal(values[0].status, 403);
               assert.equal(
@@ -885,6 +895,94 @@ function withViewerMetadata(route: Route, scenario: Scenario, expected: Wire): W
   };
 }
 
+// Keep the archived rows and model only the editor contract added since the capture.
+// Policy, CSRF and parser refusals never reach the preview service.
+function reportPreviewExpectation(scenario: Scenario, expected: Wire): Wire {
+  const previewInput = scenario.conversion || scenario.defaults;
+  if (expected.status !== 200 && expected.status !== 500 && !previewInput && !scenario.refusal) return expected;
+  const envelope = JSON.parse(expected.text);
+  const original = envelope.data ?? envelope;
+  const v2 = !!(envelope.data || envelope.errors);
+  const missing =
+    scenario.defaults?.configuration === 'required' && ['empty', 'omitted'].includes(scenario.defaults.input);
+  let status = expected.status;
+  let text = expected.text;
+  if (scenario.conversion?.outcome === 'refused') {
+    assert.equal(status, 400);
+    status = 422;
+    const code = 'PREVIEW_UNSAFE_QUERY';
+    text = JSON.stringify(v2 ? { errors: [{ code, detail: code }], meta: {} } : { message: code, details: '' });
+  } else if (missing || status === 200) {
+    if (missing) assert.equal(status, 500);
+    status = 200;
+    const result = missing ? { total: 0, pageNum: 1, recordsPerPage: 0, records: [], success: false } : original;
+    const diagnostics = missing
+      ? [
+          {
+            code: 'PREVIEW_UNSAFE_DEFINITION',
+            field: 'parameters.term',
+            reason: 'This query requires a preview parameter.',
+            severity: 'error',
+            line: 0,
+            column: 0,
+          },
+        ]
+      : previewInput
+        ? []
+        : ['oid', 'title'].map(field => ({
+            code: 'UNKNOWN_FIELD',
+            field: 'resultObjectMapping.' + field,
+            reason: 'The selected guidance does not describe this path. Custom fields remain supported.',
+            severity: 'warning',
+            line: 0,
+            column: 0,
+          }));
+    const data = {
+      deadlineEnforced: true,
+      ...result,
+      valid: !missing,
+      diagnostics,
+      renderedRows: result.records.map(({ title }: { title: string }) => ({
+        cells: previewInput ? [{ untrustedDisplayHtml: title, export: title }] : [],
+      })),
+      truncated: false,
+      truncationReasons: [],
+      limits: { rows: 100, responseBytes: 524288, inputBytes: 131072, timeMs: 5000 },
+    };
+    text = JSON.stringify(v2 ? { data, meta: {} } : data);
+  } else if (original.status === false) {
+    // Browser previews now use the same error envelope as API previews.
+    const message = original.message;
+    text = JSON.stringify(v2 ? { errors: [{ detail: message }], meta: {} } : { message, details: '' });
+  }
+  return {
+    ...expected,
+    status,
+    headers: {
+      ...expected.headers,
+      'cache-control': 'no-store',
+      'content-length': String(
+        Number(expected.headers['content-length']) + Buffer.byteLength(text) - Buffer.byteLength(expected.text)
+      ),
+    },
+    text,
+  };
+}
+
+function reportSchemaRefusal(route: Route, scenario: Scenario) {
+  if (route.controller !== 'ReportController' || !['get', 'getResults', 'downloadCSV'].includes(route.action))
+    return undefined;
+  if (scenario.name === 'nested-scalars')
+    return { message: 'query.name', details: 'Invalid input: expected string, received array' };
+  if (route.action === 'get') return undefined;
+  if (scenario.name === 'nested-pagination' || scenario.name === 'duplicate-pagination') {
+    const type = scenario.name === 'nested-pagination' ? 'object' : 'array';
+    const message = 'Invalid input: expected string, received ' + type;
+    return { message: message + ' | ' + message, details: '' };
+  }
+  return undefined;
+}
+
 const readSuiteTitle = 'FM-024 production record/query/schema differential over raw HTTP';
 const readCaseTitle = (route: { controller: string; action: string; path: string }, scenario: { name: string }) =>
   `${route.controller}.${route.action} ${route.path} ${scenario.name}`;
@@ -937,6 +1035,17 @@ describe(readSuiteTitle, function () {
           declarations: recordQueryReadDeclarations,
           configuration: {
             api: { max_requests: 3 },
+            // This suite reads the same pending event across many routes. A real
+            // retry sweep marks it ignored when no destinations are configured.
+            agendaQueue: {
+              options: { processEvery: '0.05 seconds' },
+              jobs: {
+                'SiemForwardingService-RetryFailedDeliveries': {
+                  fnName: 'siemforwardingservice.retryFailedDeliveries',
+                  schedule: { method: 'every', intervalOrSchedule: '1 day', opts: { skipImmediate: true } },
+                },
+              },
+            },
             record: {
               search: { returnFields: ['id', 'full_text', 'date_object_modified'], maxRecordsPerPage: 4 },
               contextVariables: {},
@@ -1144,7 +1253,8 @@ describe(readSuiteTitle, function () {
         const effects = schemaEffects.get(key(route, scenario));
         if (effects) assertNoObservedEffects(effects);
         assert(values?.[0], JSON.stringify(modes.map(mode => [mode, failures.get(mode + ':' + key(route, scenario))])));
-        const refusal = route.action === 'executeNamedQuery' && namedQueryValidation(scenario);
+        const refusal =
+          route.action === 'executeNamedQuery' ? namedQueryValidation(scenario) : reportSchemaRefusal(route, scenario);
         if (refusal) {
           const text = JSON.stringify(refusal);
           assert.deepEqual(values[0], {
@@ -1162,7 +1272,14 @@ describe(readSuiteTitle, function () {
           });
           return;
         }
-        if (route.action === 'getStatistics') {
+        if (route.action === 'previewConfig') {
+          const expected = golden('read', key(route, scenario)) as Wire;
+          assert.deepEqual(values[0], reportPreviewExpectation(scenario, expected));
+        } else if (route.action === 'getRecordList' && scenario.name === 'malicious-filter') {
+          const expected = golden('read', key(route, scenario)) as Wire;
+          assert.equal(expected.text, '{"message":"Invalid filter field.","details":""}');
+          assert.deepEqual(values[0], { ...expected, text: '{"message":"Invalid filter fields","details":""}' });
+        } else if (route.action === 'getStatistics') {
           // The authenticated summary uses the same policy and version envelopes
           // as listRuns. It accepts no filters, and the sole seeded run is old
           // and has no completion timestamp.
@@ -1228,8 +1345,9 @@ describe(readSuiteTitle, function () {
         if (scenario.conversion) {
           assert(values[0]);
           if (scenario.conversion.outcome === 'refused') {
-            assert.equal(values[0].status, 400, values[0].text);
-            assert.match(values[0].text, /parameter/);
+            const preview = route.action === 'previewConfig';
+            assert.equal(values[0].status, preview ? 422 : 400, values[0].text);
+            assert.match(values[0].text, preview ? /PREVIEW_UNSAFE_QUERY/ : /parameter/);
             assert.equal(values[0].headers['content-disposition'], undefined);
             return;
           }
@@ -1268,8 +1386,12 @@ describe(readSuiteTitle, function () {
           // undefined. Direct named-query requests preserve the empty string.
           const omitted = input === 'omitted' || (report && input === 'empty');
           const refused = input === 'operator' || (omitted && configuration === 'required');
-          // Injection is the only changed contract. Ordinary required failures
-          // retain each original report/API error envelope and status.
+          if (route.action === 'previewConfig' && omitted && configuration === 'required') {
+            assert.equal(values[0].status, 200);
+            const body = JSON.parse(values[0].text);
+            assert.equal((body.data ?? body).valid, false);
+            return;
+          }
           const status =
             input === 'operator'
               ? 400

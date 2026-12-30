@@ -84,6 +84,7 @@ export async function installedPilot(options: { integrated?: boolean; observeCom
       'agenda-sqs-backend',
       'raido',
       'rva-registry',
+      'redbox-prisma-postgres',
       'redbox-core',
       'sails-hook-redbox-storage-mongo',
     ];
