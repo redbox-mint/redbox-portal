@@ -135,7 +135,7 @@ export function runtimeInput(): ReportingRuntimeInput {
     log: nothingLogger,
     registry: makeRegistry(),
     sources: {
-      forms: new Forms({ log: nothingLogger } as FormsInput),
+      forms: new Forms({ log: nothingLogger, config: {} } as FormsInput),
       types: {} as ReportingRuntimeInput['sources']['types'],
       workflows: {} as ReportingRuntimeInput['sources']['workflows'],
     },

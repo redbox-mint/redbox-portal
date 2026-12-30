@@ -39,9 +39,12 @@ SQL
 
 port=$(docker port "$container" 5432/tcp | cut -d: -f2)
 export REDBOX_PRISMA_POSTGRESQL_TEST_URL="postgresql://postgres:${password}@127.0.0.1:${port}/redbox_prisma_test"
-unset HARVEST_MONGO_TEST_URL HTTP_PILOT_TEST_MONGO_URL
+unset HARVEST_MONGO_TEST_URL HTTP_PILOT_TEST_MONGO_URL REDBOX_REPORTING_MONGO_URL
+export REDBOX_REQUIRED_SUITES=postgresql
 timeout 180s ../../node_modules/.bin/mocha --no-config --fail-zero --exit --require chai \
   --require ./dist-test/redbox-core/test/setup.js \
+  --require ../../support/build/required-suites.cjs \
+  dist-test/redbox-core/test/reporting/ReportingPersistence.test.js \
   dist-test/redbox-core/test/integration/HarvestHistoryRetention.test.js \
   dist-test/redbox-core/test/integration/ExportJobs.test.js \
   dist-test/redbox-core/test/integration/GenerationPersistence.test.js dist-test/redbox-core/test/integration/NamedQueryStorage.test.js dist-test/redbox-core/test/integration/ConfiguredDefinitions.test.js dist-test/redbox-core/test/integration/RecordCollectionStorage.test.js \

@@ -46,6 +46,9 @@ jobs:
           name: Verify release image audits block publication
           command: bash support/build/docker-publish-closure.test.sh
       - run:
+          name: Test Docker workspace archive verification
+          command: node --test support/build/docker-test-handoff.test.cjs support/build/required-suites.test.cjs
+      - run:
           name: Test Angular bundle stats accounting
           command: node --test support/build/angular-bundle-stats.test.cjs
       - run:
@@ -87,14 +90,15 @@ jobs:
       - run:
           name: Save Docker image
           command: |
-            mkdir -p /tmp/docker-images
-            docker save -o /tmp/docker-images/redbox-portal-test.tar redbox-portal:test
-            docker save -o /tmp/docker-images/redbox-portal-runtime.tar redbox-portal:runtime
+            bash support/build/docker-test-handoff.sh publish test
+            bash support/build/docker-test-handoff.sh publish runtime
       - persist_to_workspace:
           root: /tmp
           paths:
             - docker-images/redbox-portal-test.tar
+            - docker-images/redbox-portal-test.tar.sha256
             - docker-images/redbox-portal-runtime.tar
+            - docker-images/redbox-portal-runtime.tar.sha256
   generate-api-docs:
     docker:
       - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
@@ -194,12 +198,12 @@ jobs:
       - run:
           name: Save Docker image
           command: |
-            mkdir -p /tmp/docker-images
-            docker save -o /tmp/docker-images/redbox-portal-runtime-pdfgen-test.tar redbox-portal:runtime-pdfgen-test
+            bash support/build/docker-test-handoff.sh publish runtime-pdfgen-test
       - persist_to_workspace:
           root: /tmp
           paths:
             - docker-images/redbox-portal-runtime-pdfgen-test.tar
+            - docker-images/redbox-portal-runtime-pdfgen-test.tar.sha256
   test-bruno-general:
     machine:
       image: ubuntu-2404:current
@@ -225,7 +229,7 @@ jobs:
           at: /tmp
       - run:
           name: Load Docker image
-          command: docker load -i /tmp/docker-images/redbox-portal-test.tar
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -313,7 +317,7 @@ jobs:
           at: /tmp
       - run:
           name: Load Docker image
-          command: docker load -i /tmp/docker-images/redbox-portal-test.tar
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -373,7 +377,7 @@ jobs:
           at: /tmp
       - run:
           name: Load Docker image
-          command: docker load -i /tmp/docker-images/redbox-portal-test.tar
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -433,7 +437,7 @@ jobs:
           at: /tmp
       - run:
           name: Load Docker image
-          command: docker load -i /tmp/docker-images/redbox-portal-test.tar
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -515,7 +519,7 @@ jobs:
           at: /tmp
       - run:
           name: Load Docker image
-          command: docker load -i /tmp/docker-images/redbox-portal-test.tar
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -659,6 +663,7 @@ jobs:
     resource_class: large
     environment:
       FIGSHARE_TEST_MONGO_URI: mongodb://127.0.0.1:27028
+      REDBOX_REPORTING_MONGO_URL: mongodb://127.0.0.1:27028
       HARVEST_MONGO_TEST_URL: mongodb://127.0.0.1:27028
       NAMED_QUERY_TEST_MONGO_URL: mongodb://127.0.0.1:27028
       SIEM_TEST_MONGO_URL: mongodb://127.0.0.1:27028
@@ -707,6 +712,30 @@ jobs:
       - run:
           name: Verify record-contract coverage
           command: nvm install && npm run test:record-contracts
+      - restore_cache:
+          keys:
+            - &figshareVerifierCache v1-figshare-verifier-{{ arch }}-{{ checksum "support/figshare/models/verify.sh" }}-{{ checksum "support/figshare/models/package-lock.json" }}
+      - run:
+          name: Verify Figshare recovery, progress and negative controls
+          command: |
+            export PATH="/usr/lib/jvm/java-21-openjdk-amd64/bin:$PATH"
+            if ! java -version 2>&1 | grep -q 'version "21\.'; then
+              sudo apt-get update -qq
+              sudo apt-get install -y openjdk-21-jre-headless
+            fi
+            nvm use
+            cd support/figshare/models
+            npm ci --ignore-scripts --no-audit
+            npm test
+      - save_cache:
+          key: *figshareVerifierCache
+          paths:
+            - ~/.cache/figshare-model
+      - run:
+          name: Verify MCP against the MongoDB reporting provider
+          command: |
+            nvm use
+            REDBOX_REQUIRED_SUITES=mcp npm --workspace packages/redbox-mcp test -- --require ../../support/build/required-suites.cjs
       - run:
           name: Run Mocha tests with coverage
           no_output_timeout: 30m
@@ -715,11 +744,12 @@ jobs:
             mkdir -p support/junit .tmp
             export FM043_AUTHORIZATION_REPORT="$PWD/.tmp/authorization-passes.json"
             nvm install && npm run test:compile
+            export REDBOX_REQUIRED_SUITES=core
             timeout 5400s npx c8 --all --src dist-test/redbox-core/src --include 'dist-test/redbox-core/src/**/*.js' \
               --report-dir ./coverage/redbox-core --reporter=lcov --merge-async --exclude-after-remap=false \
               --temp-directory ./coverage/.v8-redbox-core \
               npx mocha --config .mocharc.cjs --reporter ../../support/tooling/fastify-retirement/authorization-reporter.cjs \
-                --exit
+                --require ../../support/build/required-suites.cjs --exit
       - run:
           name: Show test MongoDB state on failure
           when: on_fail
@@ -755,7 +785,7 @@ jobs:
           no_output_timeout: 10m
           command: nvm install && npm --prefix packages/redbox-core run test:persistence
       - run:
-          name: Verify background jobs on isolated PostgreSQL
+          name: Verify background jobs and reporting on isolated PostgreSQL
           no_output_timeout: 10m
           command: nvm use && bash packages/redbox-core/test/persistence/postgresql-jobs.sh
       - run:
@@ -787,6 +817,21 @@ jobs:
                       --file dist-test/redbox-core/test/http/fastify/authenticationDifferential.test.js \
                       --file dist-test/redbox-core/test/http/fastify/G2Mongo.test.js \
                       --file dist-test/redbox-core/test/http/fastify/rawBoundaryReconciliation.test.js
+  explore-figshare:
+    docker:
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
+    steps:
+      - checkout
+      - run:
+          name: Explore Figshare schedules with a rotating seed
+          command: |
+            cd support/figshare/models
+            npm ci --ignore-scripts --no-audit
+            seed=$(date -u +%Y%m%d)
+            echo "Figshare schedule seed $seed"
+            for model in Cleanup Handover Preview Publish Recovery; do
+              ./node_modules/.bin/quint run "$model.qnt" --backend=typescript --seed="$seed" --invariant=safe --max-samples=1000 --verbosity=1
+            done
   test-redbox-core-authorization-witnesses:
     # Real-service authorization witnesses that the core Mocha config always skips.
     # They run in parallel with test-redbox-core; check-authorization-coverage
@@ -1032,13 +1077,14 @@ jobs:
       - run:
           name: Start MongoDB for storage tests
           command: |
-            docker run -d --name storage-test-mongo -p 127.0.0.1:27017:27017 mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+            docker run -d --name storage-test-mongo --ulimit nofile=64000:64000 -p 127.0.0.1:27017:27017 mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
             for attempt in $(seq 1 30); do
               if docker exec storage-test-mongo mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'; then
                 exit 0
               fi
               sleep 2
             done
+            docker logs --tail 200 storage-test-mongo
             exit 1
       - restore_cache:
           keys:
@@ -1063,7 +1109,7 @@ jobs:
           command: |
             nvm install
             cd ./packages/sails-hook-redbox-storage-mongo
-            npm run test:coverage
+            REDBOX_REQUIRED_SUITES=storage npm run test:coverage -- --require ../../support/build/required-suites.cjs
       - run:
           name: Upload storage-mongo code coverage
           command: |
@@ -1213,7 +1259,7 @@ jobs:
       - run:
           name: Publish amd64 runtime image
           command: |
-            docker load -i /tmp/docker-images/redbox-portal-runtime.tar
+            bash support/build/docker-test-handoff.sh receive runtime
             echo "${DOCKER_PASS}" | docker login --username "${DOCKER_USER}" --password-stdin
             source support/build/docker-build-vars.sh
             docker tag redbox-portal:runtime "${REPO}:${DEPLOY_TAG}-amd64"
@@ -1306,7 +1352,7 @@ jobs:
       - run:
           name: Load and push pdfgen image
           command: |
-            docker load -i /tmp/docker-images/redbox-portal-runtime-pdfgen-test.tar
+            bash support/build/docker-test-handoff.sh receive runtime-pdfgen-test
             echo "${DOCKER_PASS}" | docker login --username "${DOCKER_USER}" --password-stdin
             source support/build/docker-build-vars.sh
 
@@ -1481,6 +1527,15 @@ parameters:
       - manual
     default: none
 workflows:
+  weekly_figshare:
+    triggers:
+      - schedule:
+          cron: '17 16 * * 6'
+          filters:
+            branches:
+              only: develop
+    jobs:
+      - explore-figshare
   build_test_gendocs_and_deploy:
     when:
       and:
