@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
+import rateLimit from '@fastify/rate-limit';
 import fastify from 'fastify';
 import { compressPublicResponse } from '../../../src/http/fastify/responseCompression.js';
 import { sendAssetFile } from '../../../src/http/fastify/assets.js';
@@ -19,23 +20,15 @@ describe('Opt-in native response compression', () => {
     const file = join(directory, 'app.js');
     await writeFile(file, bytes);
     app.addHook('onSend', compressPublicResponse);
-    // Bound file access over the lifetime of this injection-only server, including HEAD and range requests.
-    let fileRequests = 0;
+    await app.register(rateLimit, { global: false });
     for (const [url, compress] of [
       ['/asset', true],
       ['/identity', false],
     ] as const) {
-      app.route({
-        method: 'GET',
-        url,
-        onRequest: async (_request, reply) => {
-          if (++fileRequests > 16) return reply.code(429).send();
-        },
-        handler: async (request, reply) => {
-          if (compress) reply.header('Cache-Control', 'public, immutable');
-          await sendAssetFile(request, reply, file, compress);
-          return reply;
-        },
+      app.get(url, { config: { rateLimit: { max: 16, timeWindow: 60_000 } } }, async (request, reply) => {
+        if (compress) reply.header('Cache-Control', 'public, immutable');
+        await sendAssetFile(request, reply, file, compress);
+        return reply;
       });
     }
     app.get('/sample/:kind', async (request, reply) => {
@@ -132,6 +125,13 @@ describe('Opt-in native response compression', () => {
       assert.equal(result.headers.vary, 'Origin, Accept-Encoding');
     }
   });
+  it('limits repeated static file reads independently of other clients', async () => {
+    const options = { url: '/asset', remoteAddress: '192.0.2.1' };
+    for (let i = 0; i < 16; i++) assert.equal((await app.inject(options)).statusCode, 200);
+    assert.equal((await app.inject(options)).statusCode, 429);
+    assert.equal((await app.inject({ url: '/asset' })).statusCode, 200);
+  });
+
   it('preserves static opt-out, byte ranges, freshness and HEAD', async () => {
     const headers = { 'accept-encoding': 'gzip' };
     const disabled = await app.inject({ url: '/identity', headers });

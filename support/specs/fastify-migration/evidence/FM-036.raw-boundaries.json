@@ -1,5 +1,5 @@
 {
-  "expandedSha256": "6c6f77c2541fbc114d33002df2689c6ff68a85c840015a6a6d9907550e59634c",
+  "expandedSha256": "afda0f9a7b452c54e6cda1e40f43b2539931587d7b724f512e1409d7b58d0551",
   "schema": 5,
   "scope": "Structural stream/emitter discovery in all core src/http/** and src/storage/**; supplemental canonical transport/timer discovery throughout core src; package tsconfig; no operation allowlist or callee suppression",
   "discoveryContract": {
@@ -17170,11 +17170,12 @@
       ]
     },
     "packages/redbox-core/test/http/fastify/exportJobs.test.ts": {
-      "sha256": "32cef498be3f952787f6e0db82e0549f664b5ffd9337c2c49629b0fa853f939c",
+      "sha256": "ee1be647ecb7f716a58a9d1c7df92d648b1fe0acbaaefbe83fe87b46838192c7",
       "cases": [
-        {"line":125,"title":"'queues a CSV for the authenticated scope and serves the v1 and v2 job representations'"},
-        {"line":154,"title":"'requires CSRF, a UUID and local Admin access for cancellation'"},
-        {"line":173,"title":"'delivers a bounded CSV attachment and returns safe job errors'"}
+        {"line":122,"title":"'limits repeated job requests before creating another export'"},
+        {"line":134,"title":"'queues a CSV for the authenticated scope and serves the v1 and v2 job representations'"},
+        {"line":163,"title":"'requires CSRF, a UUID and local Admin access for cancellation'"},
+        {"line":182,"title":"'delivers a bounded CSV attachment and returns safe job errors'"}
       ]
     },
     "packages/redbox-core/test/http/fastify/formConfig.test.ts": {
@@ -17251,10 +17252,11 @@
       ]
     },
     "packages/redbox-core/test/http/fastify/responseCompression.test.ts": {
-      "sha256": "eefd0ae5a6b7ffeb4dfa15da9496c5508e5e95612c1b33738d30766aaefb97d9",
+      "sha256": "b75ee34a01ded2e49c16336b902dab6957d74fa644088bde26d338d1e0934608",
       "cases": [
-        {"line":112,"title":"'negotiates ' + encoding + ' for public text, buffers and static files'"},
-        {"line":124,"title":"'honours quality values and identity while keeping negotiation visible to caches'"},
+        {"line":105,"title":"'negotiates ' + encoding + ' for public text, buffers and static files'"},
+        {"line":117,"title":"'honours quality values and identity while keeping negotiation visible to caches'"},
+        {"line":128,"title":"'limits repeated static file reads independently of other clients'"},
         {"line":135,"title":"'preserves static opt-out, byte ranges, freshness and HEAD'"},
         {"line":153,"title":"'leaves private, conditional, streamed and out-of-bounds responses untouched'"}
       ]

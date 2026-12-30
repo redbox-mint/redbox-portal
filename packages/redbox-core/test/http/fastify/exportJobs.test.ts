@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
+import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyRequest, type FastifyReply } from 'fastify';
 import type { ExportJobDto } from '@researchdatabox/sails-ng-common/runtime';
 import { exportJobRoutes, cancelExportJobRoute } from '../../../src/api-routes/groups/export.js';
@@ -35,7 +36,7 @@ const job: ExportJobDto = {
   downloadUrl: null,
 };
 
-function fixture() {
+async function fixture(max = 16) {
   const calls: string[] = [];
   const owned = (context: ExportRequestContext, selected = id) => {
     assert.equal(context.brand.id, 'brand');
@@ -89,11 +90,7 @@ function fixture() {
   ]);
   const server = Fastify();
   const csrf = createNativeCsrf({ origins: ['https://example.test'] });
-  // Each test has a fresh in-process server and a bounded number of authenticated requests.
-  let requests = 0;
-  server.addHook('onRequest', async (_request, reply) => {
-    if (++requests > 16) return reply.code(429).send();
-  });
+  await server.register(rateLimit, { max, timeWindow: 60_000 });
   server.addHook('preHandler', async request => {
     resolveRequestBrand(request, { name: 'default', id: 'brand' }, 'rdmp');
     const role = request.headers['x-test-role'];
@@ -122,8 +119,20 @@ function fixture() {
 }
 
 describe('Fastify background export jobs', () => {
+  it('limits repeated job requests before creating another export', async () => {
+    const { server, calls } = await fixture(1);
+    try {
+      const options = { method: 'POST' as const, url, headers: librarian, payload: { format: 'csv', recType: 'plan' } };
+      assert.equal((await server.inject(options)).statusCode, 202);
+      assert.equal((await server.inject(options)).statusCode, 429);
+      assert.deepEqual(calls, ['create']);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('queues a CSV for the authenticated scope and serves the v1 and v2 job representations', async () => {
-    const { server, calls } = fixture();
+    const { server, calls } = await fixture();
     try {
       assert.equal((await server.inject({ method: 'GET', url })).statusCode, 401);
       const payload = { format: 'csv', recType: 'plan', userId: 'ignored', brandId: 'ignored' };
@@ -152,7 +161,7 @@ describe('Fastify background export jobs', () => {
   });
 
   it('requires CSRF, a UUID and local Admin access for cancellation', async () => {
-    const { server, calls } = fixture();
+    const { server, calls } = await fixture();
     try {
       const cancel = { method: 'POST' as const, url: url + '/' + id + '/cancel', headers: admin };
       assert.equal((await server.inject({ ...cancel, headers: { 'x-test-role': 'Admin' } })).statusCode, 403);
@@ -171,7 +180,7 @@ describe('Fastify background export jobs', () => {
   });
 
   it('delivers a bounded CSV attachment and returns safe job errors', async () => {
-    const { server } = fixture();
+    const { server } = await fixture();
     try {
       const get = (suffix: string) =>
         server.inject({ url: url + '/' + suffix, headers: { ...librarian, 'x-redbox-api-version': '2.0' } });
