@@ -153,6 +153,27 @@ exports.registerRedboxExtension = () => ({ ...register(), routes: [route] });
   }
 }
 
+// The golden predates six optional RecordType fields. The seeded row leaves them
+// unset, so Prisma emits nulls in field order. Keep the rest of the wire bytes intact.
+function includeRecordTypeFields(responses: Record<string, unknown>) {
+  const valid = responses.valid;
+  assert(isRecord(valid) && typeof valid.body === 'string');
+  const original = valid.body;
+  const record = original
+    .replace('"dashboard":null,', '"dashboard":null,"definitionSettings":null,"deleteRoles":null,')
+    .replace('"hooks":null,', '"hooks":null,"integrationStatus":null,"packageName":null,')
+    .replace('"recordValidation":null,', '"recordValidation":null,"refreshManaged":null,')
+    .replace('"transferResponsibility":null,', '"transferResponsibility":null,"workflowGuards":null,');
+  const extraBytes = Buffer.byteLength(record) - Buffer.byteLength(original);
+  for (const [label, response] of Object.entries(responses)) {
+    assert(isRecord(response) && typeof response.body === 'string' && isRecord(response.headers));
+    // HEAD carries the corresponding GET length without a body.
+    if (label !== 'head' && label !== 'modified-since-HEAD' && !response.body.includes(original)) continue;
+    response.body = response.body.replace(original, record);
+    response.headers['content-length'] = String(Number(response.headers['content-length']) + extraBytes);
+  }
+}
+
 const goldenPath = sourcePath(import.meta.dirname, 'fixtures/golden/recordTypeRoutePlugin.json');
 const digest = (ordered: readonly object[]) => createHash('sha256').update(JSON.stringify(ordered)).digest('hex');
 describe('MOD-12 RecordTypes route plugin production parity', function () {
@@ -165,7 +186,8 @@ describe('MOD-12 RecordTypes route plugin production parity', function () {
       const golden: unknown = JSON.parse(await readFile(goldenPath, 'utf8'));
       assert(isRecord(golden) && isRecord(golden.cases));
       const expected = golden.cases[policy];
-      assert(isRecord(expected));
+      assert(isRecord(expected) && isRecord(expected.responses));
+      includeRecordTypeFields(expected.responses);
       assert.deepEqual(actual.responses, expected.responses);
       assert.equal(digest(actual.bindings), expected.bindingsDigest);
       assert.equal(digest(actual.registered), expected.registeredDigest);
