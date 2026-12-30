@@ -490,13 +490,11 @@ describe('RecordsService', function () {
           notification: { log: { e09: [{ date: '2026-01-01T00:00:00' }] } },
         };
         sinon.stub(RecordsService, 'metTriggerCondition').returns('true');
-        const mutate = sinon
-          .stub(RecordsService, 'mutateMetaInternal')
-          .callsFake(async (input: unknown) => {
-            const request = input as { mutate: (record: typeof snapshot) => unknown };
-            request.mutate(snapshot);
-            return { wasPersisted: () => true, outcome: 'saved' };
-          });
+        const mutate = sinon.stub(RecordsService, 'mutateMetaInternal').callsFake(async (input: unknown) => {
+          const request = input as { mutate: (record: typeof snapshot) => unknown };
+          request.mutate(snapshot);
+          return { wasPersisted: () => true, outcome: 'saved' };
+        });
         sinon.stub(RecordsService, 'getMeta').resolves(snapshot);
         await RecordsService.updateNotificationLog(
           'notification-1',
@@ -11438,281 +11436,890 @@ describe('RecordsService', function () {
         expect(events).to.deep.equal(['primary', 'postSync', 'secondary', 'post']);
       } finally {
         delete collaborators.__transitionPersistenceOrder;
-        for (const concurrentRevocation of [false, true]) {
-          it(`retains initial save authority after its ACL hook removes the approver${concurrentRevocation ? ' but preserves a concurrent winning revision' : ''}`, async function () {
-            type Snapshot = ReturnType<typeof baseRecord> & {
-              revision: number;
-              metadata: { title: string; approved?: boolean; concurrent?: boolean };
-            };
-            let current: Snapshot = { ...baseRecord(), revision: 1 };
-            mockStorageService.getCapabilities = sinon.stub().returns({
-              recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
-            });
-            mockStorageService.getMeta.callsFake(async () => structuredClone(current));
-            mockStorageService.updateMeta.callsFake(
-              async (
-                _brand: unknown,
-                oid: string,
-                candidate: Snapshot,
-                _user: unknown,
-                options: { precondition?: { expectedRevision?: number } }
-              ) => {
-                if (mockStorageService.updateMeta.callCount > 1) {
-                  expect(options.precondition?.expectedRevision).to.equal(current.revision);
-                }
-                if (concurrentRevocation && mockStorageService.updateMeta.callCount === 3) {
-                  current = {
-                    ...current,
-                    revision: current.revision + 1,
-                    metadata: { ...current.metadata, concurrent: true },
-                  };
-                  return {
-                    success: false,
-                    oid,
-                    applicationState: 'not-applied',
-                    nonApplicationReason: 'stale-revision',
-                  };
-                }
-                current = { ...structuredClone(candidate), redboxOid: oid, revision: current.revision + 1 };
-                return {
-                  success: true,
-                  oid,
-                  applicationState: 'applied',
-                  committedRevision: current.revision,
-                  committedRecord: structuredClone(current),
-                };
-              }
-            );
-            const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
-            const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
-            const nextStep = {
-              name: 'published',
-              config: {
-                form: 'published-form',
-                workflow: { stage: 'published' },
-                authorization: { transitionRoles: ['Approver'], viewRoles: [], editRoles: [] },
-              },
-            };
-            steps.get.returns(of(nextStep));
-            types.get.returns(
-              of({
-                name: 'rdmp',
-                searchable: false,
-                concurrentModification: { mode: 'last-write-wins' },
-                hooks: {
-                  onUpdate: {
-                    postSync: [
-                      {
-                        function: registerHook((_oid, record) => ({
-                          ...record,
-                          authorization: {
-                            edit: [],
-                            view: ['user-1'],
-                            editRoles: [],
-                            viewRoles: [],
-                            editPending: [],
-                            viewPending: [],
-                          },
-                        })),
-                      },
-                    ],
-                  },
-                  onTransitionWorkflow: {
-                    postSync: [
-                      {
-                        function: registerHook((_oid, record) => ({
-                          ...record,
-                          metadata: { ...record.metadata, approved: true },
-                        })),
-                      },
-                    ],
-                  },
-                },
-              })
-            );
-            mockRecordValidationService.resolve.resolves(allowResult());
-            const actor = { username: 'user-1', roles: [{ id: 'role-approver', name: 'Approver' }] };
-            const result = await RecordsService.updateMeta(
-              { id: 'brand-1' },
-              'record-123',
-              baseRecord('Approved title'),
-              actor,
-              true,
-              true,
-              nextStep,
-              undefined,
-              createRecordSaveContext({ routeFamily: 'browser', operation: 'transition', targetStep: 'published' })
-            );
+      }
+    });
 
-            expect(result.outcome, JSON.stringify(result)).to.equal(
-              concurrentRevocation ? 'saved-with-warnings' : 'saved'
-            );
-            expect(mockStorageService.updateMeta.callCount).to.equal(3);
-            expect(current.revision).to.equal(4);
-            expect(current.workflow.stage).to.equal('published');
-            expect(current.metaMetadata.form).to.equal('published-form');
-            expect(current.authorization).to.deep.equal({
-              edit: [],
-              view: ['user-1'],
-              editRoles: [],
-              viewRoles: [],
-              editPending: [],
-              viewPending: [],
-            });
-            expect(current.metadata).to.deep.equal({
-              title: 'Approved title',
-              ...(concurrentRevocation ? { concurrent: true } : { approved: true }),
-            });
-            if (concurrentRevocation) {
-              expect(
-                result.problems.some((problem: RecordSaveProblem) =>
-                  problem.issues?.some(issue => issue.code === 'record-revision-stale')
-                )
-              ).to.equal(true);
-            } else {
-              // The postSync validator sees the current candidate and current
-              // workflow, while edit authorization remains tied to this save's
-              // original snapshot rather than its newly narrowed ACL.
-              const request = mockRecordValidationService.resolve.lastCall.args[0];
-              expect(request.phase).to.equal('post-save');
-              expect(request.candidate.metadata.approved).to.equal(true);
-              expect(Reflect.get(request.candidate, 'authorization')).to.deep.equal(current.authorization);
-            }
+    describe('postSync committed revisions', function () {
+      type Snapshot = ReturnType<typeof baseRecord> & {
+        revision: number;
+        metadata: { title: string; hookSaved?: boolean; concurrent?: boolean; laterHook?: boolean };
+      };
 
-            const beforeReplay = structuredClone(current);
-            const writes = mockStorageService.updateMeta.callCount;
-            const replay = await RecordsService.updateMeta(
-              { id: 'brand-1' },
-              'record-123',
-              current,
-              actor,
-              true,
-              true,
-              nextStep,
-              undefined,
-              createRecordSaveContext({ routeFamily: 'browser', operation: 'transition', targetStep: 'published' })
-            );
-            expect(replay.outcome).to.equal('not-saved');
-            expect(replay.problems[0].issues[0].code).to.equal('record-validation-edit-unauthorized');
-            expect(mockStorageService.updateMeta.callCount).to.equal(writes);
-            expect(current).to.deep.equal(beforeReplay);
-          });
-        }
-
-        it('finishes all transition CAS writes before detached notification log mutations', async function () {
-          type Snapshot = ReturnType<typeof baseRecord> & {
-            revision: number;
-            notification?: { log?: { submitted?: Array<{ date: string }> } };
-          };
-          let current: Snapshot = { ...baseRecord(), revision: 1 };
-          const events: string[] = [];
+      const installStorage = (legacy = false) => {
+        let current: Snapshot = { ...baseRecord(), revision: 1 };
+        if (!legacy) {
           mockStorageService.getCapabilities = sinon.stub().returns({
             recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
           });
-          mockStorageService.getMeta.callsFake(async () => structuredClone(current));
-          mockStorageService.updateMeta.callsFake(
-            async (
-              _brand: unknown,
-              oid: string,
-              candidate: Snapshot,
-              _user: unknown,
-              options: { precondition?: { expectedRevision?: number } }
-            ) => {
-              if (mockStorageService.updateMeta.callCount > 1) {
-                expect(options.precondition?.expectedRevision).to.equal(current.revision);
-              }
-              current = { ...structuredClone(candidate), redboxOid: oid, revision: current.revision + 1 };
-              events.push(`persist:${current.revision}`);
-              return {
-                success: true,
-                oid,
-                applicationState: 'applied',
-                committedRevision: current.revision,
-                committedRecord: structuredClone(current),
-              };
+        }
+        const response = (oid: string) => ({
+          success: true,
+          oid,
+          applicationState: 'applied',
+          ...(!legacy ? { committedRevision: current.revision, committedRecord: structuredClone(current) } : {}),
+        });
+        mockStorageService.getMeta.callsFake(async () => structuredClone(current));
+        mockStorageService.create.callsFake(async (_brand: unknown, candidate: Snapshot) => {
+          current = { ...structuredClone(candidate), revision: 0 };
+          return response(current.redboxOid);
+        });
+        mockStorageService.updateMeta.callsFake(
+          async (
+            _brand: unknown,
+            oid: string,
+            candidate: Snapshot,
+            _user: unknown,
+            options: { precondition?: { expectedRevision?: number } }
+          ) => {
+            const expected = options.precondition?.expectedRevision;
+            if (expected !== undefined && expected !== current.revision) {
+              return { success: false, oid, applicationState: 'not-applied', nonApplicationReason: 'stale-revision' };
             }
-          );
-          const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+            current = { ...structuredClone(candidate), redboxOid: oid, revision: current.revision + 1 };
+            return response(oid);
+          }
+        );
+        mockRecordValidationService.resolve.resolves(allowResult());
+        return {
+          snapshot: () => structuredClone(current),
+          concurrentWrite: () => {
+            current = {
+              ...current,
+              revision: current.revision + 1,
+              metadata: { ...current.metadata, concurrent: true },
+            };
+          },
+        };
+      };
+
+      const published = {
+        name: 'published',
+        config: {
+          form: 'published-form',
+          workflow: { stage: 'published' },
+          authorization: { transitionRoles: ['Publisher'], editRoles: [], viewRoles: [] },
+        },
+      };
+      const actor = { username: 'user-1', roles: [{ name: 'Publisher' }] };
+
+      for (const operation of ['create', 'update'] as const) {
+        for (const phase of [
+          'save',
+          'target-transition',
+          'hook-transition',
+          'committed-transition',
+          'legacy-transition',
+        ] as const) {
+          for (const replacement of phase === 'save'
+            ? (['full', 'partial', 'older', 'old-full', 'committed-partial'] as const)
+            : phase === 'target-transition'
+              ? (['full', 'partial', 'older', 'committed-partial'] as const)
+              : (['full', 'partial', 'older'] as const)) {
+            it(`adopts a self-persisting ${operation} hook snapshot during ${phase} with a ${replacement} replacement`, async function () {
+              const storage = installStorage(phase === 'legacy-transition');
+              authorizeCreateFromStartingStep('Publisher');
+              const events: string[] = [];
+              let hookRevision: number | undefined;
+              let olderSnapshot!: Snapshot;
+              const saveMode = operation === 'create' ? 'onCreate' : 'onUpdate';
+              const selfPersist = {
+                function: registerHook((oid, record) => collaborators.__postSyncCommit(oid, record)),
+              };
+              const laterHooks =
+                replacement === 'full' || replacement === 'committed-partial'
+                  ? []
+                  : [
+                      {
+                        function:
+                          replacement === 'old-full'
+                            ? registerHook(() => collaborators.__postSyncOlderCopy())
+                            : replacement === 'partial'
+                              ? registerHook((_oid, record) => ({ metadata: { ...record.metadata, laterHook: true } }))
+                              : registerHook((_oid, record) => ({
+                                  ...record,
+                                  revision: record.revision - 1,
+                                  metadata: { ...record.metadata, laterHook: true },
+                                })),
+                      },
+                    ];
+              const recordType = {
+                name: 'rdmp',
+                searchable: false,
+                hooks: {
+                  [saveMode]: {
+                    postSync: [
+                      phase === 'target-transition'
+                        ? { function: registerHook((_oid, record) => record) }
+                        : selfPersist,
+                      ...laterHooks,
+                    ],
+                    post: [{ function: registerHook(() => collaborators.__postSyncCommitEvents.push('save-post')) }],
+                  },
+                  onTransitionWorkflow: {
+                    postSync: [selfPersist, ...laterHooks],
+                    post: [
+                      { function: registerHook(() => collaborators.__postSyncCommitEvents.push('transition-post')) },
+                    ],
+                  },
+                },
+              };
+              const types = collaborators.RecordTypesService;
+              const steps = collaborators.WorkflowStepsService;
+              types.get.returns(of(recordType));
+              steps.get.returns(of(published));
+              Object.assign(collaborators, {
+                __postSyncCommitEvents: events,
+                __postSyncOlderCopy: () => ({
+                  ...olderSnapshot,
+                  metadata: { ...olderSnapshot.metadata, laterHook: true },
+                }),
+                __postSyncCommit: async (oid: string, record: Snapshot) => {
+                  events.push('self-save');
+                  olderSnapshot = storage.snapshot();
+                  const mutate = (snapshot: Snapshot) => ({
+                    ...snapshot,
+                    metadata: { ...snapshot.metadata, hookSaved: true },
+                    authorization: {
+                      ...snapshot.authorization,
+                      edit: [],
+                      editRoles: [],
+                      view: ['private-viewer'],
+                      viewRoles: [],
+                    },
+                    metaMetadata: { ...snapshot.metaMetadata, hookCommittedMarker: true },
+                    ...(phase === 'committed-transition' ? { workflow: { stage: 'published' } } : {}),
+                  });
+                  // Simulate an adapter commit for a hook that already completed its
+                  // workflow change; mutateMetaInternal forbids workflow bypass.
+                  if (phase === 'legacy-transition' || phase === 'committed-transition') {
+                    const snapshot = storage.snapshot();
+                    const saved = await mockStorageService.updateMeta({ id: 'brand-1' }, oid, mutate(snapshot), actor, {
+                      precondition: { expectedRevision: snapshot.revision },
+                    });
+                    expect(saved.applicationState).to.equal('applied');
+                  } else {
+                    const result = await RecordsService.mutateMetaInternal({
+                      actor: { kind: 'service', id: 'RecordsServiceTest.postSync' },
+                      authorization: { kind: 'service' },
+                      oid,
+                      user: actor,
+                      brand: { id: 'brand-1' },
+                      triggerPreSaveTriggers: false,
+                      triggerPostSaveTriggers: false,
+                      mutate,
+                    });
+                    expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+                  }
+                  const committed = storage.snapshot();
+                  hookRevision = committed.revision;
+                  if (replacement === 'committed-partial') {
+                    return {
+                      metadata: { ...committed.metadata, laterHook: true },
+                      revision: committed.revision,
+                    };
+                  }
+                  // Preserve a hook-requested workflow change for #5005's
+                  // configured-target validation at the outer save boundary.
+                  return {
+                    ...record,
+                    ...committed,
+                    ...(phase === 'hook-transition'
+                      ? {
+                          workflow: { stage: 'published' },
+                          authorization: { edit: [], view: ['user-1'], editRoles: [], viewRoles: [] },
+                        }
+                      : {}),
+                  };
+                },
+              });
+              try {
+                const target = phase === 'target-transition' || phase === 'legacy-transition';
+                const result =
+                  operation === 'create'
+                    ? await RecordsService.create(
+                        { id: 'brand-1' },
+                        { metadata: { title: 'Self-saving hook' } },
+                        recordType,
+                        actor,
+                        true,
+                        true,
+                        target ? 'published' : undefined
+                      )
+                    : await RecordsService.updateMeta(
+                        { id: 'brand-1' },
+                        'record-123',
+                        baseRecord('Self-saving hook'),
+                        actor,
+                        true,
+                        true,
+                        target ? published : {},
+                        undefined,
+                        createRecordSaveContext({
+                          routeFamily: 'browser',
+                          operation: target ? 'transition' : 'update',
+                          ...(target ? { targetStep: 'published' } : {}),
+                        })
+                      );
+                await new Promise(resolve => setImmediate(resolve));
+                const stored = storage.snapshot();
+                expect(result.outcome, JSON.stringify(result)).to.equal('saved');
+                expect(result.problems).to.deep.equal([]);
+                expect(stored.metadata.hookSaved).to.equal(
+                  replacement === 'old-full' ? olderSnapshot.metadata.hookSaved : true
+                );
+                expect(stored.authorization.edit).to.deep.equal(
+                  replacement === 'old-full' ? olderSnapshot.authorization.edit : []
+                );
+                expect(stored.authorization.view).to.deep.equal(
+                  replacement === 'old-full'
+                    ? olderSnapshot.authorization.view
+                    : phase === 'hook-transition'
+                      ? ['user-1']
+                      : ['private-viewer']
+                );
+                expect(Reflect.get(stored.metaMetadata, 'hookCommittedMarker')).to.equal(
+                  replacement === 'old-full' ? Reflect.get(olderSnapshot.metaMetadata, 'hookCommittedMarker') : true
+                );
+                if (replacement !== 'full') expect(stored.metadata.laterHook).to.equal(true);
+                expect(stored.revision).to.equal(hookRevision! + 1);
+                expect(result.concurrency.revision).to.equal(stored.revision);
+                expect(events).to.deep.equal(
+                  phase === 'save'
+                    ? ['self-save', 'save-post']
+                    : phase === 'target-transition'
+                      ? ['self-save', 'save-post', 'transition-post']
+                      : ['self-save', 'self-save', 'save-post', 'transition-post']
+                );
+                if (phase === 'hook-transition') expect(stored.authorization.edit).to.deep.equal([]);
+                if (phase !== 'save') {
+                  expect(stored.workflow.stage).to.equal('published');
+                  expect(stored.metaMetadata.form).to.equal('published-form');
+                }
+              } finally {
+                Reflect.deleteProperty(collaborators, '__postSyncCommit');
+                Reflect.deleteProperty(collaborators, '__postSyncOlderCopy');
+                Reflect.deleteProperty(collaborators, '__postSyncCommitEvents');
+              }
+            });
+          }
+        }
+      }
+
+      it('stores identical committed sections with and without a trailing partial replacement', async function () {
+        // Freeze only Date so independent saves have comparable audit timestamps.
+        sinon.useFakeTimers({ now: Date.UTC(2026, 9, 26), toFake: ['Date'] });
+        const storedSections: unknown[] = [];
+        for (const partial of [false, true]) {
+          const storage = installStorage();
+          const types = collaborators.RecordTypesService;
           types.get.returns(
             of({
               name: 'rdmp',
               searchable: false,
-              concurrentModification: { mode: 'last-write-wins' },
               hooks: {
                 onUpdate: {
-                  postSync: [{ function: registerHook((_oid, record) => record) }],
-                  post: [
-                    { function: registerHook(() => collaborators.__transitionNotificationEvents.push('update-post')) },
-                  ],
-                },
-                onTransitionWorkflow: {
-                  postSync: [{ function: registerHook((_oid, record) => record) }],
-                  post: [
-                    {
-                      function: registerHook((oid, record) =>
-                        collaborators.__transitionNotificationAfterCommit(oid, record)
-                      ),
-                    },
+                  postSync: [
+                    { function: registerHook(oid => collaborators.__postSyncEquivalence(oid)) },
+                    ...(partial
+                      ? [
+                          {
+                            function: registerHook((_oid, record) => ({
+                              metadata: { ...record.metadata, laterHook: true },
+                            })),
+                          },
+                        ]
+                      : []),
                   ],
                 },
               },
             })
           );
-          let notificationWrite: Promise<unknown> | undefined;
-          Object.assign(collaborators, {
-            __transitionNotificationEvents: events,
-            __transitionNotificationAfterCommit: (oid: string, record: Snapshot) => {
-              events.push('transition-post');
-              expect(record.revision).to.equal(4);
-              expect(record.workflow.stage).to.equal('published');
-              notificationWrite = RecordsService.updateNotificationLog(oid, record, {
-                logName: 'notification.log.submitted',
-                saveRecord: true,
-              });
-              return notificationWrite;
-            },
+          Reflect.set(collaborators, '__postSyncEquivalence', async (oid: string) => {
+            const result = await RecordsService.mutateMetaInternal({
+              actor: { kind: 'service', id: 'RecordsServiceTest.equivalence' },
+              authorization: { kind: 'service' },
+              oid,
+              user: actor,
+              brand: { id: 'brand-1' },
+              triggerPreSaveTriggers: false,
+              triggerPostSaveTriggers: false,
+              mutate: (snapshot: Snapshot) => ({
+                ...snapshot,
+                authorization: { ...snapshot.authorization, edit: [] },
+                metaMetadata: { ...snapshot.metaMetadata, hookCommittedMarker: true },
+              }),
+            });
+            expect(result.outcome).to.equal('saved');
+            return storage.snapshot();
           });
-          sinon.stub(RecordsService, 'metTriggerCondition').returns('true');
-          mockRecordValidationService.resolve.resolves(allowResult());
-          const nextStep = {
-            name: 'published',
-            config: {
-              form: 'published-form',
-              workflow: { stage: 'published' },
-              authorization: { transitionRoles: ['Publisher'], viewRoles: [], editRoles: [] },
-            },
-          };
           try {
             const result = await RecordsService.updateMeta(
               { id: 'brand-1' },
               'record-123',
-              baseRecord('Submitted title'),
-              { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
+              baseRecord(),
+              actor,
               true,
-              true,
-              nextStep
+              true
             );
-            await new Promise(resolveImmediate => setImmediate(resolveImmediate));
-            expect(result.outcome, JSON.stringify({ result, events })).to.equal('saved');
-            expect(notificationWrite).not.to.equal(undefined);
-            await notificationWrite;
-
-            expect(events).to.deep.equal([
-              'persist:2',
-              'persist:3',
-              'persist:4',
-              'update-post',
-              'transition-post',
-              'persist:5',
-            ]);
-            expect(current.workflow.stage).to.equal('published');
-            expect(current.metadata.title).to.equal('Submitted title');
-            expect(current.notification?.log?.submitted).to.have.length(1);
+            expect(result.outcome).to.equal('saved');
+            const stored = storage.snapshot();
+            storedSections.push({ authorization: stored.authorization, metaMetadata: stored.metaMetadata });
+            expect(stored.metadata.laterHook).to.equal(partial ? true : undefined);
           } finally {
-            Reflect.deleteProperty(collaborators, '__transitionNotificationEvents');
-            Reflect.deleteProperty(collaborators, '__transitionNotificationAfterCommit');
+            Reflect.deleteProperty(collaborators, '__postSyncEquivalence');
           }
+        }
+        expect(storedSections[1]).to.deep.equal(storedSections[0]);
+      });
+
+      for (const operation of ['create', 'update'] as const) {
+        for (const phase of ['save', 'transition'] as const) {
+          for (const scenario of ['bogus', 'concurrent', 'read-failure', 'invalid-read', 'race-after-read'] as const) {
+            it(`rejects ${operation} ${phase} postSync ${scenario} verification without overwriting storage`, async function () {
+              const storage = installStorage();
+              authorizeCreateFromStartingStep('Publisher');
+              let expectedSnapshot!: Snapshot;
+              let writesAfterHook = 0;
+              let hookRevision!: number;
+              const types = collaborators.RecordTypesService;
+              const steps = collaborators.WorkflowStepsService;
+              steps.get.returns(of(published));
+              const mode = operation === 'create' ? 'onCreate' : 'onUpdate';
+              const chain = [
+                { function: registerHook((oid, record) => collaborators.__postSyncVerification(oid, record)) },
+              ];
+              const recordType = {
+                name: 'rdmp',
+                searchable: false,
+                hooks: {
+                  [mode]: { postSync: phase === 'save' ? chain : [] },
+                  onTransitionWorkflow: { postSync: phase === 'transition' ? chain : [] },
+                },
+              };
+              types.get.returns(of(recordType));
+              Reflect.set(collaborators, '__postSyncVerification', async (oid: string, record: Snapshot) => {
+                if (scenario !== 'bogus') {
+                  const result = await RecordsService.mutateMetaInternal({
+                    actor: { kind: 'service', id: 'RecordsServiceTest.verification' },
+                    authorization: { kind: 'service' },
+                    oid,
+                    user: actor,
+                    brand: { id: 'brand-1' },
+                    triggerPreSaveTriggers: false,
+                    triggerPostSaveTriggers: false,
+                    mutate: (snapshot: Snapshot) => ({
+                      ...snapshot,
+                      authorization: { ...snapshot.authorization, edit: [] },
+                      metaMetadata: { ...snapshot.metaMetadata, hookCommittedMarker: true },
+                    }),
+                  });
+                  expect(result.outcome).to.equal('saved');
+                }
+                hookRevision = scenario === 'bogus' ? record.revision + 10 : storage.snapshot().revision;
+                if (scenario === 'concurrent') storage.concurrentWrite();
+                expectedSnapshot = storage.snapshot();
+                const nextRead = mockStorageService.getMeta.onCall(mockStorageService.getMeta.callCount);
+                if (scenario === 'read-failure') nextRead.rejects(new Error('verification read failed'));
+                if (scenario === 'invalid-read') nextRead.resolves({ revision: hookRevision });
+                if (scenario === 'race-after-read')
+                  nextRead.callsFake(async () => {
+                    const verified = storage.snapshot();
+                    storage.concurrentWrite();
+                    expectedSnapshot = storage.snapshot();
+                    return verified;
+                  });
+                writesAfterHook = mockStorageService.updateMeta.callCount;
+                return { metadata: { ...record.metadata, laterHook: true }, revision: hookRevision };
+              });
+              try {
+                const result =
+                  operation === 'create'
+                    ? await RecordsService.create(
+                        { id: 'brand-1' },
+                        { metadata: { title: 'Verify' } },
+                        recordType,
+                        actor,
+                        true,
+                        true,
+                        phase === 'transition' ? 'published' : undefined
+                      )
+                    : await RecordsService.updateMeta(
+                        { id: 'brand-1' },
+                        'record-123',
+                        baseRecord('Verify'),
+                        actor,
+                        true,
+                        true,
+                        phase === 'transition' ? published : {}
+                      );
+                expect(result.outcome, JSON.stringify(result)).to.equal('saved-with-warnings');
+                expect(
+                  result.problems.some((problem: RecordSaveProblem) =>
+                    problem.issues?.some(issue => issue.code === 'record-revision-stale')
+                  )
+                ).to.equal(true);
+                expect(storage.snapshot()).to.deep.equal(expectedSnapshot);
+                expect(result.concurrency.revision).to.equal(expectedSnapshot.revision);
+                expect(mockStorageService.updateMeta.callCount).to.equal(
+                  writesAfterHook + (scenario === 'race-after-read' ? 1 : 0)
+                );
+                if (scenario === 'race-after-read') {
+                  expect(mockStorageService.updateMeta.lastCall.args[4].precondition.expectedRevision).to.equal(
+                    hookRevision
+                  );
+                }
+              } finally {
+                Reflect.deleteProperty(collaborators, '__postSyncVerification');
+              }
+            });
+          }
+        }
+      }
+
+      for (const operation of ['create', 'update'] as const) {
+        for (const phase of ['save', 'transition'] as const) {
+          it(`adds no storage read when ${operation} ${phase} postSync does not offer a newer revision`, async function () {
+            const readCounts: number[] = [];
+            for (const hook of [
+              undefined,
+              registerHook((_oid, record) => record),
+              registerHook((_oid, record) => ({ metadata: record.metadata })),
+            ]) {
+              installStorage();
+              authorizeCreateFromStartingStep('Publisher');
+              const types = collaborators.RecordTypesService;
+              const steps = collaborators.WorkflowStepsService;
+              steps.get.returns(of(published));
+              const mode = operation === 'create' ? 'onCreate' : 'onUpdate';
+              const chain = hook ? [{ function: hook }] : [];
+              const recordType = {
+                name: 'rdmp',
+                searchable: false,
+                hooks: {
+                  [mode]: { postSync: phase === 'save' ? chain : [] },
+                  onTransitionWorkflow: { postSync: phase === 'transition' ? chain : [] },
+                },
+              };
+              types.get.returns(of(recordType));
+              const beforeReads = mockStorageService.getMeta.callCount;
+              const result =
+                operation === 'create'
+                  ? await RecordsService.create(
+                      { id: 'brand-1' },
+                      { metadata: { title: 'No adoption' } },
+                      recordType,
+                      actor,
+                      true,
+                      true,
+                      phase === 'transition' ? 'published' : undefined
+                    )
+                  : await RecordsService.updateMeta(
+                      { id: 'brand-1' },
+                      'record-123',
+                      baseRecord(),
+                      actor,
+                      true,
+                      true,
+                      phase === 'transition' ? published : {}
+                    );
+              expect(result.outcome).to.equal('saved');
+              readCounts.push(mockStorageService.getMeta.callCount - beforeReads);
+            }
+            expect(readCounts[1]).to.equal(readCounts[0]);
+            expect(readCounts[2]).to.equal(readCounts[0]);
+          });
+        }
+      }
+
+      for (const scenario of [
+        'concurrent',
+        'bogus',
+        'lower',
+        'equal',
+        'absent',
+        'negative',
+        'fractional',
+        'string',
+        'nan',
+        'unsafe',
+      ] as const) {
+        for (const partial of scenario === 'concurrent' || scenario === 'bogus' ? [false, true] : [false]) {
+          it(`preserves CAS behavior for a ${scenario} postSync revision${partial ? ' before a partial replacement' : ''}`, async function () {
+            const storage = installStorage();
+            let returnedRevision: unknown;
+            const recordType = {
+              name: 'rdmp',
+              searchable: false,
+              hooks: {
+                onUpdate: {
+                  postSync: [
+                    { function: registerHook((oid, record) => collaborators.__postSyncRevision(oid, record)) },
+                    ...(partial
+                      ? [
+                          {
+                            function: registerHook((_oid, record) => ({
+                              metadata: { ...record.metadata, laterHook: true },
+                            })),
+                          },
+                        ]
+                      : []),
+                  ],
+                },
+              },
+            };
+            const types = collaborators.RecordTypesService;
+            types.get.returns(of(recordType));
+            Reflect.set(collaborators, '__postSyncRevision', async (oid: string, record: Snapshot) => {
+              if (scenario === 'concurrent') {
+                await RecordsService.mutateMetaInternal({
+                  actor: { kind: 'service', id: 'RecordsServiceTest.postSyncRace' },
+                  authorization: { kind: 'service' },
+                  oid,
+                  user: actor,
+                  brand: { id: 'brand-1' },
+                  triggerPreSaveTriggers: false,
+                  triggerPostSaveTriggers: false,
+                  mutate: (snapshot: Snapshot) => ({
+                    ...snapshot,
+                    metadata: { ...snapshot.metadata, hookSaved: true },
+                  }),
+                });
+                const committed = storage.snapshot();
+                returnedRevision = committed.revision;
+                storage.concurrentWrite();
+                return committed;
+              }
+              returnedRevision = {
+                bogus: record.revision + 10,
+                lower: record.revision - 1,
+                equal: record.revision,
+                absent: undefined,
+                negative: -1,
+                fractional: 1.5,
+                string: '99',
+                nan: NaN,
+                unsafe: Number.MAX_SAFE_INTEGER + 1,
+              }[scenario];
+              const candidate = {
+                ...record,
+                metadata: { ...record.metadata, hookSaved: true },
+                revision: returnedRevision,
+              };
+              if (scenario === 'absent') Reflect.deleteProperty(candidate, 'revision');
+              return candidate;
+            });
+            try {
+              const result = await RecordsService.updateMeta(
+                { id: 'brand-1' },
+                'record-123',
+                baseRecord('Primary save'),
+                actor,
+                true,
+                true
+              );
+              const rejected = scenario === 'concurrent' || scenario === 'bogus';
+              expect(result.outcome, JSON.stringify(result)).to.equal(rejected ? 'saved-with-warnings' : 'saved');
+              const lastWrite = mockStorageService.updateMeta.lastCall;
+              if (rejected) {
+                expect(mockStorageService.updateMeta.callCount).to.equal(scenario === 'concurrent' ? 2 : 1);
+              } else {
+                expect(lastWrite.args[4].precondition.expectedRevision).to.equal(2);
+              }
+              const stored = storage.snapshot();
+              expect(result.concurrency.revision).to.equal(stored.revision);
+              if (rejected) {
+                expect(
+                  result.problems.some((problem: RecordSaveProblem) =>
+                    problem.issues?.some(issue => issue.code === 'record-revision-stale')
+                  )
+                ).to.equal(true);
+                expect(stored.metadata.hookSaved).to.equal(scenario === 'concurrent' ? true : undefined);
+                expect(stored.metadata.concurrent).to.equal(scenario === 'concurrent' ? true : undefined);
+                expect(stored.metadata.laterHook).to.equal(undefined);
+              } else {
+                expect(result.problems).to.deep.equal([]);
+                expect(stored.metadata.hookSaved).to.equal(true);
+                expect(stored.revision).to.equal(3);
+              }
+            } finally {
+              Reflect.deleteProperty(collaborators, '__postSyncRevision');
+            }
+          });
+        }
+      }
+    });
+
+    for (const concurrentRevocation of [false, true]) {
+      it(`retains initial save authority after its ACL hook removes the approver${concurrentRevocation ? ' but preserves a concurrent winning revision' : ''}`, async function () {
+        type Snapshot = ReturnType<typeof baseRecord> & {
+          revision: number;
+          metadata: { title: string; approved?: boolean; concurrent?: boolean };
+        };
+        let current: Snapshot = { ...baseRecord(), revision: 1 };
+        mockStorageService.getCapabilities = sinon.stub().returns({
+          recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
         });
+        mockStorageService.getMeta.callsFake(async () => structuredClone(current));
+        mockStorageService.updateMeta.callsFake(
+          async (
+            _brand: unknown,
+            oid: string,
+            candidate: Snapshot,
+            _user: unknown,
+            options: { precondition?: { expectedRevision?: number } }
+          ) => {
+            if (mockStorageService.updateMeta.callCount > 1) {
+              expect(options.precondition?.expectedRevision).to.equal(current.revision);
+            }
+            if (concurrentRevocation && mockStorageService.updateMeta.callCount === 3) {
+              current = {
+                ...current,
+                revision: current.revision + 1,
+                metadata: { ...current.metadata, concurrent: true },
+              };
+              return {
+                success: false,
+                oid,
+                applicationState: 'not-applied',
+                nonApplicationReason: 'stale-revision',
+              };
+            }
+            current = { ...structuredClone(candidate), redboxOid: oid, revision: current.revision + 1 };
+            return {
+              success: true,
+              oid,
+              applicationState: 'applied',
+              committedRevision: current.revision,
+              committedRecord: structuredClone(current),
+            };
+          }
+        );
+        const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+        const steps = Reflect.get(collaborators, 'WorkflowStepsService') as { get: sinon.SinonStub };
+        const nextStep = {
+          name: 'published',
+          config: {
+            form: 'published-form',
+            workflow: { stage: 'published' },
+            authorization: { transitionRoles: ['Approver'], viewRoles: [], editRoles: [] },
+          },
+        };
+        steps.get.returns(of(nextStep));
+        types.get.returns(
+          of({
+            name: 'rdmp',
+            searchable: false,
+            concurrentModification: { mode: 'last-write-wins' },
+            hooks: {
+              onUpdate: {
+                postSync: [
+                  {
+                    function: registerHook((_oid, record) => ({
+                      ...record,
+                      authorization: {
+                        edit: [],
+                        view: ['user-1'],
+                        editRoles: [],
+                        viewRoles: [],
+                        editPending: [],
+                        viewPending: [],
+                      },
+                    })),
+                  },
+                ],
+              },
+              onTransitionWorkflow: {
+                postSync: [
+                  {
+                    function: registerHook((_oid, record) => ({
+                      ...record,
+                      metadata: { ...record.metadata, approved: true },
+                    })),
+                  },
+                ],
+              },
+            },
+          })
+        );
+        mockRecordValidationService.resolve.resolves(allowResult());
+        const actor = { username: 'user-1', roles: [{ id: 'role-approver', name: 'Approver' }] };
+        const result = await RecordsService.updateMeta(
+          { id: 'brand-1' },
+          'record-123',
+          baseRecord('Approved title'),
+          actor,
+          true,
+          true,
+          nextStep,
+          undefined,
+          createRecordSaveContext({ routeFamily: 'browser', operation: 'transition', targetStep: 'published' })
+        );
+
+        expect(result.outcome, JSON.stringify(result)).to.equal(concurrentRevocation ? 'saved-with-warnings' : 'saved');
+        expect(mockStorageService.updateMeta.callCount).to.equal(3);
+        expect(current.revision).to.equal(4);
+        expect(current.workflow.stage).to.equal('published');
+        expect(current.metaMetadata.form).to.equal('published-form');
+        expect(current.authorization).to.deep.equal({
+          edit: [],
+          view: ['user-1'],
+          editRoles: [],
+          viewRoles: [],
+          editPending: [],
+          viewPending: [],
+        });
+        expect(current.metadata).to.deep.equal({
+          title: 'Approved title',
+          ...(concurrentRevocation ? { concurrent: true } : { approved: true }),
+        });
+        if (concurrentRevocation) {
+          expect(
+            result.problems.some((problem: RecordSaveProblem) =>
+              problem.issues?.some(issue => issue.code === 'record-revision-stale')
+            )
+          ).to.equal(true);
+        } else {
+          // The postSync validator sees the current candidate and current
+          // workflow, while edit authorization remains tied to this save's
+          // original snapshot rather than its newly narrowed ACL.
+          const request = mockRecordValidationService.resolve.lastCall.args[0];
+          expect(request.phase).to.equal('post-save');
+          expect(request.candidate.metadata.approved).to.equal(true);
+          expect(Reflect.get(request.candidate, 'authorization')).to.deep.equal(current.authorization);
+        }
+
+        const beforeReplay = structuredClone(current);
+        const writes = mockStorageService.updateMeta.callCount;
+        const replay = await RecordsService.updateMeta(
+          { id: 'brand-1' },
+          'record-123',
+          current,
+          actor,
+          true,
+          true,
+          nextStep,
+          undefined,
+          createRecordSaveContext({ routeFamily: 'browser', operation: 'transition', targetStep: 'published' })
+        );
+        expect(replay.outcome).to.equal('not-saved');
+        expect(replay.problems[0].issues[0].code).to.equal('record-validation-edit-unauthorized');
+        expect(mockStorageService.updateMeta.callCount).to.equal(writes);
+        expect(current).to.deep.equal(beforeReplay);
+      });
+    }
+
+    it('finishes all transition CAS writes before detached notification log mutations', async function () {
+      type Snapshot = ReturnType<typeof baseRecord> & {
+        revision: number;
+        notification?: { log?: { submitted?: Array<{ date: string }> } };
+      };
+      let current: Snapshot = { ...baseRecord(), revision: 1 };
+      const events: string[] = [];
+      mockStorageService.getCapabilities = sinon.stub().returns({
+        recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
+      });
+      mockStorageService.getMeta.callsFake(async () => structuredClone(current));
+      mockStorageService.updateMeta.callsFake(
+        async (
+          _brand: unknown,
+          oid: string,
+          candidate: Snapshot,
+          _user: unknown,
+          options: { precondition?: { expectedRevision?: number } }
+        ) => {
+          if (mockStorageService.updateMeta.callCount > 1) {
+            expect(options.precondition?.expectedRevision).to.equal(current.revision);
+          }
+          current = { ...structuredClone(candidate), redboxOid: oid, revision: current.revision + 1 };
+          events.push(`persist:${current.revision}`);
+          return {
+            success: true,
+            oid,
+            applicationState: 'applied',
+            committedRevision: current.revision,
+            committedRecord: structuredClone(current),
+          };
+        }
+      );
+      const types = Reflect.get(collaborators, 'RecordTypesService') as { get: sinon.SinonStub };
+      types.get.returns(
+        of({
+          name: 'rdmp',
+          searchable: false,
+          concurrentModification: { mode: 'last-write-wins' },
+          hooks: {
+            onUpdate: {
+              postSync: [{ function: registerHook((_oid, record) => record) }],
+              post: [
+                { function: registerHook(() => collaborators.__transitionNotificationEvents.push('update-post')) },
+              ],
+            },
+            onTransitionWorkflow: {
+              postSync: [{ function: registerHook((_oid, record) => record) }],
+              post: [
+                {
+                  function: registerHook((oid, record) =>
+                    collaborators.__transitionNotificationAfterCommit(oid, record)
+                  ),
+                },
+              ],
+            },
+          },
+        })
+      );
+      let notificationWrite: Promise<unknown> | undefined;
+      Object.assign(collaborators, {
+        __transitionNotificationEvents: events,
+        __transitionNotificationAfterCommit: (oid: string, record: Snapshot) => {
+          events.push('transition-post');
+          expect(record.revision).to.equal(4);
+          expect(record.workflow.stage).to.equal('published');
+          notificationWrite = RecordsService.updateNotificationLog(oid, record, {
+            logName: 'notification.log.submitted',
+            saveRecord: true,
+          });
+          return notificationWrite;
+        },
+      });
+      sinon.stub(RecordsService, 'metTriggerCondition').returns('true');
+      mockRecordValidationService.resolve.resolves(allowResult());
+      const nextStep = {
+        name: 'published',
+        config: {
+          form: 'published-form',
+          workflow: { stage: 'published' },
+          authorization: { transitionRoles: ['Publisher'], viewRoles: [], editRoles: [] },
+        },
+      };
+      try {
+        const result = await RecordsService.updateMeta(
+          { id: 'brand-1' },
+          'record-123',
+          baseRecord('Submitted title'),
+          { username: 'user-1', roles: [{ id: 'role-publisher', name: 'Publisher' }] },
+          true,
+          true,
+          nextStep
+        );
+        await new Promise(resolveImmediate => setImmediate(resolveImmediate));
+        expect(result.outcome, JSON.stringify({ result, events })).to.equal('saved');
+        expect(notificationWrite).not.to.equal(undefined);
+        await notificationWrite;
+
+        expect(events).to.deep.equal([
+          'persist:2',
+          'persist:3',
+          'persist:4',
+          'update-post',
+          'transition-post',
+          'persist:5',
+        ]);
+        expect(current.workflow.stage).to.equal('published');
+        expect(current.metadata.title).to.equal('Submitted title');
+        expect(current.notification?.log?.submitted).to.have.length(1);
+      } finally {
+        Reflect.deleteProperty(collaborators, '__transitionNotificationEvents');
+        Reflect.deleteProperty(collaborators, '__transitionNotificationAfterCommit');
       }
     });
 
