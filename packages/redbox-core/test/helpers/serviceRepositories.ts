@@ -203,11 +203,23 @@ export function harvestFixtures(): any {
     chunk = 'HarvestRunChunk',
     event = 'HarvestRecordEvent';
   return {
+    history: { adjustSubmissions: async () => true },
     runs: {
       findRun: (where: unknown) => read(run, where),
       createRun: (v: unknown) => add(run, v),
       listRuns: (where: unknown, skip: number, limit: number) =>
         rows(run, where, { sort: 'startedAt DESC', skip, limit }),
+      latestCompletedRun: async (brandId: string, through: string) => {
+        const matches = await rows(
+          run,
+          { brandId, status: 'completed', completedAt: { '>': '', '<=': through } },
+          {
+            sort: [{ completedAt: 'DESC' }, { id: 'DESC' }],
+            limit: 1,
+          }
+        );
+        return matches[0] ?? null;
+      },
       countRuns: (where: unknown) => call(run, 'count', [where]),
       removeRun: (id: string) => del(run, { id }),
       async completeChunkCounters(row: any, counters: any, finalChunk: boolean, completedAt: string) {
@@ -228,8 +240,9 @@ export function harvestFixtures(): any {
     chunks: {
       findAttempts: (runId: string, contentHash: string) =>
         rows(chunk, { runId, contentHash }, { sort: 'attempt DESC' }),
-      listForRun: (runId: string, brandId: string, limit: number) =>
-        rows(chunk, { runId, brandId }, { sort: 'submittedAt ASC', limit }),
+      countForRun: (runId: string, brandId: string) => call(chunk, 'count', [{ runId, brandId }]),
+      listForRun: (runId: string, brandId: string, limit: number, skip = 0) =>
+        rows(chunk, { runId, brandId }, { sort: 'submittedAt ASC', skip, limit }),
       createAttempt: (v: unknown) => add(chunk, v),
       reviseAttempt: (id: string, v: unknown) => patch(chunk, { id }, v),
       removeForRun: (runId: string) => del(chunk, { runId }),

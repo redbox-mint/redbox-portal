@@ -7,7 +7,7 @@ import { appConfigApiRoutes } from './groups/appconfig.js';
 import { adminApiRoutes } from './groups/admin.js';
 import { brandingApiRoutes } from './groups/branding.js';
 import { dashboardConfigApiRoutes } from './groups/dashboard-config.js';
-import { exportApiRoutes } from './groups/export.js';
+import { cancelExportJobRoute, exportApiRoutes } from './groups/export.js';
 import { figshareCrosswalkApiRoutes } from './groups/figshare-crosswalks.js';
 import { figshareVocabularyApiRoutes } from './groups/figshare-vocabulary.js';
 import { formApiRoutes } from './groups/forms.js';
@@ -92,6 +92,8 @@ export function getMergedApiRoutes(configuration?: ApiRouteConfiguration): ApiRo
   const rules = configuration?.auth?.rules;
   if (!rules) return routes;
   return routes.map(route => {
+    // A broad export path grant does not give librarians permission to cancel jobs.
+    if (route === cancelExportJobRoute) return route;
     const { ['x-redbox-roles']: _oldRoles, ...extensions } = route.extensions ?? {};
     return { ...route, extensions: { ...extensions, ...getRedboxRoleExtension(route.path, rules) } };
   });

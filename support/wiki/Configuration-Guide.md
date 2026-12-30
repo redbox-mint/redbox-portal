@@ -210,7 +210,7 @@ const config = {
       groups: [
         'cache', 'migration', 'record', 'reference', 'configuration', 'counter',
         'progress', 'recordMetadata', 'branding', 'identity', 'attachment',
-        'vocabulary', 'harvest', 'siem', 'figshare',
+        'vocabulary', 'harvest', 'exports', 'siem', 'figshare',
       ],
     },
   },
@@ -235,6 +235,14 @@ Apply migration 018 before deploying the updated PostgreSQL record model. Its
 nullable `harvestSource` column stores the source and actor fingerprints for
 legacy harvests. Existing records need no backfill. A successful import can
 establish a fingerprint when normalization changes the submitted metadata.
+
+Apply migration 019 once to add the harvest retention guard and history
+indexes, then migration 020 once to create the background export job table.
+Stop older harvest writers before enabling cleanup. Review the [retention
+periods](Harvest-Run-Administration.md) and disable cleanup during rollout if
+you need to preserve all historical detail. For [background exports](Admin-CSV-Exports.md),
+mount the same private export directory on all workers and portal instances
+or choose a shared private disk.
 
 For an existing deployment, copy its migration history before selecting the
 `migration` group. The selected ledger controls which migrations the portal
@@ -290,9 +298,14 @@ session adapter and continues to use `redboxSession.mongoUrl`,
 Set `REDBOX_AGENDA_BACKEND=postgresql` and `REDBOX_AGENDA_POSTGRESQL_URL`.
 The configuration file keys are `agendaQueue.options.backend` and
 `agendaQueue.options.postgresUrl`. To run all bundled jobs on PostgreSQL,
-set `agendaQueue.jobs.Figshare-Dispatch.backend` and
-`agendaQueue.jobs.BrandingTypefaceService-ReconcileAssets.backend` to
-`postgresql`. These jobs have explicit MongoDB defaults for deployments
+set `backend` to `postgresql` on each of the following entries under `agendaQueue.jobs`.
+
+- `Figshare-Dispatch`
+- `BrandingTypefaceService-ReconcileAssets`
+- `HarvestRunService-PruneHistory`
+- `ExportService-Maintenance`
+
+These jobs have explicit MongoDB defaults for deployments
 that use SQS as their default queue. Review any institution-specific job
 overrides as well.
 

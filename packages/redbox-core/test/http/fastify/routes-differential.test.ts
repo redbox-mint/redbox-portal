@@ -10,7 +10,12 @@ import path from 'node:path';
 import inject from 'light-my-request';
 import { parse, type Token } from 'path-to-regexp';
 import fastify, { type HTTPMethods } from 'fastify';
-import { inventory, inventoryRegistration, productionInventoryOrder } from './inventory-fixture.js';
+import {
+  inventory,
+  inventoryRegistration,
+  productionInventoryOrder,
+  inventoryPrecedence as coreRoutePrecedence,
+} from './inventory-fixture.js';
 import { getMergedApiRoutes, registerCoreApiRoutes } from '../../../dist/api-routes/route-registry.js';
 import { validateApiRouteRequest } from '../../../dist/api-routes/validation.js';
 import { updateMetaRoute } from '../../../dist/api-routes/groups/records.js';
@@ -18,7 +23,6 @@ import { updateMetaRoute } from '../../../dist/api-routes/groups/records.js';
 import {
   apiRouteRegistrations,
   composeRoutes,
-  coreRoutePrecedence,
   createPortalRouter,
   expressRuntimePath,
   portalRouterOptions,

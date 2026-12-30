@@ -2,8 +2,13 @@ import { sourceDirectory } from '../../support/source-paths.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { composeRoutes, coreRoutePrecedence, translateRoutePath } from '../../../dist/http/fastify/routes.js';
-import { inventory, inventoryRegistration, productionInventoryOrder } from './inventory-fixture.js';
+import { composeRoutes, translateRoutePath } from '../../../dist/http/fastify/routes.js';
+import {
+  inventory,
+  inventoryRegistration,
+  productionInventoryOrder,
+  inventoryPrecedence as coreRoutePrecedence,
+} from './inventory-fixture.js';
 
 const registrations = productionInventoryOrder().map(inventoryRegistration);
 const policies = [

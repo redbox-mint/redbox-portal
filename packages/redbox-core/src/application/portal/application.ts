@@ -1,4 +1,6 @@
 import path from 'node:path';
+import { initializeExportPersistence } from '../../persistence/exports/runtime.js';
+import type { ExportAgendaJob } from '../../records/Exports.js';
 import { retainHttpRequestFollowup } from '../../middleware/requestLifetime.js';
 import type { Observable } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
@@ -230,6 +232,7 @@ async function buildPortalApplication<R extends LifecycleResolution>(
     'solrsearchservice.solrDelete': async job => {
       await data.search.get().solrDelete(job as Parameters<ReturnType<typeof data.search.get>['solrDelete']>[0]);
     },
+    'harvestrunservice.pruneHistoryJob': job => data.harvest.get().pruneHistoryJob(job),
     'recordsservice.storeRecordAudit': job => data.records.get().storeRecordAudit({ attrs: job.attrs }),
     'recordsservice.reconcilePostCommitSave': job => data.records.get().reconcilePostCommitSave(job),
     'integrationauditservice.storeIntegrationAudit': job =>
@@ -243,6 +246,8 @@ async function buildPortalApplication<R extends LifecycleResolution>(
         .get()
         .mintRetryJob(job as Parameters<ReturnType<typeof providers.raid.get>['mintRetryJob']>[0]);
     },
+    'exportservice.generateCsvJob': job => data.exports.get().generateCsvJob(job as ExportAgendaJob),
+    'exportservice.maintenanceJob': job => data.exports.get().maintenanceJob(job as ExportAgendaJob),
     'agendaqueueservice.moveCompletedJobsToHistory': job => data.queue.get().moveCompletedJobsToHistory(job),
     'figshareservice.syncRecordJob': async job => {
       await providers.figshare
@@ -421,6 +426,7 @@ async function buildPortalApplication<R extends LifecycleResolution>(
         persistence.initializeConfigurationPersistence,
         persistence.initializeProgressPersistence,
         persistence.initializeHarvestPersistence,
+        initializeExportPersistence,
         persistence.initializeSiemPersistence,
         persistence.initializeFigsharePersistence,
         (selectedOwner: PersistenceOwner) =>

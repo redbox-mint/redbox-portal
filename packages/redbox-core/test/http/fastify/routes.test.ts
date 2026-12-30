@@ -20,6 +20,8 @@ import {
   type RoutePrecedence,
 } from '../../../dist/http/fastify/routes.js';
 import { registerCoreApiRoutes } from '../../../dist/api-routes/route-registry.js';
+import { harvestRunApiRoutes } from '../../../dist/api-routes/groups/harvest-runs.js';
+import { exportApiRoutes } from '../../../dist/api-routes/groups/export.js';
 import { formConfigApiRoutes } from '../../../dist/api-routes/groups/form-config.js';
 import { composeControllers } from '../../../dist/http/fastify/registration.js';
 import { defineController, bindControllerFactory } from '@researchdatabox/redbox-core/http';
@@ -98,13 +100,18 @@ describe('Fastify source-derived route inventory', function () {
     const registrations = apiRouteRegistrations();
     const historicalApis = new Map(inventory.routes.filter(row => row.kind === 'api').map(row => [row.name, row]));
     assert.equal(historicalApis.size, 152);
-    assert.equal(source.length, historicalApis.size + formConfigApiRoutes.length);
+    const additions = [
+      ...harvestRunApiRoutes.filter(route => ['getStatistics', 'listRunChunks'].includes(route.action)),
+      ...formConfigApiRoutes,
+      ...exportApiRoutes.filter(route => route.action === 'cancelJob'),
+    ];
+    assert.equal(source.length, historicalApis.size + additions.length);
     assert.equal(registrations.length, source.length);
     assert.deepEqual(
       registrations
         .filter(registration => !historicalApis.has(registration.declaration.name))
         .map(registration => registration.declaration.api),
-      formConfigApiRoutes
+      additions
     );
     const policies = [
       ...new Set(registrations.flatMap(r => r.effectivePolicies!).filter((name): name is string => name !== false)),

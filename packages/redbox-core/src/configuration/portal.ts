@@ -127,7 +127,23 @@ const pipeline = z
         })
         .strict()
     ),
-    export: z.object({ maxRecords: positive }).strict(),
+    export: z
+      .object({
+        maxRecords: positive,
+        background: z
+          .object({
+            diskName: z.string().min(1),
+            retentionHours: z.number().positive(),
+            maxRunMinutes: z
+              .number()
+              .positive()
+              .max(2_147_483_647 / 60_000),
+            maxQueueMinutes: z.number().positive(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict(),
     transfer: z.object({ maxRecordsPerPage: positive }).strict(),
     search: z.object({ returnFields: strings, maxRecordsPerPage: positive }).strict(),
     attachments: z

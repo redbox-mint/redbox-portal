@@ -2411,13 +2411,16 @@ export class PrismaStorage implements StorageService, DatastreamService {
     };
   }
 
-  private async *fetchAllRecords(query, options, stringifyJSON: boolean = false) {
+  private async *fetchAllRecords(query, options, stringifyJSON: boolean = false, checkActive?: () => Promise<void>) {
     let skip = 0;
     const limit = options.limit;
     options.skip = skip;
-    let result = await this.recordCol.list(query, { ...options });
-
-    while (result.length > 0) {
+    for (;;) {
+      // Check both sides of the page read so cancellation during I/O stops this batch too.
+      if (checkActive) await checkActive();
+      const result = await this.recordCol.list(query, { ...options });
+      if (!result.length) return;
+      if (checkActive) await checkActive();
       for (const stored of result) {
         const record = this.publicRecord(stored);
         if (stringifyJSON) {
@@ -2428,11 +2431,19 @@ export class PrismaStorage implements StorageService, DatastreamService {
       }
       skip = skip + limit;
       options.skip = skip;
-      result = await this.recordCol.list(query, { ...options });
     }
   }
 
-  public exportAllPlans(username, roles, brand, format, modBefore, modAfter, recType): stream.Readable {
+  public exportAllPlans(
+    username,
+    roles,
+    brand,
+    format,
+    modBefore,
+    modAfter,
+    recType,
+    checkActive?: () => Promise<void>
+  ): stream.Readable {
     const andArray = [];
     const query = {
       'metaMetadata.brandId': brand.id,
@@ -2479,7 +2490,7 @@ export class PrismaStorage implements StorageService, DatastreamService {
       // disconnects during column discovery. Do not detach that first pass.
       const csv = async function* (storage: PrismaStorage) {
         const isCancelled = () => output.destroyed;
-        const fields = await storage.collectCsvFields(query, options, isCancelled);
+        const fields = await storage.collectCsvFields(query, options, isCancelled, checkActive);
         if (isCancelled() || _.isEmpty(fields)) return;
         yield UTF8_BOM;
         const sanitize = new stream.Transform({
@@ -2489,7 +2500,12 @@ export class PrismaStorage implements StorageService, DatastreamService {
           },
         });
         // compose propagates cancellation and source errors through every stage.
-        yield* stream.Readable.from(storage.fetchAllRecords(query, { ...options }))
+        yield* stream.Readable.from(
+          storage.fetchAllRecords(query, { ...options }, false, async () => {
+            if (isCancelled()) throw new Error('Export stream closed.');
+            await checkActive?.();
+          })
+        )
           .compose(sanitize)
           .compose(new Transform({ fields, transforms: [flatten()] }, { objectMode: true }));
       };
@@ -2502,10 +2518,15 @@ export class PrismaStorage implements StorageService, DatastreamService {
     );
   }
 
-  private async collectCsvFields(query, options, isCancelled: () => boolean = () => false): Promise<string[]> {
+  private async collectCsvFields(
+    query,
+    options,
+    isCancelled: () => boolean = () => false,
+    checkActive?: () => Promise<void>
+  ): Promise<string[]> {
     const flattener = flatten();
     const fields = new Set<string>();
-    for await (const record of this.fetchAllRecords(query, { ...options })) {
+    for await (const record of this.fetchAllRecords(query, { ...options }, false, checkActive)) {
       // Stop paging Mongo if the consumer has disconnected so cancelled exports don't keep
       // scanning every matching record.
       if (isCancelled()) {
@@ -2929,18 +2950,6 @@ export class PrismaStorage implements StorageService, DatastreamService {
     }
 
     return payload;
-  }
-
-  private buildIntegrationAuditStartedAtCriteria(params: IntegrationAuditParams): Record<string, unknown> | undefined {
-    const criteria: Record<string, unknown> = {};
-    if (_.isDate(params.dateFrom)) {
-      criteria['>='] = params.dateFrom.toISOString();
-    }
-    if (_.isDate(params.dateTo)) {
-      criteria['<='] = params.dateTo.toISOString();
-    }
-
-    return Object.keys(criteria).length > 0 ? criteria : undefined;
   }
 
   async restoreRecord(oid: string, options?: RecordStorageMutationOptions): Promise<StorageServiceResponse> {

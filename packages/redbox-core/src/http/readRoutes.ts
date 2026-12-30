@@ -1,5 +1,5 @@
 import { recordApiRoutes } from '../api-routes/groups/records.js';
-import { exportApiRoutes } from '../api-routes/groups/export.js';
+import { downloadRecsRoute, exportJobRoutes } from '../api-routes/groups/export.js';
 import { recordSchemaApiRoutes } from '../api-routes/groups/record-schemas.js';
 import { reportsApiRoutes, executeNamedQueryRoute } from '../api-routes/groups/reports.js';
 import { namedQueryApiRoutes } from '../api-routes/groups/named-query.js';
@@ -37,8 +37,8 @@ const browserReads = [
   action,
 }));
 const exportReads = [
-  ...exportApiRoutes,
-  ...exportApiRoutes.map(r => ({ ...r, path: r.path.replace('/api/', '/'), controller: 'ExportController' })),
+  downloadRecsRoute,
+  { ...downloadRecsRoute, path: downloadRecsRoute.path.replace('/api/', '/'), controller: 'ExportController' },
 ];
 export const recordReadRoutes = [
   ...apiReads,
@@ -89,6 +89,6 @@ export const queryReadRoutes = [
 ];
 
 /** FM-024 selection; the FM-019 metadata GET keeps its existing action. */
-export const recordQueryReadDeclarations = [...queryReadRoutes, ...recordReadRoutes].filter(
+export const recordQueryReadDeclarations = [...queryReadRoutes, ...recordReadRoutes, ...exportJobRoutes].filter(
   route => !(route.controller === 'webservice/RecordController' && route.action === 'getMeta')
 );

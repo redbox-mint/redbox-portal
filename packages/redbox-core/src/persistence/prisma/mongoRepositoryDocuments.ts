@@ -30,6 +30,7 @@ export function mongoRepositoryDocuments(client: CorePrismaClient) {
     async list(collection: Collection, where: Values, page: PostgresqlDocumentPage = {}) {
       let query = model(collection).where(prismaModelFilter(where));
       if (page.sort) query = query.orderBy(page.sort);
+      if (page.select?.length === 1 && page.select[0] === '_id') query = query.select('_id');
       if (page.start !== undefined) query = query.offset(page.start);
       if (page.rows !== undefined) query = query.limit(page.rows);
       return query.all().toArray();

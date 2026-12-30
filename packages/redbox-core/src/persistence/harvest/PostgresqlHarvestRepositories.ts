@@ -84,6 +84,19 @@ export function postgresqlHarvestRepositories(prisma: PostgresqlPrismaClient) {
           }
         );
       },
+    },
+    async (run, delta, at) => {
+      const rows = await postgresqlRows(
+        prisma,
+        `UPDATE redbox.harvestrun
+         SET "activeSubmissions" = COALESCE("activeSubmissions", 0) + $3, "lastChunkAt" = $4
+         WHERE _id = $1 AND "brandId" = $2
+           AND (($3 = 1 AND "historyRetention" IS NULL) OR ($3 = -1 AND "activeSubmissions" > 0))
+         RETURNING _id`,
+        [harvestId(run.id).toHexString(), run.brandId, delta, at],
+        true
+      );
+      return rows.length === 1;
     }
   );
 }

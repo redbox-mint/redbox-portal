@@ -10,6 +10,7 @@ export type PersistenceGroup =
   | 'configuration'
   | 'progress'
   | 'harvest'
+  | 'exports'
   | 'siem'
   | 'figshare'
   | 'identity'

@@ -19,6 +19,7 @@ const targets = {
   'persistence/cache/preflight.js': ['inspectCachePersistence'],
   'persistence/cache/runtime.js': ['getCacheEntryRepository', 'initializeCachePersistence'],
   'persistence/configuration/runtime.js': ['getConfigurationRepositories', 'initializeConfigurationPersistence'],
+  'persistence/exports/runtime.js': ['initializeExportPersistence'],
   'persistence/figshare/runtime.js': ['getFigshareSyncRepository', 'initializeFigsharePersistence'],
   'persistence/harvest/runtime.js': ['getHarvestRepositories', 'initializeHarvestPersistence'],
   'persistence/identity/runtime.js': ['getIdentityRepositories', 'initializeIdentityPersistence'],

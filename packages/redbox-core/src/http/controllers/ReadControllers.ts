@@ -6,6 +6,7 @@ import { readAction } from '../fastify/readActions.js';
 import { resolvedRequestContract } from '../fastify/validation.js';
 import { requestPathname } from '../fastify/router.js';
 import * as r from '../actions/recordReads.js';
+import { exportJob, exportFailure, type ExportJobInput, type ExportJobAction } from '../actions/exportJobs.js';
 import * as q from '../actions/queryReads.js';
 import * as s from '../actions/recordSchemaReads.js';
 import { RecordController, type RecordControllerInput, recordController } from './webservice/RecordController.js';
@@ -165,6 +166,15 @@ export const apiNamedQueryReadController = defineController({
 export type ApiHarvestRunReadControllerInput = Pick<q.QueryReadInput, 'harvest'>;
 export class ApiHarvestRunReadController {
   constructor(protected readonly input: ApiHarvestRunReadControllerInput) {}
+  async getStatistics(request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
+    return readAction(
+      request,
+      reply,
+      (facts, valid) => q.getStatistics(this.input, facts, valid),
+      (facts, error) => q.queryReadFailure(facts, error, false, false),
+      false
+    );
+  }
   async listRuns(request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
     return readAction(
       request,
@@ -192,10 +202,19 @@ export class ApiHarvestRunReadController {
       false
     );
   }
+  async listRunChunks(request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
+    return readAction(
+      request,
+      reply,
+      (facts, valid) => q.listRunChunks(this.input, facts, valid),
+      (facts, error) => q.queryReadFailure(facts, error, false, false),
+      false
+    );
+  }
 }
 export const apiHarvestRunReadController = defineController({
   name: 'webservice/HarvestRunController',
-  actions: ['listRuns', 'getRun', 'listRunEvents'],
+  actions: ['getStatistics', 'listRuns', 'getRun', 'listRunEvents', 'listRunChunks'],
   create: (input: ApiHarvestRunReadControllerInput) => new ApiHarvestRunReadController(input),
 });
 
@@ -556,9 +575,36 @@ export const apiExportReadController = defineController({
   create: (input: ApiExportReadControllerInput) => new ApiExportReadController(input),
 });
 
-export type ExportReadControllerInput = r.RecordReadInput;
+export type ExportReadControllerInput = r.RecordReadInput & ExportJobInput;
 export class ExportReadController {
   constructor(protected readonly input: ExportReadControllerInput) {}
+  private job(request: FastifyRequest, reply: FastifyReply, action: ExportJobAction) {
+    return readAction(
+      request,
+      reply,
+      (facts, valid) => exportJob(this.input, facts, valid, action, requestPathname(request.raw.url ?? request.url)!),
+      exportFailure
+    );
+  }
+  createJob(request: FastifyRequest, reply: FastifyReply) {
+    return this.job(request, reply, 'createJob');
+  }
+  listJobs(request: FastifyRequest, reply: FastifyReply) {
+    return this.job(request, reply, 'listJobs');
+  }
+  getJob(request: FastifyRequest, reply: FastifyReply) {
+    return this.job(request, reply, 'getJob');
+  }
+  deleteJob(request: FastifyRequest, reply: FastifyReply) {
+    return this.job(request, reply, 'deleteJob');
+  }
+  downloadJob(request: FastifyRequest, reply: FastifyReply) {
+    return this.job(request, reply, 'downloadJob');
+  }
+  cancelJob(request: FastifyRequest, reply: FastifyReply) {
+    return this.job(request, reply, 'cancelJob');
+  }
+
   async downloadRecs(request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
     return readAction(
       request,
@@ -571,7 +617,7 @@ export class ExportReadController {
 }
 export const exportReadController = defineController({
   name: 'ExportController',
-  actions: ['downloadRecs'],
+  actions: ['downloadRecs', 'createJob', 'listJobs', 'getJob', 'deleteJob', 'downloadJob', 'cancelJob'],
   create: (input: ExportReadControllerInput) => new ExportReadController(input),
 });
 

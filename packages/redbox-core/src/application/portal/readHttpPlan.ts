@@ -131,6 +131,11 @@ export function portalReadControllers(
     refs = portalReferenceHttpInputs(portal);
   // Preserve lazy domain getters when combining a controller's explicit inputs.
   const combine = combineHttpInputs;
+  const exportInput = combine(inputs.records, {
+    get exports() {
+      return portal.data.exports.get();
+    },
+  });
   const bindings = [
     ...(uploads
       ? [bindControllerFactory(readUploadController, combine(combine(metadata, inputs.records), uploads))]
@@ -157,11 +162,8 @@ export function portalReadControllers(
     ),
     bindControllerFactory(c.apiExportReadController, inputs.records),
     browser
-      ? bindControllerFactory(
-          browserControllers.exportReadBrowserController,
-          combineBrowserInput(inputs.records, browser)
-        )
-      : bindControllerFactory(c.exportReadController, inputs.records),
+      ? bindControllerFactory(browserControllers.exportReadBrowserController, combineBrowserInput(exportInput, browser))
+      : bindControllerFactory(c.exportReadController, exportInput),
     bindControllerFactory(c.apiRecordSchemaReadController, inputs.records),
     bindControllerFactory(c.apiReportReadController, inputs.queries),
     bindControllerFactory(c.reportReadController, inputs.queries),

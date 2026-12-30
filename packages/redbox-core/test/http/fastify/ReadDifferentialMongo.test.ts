@@ -1,5 +1,6 @@
 import { authorizationWitness } from './authorizationRequests.js';
-import { goldenControls } from './goldenContracts.js';
+import { exportJobRoutes } from '../../../src/api-routes/groups/export.js';
+import { golden, goldenControls } from './goldenContracts.js';
 import { assertProductionContract } from './productionContracts.js';
 import assert from 'node:assert/strict';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
@@ -10,6 +11,7 @@ import { ObjectId } from 'mongodb';
 import { stringify } from 'qs';
 import { of, throwError } from 'rxjs';
 import { recordQueryReadDeclarations, queryReadRoutes, recordSchemaReadRoutes } from '../../../src/http/readRoutes.js';
+import { listHarvestRunsRoute, listHarvestRunEventsRoute } from '../../../src/api-routes/groups/harvest-runs.js';
 import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies.js';
 import { persistenceStatus } from '../../../src/persistence/runtime.js';
 import { referenceProductionFixture, referenceOrigin } from './referenceProductionFixture.js';
@@ -276,7 +278,9 @@ describe(actorRefusalSuite, function () {
           it(id(profile, route, subject, version), () => {
             const values = observations.get(id(profile, route, subject, version));
             assert(values && values.length === modes.length);
-            assertProductionContract('read-actor', id(profile, route, subject, version), values[0]);
+            // The newer harvest endpoints use the same controller and actor policy as listRuns.
+            const contract = ['listRunChunks', 'getStatistics'].includes(route.action) ? listHarvestRunsRoute : route;
+            assertProductionContract('read-actor', id(profile, contract, subject, version), values[0]);
 
             const actorGuardReached =
               profile === 'reduced-query' || (profile === 'reduced-report' && route.controller === 'ReportController');
@@ -293,6 +297,8 @@ describe(actorRefusalSuite, function () {
           });
 });
 function forRoute(route: Route): Scenario[] {
+  // Background job mutations and stored downloads have their own Fastify suite.
+  if (exportJobRoutes.some(job => job === route)) return [];
   const read = route.method === 'get' || route.method === 'all';
   const extra: Scenario[] =
     route.action === 'downloadRecs'
@@ -1085,7 +1091,60 @@ describe(readSuiteTitle, function () {
           });
           return;
         }
-        assertProductionContract('read', key(route, scenario), values[0]);
+        if (route.action === 'getStatistics') {
+          // The authenticated summary uses the same policy and version envelopes
+          // as listRuns. It accepts no filters, and the sole seeded run is old
+          // and has no completion timestamp.
+          const listOnlyFilters = [
+            'nested-pagination',
+            'duplicate-pagination',
+            'negative-pagination',
+            'dates-invalid',
+            'dates-reversed',
+          ];
+          const name = listOnlyFilters.includes(scenario.name) ? 'v1' : scenario.name;
+          const expected = golden('read', key(listHarvestRunsRoute, { name })) as Wire;
+          if (expected.status !== 200) assert.deepEqual(values[0], expected);
+          else {
+            const summary = { runsLast7Days: 0, failedLast7Days: 0, runningNow: 0, lastSuccessfulRun: null };
+            const v2 = expected.text
+              ? Object.hasOwn(JSON.parse(expected.text), 'data')
+              : name === 'HEAD-v2' || name.startsWith('conditional-HEAD-2.0');
+            const text = JSON.stringify(v2 ? { data: summary, meta: {} } : summary);
+            const result: Wire = {
+              status: 200,
+              headers: { ...expected.headers, 'content-length': String(Buffer.byteLength(text)) },
+              text: scenario.method === 'HEAD' ? '' : text,
+            };
+            assert.deepEqual(values[0], result);
+          }
+        } else if (route.action === 'listRunChunks') {
+          // This run has no records or chunks. Both pages must have identical wire
+          // results, except that chunks do not accept the event operation filter.
+          const page = scenario.name === 'nested-scalars' ? { name: 'v1' } : scenario;
+          assertProductionContract('read', key(listHarvestRunEventsRoute, page), values[0]);
+        } else if (
+          route.action === 'getRun' &&
+          values[0].status === 200 &&
+          !scenario.variant?.startsWith('serialize') &&
+          scenario.variant !== 'odd'
+        ) {
+          // Preserve the original wire contract plus the two counts on this empty run.
+          const expected = golden('read', key(route, scenario)) as Wire;
+          const extra = ',"chunksTotal":0,"eventsTotal":0';
+          const detail: Wire = {
+            ...expected,
+            headers: {
+              ...expected.headers,
+              'content-length': String(Number(expected.headers['content-length']) + Buffer.byteLength(extra)),
+            },
+            text: expected.text.replace(
+              '"chunks":[],"events":[]',
+              '"chunks":[],"chunksTotal":0,"events":[],"eventsTotal":0'
+            ),
+          };
+          assert.deepEqual(values[0], detail);
+        } else assertProductionContract('read', key(route, scenario), values[0]);
         if (scenario.conversion) {
           assert(values[0]);
           if (scenario.conversion.outcome === 'refused') {

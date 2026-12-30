@@ -22420,6 +22420,7 @@
     },
     "v000327": {
       "_id": "harvestrun:retry-run",
+      "activeSubmissions": 0,
       "brandId": "000000000000000000000011",
       "chunksProcessed": 1,
       "completedAt": "<time>",
@@ -22428,6 +22429,7 @@
       "deleted": 0,
       "duplicateChunks": 1,
       "failed": 0,
+      "historyRetention": null,
       "lastChunkAt": "<time>",
       "metadata": null,
       "recordType": "dataRecord",

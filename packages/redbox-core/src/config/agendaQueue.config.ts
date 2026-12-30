@@ -121,7 +121,11 @@ export interface AgendaQueueConfig {
   jobs: AgendaJobsConfig;
 }
 
-export { RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME, BRANDING_TYPEFACE_RECONCILE_JOB_NAME } from './agendaQueueJobs.js';
+export {
+  HARVEST_HISTORY_RETENTION_JOB_NAME,
+  RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME,
+  BRANDING_TYPEFACE_RECONCILE_JOB_NAME,
+} from './agendaQueueJobs.js';
 
 export const agendaQueue: AgendaQueueConfig = {
   options: { ...agendaQueueDefaultOptions },

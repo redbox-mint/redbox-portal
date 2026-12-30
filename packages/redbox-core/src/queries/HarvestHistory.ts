@@ -1,9 +1,13 @@
 import _ from 'lodash';
+import { HarvestRunStatus, type HarvestRunStatistics } from '../model/storage/HarvestRunModel.js';
+import { HarvestRunServiceError } from '../HarvestRunService.js';
 import type { BrandingModel } from '../model/storage/BrandingModel.js';
 import type {
   HarvestRunListQuery,
   HarvestRunListResult,
   HarvestRunDetailResult,
+  HarvestRunChunksQuery,
+  HarvestRunChunksResult,
   HarvestRunEventsQuery,
   HarvestRunEventsResult,
 } from '../model/storage/HarvestRunModel.js';
@@ -17,8 +21,8 @@ import { toRunModel, toChunkModel, toEventModel } from './harvestModels.js';
 export class HarvestHistory {
   public constructor(
     private readonly repository: {
-      runs: Pick<HarvestRepositories['runs'], 'countRuns' | 'listRuns' | 'findRun'>;
-      chunks: Pick<HarvestRepositories['chunks'], 'listForRun'>;
+      runs: Pick<HarvestRepositories['runs'], 'countRuns' | 'listRuns' | 'findRun' | 'latestCompletedRun'>;
+      chunks: Pick<HarvestRepositories['chunks'], 'listForRun' | 'countForRun'>;
       events: Pick<HarvestRepositories['events'], 'countEvents' | 'listEvents'>;
     }
   ) {}
@@ -32,6 +36,29 @@ export class HarvestHistory {
     const parsed = Number.parseInt(String(value ?? ''), 10);
     return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
   }
+  public async getStatistics(brand: BrandingModel): Promise<HarvestRunStatistics> {
+    const brandId = this.resolveBrandId(brand);
+    if (!brandId) throw new HarvestRunServiceError('Brand is required for harvest run statistics.');
+    const now = new Date();
+    const startedAt = {
+      '>=': new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString(),
+      '<=': now.toISOString(),
+    };
+    const { runs } = this.repository;
+    const [runsLast7Days, failedLast7Days, runningNow, last] = await Promise.all([
+      runs.countRuns({ brandId, startedAt }),
+      runs.countRuns({ brandId, startedAt, status: HarvestRunStatus.failed }),
+      runs.countRuns({ brandId, status: HarvestRunStatus.running }),
+      runs.latestCompletedRun(brandId, now.toISOString()),
+    ]);
+    return {
+      runsLast7Days,
+      failedLast7Days,
+      runningNow,
+      lastSuccessfulRun: last?.completedAt ? { completedAt: last.completedAt, sourceName: last.sourceName } : null,
+    };
+  }
+
   public async listRuns(brand: BrandingModel, params: Partial<HarvestRunListQuery>): Promise<HarvestRunListResult> {
     const brandId = this.resolveBrandId(brand);
     const page = this.parsePositiveInt(params.page, 1);
@@ -73,12 +100,16 @@ export class HarvestHistory {
       return null;
     }
 
-    const chunks = await this.repository.chunks.listForRun(runId, brandId, 100);
-    const events = await this.repository.events.listEvents({ runId, brandId }, 0, 20);
+    const [chunks, events] = await Promise.all([
+      this.listRunChunks(brand, runId, { page: 1, pageSize: 20 }),
+      this.listRunEvents(brand, runId, { page: 1, pageSize: 20 }),
+    ]);
     return {
       run: toRunModel(run),
-      chunks: chunks.map(row => toChunkModel(row)),
-      events: events.map(row => toEventModel(row)),
+      chunks: chunks.rows,
+      chunksTotal: chunks.total,
+      events: events.rows,
+      eventsTotal: events.total,
       aggregateCounts: {
         totalProcessed: Number(run.totalProcessed ?? 0),
         created: Number(run.created ?? 0),
@@ -98,6 +129,19 @@ export class HarvestHistory {
     return !_.isNil(run);
   }
 
+  public async listRunChunks(
+    brand: BrandingModel,
+    runId: string,
+    params: Partial<HarvestRunChunksQuery>
+  ): Promise<HarvestRunChunksResult> {
+    const brandId = this.resolveBrandId(brand);
+    const page = this.parsePositiveInt(params.page, 1);
+    const pageSize = Math.min(100, this.parsePositiveInt(params.pageSize, 20));
+    const total = await this.repository.chunks.countForRun(runId, brandId);
+    const rows = await this.repository.chunks.listForRun(runId, brandId, pageSize, (page - 1) * pageSize);
+    return { rows: rows.map(row => toChunkModel(row)), total: Number(total ?? 0) };
+  }
+
   public async listRunEvents(
     brand: BrandingModel,
     runId: string,
@@ -111,6 +155,9 @@ export class HarvestHistory {
       runId,
       brandId,
     };
+    if (!_.isEmpty(params.chunkId)) {
+      where.chunkId = String(params.chunkId);
+    }
     if (!_.isEmpty(params.outcome)) {
       where.outcome = String(params.outcome);
     }

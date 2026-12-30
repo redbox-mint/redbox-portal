@@ -55,6 +55,7 @@
   "assets/locales/en/translation-core.json",
   "assets/locales/en/translation.json",
   "assets/robots.txt",
+  "assets/styles/_bootstrap-sass-compat.scss",
   "assets/styles/custom-colors.scss",
   "assets/styles/custom-responsive.scss",
   "assets/styles/custom-theme.scss",

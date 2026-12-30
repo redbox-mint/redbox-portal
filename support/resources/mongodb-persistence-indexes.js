@@ -28,6 +28,61 @@ for (const collection of ['i18nbundle', 'i18ntranslation']) {
 
 // J2 lineage/query indexes, including dimensions and hash/attempt uniqueness.
 application
+  .getCollection('exportjob')
+  .createIndex({ jobId: 1 }, { name: 'jobId_1', unique: true, collation: { locale: 'simple' } });
+application
+  .getCollection('exportjob')
+  .createIndex(
+    { brandId: 1, portal: 1, requestedByUserId: 1, createdAt: -1, jobId: -1 },
+    {
+      name: 'brandId_1_portal_1_requestedByUserId_1_createdAt_-1_jobId_-1',
+      unique: false,
+      collation: { locale: 'simple' },
+    }
+  );
+application
+  .getCollection('exportjob')
+  .createIndex(
+    { status: 1, heartbeatAt: 1 },
+    { name: 'status_1_heartbeatAt_1', unique: false, collation: { locale: 'simple' } }
+  );
+application
+  .getCollection('exportjob')
+  .createIndex(
+    { status: 1, expiresAt: 1 },
+    { name: 'status_1_expiresAt_1', unique: false, collation: { locale: 'simple' } }
+  );
+application
+  .getCollection('exportjob')
+  .createIndex(
+    { status: 1, createdAt: 1, enqueuedAt: 1 },
+    { name: 'status_1_createdAt_1_enqueuedAt_1', unique: false, collation: { locale: 'simple' } }
+  );
+application
+  .getCollection('exportjob')
+  .createIndex(
+    { status: 1, enqueuedAt: 1 },
+    { name: 'status_1_enqueuedAt_1', unique: false, collation: { locale: 'simple' } }
+  );
+application
+  .getCollection('exportjob')
+  .createIndex(
+    { diskName: 1, objectKey: 1 },
+    { name: 'diskName_1_objectKey_1', unique: false, collation: { locale: 'simple' } }
+  );
+application
+  .getCollection('exportjob')
+  .createIndex(
+    { status: 1, cleanedAt: 1, cleanupAfter: 1 },
+    { name: 'status_1_cleanedAt_1_cleanupAfter_1', unique: false, collation: { locale: 'simple' } }
+  );
+application
+  .getCollection('harvestrun')
+  .createIndex(
+    { status: 1, completedAt: 1, _id: 1 },
+    { name: 'status_1_completedAt_1__id_1', unique: false, collation: { locale: 'simple' } }
+  );
+application
   .getCollection('harvestrun')
   .createIndex(
     { brandId: 1, recordType: 1, sourceName: 1, sourceRunId: 1 },
@@ -36,8 +91,8 @@ application
 application
   .getCollection('harvestrun')
   .createIndex(
-    { brandId: 1, startedAt: 1 },
-    { name: 'brandId_1_startedAt_1', unique: false, collation: { locale: 'simple' } }
+    { brandId: 1, startedAt: -1, _id: -1 },
+    { name: 'brandId_1_startedAt_-1__id_-1', unique: false, collation: { locale: 'simple' } }
   );
 application
   .getCollection('harvestrun')
@@ -66,32 +121,38 @@ application
 application
   .getCollection('harvestrunchunk')
   .createIndex(
-    { runId: 1, submittedAt: 1 },
-    { name: 'runId_1_submittedAt_1', unique: false, collation: { locale: 'simple' } }
+    { runId: 1, brandId: 1, submittedAt: 1, _id: 1 },
+    { name: 'runId_1_brandId_1_submittedAt_1__id_1', unique: false, collation: { locale: 'simple' } }
   );
 application
   .getCollection('harvestrecordevent')
   .createIndex(
-    { runId: 1, brandId: 1, createdAt: -1 },
-    { name: 'runId_1_brandId_1_createdAt_-1', unique: false, collation: { locale: 'simple' } }
+    { runId: 1, brandId: 1, createdAt: -1, _id: -1 },
+    { name: 'runId_1_brandId_1_createdAt_-1__id_-1', unique: false, collation: { locale: 'simple' } }
   );
 application
   .getCollection('harvestrecordevent')
   .createIndex(
-    { runId: 1, brandId: 1, outcome: 1, createdAt: -1 },
-    { name: 'runId_1_brandId_1_outcome_1_createdAt_-1', unique: false, collation: { locale: 'simple' } }
+    { runId: 1, brandId: 1, outcome: 1, createdAt: -1, _id: -1 },
+    { name: 'runId_1_brandId_1_outcome_1_createdAt_-1__id_-1', unique: false, collation: { locale: 'simple' } }
   );
 application
   .getCollection('harvestrecordevent')
   .createIndex(
-    { runId: 1, brandId: 1, operation: 1, createdAt: -1 },
-    { name: 'runId_1_brandId_1_operation_1_createdAt_-1', unique: false, collation: { locale: 'simple' } }
+    { runId: 1, brandId: 1, operation: 1, createdAt: -1, _id: -1 },
+    { name: 'runId_1_brandId_1_operation_1_createdAt_-1__id_-1', unique: false, collation: { locale: 'simple' } }
   );
 application
   .getCollection('harvestrecordevent')
   .createIndex(
-    { runId: 1, brandId: 1, chunkId: 1, createdAt: 1 },
-    { name: 'runId_1_brandId_1_chunkId_1_createdAt_1', unique: false, collation: { locale: 'simple' } }
+    { runId: 1, brandId: 1, chunkId: 1, createdAt: 1, _id: 1 },
+    { name: 'runId_1_brandId_1_chunkId_1_createdAt_1__id_1', unique: false, collation: { locale: 'simple' } }
+  );
+application
+  .getCollection('harvestrecordevent')
+  .createIndex(
+    { runId: 1, brandId: 1, harvestId: 1, createdAt: -1, _id: -1 },
+    { name: 'runId_1_brandId_1_harvestId_1_createdAt_-1__id_-1', unique: false, collation: { locale: 'simple' } }
   );
 application
   .getCollection('harvestrecordevent')
@@ -102,8 +163,6 @@ application
 application
   .getCollection('harvestrecordevent')
   .createIndex({ oid: 1 }, { name: 'oid_1', unique: false, collation: { locale: 'simple' } });
-
-// J3 capture uniqueness, polling/recovery/retention and history. No TTL deletion.
 application
   .getCollection('securityevent')
   .createIndex({ eventId: 1 }, { name: 'eventId_1', unique: true, collation: { locale: 'simple' } });

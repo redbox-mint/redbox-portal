@@ -69,24 +69,25 @@ describe('Branding public font delivery and layouts (native production)', functi
     assert.equal(await cached.text(), '');
   });
   it('returns 404 without substitution for bad hash, unknown brand, absent, and corrupt objects', async () => {
-    for (const url of [target('not-a-hash'), target(faceSha, 'nope'), target('a'.repeat(64))]) {
+    const assertMissingFont = async (url: string) => {
       const response = await get(url, { headers: { 'If-None-Match': `"${faceSha}"` } });
       assert.equal(response.status, 404);
-      assert.equal(response.headers.get('cache-control'), 'no-store');
+      // The portal applies its static 404 policy after the font handler rejects the asset.
+      assert.equal(response.headers.get('cache-control'), 'no-cache, no-store, must-revalidate');
+      assert.equal(response.headers.get('pragma'), 'no-cache');
+      assert.equal(response.headers.get('expires'), '0');
       assert.notEqual(response.headers.get('content-type'), 'font/woff2');
       assert.equal(response.headers.get('etag'), null);
       assert(!(await response.text()).includes('woff2'));
+    };
+    for (const url of [target('not-a-hash'), target(faceSha, 'nope'), target('a'.repeat(64))]) {
+      await assertMissingFont(url);
     }
     await f.data.disks
       .get()
       .primaryDisk()
       .put(f.data.reference.typeface.get().storageKey(f.brand.id, faceSha), Buffer.from('tampered'));
-    const corrupt = await get(target(), { headers: { 'If-None-Match': `"${faceSha}"` } });
-    assert.equal(corrupt.status, 404);
-    assert.equal(corrupt.headers.get('cache-control'), 'no-store');
-    assert.notEqual(corrupt.headers.get('content-type'), 'font/woff2');
-    assert.equal(corrupt.headers.get('etag'), null);
-    await corrupt.text();
+    await assertMissingFont(target());
   });
   it('evicts least recently used font bytes when the cache exceeds 16 MiB', async () => {
     const hashes: string[] = [];

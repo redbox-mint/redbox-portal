@@ -135,13 +135,13 @@ describe('FM-036 type-checked raw boundaries', function () {
     for (const [file, line, kind, operation, receiver, proof] of [
       [
         'storage/GridFSDriver.ts',
-        144,
+        152,
         'typed-return',
         'return',
         'this.operation(() => this.openStream(key))',
         'GridFSDriver',
       ],
-      ['storage/GridFSDriver.ts', 144, 'typed-return', 'arrow-return', 'this.openStream(key)', 'GridFSDriver'],
+      ['storage/GridFSDriver.ts', 152, 'typed-return', 'arrow-return', 'this.openStream(key)', 'GridFSDriver'],
       [
         'services/oni-v2/flydriveOcflStore.ts',
         220,
@@ -213,9 +213,9 @@ describe('FM-036 type-checked raw boundaries', function () {
         'companion',
         'test/http/CompanionLifecycleProbe.test.ts',
       ],
-      ['storage/GridFSDriver.ts', 502, 'on', 'service', 'test/services/GridFSDriver.test.ts'],
-      ['storage/GridFSDriver.ts', 509, 'once', 'service', 'test/services/GridFSDriver.test.ts'],
-      ['storage/GridFSDriver.ts', 510, 'once', 'service', 'test/services/GridFSDriver.test.ts'],
+      ['storage/GridFSDriver.ts', 558, 'on', 'service', 'test/services/GridFSDriver.test.ts'],
+      ['storage/GridFSDriver.ts', 565, 'once', 'service', 'test/services/GridFSDriver.test.ts'],
+      ['storage/GridFSDriver.ts', 566, 'once', 'service', 'test/services/GridFSDriver.test.ts'],
     ] as const) {
       const row = rows.find(
         (site: any) =>

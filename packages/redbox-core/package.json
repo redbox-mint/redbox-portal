@@ -15,6 +15,7 @@
     "bin"
   ],
   "scripts": {
+    "harvest:indexes:preflight": "node scripts/harvest-indexes-preflight.cjs",
     "test": "npm run test:compile && node ../redbox-dev-tools/bin/run-compiled-mocha.cjs",
     "test:record-contracts": "prettier --check \"scripts/verify-record-contract-coverage.ts\" && npm run typecheck:record-contracts && npm run typecheck:record-schema-tests && npm run build:scripts && node dist-scripts/redbox-core/scripts/verify-record-contract-coverage.js",
     "test:record-schema-rollout": "npm run test:record-schema-rollout:format && npm run typecheck:record-contracts && npm run test:record-schema-rollout:unit && npm run test:record-schema-rollout:disabled && npm run test:record-schema-rollout:runtime && npm run test:record-schema-rollout:evidence",

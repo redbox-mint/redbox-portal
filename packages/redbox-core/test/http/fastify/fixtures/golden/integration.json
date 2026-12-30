@@ -62731,7 +62731,7 @@
     "v000040": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "1516",
+        "content-length": "1207",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -62748,7 +62748,7 @@
                 "$object": [
                   [
                     "numFound",
-                    4
+                    3
                   ],
                   [
                     "start",
@@ -62767,11 +62767,6 @@
                 {
                   "$object": {
                     "$ref": "v000036"
-                  }
-                },
-                {
-                  "$object": {
-                    "$ref": "v000037"
                   }
                 },
                 {
@@ -62867,7 +62862,7 @@
     "v000045": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "1516",
+        "content-length": "1207",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -62909,7 +62904,7 @@
                   "$object": [
                     [
                       "numFound",
-                      4
+                      3
                     ],
                     [
                       "start",
@@ -62928,11 +62923,6 @@
                   {
                     "$object": {
                       "$ref": "v000036"
-                    }
-                  },
-                  {
-                    "$object": {
-                      "$ref": "v000037"
                     }
                   },
                   {
@@ -62961,7 +62951,7 @@
     "v000048": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "1535",
+        "content-length": "1226",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",
@@ -63056,7 +63046,7 @@
     "v000051": {
       "headers": {
         "cache-control": "no-cache, private",
-        "content-length": "1535",
+        "content-length": "1226",
         "content-type": "application/json; charset=utf-8",
         "cross-origin-opener-policy": "same-origin-allow-popups",
         "expires": "0",

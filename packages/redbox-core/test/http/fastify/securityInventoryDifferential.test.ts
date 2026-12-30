@@ -1,3 +1,4 @@
+import { apiDocumentExpectations } from './apiDocumentExpectations.js';
 import { sourceDirectory } from '../../support/source-paths.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -250,6 +251,10 @@ describe('FM-016 FM-002 inventory differential against production PortalHttp com
       assertGolden('securityInventory', 'action ' + family + '/' + action, wire);
     });
 
+  const documents = {
+    restricted: apiDocumentExpectations('default'),
+    open: apiDocumentExpectations('default', true),
+  };
   for (const openPaths of [false, true])
     for (const row of inventory.routes) {
       const key = `${openPaths ? 'unrestricted path rules' : 'Admin path rule'} ${row.name} ${row.method.toUpperCase()} ${row.path}`;
@@ -288,7 +293,14 @@ describe('FM-016 FM-002 inventory differential against production PortalHttp com
           }
           wire.push({ credential: token ?? 'anonymous', wire: result });
         }
-        assertGolden('securityInventory', key, wire);
+        const document = (openPaths ? documents.open : documents.restricted)(inventoryUrl(row.original.path));
+        if (document) {
+          const text = document.toString();
+          const expected = archived.map(entry =>
+            entry.wire.status === 200 ? { ...entry, wire: { ...entry.wire, text } } : entry
+          );
+          assert.deepEqual(wire, expected, new assert.AssertionError({ message: 'Complete API document: ' + key }));
+        } else assertGolden('securityInventory', key, wire);
       });
     }
   for (const mutation of ['mount', 'policy'] as const)

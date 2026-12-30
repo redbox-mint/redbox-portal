@@ -1,3 +1,4 @@
+import { exportJobRoutes } from '../../../src/api-routes/groups/export.js';
 import { sourceDirectory } from '../../support/source-paths.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,7 +11,7 @@ import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies
 import { nativePolicyNames } from '../../../src/http/fastify/policies.js';
 
 describe('FM-024 production read scope and bindings', () => {
-  it('binds the 45 new inventory declarations once, excludes the pilot, and preserves ALL/HEAD and request metadata', async () => {
+  it('binds the 45 inventory declarations and additional harvest reads once, excludes the pilot, and preserves ALL/HEAD and request metadata', async () => {
     const inventory = JSON.parse(
       readFileSync(
         path.resolve(
@@ -25,9 +26,13 @@ describe('FM-024 production read scope and bindings', () => {
         row.ownerTask === 'FM-024' && !(row.controller === 'webservice/RecordController' && row.action === 'getMeta')
     );
     assert.equal(rows.length, 45);
-    assert.equal(recordQueryReadDeclarations.length, 45);
+    const additions = [
+      { path: '/:branding/:portal/api/harvest-runs/summary', action: 'getStatistics' },
+      { path: '/:branding/:portal/api/harvest-runs/:id/chunks', action: 'listRunChunks' },
+    ];
+    assert.equal(recordQueryReadDeclarations.length, rows.length + additions.length + exportJobRoutes.length);
     assert.equal(recordReadRoutes.length, 21);
-    assert.equal(queryReadRoutes.length, 25);
+    assert.equal(queryReadRoutes.length, 25 + additions.length);
     const registrations = apiRouteRegistrations({
         declarations: recordQueryReadDeclarations,
         configuration: portalHttpPolicies(),
@@ -41,7 +46,36 @@ describe('FM-024 production read scope and bindings', () => {
       precedence: coreRoutePrecedence.filter(item => selected.has(item.winner) && selected.has(item.over)),
     });
     const factories = Object.values(controllers).filter(value => typeof value === 'object' && 'actions' in value);
-    assert.deepEqual([...selected].sort(), rows.map((row: { name: string }) => row.name).sort());
+    assert.deepEqual(
+      [...selected].sort(),
+      [
+        ...rows.map((row: { name: string }) => row.name),
+        ...additions.map(row => coreRouteName('get', row.path)),
+        ...exportJobRoutes.map(job => coreRouteName(job.method, job.path)),
+      ].sort()
+    );
+    for (const job of exportJobRoutes) {
+      const matches = plan.routes.filter(item => item.declaration.name === coreRouteName(job.method, job.path));
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0].declaration.controller, controllers.exportReadController.name);
+      assert.equal(matches[0].declaration.action, job.action);
+      assert(controllers.exportReadController.actions.some(candidate => candidate === job.action));
+      assert.deepEqual(matches[0].effectivePolicies, [
+        'nocache',
+        'brandingandportal',
+        'iswebserviceauthenticated',
+        'brandactor',
+        'checkauth',
+      ]);
+      assert.equal(Boolean(matches[0].declaration.csrf), job.method !== 'get');
+    }
+    for (const { path, action } of additions) {
+      const matches = plan.routes.filter(item => item.declaration.name === coreRouteName('get', path));
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0].declaration.controller, controllers.apiHarvestRunReadController.name);
+      assert.equal(matches[0].declaration.action, action);
+      assert(controllers.apiHarvestRunReadController.actions.some(candidate => candidate === action));
+    }
     for (const row of rows) {
       assert.equal(row.nativeBinding.count, 1);
       assert.equal(row.nativeBinding.migratedBy, 'FM-024');

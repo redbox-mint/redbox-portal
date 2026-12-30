@@ -2118,6 +2118,29 @@ describe('MongoStorageService', function () {
   const pagedListPages = (pagesBySkip: Record<number, any[]>) =>
     sandbox.stub().callsFake(async (_query: any, opts: any) => pagesBySkip[opts.skip ?? 0] ?? []);
 
+  it('checks cancellation between CSV discovery pages before starting the writing pass', async function () {
+    service.recordCol = { list: pagedList([{ redboxOid: '1', metadata: { title: 'one' } }]) };
+    let calls = 0;
+    const checkActive = async () => {
+      if (++calls === 3) throw new Error('cancelled at page boundary');
+    };
+    const source = service.exportAllPlans('user', [], { id: 'brand-1' }, 'csv', null, null, 'rdmp', checkActive);
+    await expectRejects(() => source.toArray(), 'cancelled at page boundary');
+    expect(service.recordCol.list.callCount).to.equal(1);
+    expect(source.destroyed).to.equal(true);
+  });
+
+  it('checks cancellation during the CSV writing pass before emitting a fetched page', async function () {
+    service.recordCol = { list: pagedList([{ redboxOid: '1', metadata: { title: 'one' } }]) };
+    const checkActive = async () => {
+      if (service.recordCol.list.callCount === 3) throw new Error('cancelled while writing');
+    };
+    const source = service.exportAllPlans('user', [], { id: 'brand-1' }, 'csv', null, null, 'rdmp', checkActive);
+    await expectRejects(() => source.toArray(), 'cancelled while writing');
+    expect(service.recordCol.list.callCount).to.equal(3);
+    expect(source.destroyed).to.equal(true);
+  });
+
   it('exports plans as UTF-8 BOM csv using streamed records', async function () {
     service.recordCol = { list: pagedList([{ redboxOid: '1', metadata: { title: 'Waldenström' } }]) };
 

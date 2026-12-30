@@ -6,6 +6,25 @@ import type { RoutePrecedence } from './routes.js';
  */
 export const coreRoutePrecedence: readonly RoutePrecedence[] = [
   {
+    name: 'create-export-before-list',
+    winner: 'core-http-post-b4a94690aa12c43e',
+    over: 'core-http-get-b4a94690aa12c43e',
+    reason: 'Preserve createJob before listJobs at /export/jobs, including parameter decoding before method selection.',
+  },
+  {
+    name: 'get-export-before-delete',
+    winner: 'core-http-get-1a3f6d97cc922a72',
+    over: 'core-http-delete-1a3f6d97cc922a72',
+    reason:
+      'Preserve getJob before deleteJob at /export/jobs/:id, including parameter decoding before method selection.',
+  },
+  {
+    name: 'harvest-summary-before-run-id',
+    winner: 'core-http-get-21318a192dc6ed03',
+    over: 'core-http-get-bad062ea8f3f63b6',
+    reason: 'Resolve the harvest summary before treating the literal summary segment as a run id.',
+  },
+  {
     name: 'legacy.core-http-get-394ddcf5e5780223.over.core-http-all-394ddcf5e5780223',
     winner: 'core-http-get-394ddcf5e5780223',
     over: 'core-http-all-394ddcf5e5780223',

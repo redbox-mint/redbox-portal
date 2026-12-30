@@ -1,13 +1,24 @@
 import type { APIHarvestResponse, BrandingModel, RecordTypeModel, UserModel } from './model/index.js';
 import type {
+  HarvestRunChunksQuery,
+  HarvestRunChunksResult,
   HarvestRunDetailResult,
   HarvestRunEventsQuery,
   HarvestRunEventsResult,
   HarvestRunListQuery,
   HarvestRunListResult,
+  HarvestRunStatistics,
   HarvestRunChunkModel,
   HarvestRunModel,
 } from './model/storage/HarvestRunModel.js';
+import type {
+  HarvestHistoryRetentionOptions,
+  HarvestHistoryRetentionResult,
+} from './persistence/harvest/HarvestHistory.js';
+export type {
+  HarvestHistoryRetentionOptions,
+  HarvestHistoryRetentionResult,
+} from './persistence/harvest/HarvestHistory.js';
 import type { RecordSaveContext } from './RecordSaveResponse.js';
 
 export type HarvestTrackedChunkRequest = {
@@ -58,6 +69,8 @@ export class HarvestRunServiceError extends Error {
 }
 
 export interface HarvestRunService {
+  pruneHistory(options?: HarvestHistoryRetentionOptions): Promise<HarvestHistoryRetentionResult>;
+  pruneHistoryJob(job?: { touch: () => Promise<unknown> }): Promise<void>;
   submitCompatibilityRecords(
     brand: BrandingModel,
     recordTypeModel: RecordTypeModel,
@@ -81,9 +94,15 @@ export interface HarvestRunService {
     user: UserModel,
     context?: RecordSaveContext
   ): Promise<HarvestTrackedChunkResponse>;
+  getStatistics(brand: BrandingModel): Promise<HarvestRunStatistics>;
   listRuns(brand: BrandingModel, params: Partial<HarvestRunListQuery>): Promise<HarvestRunListResult>;
   getRun(brand: BrandingModel, runId: string): Promise<HarvestRunDetailResult | null>;
   runExists(brand: BrandingModel, runId: string): Promise<boolean>;
+  listRunChunks(
+    brand: BrandingModel,
+    runId: string,
+    params: Partial<HarvestRunChunksQuery>
+  ): Promise<HarvestRunChunksResult>;
   listRunEvents(
     brand: BrandingModel,
     runId: string,

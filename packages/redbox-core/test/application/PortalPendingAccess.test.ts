@@ -8,6 +8,7 @@ import sinon from 'sinon';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { createPortalFastifyApplication } from '../../src/application/portal/application.js';
 import * as maintenance from '../../src/persistence/maintenance.js';
+import * as exportPersistence from '../../src/persistence/exports/runtime.js';
 import * as identity from '../../src/persistence/identity/runtime.js';
 import type { IdentityPersistenceInput } from '../../src/persistence/identity/runtime.js';
 
@@ -48,6 +49,7 @@ describe('production pending record access binding', () => {
         const module = require(`../../src/persistence/${group}/runtime`);
         stubModule(module, `initialize${group[0].toUpperCase() + group.slice(1)}Persistence`).resolves();
       }
+      stubModule(exportPersistence, 'initializeExportPersistence').resolves();
       const boundary = new Error('identity binding observed');
       let binding: IdentityPersistenceInput | undefined;
       stubModule(identity, 'initializeIdentityPersistence').callsFake(async (_owner, input) => {

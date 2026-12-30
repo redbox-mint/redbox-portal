@@ -1,6 +1,9 @@
-import type { HarvestCounterSummary } from '../../model/storage/HarvestRunModel.js';
+import type { HarvestHistoryRetentionOptions, HarvestHistoryRetentionResult } from './HarvestHistory.js';
+import type { HarvestHistoryRetentionConfig } from '../../config/harvestRuns.config.js';
+import type { HarvestCounterSummary, HarvestHistoryRetention } from '../../model/storage/HarvestRunModel.js';
 /** Plain lineage documents. References stay strings, never BSON or loaded models. */
 export interface HarvestRunRow extends Record<string, unknown> {
+  historyRetention?: HarvestHistoryRetention;
   id?: string;
   sourceRunId: string;
   brandId: string;
@@ -80,6 +83,7 @@ export interface HarvestRunFilter {
   startedAt?: { '>='?: string; '<='?: string };
 }
 export interface HarvestEventFilter {
+  chunkId?: string;
   runId: string;
   brandId: string;
   outcome?: string;
@@ -88,10 +92,20 @@ export interface HarvestEventFilter {
   oid?: string;
 }
 export interface HarvestRepositories {
+  history: {
+    adjustSubmissions(run: HarvestRunRow, delta: 1 | -1, at: string): Promise<boolean>;
+    prune(
+      config: HarvestHistoryRetentionConfig,
+      options?: HarvestHistoryRetentionOptions,
+      heartbeat?: () => Promise<unknown>,
+      now?: Date
+    ): Promise<HarvestHistoryRetentionResult>;
+  };
   runs: {
     findRun(lookup: HarvestRunLookup): Promise<HarvestRunRow | null>;
     createRun(values: Record<string, unknown>): Promise<HarvestRunRow>;
     listRuns(filter: HarvestRunFilter, skip: number, limit: number): Promise<HarvestRunRow[]>;
+    latestCompletedRun(brandId: string, through: string): Promise<HarvestRunRow | null>;
     countRuns(filter: HarvestRunFilter): Promise<number>;
     completeChunkCounters(
       run: HarvestRunRow,
@@ -104,7 +118,8 @@ export interface HarvestRepositories {
   };
   chunks: {
     findAttempts(runId: string, contentHash: string): Promise<HarvestChunkRow[]>;
-    listForRun(runId: string, brandId: string, limit: number): Promise<HarvestChunkRow[]>;
+    countForRun(runId: string, brandId: string): Promise<number>;
+    listForRun(runId: string, brandId: string, limit: number, skip?: number): Promise<HarvestChunkRow[]>;
     createAttempt(values: Record<string, unknown>): Promise<HarvestChunkRow>;
     reviseAttempt(id: string, values: Record<string, unknown>): Promise<HarvestChunkRow | null>;
     removeForRun(runId: string): Promise<void>;

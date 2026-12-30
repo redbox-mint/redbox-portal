@@ -17,6 +17,8 @@ If you're new to RedBox Portal, here's where you can get started:
 - **[Coding Standards and Conventions](Coding-Standards-and-Conventions.md)**: Shared language and style expectations.
 - **[Configuration Guide](Configuration-Guide.md)**: Portal configuration and environment settings.
 - **[Configuring Figshare Publishing](Configuring-Figshare-Publishing.md)**: Admin guide for the Figshare publishing AppConfig screen.
+- [Background CSV exports](Admin-CSV-Exports.md) covers storage, cancellation and recovery.
+- [Harvest run administration](Harvest-Run-Administration.md) covers investigation, retention and index checks.
 - **[Migrating from the Legacy Mint Harvest Endpoint](Migrating-from-the-Legacy-Mint-Harvest-Endpoint.md)**: Migration guide for moving harvest integrations to the new records and harvest-runs endpoints.
 - **[Configuring Solr](Configuring-Solr.md)**: Solr connection, schema initialisation, and metadata-to-index mapping.
 - **[TUS and Uppy Companion Setup](TUS-and-Uppy-Companion-Setup.md)**: Configure resumable uploads and cloud-provider imports, including security behavior.

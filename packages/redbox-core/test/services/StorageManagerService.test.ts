@@ -3,6 +3,7 @@ const require = createRequire(import.meta.url);
 let expect: Chai.ExpectStatic;
 import { createRequire } from 'node:module';
 import * as sinon from 'sinon';
+import { GridFSDriver } from '../../src/storage/GridFSDriver.js';
 import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper.js';
 
 describe('StorageManagerService', function () {
@@ -81,6 +82,11 @@ describe('StorageManagerService', function () {
 
       expect(service.isBootstrapped()).to.be.true;
       expect(service.disk('staging')).to.equal(mockDisk);
+      expect(service.disk('exports')).to.equal(mockDisk);
+      expect(service.getDiskConfig('exports')).to.deep.equal({
+        driver: 'fs',
+        config: { root: '/attachments/exports', visibility: 'private' },
+      });
     });
 
     it('should fall back to default disks when disks is undefined', async function () {
@@ -316,20 +322,22 @@ describe('StorageManagerService', function () {
       (service as any)._DiskConstructor = class {
         constructor(driver: any) {
           createdDrivers.push(driver);
-          return driver?.constructor?.name === 'GridFSDriver' ? mockPrimaryDisk : mockStagingDisk;
+          return driver instanceof GridFSDriver ? mockPrimaryDisk : mockStagingDisk;
         }
       };
       (service as any)._FSDriver = class {
         constructor(_opts: any) {}
       };
-      (service as any)._GridFSDriver = class GridFSDriver {
-        constructor(_opts: any) {}
-      };
-
+      const incomplete = [{ key: 'exports/unfinished.csv', lastModified: new Date() }];
+      const listIncomplete = sinon.stub(GridFSDriver.prototype, 'listIncompleteUploads').resolves(incomplete);
       await service.bootstrap();
 
       expect(service.primaryDisk()).to.equal(mockPrimaryDisk);
-      expect(createdDrivers.some((driver: any) => driver?.constructor?.name === 'GridFSDriver')).to.equal(true);
+      expect(await service.primaryDisk().listIncompleteUploads?.('exports/')).to.equal(incomplete);
+      expect(listIncomplete.calledOnceWith('exports/')).to.equal(true);
+      expect(listIncomplete.firstCall.thisValue).to.be.instanceOf(GridFSDriver);
+      expect(service.stagingDisk()).not.to.have.property('listIncompleteUploads');
+      expect(createdDrivers).to.include(listIncomplete.firstCall.thisValue);
     });
 
     it('should not leave partially registered disks when S3 bootstrap fails', async function () {

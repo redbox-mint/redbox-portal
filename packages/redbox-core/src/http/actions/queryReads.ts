@@ -33,7 +33,10 @@ export interface QueryReadInput {
     Reports.Reports,
     'get' | 'getReportDto' | 'getResults' | 'getCSVResult' | 'listConfigs' | 'getConfig' | 'previewConfig'
   >;
-  readonly harvest: Pick<HarvestHistory, 'listRuns' | 'getRun' | 'runExists' | 'listRunEvents'>;
+  readonly harvest: Pick<
+    HarvestHistory,
+    'getStatistics' | 'listRuns' | 'getRun' | 'runExists' | 'listRunEvents' | 'listRunChunks'
+  >;
   readonly siem: Pick<SiemReads, 'queryEvents' | 'getDeliveryStatus'>;
   readonly audit: Pick<
     RecordAuditViews,
@@ -326,7 +329,7 @@ async function queryListRuns(
   input: Pick<QueryReadInput, 'harvest'>,
   request: ReferenceRequest,
   valid: ValidatedApiRouteRequest,
-  events = false
+  resource: 'runs' | 'events' | 'chunks'
 ): Promise<ReferenceResult> {
   const { query, scalar, brand } = prepare(request, valid, false, false);
   let result: unknown;
@@ -336,13 +339,16 @@ async function queryListRuns(
   const dateFrom = date(query.dateFrom, 'dateFrom');
   const dateTo = date(query.dateTo, 'dateTo');
   if (dateFrom && dateTo && dateFrom > dateTo) throw new QueryInputError('dateFrom must precede dateTo.');
-  if (events && !(await input.harvest.runExists(brand, scalar('id')))) {
+  if (resource !== 'runs' && !(await input.harvest.runExists(brand, scalar('id')))) {
     return referenceErrors(request, 404, [{ detail: 'Harvest run not found.' }]);
   }
   const args = { ...query, page, pageSize, dateFrom, dateTo };
-  const found = !events
-    ? await input.harvest.listRuns(brand, args)
-    : await input.harvest.listRunEvents(brand, scalar('id'), args);
+  const found =
+    resource === 'runs'
+      ? await input.harvest.listRuns(brand, args)
+      : resource === 'chunks'
+        ? await input.harvest.listRunChunks(brand, scalar('id'), { page, pageSize })
+        : await input.harvest.listRunEvents(brand, scalar('id'), args);
   result = Object.assign(new ListAPIResponse(), {
     summary: { numFound: found.total, page, start: (page - 1) * pageSize },
     records: found.rows,
@@ -354,12 +360,27 @@ export const listRuns = (
   input: Pick<QueryReadInput, 'harvest'>,
   request: ReferenceRequest,
   valid: ValidatedApiRouteRequest
-) => queryListRuns(input, request, valid, false);
+) => queryListRuns(input, request, valid, 'runs');
 export const listRunEvents = (
   input: Pick<QueryReadInput, 'harvest'>,
   request: ReferenceRequest,
   valid: ValidatedApiRouteRequest
-) => queryListRuns(input, request, valid, true);
+) => queryListRuns(input, request, valid, 'events');
+
+export const listRunChunks = (
+  input: Pick<QueryReadInput, 'harvest'>,
+  request: ReferenceRequest,
+  valid: ValidatedApiRouteRequest
+) => queryListRuns(input, request, valid, 'chunks');
+
+export async function getStatistics(
+  input: Pick<QueryReadInput, 'harvest'>,
+  request: ReferenceRequest,
+  valid: ValidatedApiRouteRequest
+): Promise<ReferenceResult> {
+  const { brand } = prepare(request, valid, false, false);
+  return referenceData(request, await input.harvest.getStatistics(brand));
+}
 
 export async function getRun(
   input: Pick<QueryReadInput, 'harvest'>,

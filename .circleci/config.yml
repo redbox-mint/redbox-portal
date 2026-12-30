@@ -653,6 +653,7 @@ jobs:
     resource_class: large
     environment:
       FIGSHARE_TEST_MONGO_URI: mongodb://127.0.0.1:27028
+      HARVEST_MONGO_TEST_URL: mongodb://127.0.0.1:27028
       NAMED_QUERY_TEST_MONGO_URL: mongodb://127.0.0.1:27028
       SIEM_TEST_MONGO_URL: mongodb://127.0.0.1:27028
       HTTP_PILOT_TEST_MONGO_URL: mongodb://127.0.0.1:27028/sr_p4_http
@@ -664,7 +665,7 @@ jobs:
       - attach_workspace:
           at: /tmp
       - run:
-          name: Start MongoDB for Figshare worker tests
+          name: Start MongoDB for core integration tests
           command: |
             # The core suite creates many disposable databases; WiredTiger aborts
             # with "Too many open files" under a 1024 descriptor limit.
@@ -747,6 +748,10 @@ jobs:
           name: Verify Prisma persistence on isolated MongoDB
           no_output_timeout: 10m
           command: nvm install && npm --prefix packages/redbox-core run test:persistence
+      - run:
+          name: Verify background jobs on isolated PostgreSQL
+          no_output_timeout: 10m
+          command: nvm use && bash packages/redbox-core/test/persistence/postgresql-jobs.sh
       - run:
           name: Upload redbox-core code coverage
           command: |

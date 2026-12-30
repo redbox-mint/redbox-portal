@@ -7,6 +7,7 @@ export const persistenceGroups: readonly PersistenceGroup[] = [
   'configuration',
   'progress',
   'harvest',
+  'exports',
   'siem',
   'figshare',
   'identity',

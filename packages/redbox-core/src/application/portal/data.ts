@@ -1,3 +1,5 @@
+import { getExportJobs } from '../../persistence/exports/runtime.js';
+import { Exports } from '../../records/Exports.js';
 import { firstValueFrom } from 'rxjs';
 import lodash from 'lodash';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
@@ -312,6 +314,25 @@ export function portalDataPlan(
     (value): value is Progress.Asynchs => value instanceof Progress.Asynchs,
     () => getProgressRepositories(owner).progress
   );
+  const exports = portalDomain(
+    'exports',
+    ['records', 'storageDisks', 'queue', 'accounts', 'recordTypes'],
+    (input: ConstructorParameters<typeof Exports>[0]) => new Exports(input),
+    noDomainResources,
+    (value): value is Exports => value instanceof Exports,
+    () => ({
+      jobs: getExportJobs(owner),
+      config: config.record.export,
+      disks: disks.get(),
+      accounts: accounts.get(),
+      pathRules: reference.pathRules,
+      types: reference.types.get(),
+      brandById: id => reference.branding.get().getBrandById(id),
+      queue: queue.get(),
+      storage: getStorage(),
+      log,
+    })
+  );
   const harvest = portalDomain(
     'harvest',
     ['records'],
@@ -362,6 +383,7 @@ export function portalDataPlan(
     rva,
     progress,
     harvest,
+    exports,
     lookups,
   ];
   return {
@@ -381,6 +403,7 @@ export function portalDataPlan(
     rva,
     progress,
     harvest,
+    exports,
     lookups,
     intents,
     storage: getStorage,

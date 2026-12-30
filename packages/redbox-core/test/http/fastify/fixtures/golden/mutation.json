@@ -75732,6 +75732,7 @@
     },
     "v000438": {
       "_id": "harvestrun:fm026-run",
+      "activeSubmissions": 0,
       "brandId": "000000000000000000000011",
       "chunksProcessed": 1,
       "completedAt": "<time>",
@@ -75740,6 +75741,7 @@
       "deleted": 0,
       "duplicateChunks": 0,
       "failed": 0,
+      "historyRetention": null,
       "lastChunkAt": "<time>",
       "metadata": null,
       "recordType": "dataRecord",
@@ -76483,6 +76485,12 @@
         }
       }
     },
+    "legacy-source-v2": {
+      "actorHash": "aa58548fb78697f1e67928d1d769d03ee7296028bffd12d7593d60aa0fc14a9f",
+      "algorithm": "redbox-legacy-harvest-source-v2",
+      "metadataHash": "65be8a996ae15d82ed426fbf76ec8064f8d672118c94e7c5dccddc3ac1539226",
+      "mode": "replace"
+    },
     "v000456": {
       "authorization": {
         "edit": null,
@@ -76496,6 +76504,7 @@
       },
       "dateCreated": "<time>",
       "harvestId": "fm026-legacy",
+      "harvestSource": { "$ref": "legacy-source-v2" },
       "id": "created-record:fm026-legacy",
       "incarnationId": "<incarnationId>",
       "lastSaveDate": "<time>",
@@ -76558,6 +76567,7 @@
       },
       "dateCreated": "<time>",
       "harvestId": "fm026-legacy",
+      "harvestSource": { "$ref": "legacy-source-v2" },
       "incarnationId": "<incarnationId>",
       "lastSaveDate": "<time>",
       "metaMetadata": {

@@ -15,6 +15,7 @@ import type {
 export function toRunModel(row: HarvestRunRow): HarvestRunModel {
   return new HarvestRunModel({
     id: row.id,
+    historyRetention: row.historyRetention ?? undefined,
     sourceRunId: String(row.sourceRunId ?? ''),
     brandId: String(row.brandId ?? ''),
     recordType: String(row.recordType ?? ''),

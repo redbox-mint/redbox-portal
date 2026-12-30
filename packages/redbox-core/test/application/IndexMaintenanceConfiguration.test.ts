@@ -8,9 +8,30 @@ import { runIndexMaintenance } from '../../src/maintenance/indexes.js';
 import * as maintenance from '../../src/persistence/maintenance.js';
 import { persistenceStatus } from '../../src/persistence/runtime.js';
 import { deploymentSchema, portalDefaults } from '../../src/configuration/index.js';
-import { selectedAgendaMongoOptions } from '../../src/queues/indexes.js';
+import { loadPortalConfiguration } from '../../src/configuration/portal.js';
+import { selectedAgendaMongoOptions, selectedAgendaPostgresqlOptions } from '../../src/queues/indexes.js';
 
 describe('standalone maintenance configuration selection', () => {
+  it('uses no MongoDB queue when all bundled recurring jobs select PostgreSQL', async () => {
+    const postgresUrl = 'postgresql://localhost/redbox';
+    const jobs = {
+      'Figshare-Dispatch': { backend: 'postgresql' },
+      'BrandingTypefaceService-ReconcileAssets': { backend: 'postgresql' },
+      'HarvestRunService-PruneHistory': { backend: 'postgresql' },
+      'ExportService-Maintenance': { backend: 'postgresql' },
+    };
+    const config = await loadPortalConfiguration({
+      env: {
+        REDBOX_AGENDA_BACKEND: 'postgresql',
+        REDBOX_AGENDA_POSTGRESQL_URL: postgresUrl,
+        REDBOX_SESSION_SECRET: 'local-maintenance-configuration-test-secret',
+      },
+      extensions: { providers: [{ name: 'deployment', declaration: { config: { agendaQueue: { jobs } } } }] },
+    });
+    assert.equal(selectedAgendaMongoOptions(config.agendaQueue), undefined);
+    assert.equal(selectedAgendaPostgresqlOptions(config.agendaQueue)?.postgresUrl, postgresUrl);
+  });
+
   for (const backend of ['mongodb', 'postgresql', 'sqs']) {
     it(`keeps workflows offline and retains portal jobs with default backend ${backend}`, async () => {
       const directory = await mkdtemp(join(tmpdir(), 'sr-maintenance-config-'));

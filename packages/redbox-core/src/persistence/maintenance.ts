@@ -37,6 +37,7 @@ export async function prepareSelectedPersistenceIndexes(
   const reference = await import('./reference/preflight.js');
   const configuration = await import('./configuration/preflight.js');
   const progress = await import('./progress/preflight.js');
+  const exportJobs = await import('./exports/preflight.js');
   const harvest = await import('./harvest/preflight.js');
   const siem = await import('./siem/preflight.js');
   const figshare = await import('./figshare/preflight.js');
@@ -86,6 +87,11 @@ export async function prepareSelectedPersistenceIndexes(
       group: 'progress',
       inspect: progress.inspectProgressPersistence,
       ensure: progress.ensureProgressPersistenceIndexes,
+    },
+    {
+      group: 'exports',
+      inspect: exportJobs.inspectExportPersistence,
+      ensure: exportJobs.ensureExportPersistenceIndexes,
     },
     { group: 'harvest', inspect: harvest.inspectHarvestPersistence, ensure: harvest.ensureHarvestPersistenceIndexes },
     { group: 'siem', inspect: siem.inspectSiemPersistence, ensure: siem.ensureSiemPersistenceIndexes },

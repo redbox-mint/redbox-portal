@@ -30,7 +30,11 @@ import {
   HarvestOutcome,
   HarvestRunStatus,
 } from '../model/storage/HarvestRunModel.js';
-import type { HarvestRunsConfig } from '../config/harvestRuns.config.js';
+import type {
+  HarvestHistoryRetentionOptions,
+  HarvestHistoryRetentionResult,
+} from '../persistence/harvest/HarvestHistory.js';
+import { harvestRuns as defaultHarvestRuns, type HarvestRunsConfig } from '../config/harvestRuns.config.js';
 import { isRecordSchemaEnabled } from '../config/recordSchema.config.js';
 import {
   createRecordSaveContext,
@@ -115,6 +119,19 @@ export namespace Services {
       return pending;
     }
 
+    public pruneHistory(options: HarvestHistoryRetentionOptions = {}): Promise<HarvestHistoryRetentionResult> {
+      return this.acceptSubmission(() =>
+        this.input.repository.history.prune(this.harvestRunConfig().retention, options)
+      );
+    }
+
+    public async pruneHistoryJob(job?: { touch: () => Promise<unknown> }): Promise<void> {
+      const result = await this.acceptSubmission(() =>
+        this.input.repository.history.prune(this.harvestRunConfig().retention, {}, job ? () => job.touch() : undefined)
+      );
+      this.logger.info(`${this.logHeader} History retention: ${JSON.stringify(result)}`);
+    }
+
     private asError(error: unknown): Error {
       return error instanceof Error ? error : new Error(String(error));
     }
@@ -178,6 +195,7 @@ export namespace Services {
         _.isPlainObject(this.input.config?.harvestRuns) ? this.input.config.harvestRuns : {}
       ) as Partial<HarvestRunsConfig>;
       return {
+        retention: { ...defaultHarvestRuns.retention, ...configured.retention },
         maxRecordsPerChunk: this.parsePositiveInt(configured.maxRecordsPerChunk, 250),
         maxChunkBytes: this.parsePositiveInt(configured.maxChunkBytes, 5_000_000),
         processingChunkTimeoutMinutes: this.parsePositiveInt(configured.processingChunkTimeoutMinutes, 30),
@@ -1531,6 +1549,53 @@ export namespace Services {
       const run = await this.findOrCreateRun(brand, recordTypeModel, request, user);
       const contentHash = this.buildChunkContentHash(brandId, recordTypeName, request);
 
+      const history = this.input.repository.history;
+      if (run.historyRetention || !(await history.adjustSubmissions(run, 1, this.nowIso()))) {
+        throw new HarvestRunServiceError('Harvest history has expired for this run. Submit a new sourceRunId.', 409);
+      }
+      const release = async () => {
+        if (!(await history.adjustSubmissions(run, -1, this.nowIso()))) {
+          throw new Error('Cannot release harvest submission guard.');
+        }
+      };
+      let response: HarvestTrackedChunkResponse;
+      try {
+        response = await this.submitReservedChunk(
+          run,
+          request,
+          contentHash,
+          brandId,
+          recordTypeName,
+          brand,
+          recordTypeModel,
+          user,
+          saveContext
+        );
+      } catch (failure) {
+        try {
+          await release();
+        } catch (cleanup) {
+          throw new AggregateError([failure, cleanup], 'Harvest submission and guard release both failed.', {
+            cause: failure,
+          });
+        }
+        throw failure;
+      }
+      await release();
+      return response;
+    }
+
+    private async submitReservedChunk(
+      run: HarvestRunRow,
+      request: HarvestTrackedChunkRequest,
+      contentHash: string,
+      brandId: string,
+      recordTypeName: string,
+      brand: BrandingModel,
+      recordTypeModel: RecordTypeModel,
+      user: UserModel,
+      saveContext: RecordSaveContext | undefined
+    ): Promise<HarvestTrackedChunkResponse> {
       const existingChunks = await this.findMatchingChunks(run.id, contentHash);
       const processedChunk = existingChunks.find(chunk => chunk.status === HarvestChunkStatus.processed);
       if (processedChunk) {
@@ -1680,6 +1745,9 @@ export namespace Services {
     private history(): HarvestHistory {
       return new HarvestHistory(this.input.repository);
     }
+    public getStatistics(...args: Parameters<HarvestHistory['getStatistics']>) {
+      return this.history().getStatistics(...args);
+    }
     public listRuns(...args: Parameters<HarvestHistory['listRuns']>) {
       return this.history().listRuns(...args);
     }
@@ -1688,6 +1756,9 @@ export namespace Services {
     }
     public runExists(...args: Parameters<HarvestHistory['runExists']>) {
       return this.history().runExists(...args);
+    }
+    public listRunChunks(...args: Parameters<HarvestHistory['listRunChunks']>) {
+      return this.history().listRunChunks(...args);
     }
     public listRunEvents(...args: Parameters<HarvestHistory['listRunEvents']>) {
       return this.history().listRunEvents(...args);

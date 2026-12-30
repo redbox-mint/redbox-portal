@@ -33,6 +33,7 @@ describe('driver persistence foundation', function () {
         'configuration',
         'progress',
         'harvest',
+        'exports',
         'siem',
         'figshare',
         'vocabulary',
@@ -288,7 +289,7 @@ describe('app-scoped non-model resource ownership', function () {
     const close = sinon.stub(MongoClient.prototype, 'close').resolves();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
       delete: async () => {},
     });
@@ -332,7 +333,7 @@ describe('app-scoped non-model resource ownership', function () {
             return [];
           },
         }),
-        openUploadStream: sinon.stub(),
+        openUploadStreamWithId: sinon.stub(),
         openDownloadStreamByName: sinon.stub(),
         delete: async () => {},
       }),
@@ -367,7 +368,7 @@ describe('app-scoped non-model resource ownership', function () {
     const connect = sinon.stub(MongoClient.prototype, 'connect').resolvesThis();
     const bucket = () => ({
       find: () => ({ toArray: async () => [] }),
-      openUploadStream: sinon.stub(),
+      openUploadStreamWithId: sinon.stub(),
       openDownloadStreamByName: sinon.stub(),
       delete: async () => {},
     });

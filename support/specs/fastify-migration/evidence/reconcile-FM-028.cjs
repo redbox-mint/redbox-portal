@@ -20,10 +20,13 @@ const { uploadDeclarations } = source('http/uploadRoutes');
 const { getMetaRoute, listDatastreamsRoute, getDataStreamRoute } = source('api-routes/groups/records');
 const { formConfigApiRoutes, browserFormConfigRoutes } = source('api-routes/groups/form-config');
 const docsPath = value => value.replace(/:([A-Za-z0-9_]+)\*/g, '{$1}').replace(/:([A-Za-z0-9_]+)/g, '{$1}');
-// FM-028 qualifies the frozen FM-002 inventory. The form editor has its own route tests.
-const formConfigRoutes = new Set([...formConfigApiRoutes, ...browserFormConfigRoutes]);
-const formConfigOperations = new Set(formConfigApiRoutes.map(route => route.method + ' ' + docsPath(route.path)));
-const historicalRoute = route => !formConfigRoutes.has(route);
+// FM-028 qualifies the frozen FM-002 inventory. Later additions have dedicated route tests.
+const { listHarvestRunChunksRoute, getHarvestRunStatisticsRoute } = source('api-routes/groups/harvest-runs');
+const { cancelExportJobRoute, exportJobRoutes } = source('api-routes/groups/export');
+const additionalApis = [cancelExportJobRoute, ...formConfigApiRoutes, getHarvestRunStatisticsRoute, listHarvestRunChunksRoute];
+const additions = new Set([...additionalApis, ...browserFormConfigRoutes, ...exportJobRoutes]);
+const additionalOperations = new Set(additionalApis.map(route => route.method + ' ' + docsPath(route.path)));
+const historicalRoute = route => !additions.has(route);
 const apiDeclarations = registerCoreApiRoutes().filter(historicalRoute);
 // Collections retain their executable definitions; metadata GET predates FM-024.
 const migratedDeclarations = Object.freeze([
@@ -108,7 +111,7 @@ function reconcile(installation, document = buildCoreApiOpenApiDocument(), bluep
   assert.equal(
     Object.entries(document.paths)
       .flatMap(([routePath, methods]) => Object.keys(methods).map(method => method + ' ' + routePath))
-      .filter(operation => !formConfigOperations.has(operation)).length,
+      .filter(operation => !additionalOperations.has(operation)).length,
     152
   );
   const rows = apiRows.map(row => {

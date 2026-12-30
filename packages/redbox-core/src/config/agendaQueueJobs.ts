@@ -1,5 +1,8 @@
 import type { AgendaJobsConfig } from './agendaQueue.config.js';
 
+export const HARVEST_HISTORY_RETENTION_JOB_NAME = 'HarvestRunService-PruneHistory';
+export const EXPORT_GENERATE_JOB_NAME = 'ExportService-GenerateCsv';
+export const EXPORT_MAINTENANCE_JOB_NAME = 'ExportService-Maintenance';
 export const RECORD_POST_COMMIT_RECONCILIATION_JOB_NAME = 'RecordsService-ReconcilePostCommitSave';
 
 /** Daily orphan reconciliation for content-addressed brand typeface assets (design.md section 12). */
@@ -7,6 +10,22 @@ export const BRANDING_TYPEFACE_RECONCILE_JOB_NAME = 'BrandingTypefaceService-Rec
 
 /** Offline job data. The host binds handlers and environment values explicitly. */
 export const agendaQueueDefaultJobs: AgendaJobsConfig = {
+  [HARVEST_HISTORY_RETENTION_JOB_NAME]: {
+    fnName: 'harvestrunservice.pruneHistoryJob',
+    backend: 'mongodb',
+    options: { lockLifetime: 10 * 60 * 1000, lockLimit: 1, concurrency: 1 },
+    schedule: { method: 'every', intervalOrSchedule: '1 day', opts: { skipImmediate: true } },
+  },
+  [EXPORT_GENERATE_JOB_NAME]: {
+    fnName: 'exportservice.generateCsvJob',
+    options: { lockLifetime: 120000, lockLimit: 1, concurrency: 1 },
+  },
+  [EXPORT_MAINTENANCE_JOB_NAME]: {
+    fnName: 'exportservice.maintenanceJob',
+    backend: 'mongodb',
+    options: { lockLifetime: 120000, lockLimit: 1, concurrency: 1 },
+    schedule: { method: 'every', intervalOrSchedule: '5 minutes', opts: { skipImmediate: true } },
+  },
   'SolrSearchService-CreateOrUpdateIndex': {
     fnName: 'solrsearchservice.solrAddOrUpdate',
     options: {

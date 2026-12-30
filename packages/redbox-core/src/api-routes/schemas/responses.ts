@@ -126,9 +126,30 @@ export const apiHarvestResponseSchema = withOpenApi(
   { description: 'Legacy harvest response envelope' }
 );
 
+export const harvestRunStatisticsSchema = withOpenApi(
+  z.object({
+    runsLast7Days: z.number().int().nonnegative(),
+    failedLast7Days: z.number().int().nonnegative(),
+    runningNow: z.number().int().nonnegative(),
+    lastSuccessfulRun: z.object({ completedAt: z.string(), sourceName: z.string() }).nullable(),
+  }),
+  {
+    description:
+      'Global brand statistics over retained run summaries. Seven-day counts use startedAt within the inclusive rolling seven-day window. Running and failed match those exact statuses; success means completed. Latest success is ordered by completedAt across all retained history. List filters and pagination do not apply.',
+  }
+);
+
 export const harvestRunSummarySchema = withOpenApi(
   z.object({
     id: z.string().optional(),
+    historyRetention: z
+      .object({
+        prunedAt: z.string(),
+        successfulDays: z.number().int(),
+        failedDays: z.number().int(),
+        complete: z.boolean(),
+      })
+      .optional(),
     sourceRunId: z.string(),
     brandId: z.string().optional(),
     recordType: z.string(),
@@ -240,7 +261,9 @@ export const harvestRunDetailResponseSchema = withOpenApi(
   z.object({
     run: harvestRunSummarySchema,
     chunks: z.array(harvestRunChunkSummarySchema),
+    chunksTotal: z.number().int().nonnegative(),
     events: z.array(harvestRunEventSchema),
+    eventsTotal: z.number().int().nonnegative(),
     aggregateCounts: harvestRunAggregateCountsSchema,
   }),
   { description: 'Harvest run detail response' }

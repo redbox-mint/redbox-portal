@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import type { Services as RecordServices } from '../../src/records/Records.js';
 import { stubModule } from '../support/native-module-stubs.js';
 const require = createRequire(import.meta.url);
@@ -633,6 +634,56 @@ describe('HarvestRunService', function () {
     expect(enabledContext.validationRuntimeContext).to.deep.equal({ transport: 'harvest' });
   });
 
+  it('refuses an expired submission before reading chunk history and releases failed reservations', async () => {
+    configureTrackedCreateChunk();
+    const history = service.input.repository.history;
+    const adjust = sinon.stub(history, 'adjustSubmissions').resolves(true);
+    adjust.onFirstCall().resolves(false);
+    const attempts = sinon.stub(service.input.repository.chunks, 'findAttempts').rejects(new Error('read failed'));
+    const submit = () =>
+      service.submitChunk(
+        { id: 'brand-1' },
+        { name: 'dataset' },
+        { sourceRunId: 'expired', sourceName: 'source', chunk: { index: 1 }, records: [{ harvestId: 'item' }] },
+        { username: 'admin' },
+        harvestSaveContext()
+      );
+    await assert.rejects(submit(), { statusCode: 409 });
+    sinon.assert.notCalled(attempts);
+    await assert.rejects(submit(), /read failed/);
+    assert.deepEqual(
+      adjust.getCalls().map(call => call.args[1]),
+      [1, 1, -1]
+    );
+
+    const failedRead = new Error('chunk history unavailable');
+    attempts.rejects(failedRead);
+    adjust.onCall(4).resolves(false);
+    await assert.rejects(submit(), (error: unknown) => {
+      assert(error instanceof AggregateError);
+      assert.equal(error.cause, failedRead);
+      assert.equal(error.errors[0], failedRead);
+      assert.match(error.errors[1].message, /Cannot release harvest submission guard/);
+      return true;
+    });
+    assert.equal(adjust.callCount, 5);
+  });
+
+  it('schedules retention with the configured cutoffs and refreshes the job lease', async () => {
+    fixture.config.harvestRuns = { retention: { successfulDays: 30 } };
+    const touch = sinon.stub().resolves();
+    const prune = sinon.stub().callsFake(async (settings, options, heartbeat) => {
+      if (heartbeat) await heartbeat();
+      return { runs: 0 };
+    });
+    service.input.repository.history.prune = prune;
+    await service.pruneHistory({ dryRun: true });
+    await service.pruneHistoryJob({ touch });
+    assert.deepEqual(prune.firstCall.args[1], { dryRun: true });
+    assert.deepEqual(prune.secondCall.args[0], { enabled: true, successfulDays: 30, failedDays: 365, batchSize: 1000 });
+    sinon.assert.calledOnce(touch);
+  });
+
   it('drains accepted harvest submissions and rejects new work before persistence shutdown', async function () {
     configureTrackedCreateChunk();
     repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
@@ -1058,6 +1109,108 @@ describe('HarvestRunService', function () {
     expect(response.records).to.equal(undefined);
   });
 
+  describe('global statistics', () => {
+    const now = '2026-11-06T12:00:00.000Z';
+    const boundary = '2026-10-30T12:00:00.000Z';
+    function fixture(rows: Array<Record<string, any>>) {
+      const matches = (row: Record<string, any>, where: Record<string, string | Record<string, string>>) =>
+        Object.entries(where).every(([key, value]) =>
+          typeof value === 'object'
+            ? Object.entries(value).every(
+                ([operator, bound]) =>
+                  row[key] != null &&
+                  (operator === '>=' ? row[key] >= bound : operator === '>' ? row[key] > bound : row[key] <= bound)
+              )
+            : row[key] === value
+        );
+      const run = repositoryFixtures.HarvestRun;
+      run.count.callsFake(async (where: Record<string, any>) => rows.filter(row => matches(row, where)).length);
+      const query = createChainableQuery(
+        rows
+          .filter(row =>
+            matches(row, {
+              brandId: 'brand-1',
+              status: 'completed',
+              completedAt: { '>': '', '<=': now },
+            })
+          )
+          .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+          .slice(0, 1)
+      );
+      run.find.returns(query);
+      return { run, query };
+    }
+
+    it('counts inclusive start-time boundaries, exact badge statuses, and all currently running runs', async () => {
+      sinon.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] });
+      const { run, query } = fixture([
+        { brandId: 'brand-1', status: 'failed', startedAt: boundary },
+        { brandId: 'brand-1', status: 'failed', startedAt: now },
+        { brandId: 'brand-1', status: 'failed', startedAt: '2026-10-30T11:59:59.999Z' },
+        { brandId: 'brand-1', status: 'failed', startedAt: '2026-11-06T12:00:00.001Z' },
+        ...['completed_with_errors', 'timed_out', 'aborted', 'running'].map(status => ({
+          brandId: 'brand-1',
+          status,
+          startedAt: now,
+        })),
+        { brandId: 'brand-1', status: 'running', startedAt: '2020-01-01T00:00:00.000Z' },
+        { brandId: 'other', status: 'running', startedAt: now },
+        { brandId: 'other', status: 'failed', startedAt: now },
+      ]);
+      expect(await service.getStatistics({ id: 'brand-1' })).to.deep.equal({
+        runsLast7Days: 6,
+        failedLast7Days: 2,
+        runningNow: 2,
+        lastSuccessfulRun: null,
+      });
+      expect(run.count.callCount).to.equal(3);
+      expect(run.count.firstCall.args[0]).to.deep.equal({
+        brandId: 'brand-1',
+        startedAt: { '>=': boundary, '<=': now },
+      });
+      expect(run.find.firstCall.args[0]).to.deep.equal({
+        brandId: 'brand-1',
+        status: 'completed',
+        completedAt: { '>': '', '<=': now },
+      });
+      expect(query.limit.calledOnceWithExactly(1)).to.equal(true);
+      expect(query.sort.calledOnceWithExactly([{ completedAt: 'DESC' }, { id: 'DESC' }])).to.equal(true);
+    });
+
+    it('returns the latest completed success across retained history, scoped to the brand', async () => {
+      sinon.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] });
+      fixture([
+        { brandId: 'brand-1', status: 'completed', completedAt: '2026-10-01T00:00:00.000Z', sourceName: 'older' },
+        { brandId: 'brand-1', status: 'completed', completedAt: boundary, sourceName: 'latest success' },
+        { brandId: 'brand-1', status: 'completed_with_errors', completedAt: now, sourceName: 'warning' },
+        { brandId: 'other', status: 'completed', completedAt: now, sourceName: 'foreign' },
+        { brandId: 'brand-1', status: 'completed', completedAt: '2027-01-01T00:00:00.000Z', sourceName: 'future' },
+        { brandId: 'brand-1', status: 'completed', completedAt: '', sourceName: 'missing time' },
+      ]);
+      expect((await service.getStatistics({ id: 'brand-1' })).lastSuccessfulRun).to.deep.equal({
+        completedAt: boundary,
+        sourceName: 'latest success',
+      });
+    });
+
+    it('returns zero counts and no success for an empty brand', async () => {
+      fixture([]);
+      expect(await service.getStatistics({ id: 'brand-1' })).to.deep.equal({
+        runsLast7Days: 0,
+        failedLast7Days: 0,
+        runningNow: 0,
+        lastSuccessfulRun: null,
+      });
+    });
+
+    it('refuses statistics without a brand before querying', async () => {
+      const { run } = fixture([]);
+      await assert.rejects(() => service.getStatistics({}), /Brand is required/);
+      expect(run.count.called).to.equal(false);
+      expect(run.find.called).to.equal(false);
+    });
+  });
+
   it('returns run counters as aggregate counts to avoid stale-read races', async function () {
     repositoryFixtures.HarvestRun.findOne.resolves({
       id: 'run-1',
@@ -1120,6 +1273,8 @@ describe('HarvestRunService', function () {
     );
     repositoryFixtures.HarvestRecordEvent.find.returns(createChainableQuery([]));
 
+    repositoryFixtures.HarvestRunChunk.count.resolves(24);
+    repositoryFixtures.HarvestRecordEvent.count.resolves(101);
     const result = await service.getRun({ id: 'brand-1', name: 'default' }, 'run-1');
 
     expect(result).to.not.equal(null);
@@ -1133,7 +1288,35 @@ describe('HarvestRunService', function () {
       chunksProcessed: 2,
       duplicateChunks: 1,
     });
-    expect(repositoryFixtures.HarvestRunChunk.find.firstCall.returnValue.limit.calledWith(100)).to.equal(true);
+    expect(result.chunksTotal).to.equal(24);
+    expect(result.eventsTotal).to.equal(101);
+    expect(result.chunks).to.have.length(2);
+    expect(repositoryFixtures.HarvestRunChunk.find.firstCall.returnValue.limit.calledWith(20)).to.equal(true);
+    expect(repositoryFixtures.HarvestRecordEvent.find.firstCall.returnValue.limit.calledWith(20)).to.equal(true);
+  });
+
+  it('pages chunks within a brand and run and caps the page size', async function () {
+    const query = createChainableQuery([{ id: 'chunk-101', chunkIndex: 0, chunkLabel: 'First' }]);
+    repositoryFixtures.HarvestRunChunk.find.returns(query);
+    repositoryFixtures.HarvestRunChunk.count.resolves(101);
+    const result = await service.listRunChunks({ id: 'brand-1' }, 'run-1', { page: 2, pageSize: 200 });
+    const where = { brandId: 'brand-1', runId: 'run-1' };
+    expect(repositoryFixtures.HarvestRunChunk.find.firstCall.args[0]).to.deep.equal(where);
+    expect(repositoryFixtures.HarvestRunChunk.count.firstCall.args[0]).to.deep.equal(where);
+    expect(query.limit.calledWith(100)).to.equal(true);
+    expect(query.skip.calledWith(100)).to.equal(true);
+    expect(result.total).to.equal(101);
+    expect(result.rows[0]).to.include({ id: 'chunk-101', chunkIndex: 0, chunkLabel: 'First' });
+  });
+
+  it('filters both the event count and page by chunk within the selected run', async function () {
+    repositoryFixtures.HarvestRecordEvent.find.returns(createChainableQuery([]));
+    repositoryFixtures.HarvestRecordEvent.count.resolves(0);
+    const filters = { chunkId: 'chunk-1', harvestId: 'item', outcome: 'failed' };
+    await service.listRunEvents({ id: 'brand-1' }, 'run-1', { ...filters, brandId: 'ignored', runId: 'ignored' });
+    const where = { brandId: 'brand-1', runId: 'run-1', ...filters };
+    expect(repositoryFixtures.HarvestRecordEvent.find.firstCall.args[0]).to.deep.equal(where);
+    expect(repositoryFixtures.HarvestRecordEvent.count.firstCall.args[0]).to.deep.equal(where);
   });
 
   it('rejects tracked chunks over the configured record limit before processing', async function () {

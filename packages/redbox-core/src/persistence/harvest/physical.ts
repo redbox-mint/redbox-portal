@@ -84,6 +84,8 @@ export const harvestFields: Record<HarvestCollection, Record<string, Field>> = {
       type: 'number',
       default: 0,
     },
+    activeSubmissions: { type: 'number', default: 0 },
+    historyRetention: { type: 'json' },
     metadata: {
       type: 'json',
     },

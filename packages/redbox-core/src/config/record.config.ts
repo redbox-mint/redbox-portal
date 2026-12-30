@@ -28,6 +28,12 @@ export interface RecordContextVariableConfig {
 }
 
 export interface RecordExportConfig {
+  background?: {
+    diskName?: string;
+    retentionHours?: number;
+    maxRunMinutes?: number;
+    maxQueueMinutes?: number;
+  };
   maxRecords: number;
 }
 
@@ -165,6 +171,7 @@ export const record: RecordConfig = {
     },
   },
   export: {
+    background: { diskName: 'exports', retentionHours: 24, maxRunMinutes: 60, maxQueueMinutes: 1440 },
     maxRecords: 20,
   },
   transfer: {

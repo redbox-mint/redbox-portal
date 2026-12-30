@@ -5,8 +5,13 @@ import { productionCompositionInputCases } from './productionCompositionInputs.j
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import type { Document } from 'mongodb';
-import { inventory, inventoryRegistration, productionInventoryOrder } from './inventory-fixture.js';
-import { composeRoutes, coreRoutePrecedence } from '../../../dist/http/fastify/routes.js';
+import {
+  inventory,
+  inventoryRegistration,
+  productionInventoryOrder,
+  inventoryPrecedence as coreRoutePrecedence,
+} from './inventory-fixture.js';
+import { composeRoutes } from '../../../dist/http/fastify/routes.js';
 import { persistenceStatus } from '../../../src/persistence/runtime.js';
 import { initializeIdentityPersistence, getIdentityRepositories } from '../../../src/persistence/identity/runtime.js';
 import { HttpIdentity } from '../../../src/authentication/HttpIdentity.js';

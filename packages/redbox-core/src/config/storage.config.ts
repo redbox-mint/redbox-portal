@@ -72,6 +72,13 @@ export const storage: StorageConfig = {
   primaryDisk: 'primary',
   keyPrefix: 'attachments/',
   disks: {
+    exports: {
+      driver: 'fs',
+      config: {
+        root: '/attachments/exports',
+        visibility: 'private',
+      },
+    },
     staging: {
       driver: 'fs',
       config: {

@@ -16,6 +16,7 @@ export const postgresqlRepositoryGroups = [
   'attachment',
   'vocabulary',
   'harvest',
+  'exports',
   'siem',
   'figshare',
 ] as const;

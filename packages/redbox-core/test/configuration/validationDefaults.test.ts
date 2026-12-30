@@ -26,6 +26,24 @@ const load = (config: Record<string, unknown>) =>
 const json = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 describe('runtime-supplied startup defaults', () => {
+  it('merges background export settings and validates their units before startup', async () => {
+    const config = await load({ record: { export: { background: { retentionHours: 2.5 } } } });
+    assert.deepEqual(config.record.export.background, {
+      diskName: 'exports',
+      retentionHours: 2.5,
+      maxRunMinutes: 60,
+      maxQueueMinutes: 1440,
+    });
+    for (const background of [
+      { diskName: '' },
+      { maxRunMinutes: 36000 },
+      { maxQueueMinutes: 0 },
+      { retentionHours: '1' },
+    ]) {
+      await assert.rejects(load({ record: { export: { background } } }));
+    }
+  });
+
   it('accepts the S3 region provider chain through the actual disk driver', async () => {
     const previous = process.env.AWS_REGION;
     process.env.AWS_REGION = 'ap-southeast-2';
