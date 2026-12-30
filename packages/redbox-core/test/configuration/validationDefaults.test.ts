@@ -1,3 +1,4 @@
+import { SOLR_EXACT_ACL_FIELDS } from '../../src/config/solr.config.js';
 import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import assert from 'node:assert/strict';
 import { firstValueFrom } from 'rxjs';
@@ -173,7 +174,7 @@ describe('runtime-supplied startup defaults', () => {
         {}
       );
       assert.deepEqual(missing, {
-        'add-field': schema['add-field'] || [],
+        'add-field': [...(schema['add-field'] ?? []), ...SOLR_EXACT_ACL_FIELDS],
         'add-dynamic-field': [],
         'add-copy-field': [],
       });

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { solr } from '../../src/config/solr.config.js';
+import { solr, SOLR_EXACT_ACL_FIELDS, SOLR_EXACT_ACL_VERSION } from '../../src/config/solr.config.js';
 
 export async function seedReadSearch(f: { brand: { id: string }; otherBrand: { id: string } }): Promise<void> {
   assert(process.env.HTTP_READ_SOLR_PORT, 'real Solr required');
@@ -13,6 +13,7 @@ export async function seedReadSearch(f: { brand: { id: string }; otherBrand: { i
     'authorization_editRoles',
     'authorization_viewRoles',
     'full_text',
+    ...SOLR_EXACT_ACL_FIELDS.map(field => field.name),
   ];
   for (const name of fields) {
     const existing = await fetch(base + '/schema/fields/' + name);
@@ -45,6 +46,9 @@ export async function seedReadSearch(f: { brand: { id: string }; otherBrand: { i
     metaMetadata_type: type,
     workflow_stage: 'draft',
     authorization_view: username,
+    redbox_acl2_view: [username],
+    redbox_acl2_brand: brandId,
+    redbox_acl2_version: SOLR_EXACT_ACL_VERSION,
     full_text: 'test',
     date_object_modified: '2026-01-01T00:00:00Z',
   }));

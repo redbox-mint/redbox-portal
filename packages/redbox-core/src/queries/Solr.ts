@@ -37,6 +37,7 @@ import { recordServiceChronicle } from '../utilities/serviceChronicle.js';
 import { hasEditAccess } from '../records/access.js';
 import luxon = require('luxon');
 import DateTime = luxon.DateTime;
+import { SOLR_EXACT_ACL_FIELDS, SOLR_EXACT_ACL_VERSION } from '../config/solr.config.js';
 
 type SolrOptions = SolrCoreOptions;
 type SolrCore = SolrCoreConfig;
@@ -70,6 +71,21 @@ function normalizeSolrDateValue(value: unknown): unknown {
   const date = DateTime.fromISO(value, { zone: 'utc', setZone: true });
   return date.isValid ? (date.toUTC().toISO() ?? value) : value;
 }
+
+function exactAclValues(value: unknown): string[] {
+  return (Array.isArray(value) ? value : [value]).filter((entry): entry is string => typeof entry === 'string');
+}
+
+// These names may have incompatible persisted DocValues from the first rollout.
+// Leave their schema untouched and never send them in newly indexed documents.
+const RETIRED_EXACT_ACL_FIELD_NAMES = [
+  'authorization_view_exact',
+  'authorization_edit_exact',
+  'authorization_viewRoles_exact',
+  'authorization_editRoles_exact',
+  'metaMetadata_brandId_exact',
+  'authorization_exact_version',
+];
 
 class SolrClient {
   options: SolrOptions;
@@ -139,6 +155,7 @@ export namespace Services {
   };
   type SolrSchema = {
     fields?: SolrFieldDefinition[];
+    fieldTypes?: Array<{ name: string; class: string }>;
     dynamicFields?: SolrFieldDefinition[];
     copyFields?: SolrCopyFieldDefinition[];
   };
@@ -153,6 +170,7 @@ export namespace Services {
     private clients: {
       [key: string]: SolrClient;
     } = {};
+    private exactAclSchemaReady = new Set<string>();
 
     protected readonly logHeader = 'SolrIndexer::';
     private flat: FlatModule | null = null;
@@ -191,6 +209,13 @@ export namespace Services {
         throw error;
       }));
     }
+
+    private requireIndexSchema(coreId: string): void {
+      if (!this.exactAclSchemaReady.has(coreId)) {
+        throw new Error('Exact authorization search schema is not ready.');
+      }
+    }
+
     protected async processDynamicImports() {
       this.flat = await import('flat');
     }
@@ -212,23 +237,28 @@ export namespace Services {
       for (const coreId of coreNameKeys) {
         const core: SolrCore = solrConfig.cores[coreId];
         const coreName = core.options.core;
+        ref.exactAclSchemaReady.delete(coreId);
         await ref.waitForSolr(coreId, ref);
 
         try {
-          const liveSchema = await ref.getSchema(coreId, ref);
+          let liveSchema = await ref.getSchema(coreId, ref);
           const schemaDef = ref.getMissingSchemaDefinitions(coreId, core, liveSchema.schema, ref);
           if (ref.isSchemaDefinitionEmpty(schemaDef)) {
             this.logger.verbose(`${ref.logHeader} Schema already reconciled for core: ${coreName}.`);
-            continue;
+          } else {
+            const schemaUrl = `${ref.getBaseUrl(core.options)}${coreName}/schema`;
+            this.logger.verbose(`${ref.logHeader} Sending missing schema definitions for core: ${coreName}.`);
+            const response = await axios
+              .post(schemaUrl, schemaDef, solrSetupRequestOptions(this.input.config))
+              .then((response: { data: unknown }) => response.data);
+            this.logger.verbose(`${ref.logHeader} Schema reconciliation successful, response: `);
+            this.logger.verbose(JSON.stringify(response));
+            // An accepted schema update is not proof of the live field types.
+            liveSchema = await ref.getSchema(coreId, ref);
           }
-
-          const schemaUrl = `${ref.getBaseUrl(core.options)}${coreName}/schema`;
-          this.logger.verbose(`${ref.logHeader} Sending missing schema definitions for core: ${coreName}.`);
-          const response = await axios
-            .post(schemaUrl, schemaDef, solrSetupRequestOptions(this.input.config))
-            .then((response: { data: unknown }) => response.data);
-          this.logger.verbose(`${ref.logHeader} Schema reconciliation successful, response: `);
-          this.logger.verbose(JSON.stringify(response));
+          ref.assertExactAclSchema(liveSchema.schema);
+          ref.exactAclSchemaReady.add(coreId);
+          this.logger.verbose(`${ref.logHeader} Exact authorization search schema verified for core: ${coreName}.`);
         } catch (error) {
           this.logger.error(`${ref.logHeader} Failed to reconcile SOLR schema for core: ${coreName}.`);
           throw error;
@@ -251,6 +281,11 @@ export namespace Services {
       ref: SolrSearchService = this
     ): Required<SolrCoreSchema> {
       const configuredFields = [...(core.schema['add-field'] || [])];
+      for (const field of SOLR_EXACT_ACL_FIELDS) {
+        if (!configuredFields.some(configured => configured.name === field.name)) {
+          configuredFields.push({ ...field });
+        }
+      }
       if (core.initSchemaFlag && !configuredFields.some(field => field.name === core.initSchemaFlag?.name)) {
         configuredFields.push({ ...core.initSchemaFlag });
       }
@@ -318,10 +353,34 @@ export namespace Services {
       });
     }
 
+    private assertExactAclSchema(schema: SolrSchema): void {
+      const stringType = schema.fieldTypes?.find(type => type.name === 'string');
+      if (!stringType || !['solr.StrField', 'org.apache.solr.schema.StrField'].includes(stringType.class)) {
+        throw new Error('Exact authorization search requires a non-analyzed string field type.');
+      }
+      for (const required of SOLR_EXACT_ACL_FIELDS) {
+        const live = schema.fields?.find(field => field.name === required.name);
+        if (!live || !this.schemaFieldsMatch(required, live)) {
+          throw new Error(`Exact authorization search schema is missing or conflicts: ${required.name}.`);
+        }
+        // Solr copyFields run after preIndex and must not add untrusted grants.
+        const hasIncomingCopy = schema.copyFields?.some(copy => {
+          const wildcard = copy.dest.indexOf('*');
+          return wildcard < 0
+            ? copy.dest === required.name
+            : required.name.startsWith(copy.dest.slice(0, wildcard)) &&
+                required.name.endsWith(copy.dest.slice(wildcard + 1));
+        });
+        if (hasIncomingCopy) {
+          throw new Error(`Exact authorization search field cannot be a copyField destination: ${required.name}.`);
+        }
+      }
+    }
+
     private async getSchema(coreId: string, ref: SolrSearchService = this): Promise<SolrSchemaResponse> {
       const solrConfig: SolrConfig = this.input.config;
       const core: SolrCore = solrConfig.cores[coreId];
-      const schemaUrl = `${ref.getBaseUrl(core.options)}${core.options.core}/schema?wt=json`;
+      const schemaUrl = `${ref.getBaseUrl(core.options)}${core.options.core}/schema?wt=json&showDefaults=true`;
       return await axios
         .get(schemaUrl, solrSetupRequestOptions(this.input.config))
         .then((response: { data: SolrSchemaResponse }) => response.data);
@@ -414,6 +473,7 @@ export namespace Services {
         config: this.input.config,
         log: this.logger,
         hasEditAccess,
+        exactAclSchemaReady: this.exactAclSchemaReady,
       });
     }
     public searchAdvanced(...args: Parameters<SolrReads['searchAdvanced']>) {
@@ -436,7 +496,10 @@ export namespace Services {
         await this.ensureInitialized();
         const data: RecordModel = job.attrs.data as RecordModel;
         const coreId = String(_.get(data, 'metaMetadata.searchCore', 'default'));
-        if (!this.clients[coreId]) throw new Error(`Unknown SOLR core: ${coreId}`);
+        if (!this.clients[coreId]) {
+          throw new Error(`Unknown SOLR core: ${coreId}`);
+        }
+        this.requireIndexSchema(coreId);
         // storage_id is used as the main ID in searches
         const solrDocument: SolrDocument = new SolrDocument(data);
         this.updateChronicle({ solrRecordId: solrDocument.id, solrOperation: 'index' });
@@ -456,6 +519,15 @@ export namespace Services {
     // TODO: This method shouldn't need to be public
     // but can't unit test it easily if it isn't
     public preIndex(data: SolrDocument): Record<string, unknown> {
+      // Snapshot trusted values before templates/moves/copies can touch them.
+      const exactAuthorization = {
+        redbox_acl2_view: exactAclValues(data.authorization?.view),
+        redbox_acl2_edit: exactAclValues(data.authorization?.edit),
+        redbox_acl2_view_roles: exactAclValues(data.authorization?.viewRoles),
+        redbox_acl2_edit_roles: exactAclValues(data.authorization?.editRoles),
+        redbox_acl2_version: SOLR_EXACT_ACL_VERSION,
+      };
+      const exactBrand = typeof data.metaMetadata?.brandId === 'string' ? data.metaMetadata.brandId : undefined;
       let processedData: Record<string, unknown> = _.cloneDeep(data) as unknown as Record<string, unknown>;
 
       const coreId = _.get(data, 'metaMetadata.searchCore', 'default');
@@ -555,6 +627,12 @@ export namespace Services {
           _.unset(processedData, k);
         }
       });
+      // Reserved fields always come from the original record envelope, after
+      // every configurable transform, including flattening and templates.
+      for (const field of SOLR_EXACT_ACL_FIELDS) delete processedData[field.name];
+      for (const name of RETIRED_EXACT_ACL_FIELD_NAMES) delete processedData[name];
+      Object.assign(processedData, exactAuthorization);
+      if (exactBrand) processedData.redbox_acl2_brand = exactBrand;
       return processedData;
     }
 
@@ -575,7 +653,10 @@ export namespace Services {
         await this.ensureInitialized();
         const data = job.attrs.data;
         const coreId = String(_.get(data, 'searchCore', 'default'));
-        if (!this.clients[coreId]) throw new Error(`Unknown SOLR core: ${coreId}`);
+        if (!this.clients[coreId]) {
+          throw new Error(`Unknown SOLR core: ${coreId}`);
+        }
+        this.requireIndexSchema(coreId);
         const solrDocument: SolrDocument = new SolrDocument(data);
         this.updateChronicle({ solrRecordId: solrDocument.id, solrOperation: 'delete' });
         await this.clients[coreId].delete('id', solrDocument.id);
