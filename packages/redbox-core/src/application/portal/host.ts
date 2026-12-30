@@ -1,11 +1,11 @@
 import { portalCompanion } from './rawHttp.js';
 import { datastreamReadGuard } from '../../http/fastify/datastreamReads.js';
 import { datastreamReadRoutes } from '../../http/datastreamRoutes.js';
-import { serveStaticAsset } from '../../http/fastify/assets.js';
+import { relativeAssetPath, serveStaticAsset } from '../../http/fastify/assets.js';
 import { sendPageError } from '../../http/fastify/pages.js';
 import { httpReplySubmitted } from '../../http/fastify/errorBoundary.js';
 import { requestContext } from '../../http/context.js';
-import { applyPageHeaders } from '../../pages/headers.js';
+import { applyPageHeaders, staticNamespace } from '../../pages/headers.js';
 import { requestPathname } from '../../http/fastify/router.js';
 import { integrationDeclarations } from '../../http/integrationRoutes.js';
 import { integrationGuard } from '../../http/fastify/integrations.js';
@@ -244,6 +244,16 @@ export async function createPortalFastifyHost(
           });
         if (resolved.pages)
           app.addHook('onSend', async (request, reply, payload) => {
+            if (reply.statusCode === 404 && (request.method === 'GET' || request.method === 'HEAD')) {
+              const path = relativeAssetPath(request.raw.url ?? request.url, rootContext);
+              if (path && staticNamespace(path)) {
+                reply.headers({
+                  'Cache-Control': 'no-cache, no-store, must-revalidate',
+                  Pragma: 'no-cache',
+                  Expires: '0',
+                });
+              }
+            }
             if (
               payload === undefined &&
               request.method !== 'HEAD' &&

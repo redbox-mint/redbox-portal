@@ -3,7 +3,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import type { PageArtifacts } from '../../pages/Artifacts.js';
-import { applyPageHeaders, isImmutableAssetPath, type PageHeaderInput } from '../../pages/headers.js';
+import { applyPageHeaders, type PageHeaderInput } from '../../pages/headers.js';
 import { sendSerializedJson, sendFreshResponse } from './responses.js';
 import { pagePreparationFailure } from './pages.js';
 import { sendReadStream } from './readStreams.js';
@@ -155,11 +155,7 @@ export async function serveStaticAsset(
   if (!file) return;
   await beforeSend();
   if (httpReplySubmitted(reply)) return reply;
-  if (isImmutableAssetPath(relative)) {
-    markImmutableAsset(request);
-    reply.removeHeader('Set-Cookie');
-  }
-  applyPageHeaders(
+  const immutable = applyPageHeaders(
     { path: relative },
     {
       set: (name: string | Record<string, string>, value?: string) =>
@@ -169,6 +165,10 @@ export async function serveStaticAsset(
     headers,
     true
   );
+  if (immutable) {
+    markImmutableAsset(request);
+    reply.removeHeader('Set-Cookie');
+  }
   reply.header('X-Content-Type-Options', 'nosniff');
   try {
     await sendAssetFile(request, reply, file);

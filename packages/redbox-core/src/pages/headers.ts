@@ -1,5 +1,3 @@
-import path from 'node:path';
-
 export interface PageHeaderInput {
   /** Configured external URL; request and forwarded headers do not select security policy. */
   readonly publicUrl?: string;
@@ -7,15 +5,26 @@ export interface PageHeaderInput {
   readonly noCache?: readonly string[];
 }
 
-export function isImmutableAssetPath(requestPath: string): boolean {
+export function staticNamespace(path: string): boolean {
   return (
-    (/^\/(?:[^/]+\/[^/]+\/)?(?:js|styles|images|fonts|angular|icons)\//.test(requestPath) ||
-      /^\/(?:apple-touch-icon|favicon-|site\.webmanifest)/.test(requestPath)) &&
-    /(?:^|[-.])[A-Za-z0-9]{8,}\.[^.]+$/.test(path.posix.basename(requestPath))
+    /^\/(?:[^/]+\/[^/]+\/)?(?:js|styles|images|fonts|angular|icons)\//.test(path) ||
+    /^\/(?:locales\/|android-chrome-|apple-touch-icon|favicon-|site\.webmanifest$|favicon\.ico$|robots\.txt$)/.test(
+      path
+    )
   );
 }
 
-/** Public caching is enabled only after a declared static artifact has resolved. */
+/** Only known, fingerprinted build outputs are safe to share for a year. */
+export function isImmutableAssetPath(requestPath: string): boolean {
+  const path = requestPath.split('?')[0];
+  return (
+    /^\/(?:[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/)?angular\/[A-Za-z0-9_-]+\/browser\/(?:(?:main|polyfills|scripts|chunk)-[A-Z2-7]{8}\.js|styles-[A-Z2-7]{8}\.css)$/.test(
+      path
+    ) || /^\/fonts\/branding\/[A-Za-z0-9_-]+\/[a-f0-9]{64}\.woff2$/.test(path)
+  );
+}
+
+/** Return the actual cache decision so cookie handling respects no-store overrides. */
 export function applyPageHeaders(
   req: { readonly path: string },
   res: {
@@ -25,22 +34,26 @@ export function applyPageHeaders(
   },
   input: PageHeaderInput,
   staticArtifact = false
-): void {
-  const immutable = staticArtifact && isImmutableAssetPath(req.path);
-  const seconds = input.sessionMaxAgeMs === undefined ? 31536000 : input.sessionMaxAgeMs / 1000;
-  const noCache = seconds > 0 && input.noCache?.some(suffix => req.path.endsWith(suffix));
+): boolean {
+  const path = req.path.split('?')[0];
+  const noStore = input.noCache?.some(suffix => path.endsWith(suffix));
+  const immutable = staticArtifact && !noStore && isImmutableAssetPath(path);
+  const seconds = (input.sessionMaxAgeMs ?? 0) / 1000;
   const maxAge = seconds > 0 ? seconds : 31536000;
-  res.set({
-    'Cache-Control': immutable
-      ? 'public, max-age=31536000, immutable'
-      : noCache
-        ? 'no-cache, no-store'
-        : `max-age=${maxAge}, private`,
-    Expires: new Date(immutable ? Date.now() + 31536000000 : noCache ? 0 : Date.now() + maxAge * 1000).toUTCString(),
-  });
+  const revalidate = staticNamespace(path);
+  const cacheControl = immutable
+    ? 'public, max-age=31536000, immutable'
+    : noStore
+      ? 'no-cache, no-store'
+      : revalidate
+        ? 'no-cache'
+        : `max-age=${maxAge}, private`;
+  const expires = immutable ? Date.now() + 31536000000 : noStore || revalidate ? 0 : Date.now() + maxAge * 1000;
+  res.set({ 'Cache-Control': cacheControl, Expires: new Date(expires).toUTCString() });
   // Browsers reject this secure-context policy on ordinary HTTP origins.
   if (input.publicUrl && new URL(input.publicUrl).protocol === 'https:')
     res.set('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   if (immutable) res.removeHeader('Pragma');
   else res.set('Pragma', 'no-cache');
+  return immutable;
 }

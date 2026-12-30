@@ -107,13 +107,19 @@ describe('HTTP config security helpers', function () {
       expect(artifacts.find(artifacts.assets, 'default/../../secrets.txt')).to.equal(undefined);
     });
     it('marks only fingerprinted static paths immutable', () => {
-      expect(isImmutableAssetPath('/default/default/angular/form/browser/main-ABC123DEF.js')).to.equal(true);
-      expect(isImmutableAssetPath('/default/default/angular/form/browser/styles-ABC123DEF.css')).to.equal(true);
+      expect(isImmutableAssetPath('/default/default/angular/form/browser/main-CK6TCAPR.js')).to.equal(true);
+      expect(isImmutableAssetPath('/default/default/angular/form/browser/styles-CK6TCAPR.css')).to.equal(true);
       for (const name of [
         '/default/default/js/index.bundle.js',
         '/default/default/js/jquery.min.js',
         '/default/default/images/logo.png',
-        '/api/main-ABC123DEF.js',
+        '/api/main-CK6TCAPR.js',
+        '/js/main-CK6TCAPR.js',
+        '/angular/form/browser/main-12345678.js',
+        '/angular/form/browser/main-abcdefgh.js',
+        '/angular/form/browser/vendor-CK6TCAPR.js',
+        '/angular/form/browser/index.html',
+        '/images/photograph.png',
       ])
         expect(isImmutableAssetPath(name)).to.equal(false);
     });
@@ -148,14 +154,36 @@ describe('HTTP config security helpers', function () {
       }
     }
     it('preserves immutable caching for fingerprinted Angular artifacts', async () => {
-      const response = await headers('/default/default/angular/form/browser/main-ABC123DEF.js');
+      const response = await headers('/default/default/angular/form/browser/main-CK6TCAPR.js');
       expect(response.headers['cache-control']).to.equal('public, max-age=31536000, immutable');
       expect(response.headers.pragma).to.equal(undefined);
       expect(response.headers['cross-origin-opener-policy']).to.equal('same-origin-allow-popups');
     });
-    it('preserves private session-age caching for unversioned bundles', async () => {
+    it('respects explicit no-store even for fingerprinted assets', async () => {
+      const response = await headers('/angular/form/browser/main-CK6TCAPR.js?v=1', false, ['main-CK6TCAPR.js']);
+      expect(response.headers['cache-control']).to.equal('no-cache, no-store');
+      expect(response.headers.pragma).to.equal('no-cache');
+    });
+    it('keeps dynamic locales private and revalidates root static files', async () => {
+      expect((await headers('/default/rdmp/locales/en.json')).headers['cache-control']).to.equal(
+        'max-age=600, private'
+      );
+      for (const url of [
+        '/locales/en.json',
+        '/favicon.ico',
+        '/robots.txt',
+        '/site.webmanifest',
+        '/styles/app.css',
+        '/fonts/body.woff2',
+        '/images/example.png',
+      ]) {
+        expect((await headers(url)).headers['cache-control'], url).to.equal('no-cache');
+      }
+    });
+    it('revalidates unversioned bundles', async () => {
       const response = await headers('/default/default/js/index.bundle.js');
-      expect(response.headers['cache-control']).to.equal('max-age=600, private');
+      expect(response.headers['cache-control']).to.equal('no-cache');
+      expect(response.headers.expires).to.equal(new Date(0).toUTCString());
       expect(response.headers.pragma).to.equal('no-cache');
       expect(response.headers['cross-origin-opener-policy']).to.equal('same-origin-allow-popups');
     });
@@ -164,7 +192,7 @@ describe('HTTP config security helpers', function () {
         'X-Forwarded-Proto': 'https',
       });
       expect(response.headers['cross-origin-opener-policy']).to.equal(undefined);
-      expect(response.headers['cache-control']).to.equal('max-age=31536000, private');
+      expect(response.headers['cache-control']).to.equal('no-cache');
     });
     it('retains the opener policy for a configured HTTPS origin despite forwarded HTTP headers', async () => {
       const response = await headers('/default/default/js/index.bundle.js', undefined, [], undefined, {
@@ -173,7 +201,7 @@ describe('HTTP config security helpers', function () {
       expect(response.headers['cross-origin-opener-policy']).to.equal('same-origin-allow-popups');
     });
     for (const { description, session, expected } of [
-      { description: 'zero-age fallback', session: { cookie: { maxAge: 0 } }, expected: 'max-age=31536000, private' },
+      { description: 'zero-age fallback', session: { cookie: { maxAge: 0 } }, expected: 'no-cache, no-store' },
       { description: 'positive cookie age', session: { cookie: { maxAge: 600000 } }, expected: 'no-cache, no-store' },
       { description: 'unset cookie age', session: { cookie: {} }, expected: 'no-cache, no-store' },
       { description: 'unset cookie config', session: {}, expected: 'no-cache, no-store' },
@@ -186,5 +214,41 @@ describe('HTTP config security helpers', function () {
           ]
         ).to.equal(expected);
       });
+  });
+});
+
+describe('Angular production assets', () => {
+  const output = process.env.REDBOX_ANGULAR_BROWSER_OUTPUT;
+  (output ? it : it.skip)('serves emitted bundles with the deployment cache policy', async function () {
+    this.timeout(60000);
+    const browser = path.resolve(output!);
+    const root = path.resolve(browser, '../../..');
+    const prefix = path.relative(root, browser).split(path.sep).join('/');
+    expect(prefix).to.match(/^angular\/[A-Za-z0-9_-]+\/browser$/);
+    const files = (await fs.readdir(browser)).filter(file => /\.(js|css)$/.test(file));
+    const index = await fs.readFile(path.join(browser, 'index.html'), 'utf8');
+    expect(files.some(file => /^main-[A-Z2-7]{8}\.js$/.test(file) && index.includes(file))).to.equal(true);
+    const app = fastify();
+    const artifacts = new PageArtifacts([root], [root]);
+    app.get('/*', async (request, reply) => {
+      reply.header('Set-Cookie', 'session=private');
+      await serveStaticAsset(request, reply, artifacts, '/portal', {}, async () => {});
+      if (!reply.sent) reply.code(404).send();
+    });
+    try {
+      for (const file of [...files, 'index.html']) {
+        const url = '/portal/' + prefix + '/' + file;
+        const response = await app.inject({ method: 'GET', url });
+        expect(response.statusCode, url).to.equal(200);
+        expect(response.rawPayload, url).to.deep.equal(await fs.readFile(path.join(browser, file)));
+        const immutable = /^(?:(?:main|polyfills|scripts|chunk)-[A-Z2-7]{8}\.js|styles-[A-Z2-7]{8}\.css)$/.test(file);
+        expect(response.headers['cache-control'], url).to.equal(
+          immutable ? 'public, max-age=31536000, immutable' : 'no-cache'
+        );
+        expect(response.headers['set-cookie'], url).to.equal(immutable ? undefined : 'session=private');
+      }
+    } finally {
+      await app.close();
+    }
   });
 });

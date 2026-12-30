@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { authorizationWitness } from './authorizationRequests.js';
-import { goldenControls } from './goldenContracts.js';
-import { assertProductionContract } from './productionContracts.js';
+import { apiDocumentExpectations } from './apiDocumentExpectations.js';
+import { golden, goldenControls } from './goldenContracts.js';
 import assert from 'node:assert/strict';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
 import { request } from 'node:http';
@@ -572,13 +572,13 @@ export async function assetArtifacts(directory: string, providerDirectory: strin
     'js/public.js.map': '{"version":3}',
     'js/large.js': 'const meaningfulCompressionProbe = 1;\n'.repeat(2048),
     'js/plain.js': '0123456789',
-    'js/main-ABCDEF12.js': 'hashed-content',
+    'angular/fixture/browser/main-CK6TCAPR.js': 'hashed-content',
     'styles/site.css': 'body {color:red}',
     'images/test.svg': '<svg></svg>',
     'images/test.png': 'png-fixture',
     'fonts/test.woff2': 'font-fixture',
     'site.webmanifest': '{}',
-    'angular/fixture/browser/main-ABCDEF12.js': 'fixture-module',
+    'angular/fixture/browser/main-IFGU66OU.js': 'fixture-module',
     'js/empty.js': '',
     'default/rdmp/js/specific.js': 'core-brand-specific',
     'js/.secret': 'PRIVATE',
@@ -675,6 +675,7 @@ describe(assetSuiteTitle, function () {
     value => !process.env.FM031_PROFILE || process.env.FM031_PROFILE === value.name
   )) {
     describe(profile.name, function () {
+      const documentFor = apiDocumentExpectations(profile.name);
       const results: Wire[][] = [[]];
       const cookiePersistence = new Map<string, boolean>();
       before(async () => {
@@ -719,7 +720,14 @@ describe(assetSuiteTitle, function () {
                 ...(c.auth ? { Authorization: 'Bearer ' + c.auth } : {}),
                 ...c.headers,
               };
-              const target = profile.rootContext + c.target;
+              // Keep the original contract keys and bytes. Exercise current Angular build filenames.
+              const target =
+                profile.rootContext +
+                (c.target === '/js/main-ABCDEF12.js'
+                  ? '/angular/fixture/browser/main-CK6TCAPR.js'
+                  : c.target === '/angular/fixture/browser/main-ABCDEF12.js'
+                    ? '/angular/fixture/browser/main-IFGU66OU.js'
+                    : c.target);
               if (c.conditional) {
                 const prior = await assetWire(f.url, target, 'GET', headers);
                 if (c.conditional === 'rangeDate') headers['If-Range'] = String(prior.headers['last-modified']);
@@ -749,7 +757,7 @@ describe(assetSuiteTitle, function () {
                 if (c.status !== 500)
                   assert.match(
                     String(value.headers['cache-control']),
-                    /^max-age=\d+, private$/,
+                    c.target === '/custom/probe.js' ? /^max-age=\d+, private$/ : /^no-cache$/,
                     'page headers precede sendFile defaults'
                   );
                 if (c.headers['X-FM031-Headers'] === 'validators') {
@@ -841,7 +849,36 @@ describe(assetSuiteTitle, function () {
                 'Immutable artifacts suppress upstream and deferred cookies'
               );
           }
-          assertProductionContract('asset-' + profile.name, c.name, native);
+          const expected = golden('asset-' + profile.name, c.name) as Wire;
+          const headers = { ...expected.headers };
+          // Existing wire snapshots predate static revalidation. Preserve all other
+          // response fields, including explicit policies from the branding handlers.
+          const staticPath =
+            /^(?:\/[^/]+\/[^/]+)?\/(?:images|js|angular|styles|fonts)\//.test(c.target) ||
+            c.target === '/site.webmanifest';
+          const stableFile = /\/(?:fallback|specific)\.js$/.test(c.target);
+          if (
+            staticPath &&
+            (/^max-age=\d+, private$/.test(String(headers['cache-control'])) ||
+              (stableFile && headers['cache-control'] === 'public, max-age=31536000, immutable'))
+          ) {
+            headers['cache-control'] = 'no-cache';
+            headers.pragma = 'no-cache';
+          }
+          if (staticPath && expected.status === 404) {
+            headers['cache-control'] = 'no-cache, no-store, must-revalidate';
+            headers.expires = '0';
+            headers.pragma = 'no-cache';
+          }
+          const document = expected.status === 200 && documentFor(c.target);
+          if (document) {
+            headers['content-length'] = String(document.length);
+            assert.deepEqual(
+              native,
+              { ...expected, headers, body: c.method === 'HEAD' ? '' : document.toString('base64') },
+              new assert.AssertionError({ message: 'Complete API document: ' + c.name })
+            );
+          } else assert.deepEqual(native, { ...expected, headers });
           if (c.status) assert.equal(native.status, c.status);
           assert(
             !Buffer.from(native.body, 'base64').includes(Buffer.from('PRIVATE')),

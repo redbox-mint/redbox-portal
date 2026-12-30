@@ -49,13 +49,18 @@ describe('FM-029 shared page boundaries', () => {
         delete headers[name];
       },
     };
-    applyPageHeaders({ path: '/js/main-12345678.js' }, response, {
+    applyPageHeaders({ path: '/angular/form/browser/main-CK6TCAPR.js' }, response, {
       publicUrl: 'http://canonical.invalid',
       sessionMaxAgeMs: 60000,
     });
-    assert.equal(headers['Cache-Control'], 'max-age=60, private');
+    assert.equal(headers['Cache-Control'], 'no-cache');
     assert.equal(headers['Cross-Origin-Opener-Policy'], undefined);
-    applyPageHeaders({ path: '/js/main-12345678.js' }, response, { publicUrl: 'https://canonical.invalid' }, true);
+    applyPageHeaders(
+      { path: '/angular/form/browser/main-CK6TCAPR.js' },
+      response,
+      { publicUrl: 'https://canonical.invalid' },
+      true
+    );
     assert.equal(headers['Cache-Control'], 'public, max-age=31536000, immutable');
     assert.equal(headers['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
     assert.equal(headers.Pragma, undefined);

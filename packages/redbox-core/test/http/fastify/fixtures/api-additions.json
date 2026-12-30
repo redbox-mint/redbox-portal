@@ -1,0 +1,259 @@
+{
+  "forms": [
+    {
+      "path": "/api/form-config/forms",
+      "method": "get",
+      "summary": "List installed forms and the component catalog"
+    },
+    {
+      "path": "/api/form-config/forms/{name}",
+      "method": "get",
+      "summary": "Read a stored form and its registered default"
+    },
+    {
+      "path": "/api/form-config/forms/{name}/validate",
+      "method": "post",
+      "summary": "Lint a draft form definition",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "configuration": {
+                  "type": "object",
+                  "description": "Complete draft FormConfig definition"
+                },
+                "arrangement": {
+                  "type": "object",
+                  "description": "Optional draft arrangement and affected definition pointers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/form-config/forms/{name}/test",
+      "method": "post",
+      "summary": "Run authoritative validation of a sample record against a draft form",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "configuration": {
+                  "type": "object",
+                  "description": "Complete draft FormConfig definition"
+                },
+                "metadata": {
+                  "type": "object",
+                  "description": "Sample record metadata"
+                },
+                "recordType": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "additionalRoles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Other roles held by the simulated user"
+                },
+                "stage": {
+                  "type": "string"
+                },
+                "targetStep": {
+                  "type": "string"
+                },
+                "operation": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}$",
+                  "description": "Case-sensitive server validation operation identifier",
+                  "example": "submit"
+                }
+              },
+              "required": ["recordType", "role"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/form-config/forms/{name}/save",
+      "method": "put",
+      "summary": "Replace a stored form definition with a revision check",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "configuration": {
+                  "type": "object",
+                  "description": "Complete draft FormConfig definition"
+                },
+                "expectedRevision": {
+                  "type": "string",
+                  "description": "Revision from the latest form read"
+                }
+              },
+              "required": ["expectedRevision"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/form-config/forms/{name}/reset",
+      "method": "post",
+      "summary": "Restore the registered form definition with a revision check",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "expectedRevision": {
+                  "type": "string",
+                  "description": "Revision from the latest form read"
+                }
+              },
+              "required": ["expectedRevision"]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "parameters": [
+    {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+        "type": "string",
+        "description": "Logical form name"
+      }
+    },
+    {
+      "name": "locale",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string",
+        "description": "Locale for resolving translation keys"
+      }
+    }
+  ],
+  "errors": {
+    "400": {
+      "description": "Bad request",
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "description": "Legacy API error response with a message and optional details"
+          }
+        }
+      }
+    },
+    "500": {
+      "description": "Internal server error",
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "description": "Legacy API error response with a message and optional details"
+          }
+        }
+      }
+    }
+  },
+  "audit": {
+    "403": {
+      "description": "Record view authorization failure",
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "description": "Legacy API error response with a message and optional details"
+          }
+        }
+      }
+    },
+    "404": {
+      "description": "Record not found in the active brand",
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "description": "Legacy API error response with a message and optional details"
+          }
+        }
+      }
+    }
+  },
+  "description": "Supply additional query parameters using the names configured in the named query queryParams. Each filter value must be a scalar string, including empty strings. Objects and arrays are rejected.",
+  "additional": {
+    "name": "additionalQueryParams",
+    "in": "query",
+    "required": false,
+    "style": "form",
+    "explode": true,
+    "description": "Additional query parameters sent as top-level name=value pairs.",
+    "schema": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "description": "Configured named-query parameter value"
+      }
+    }
+  }
+}
