@@ -33,16 +33,31 @@ COPY --parents packages/*/package.json ./
 COPY --parents packages/redbox-dev-tools/bin/*.js ./
 
 # The explicit build below owns compilation and Prisma generation.
-RUN npm ci --ignore-scripts --strict-peer-deps --legacy-peer-deps=false --no-audit
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --ignore-scripts --strict-peer-deps --legacy-peer-deps=false --no-audit
 
+# Keep the shared workspace, its browser finalizer and Angular independent
+# of unrelated server and database sources.
+FROM dependencies AS angular_builder
+COPY --parents tsconfig.build.json \
+    support/build/clean-backend-build.cjs support/build/write-commonjs-type-entries.cjs \
+    packages/redbox-dev-tools/config/tsconfig.base.json \
+    packages/sails-ng-common/tsconfig*.json \
+    packages/sails-ng-common/src \
+    packages/sails-ng-common/scripts ./
+RUN --network=none npm run compile --workspace packages/sails-ng-common
+COPY angular ./angular
+COPY support/build/compileProductionAngular.sh support/build/angular-bundle-stats.cjs ./support/build/
+RUN --mount=type=cache,target=/root/.npm bash support/build/compileProductionAngular.sh
+
+# Build the server from the original strict workspace install. The Angular
+# install uses its own lock and may change the linked workspace dependencies.
 FROM dependencies AS builder
 COPY . .
 
 RUN --network=none npm run check:prisma && npm run compile:server
 
-RUN chmod +x support/build/compileProductionAngular.sh \
- && support/build/compileProductionAngular.sh
-
+COPY --from=angular_builder /opt/redbox-portal/assets/angular ./assets/angular
 RUN npm run webpack
 
 RUN chmod +x support/build/api-descriptors/generateAPIDescriptors.sh \
@@ -56,6 +71,8 @@ FROM node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d
 WORKDIR /opt/redbox-portal
 COPY package*.json .npmrc ./
 COPY --parents packages/*/package.json ./
+# Cache the target-platform install before copying any compiled application files.
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit
 COPY --parents --from=builder \
     /opt/redbox-portal/./packages/agenda-sqs-backend/dist \
     /opt/redbox-portal/./packages/raido/dist \
@@ -70,9 +87,9 @@ COPY --parents --from=builder \
     /opt/redbox-portal/./packages/sails-ng-common/dist/node \
     /opt/redbox-portal/./packages/sails-ng-common/dist/esm \
     ./
+# Audit the assembled runtime tree, including the compiled workspaces.
 RUN --mount=type=bind,source=support/tooling/fastify-retirement,target=/tmp/runtime-tools \
-    npm ci --omit=dev --no-audit \
- && node /tmp/runtime-tools/prune-runtime.cjs
+    node /tmp/runtime-tools/prune-runtime.cjs
 
 FROM node:26.12.1-bookworm-slim@sha256:28147155d47dc31abe0a46e0d12b59b2fb3d0a2dcc5dc65fce76a074180b16fe AS runtime
 
@@ -196,6 +213,9 @@ RUN node --input-type=module -e "import assert from 'node:assert/strict'; import
 # This target includes build tools and runs as root for the existing mounted CI
 # workflows; release qualification separately exercises the node-user runtime.
 FROM builder AS test
+# Keep Angular tools in the test image for the mounted Playwright workflows.
+COPY --from=angular_builder /root/.nvm/versions/node /root/.nvm/versions/node
+COPY --from=angular_builder /opt/redbox-portal/angular ./angular
 ENV NODE_ENV=development
 ENV TZ=Australia/Brisbane
 RUN ln -s /root/.nvm/versions/node /opt/redbox-build-node

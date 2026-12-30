@@ -54,14 +54,9 @@ jobs:
             - ~/.npm
       - setup_remote_docker
       - run:
-          name: Build test image via Dockerfile
+          name: Build test and runtime images together
           no_output_timeout: 30m
-          command: |
-            docker build \
-              --progress plain \
-              --target test \
-              --tag redbox-portal:test \
-              .
+          command: docker buildx bake --file support/build/docker-bake.hcl --progress plain
       - run:
           name: Audit every built server tarball for Express closure
           command: |
@@ -71,7 +66,6 @@ jobs:
           name: Audit the actual production runtime filesystem for Express closure
           no_output_timeout: 30m
           command: |
-            timeout 1800s docker build --progress plain --target runtime --tag redbox-portal:runtime .
             timeout 1200s node support/tooling/fastify-retirement/runtime-image-audit.cjs redbox-portal:runtime --negative-control
       - run:
           name: Verify PDF hook unit tests in the built test image

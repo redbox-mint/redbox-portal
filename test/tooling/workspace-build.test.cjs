@@ -15,16 +15,23 @@ const workspace = 'packages/agenda-sqs-backend';
 test('the installed workspace tooling resolves its pinned transitive overrides', () => {
   const from = pathToFileURL(path.join(root, 'packages/redbox-dev-tools/package.json'));
   const manifest = (name, parent) => pathToFileURL(findPackageJSON(name, parent));
-  for (const parent of ['mocha', 'sinon']) {
+  // Mocha 12 uses diff 9. Sinon and the schema tooling still use the pinned override.
+  for (const [parent, version] of [
+    ['mocha', '9.0.0'],
+    ['sinon', '8.0.4'],
+  ]) {
     const diff = manifest('diff', manifest(parent, from));
-    assert.equal(JSON.parse(fs.readFileSync(diff, 'utf8')).version, '8.0.4', parent + ' resolves diff');
+    assert.equal(JSON.parse(fs.readFileSync(diff, 'utf8')).version, version, parent + ' resolves diff');
   }
   const core = pathToFileURL(path.join(root, 'packages/redbox-core/package.json'));
   const schemaTool = manifest('typescript-json-schema', core);
   const schemaDiff = manifest('diff', manifest('ts-node', schemaTool));
   assert.equal(JSON.parse(fs.readFileSync(schemaDiff, 'utf8')).version, '8.0.4');
-  const mochaGlob = manifest('glob', manifest('mocha', from));
-  assert.equal(JSON.parse(fs.readFileSync(manifest('minimatch', mochaGlob), 'utf8')).version, '10.2.5');
+  const mocha = manifest('mocha', from);
+  assert.equal(JSON.parse(fs.readFileSync(manifest('minimatch', mocha), 'utf8')).version, '10.2.5');
+  const mochaGlob = manifest('glob', mocha);
+  assert.equal(JSON.parse(fs.readFileSync(mochaGlob, 'utf8')).version, '14.0.9');
+  assert.equal(JSON.parse(fs.readFileSync(manifest('minimatch', mochaGlob), 'utf8')).version, '11.0.13');
 });
 
 test('rebuilding a workspace removes deleted source outputs from its npm package', t => {
