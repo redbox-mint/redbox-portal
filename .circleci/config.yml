@@ -31,8 +31,16 @@ jobs:
               node node_modules/typescript/bin/tsc --noEmit --project "$project"
             done
       - run:
+          name: Prepare Angular declarations for type-aware lint
+          command: |
+            cd angular
+            npm ci --ignore-scripts --strict-peer-deps --no-audit
+            node_modules/.bin/ng build @researchdatabox/portal-ng-common --configuration production
+            node_modules/.bin/ng build @researchdatabox/portal-ng-form-custom --configuration production
+      - run:
           name: Run lint
-          command: npm run lint
+          # Keep errors visible within CircleCI's log limit.
+          command: npm run lint -- --quiet
       - run:
           name: Test backend workspace lock and clean build
           command: timeout 300s node --test test/tooling/local-lockfile-contract.test.cjs test/tooling/workspace-build.test.cjs

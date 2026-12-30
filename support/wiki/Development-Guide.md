@@ -43,6 +43,20 @@ Export `REDBOX_SESSION_SECRET`
 [the development workflow](../development/README.md). `npm start` runs the same Fastify executable
 (`node app.mjs`) as the production image.
 
+Type-aware lint checks Angular applications as well as the backend. On a clean
+checkout, run the following after `npm run compile:server` to install Angular's
+dependencies and generate the shared declarations that `angular/tsconfig.json`
+references.
+
+```sh
+(
+  cd angular &&
+  npm ci --ignore-scripts --strict-peer-deps --no-audit &&
+  node_modules/.bin/ng build @researchdatabox/portal-ng-common --configuration production &&
+  node_modules/.bin/ng build @researchdatabox/portal-ng-form-custom --configuration production
+) && npm run lint
+```
+
 For a standalone portal asset build, run `npm run compile:dev-tools` before
 `npm run webpack`. Build scripts that need the configuration object can import
 `@researchdatabox/redbox-dev-tools/dist/webpack/portal-webpack.config.js`.
