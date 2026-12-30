@@ -4,7 +4,6 @@ import { defer, from, map } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { ReferenceRepositories } from '../persistence/reference/ReferenceRepositories.js';
 import type { Services as Queries } from './NamedQueries.js';
-import { convertToType } from '../utilities/convertToType.js';
 export interface ReportParameters {
   param(name: string): string | undefined | null;
 }
@@ -820,14 +819,10 @@ export namespace Services {
     }
 
     public getReportDto(reportModel: ReportModel): ReportDto {
-      return convertToType<ReportDto>(
-        reportModel as unknown as Record<string, unknown>,
-        new ReportDto() as unknown as Record<string, unknown>,
-        {
-          solr_query: 'solrQuery',
-        },
-        true
-      );
+      // Keep the viewer response independent of optional editor and query fields
+      // added to the shared DTO. Never copy the stored query definition.
+      const { title, name, filter, columns } = reportModel;
+      return Object.assign(new ReportDto(), { title, name, filter, columns });
     }
 
     public getReportConfigDto(reportModel: ReportModel): ReportConfigDto {

@@ -635,6 +635,18 @@ describe('ReportsService', function () {
     });
   });
 
+  it('limits the report viewer response to the display fields', function () {
+    const display = { title: 'Records', name: 'records', filter: [], columns: [{ property: 'title' }] };
+    const report = ReportsService.getReportDto({
+      ...display,
+      reportSource: 'database',
+      databaseQuery: { queryName: 'internal', connection: 'private' },
+      solrQuery: { baseQuery: 'private' },
+      solr_query: 'private',
+    });
+    expect(JSON.parse(JSON.stringify(report))).to.deep.equal(display);
+  });
+
   describe('exports', function () {
     it('should export all public methods', function () {
       const exported = ReportsService;
