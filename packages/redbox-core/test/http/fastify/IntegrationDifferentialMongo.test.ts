@@ -1,3 +1,7 @@
+import { withoutSideEffects } from './noSideEffects.js';
+import { generationRoutes } from '../../../src/http/generationRoutes.js';
+import { generationModelAdminRoutes } from '../../../src/api-routes/groups/ai-models.js';
+import { generationProfileAdminRoutes } from '../../../src/api-routes/groups/ai-profiles.js';
 import { brandingResetDraftRoute, brandingDraftImageRoute } from '../../../src/api-routes/groups/branding.js';
 import { emailTemplateControllerName } from '../../../src/http/emailRoutes.js';
 import { authorizationWitness } from './authorizationRequests.js';
@@ -35,6 +39,11 @@ import {
   type IntegrationIds,
 } from './integrationDifferentialSupport.js';
 type Route = (typeof integrationDeclarations)[number];
+const draftingRoutes = new Set<Route>([
+  ...generationRoutes,
+  ...generationModelAdminRoutes,
+  ...generationProfileAdminRoutes,
+]);
 const scope = [
   ...referenceReadDeclarations,
   ...recordQueryReadDeclarations,
@@ -85,10 +94,12 @@ const cases: {
   reduced: boolean;
 }[] = [];
 for (const reduced of [false, true])
+  // Drafting routes postdate the FM-027 capture and require a browser session. Exercise them separately below.
   // Later routes have dedicated production tests in FigshareSourceUpdateMongo, PartyImportMongo,
   // EmailTemplateAdminMongo, SavedGridMongo, BrandingFontDeliveryMongo and TranslationAdminApi.
   for (const route of integrationDeclarations.filter(
     route =>
+      !draftingRoutes.has(route) &&
       route.controller !== 'SavedGridController' &&
       route.controller !== emailTemplateControllerName &&
       route !== brandingResetDraftRoute &&
@@ -395,3 +406,59 @@ describe(integrationSuiteTitle, function () {
 });
 
 goldenControls('integration');
+
+describe('Generation browser session boundaries', function () {
+  this.timeout(120000);
+  let fixture: Fixture;
+  let login: Awaited<ReturnType<typeof session>>;
+  before(async () => {
+    fixture = await referenceProductionFixture(true, undefined, undefined, { declarations: scope });
+    login = await session(fixture);
+  });
+  after(async () => fixture?.close());
+
+  // Supply schema-valid admin requests so body validation cannot mask the session check.
+  const connection = {
+    key: 'fixture',
+    name: 'Fixture',
+    adapterId: 'fixture',
+    enabled: false,
+    authStrategy: 'none',
+    timeoutMs: 1000,
+  };
+  const draft = { name: 'Fixture', connectionId: 'fixture', modelId: 'fixture' };
+  const expectedContentHash = 'a'.repeat(64);
+  const bodies: Record<string, unknown> = {
+    createConnection: connection,
+    updateConnection: connection,
+    testConnection: { connection },
+    createModel: { ...draft, key: 'fixture' },
+    updateDraft: { ...draft, expectedContentHash },
+    publish: { expectedContentHash },
+    tryPrompt: { draft, prompt: 'Fixture', mode: 'text' },
+    create: { name: 'Fixture', sourceRecordType: 'dataRecord', targetFormName: 'default' },
+    duplicate: { name: 'Copy' },
+    save: { name: 'Fixture', definition: {}, expectedContentHash },
+  };
+  for (const route of draftingRoutes) {
+    it(`${route.method} ${route.path} rejects bearer credentials even with an admin session`, async () => {
+      const path = route.path.replace('/:branding/:portal', '/default/rdmp').replace(/:[a-z]+/gi, 'fixture');
+      const response = await withoutSideEffects(fixture, () =>
+        wire(
+          fixture.url + path,
+          route.method.toUpperCase(),
+          {
+            ...login,
+            Authorization: 'Bearer pilot-api-token',
+            Origin: referenceOrigin,
+            'Content-Type': 'application/json',
+            'X-ReDBox-Api-Version': '1.0',
+          },
+          route.method === 'get' ? '' : JSON.stringify(bodies[route.action] ?? {})
+        )
+      );
+      assert.equal(response.status, 403, response.text);
+      assert.equal(JSON.parse(response.text).error.code, 'GENERATION_SOURCE_FORBIDDEN');
+    });
+  }
+});
