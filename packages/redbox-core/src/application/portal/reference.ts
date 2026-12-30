@@ -41,6 +41,7 @@ import type { VocabularyDependencies } from '../../vocabulary/Vocabulary.js';
 import { Services as Queries } from '../../queries/NamedQueries.js';
 import { Services as Reports } from '../../queries/Reports.js';
 import { namedQueryTarget, executeNamedQuery } from '../../persistence/reference/NamedQueryExecution.js';
+import { buildNamedQueryUsage } from '../../queries/namedQueryUsage.js';
 import { Forms } from '../../forms/Forms.js';
 import { FormConfigEditor, type FormConfigEditorInput } from '../../forms/FormConfigEditor.js';
 import { RecordValidation } from '../../forms/RecordValidation.js';
@@ -415,12 +416,31 @@ export function portalReferencePlan(
   );
   const queries = portalDomain(
     'namedQueries',
-    [],
+    ['appConfigs'],
     (input: ConstructorParameters<typeof Queries.NamedQueryService>[0]) => new Queries.NamedQueryService(input),
     noDomainResources,
     (value): value is Queries.NamedQueryService => value instanceof Queries.NamedQueryService,
     () => ({
       queries: refs().namedQueries,
+      async usage(brand) {
+        const repositories = refs();
+        const [reports, dashboards, dashboardTypes, recordTypes, forms] = await Promise.all([
+          repositories.reports.listForBrand(brand.id),
+          getConfigurationRepositories(owner).dashboards.findForBrand(brand.id),
+          repositories.dashboardTypes.listForBrand(brand.id),
+          repositories.recordTypes.listForBrand(brand.id),
+          repositories.forms.list(brand.id),
+        ]);
+        const workflowSteps = await Promise.all(recordTypes.map(type => repositories.workflows.listForRecordType(type.id, true)));
+        const settings = appConfigs.get().getMaskedAppConfigurationForBrand(brand.name);
+        return buildNamedQueryUsage({
+          reports, dashboards: dashboards?.configData, dashboardTypes, recordTypes, forms,
+          workflowSteps: workflowSteps.flat(),
+          appConfigs: Object.entries(settings ?? {}).map(([configKey, configData]) => ({ configKey, configData })),
+          views: config.dashboardview ?? {},
+          vocabularies: config.vocab?.queries ?? {},
+        });
+      },
       log,
       config,
       target: name => namedQueryTarget(owner, name),

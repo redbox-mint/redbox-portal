@@ -195,6 +195,7 @@ describe('NamedQueryService', function () {
     const { Services } = module;
     NamedQueryConfig = module.NamedQueryConfig;
     NamedQueryService = new Services.NamedQueryService({
+      usage: async () => Object.create(null),
       queries: require('../helpers/serviceRepositories').referenceFixtures().namedQueries,
       log: fixture.log,
       get config() {
@@ -488,6 +489,17 @@ describe('NamedQueryService', function () {
   });
 
   describe('delete', function () {
+    it('rechecks usage and leaves the definition intact when it is referenced', async function () {
+      mockNamedQuery.findOne.resolves({ id: 'existing-query', name: 'test-query' });
+      const consumers = [{ type: 'report', name: 'Example', path: '/admin/report/example' }];
+      const usage = sinon.stub(NamedQueryService, 'getUsage').resolves({ 'test-query': consumers });
+      const brand = { id: 'brand-1' };
+      const error = await NamedQueryService.delete(brand, 'test-query').catch((err: Error) => err);
+      expect(usage.calledOnceWithExactly(brand)).to.equal(true);
+      expect(error.consumers).to.deep.equal(consumers);
+      expect(mockNamedQuery.destroyOne.called).to.equal(false);
+    });
+
     it('should delete named query by composite key', async function () {
       const brand = { id: 'brand-1' };
 

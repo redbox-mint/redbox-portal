@@ -35,6 +35,7 @@ for (const [backend, url] of [
     };
     let client: MongoClient | undefined;
     const service = new Services.NamedQueryService({
+      usage: async () => Object.create(null),
       get queries(): never {
         throw new Error('Unexpected saved query lookup');
       },

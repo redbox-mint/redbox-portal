@@ -1,3 +1,4 @@
+import { NamedQueryInUseError } from '../../queries/namedQueryUsage.js';
 import { PersistenceError } from '../../persistence/errors.js';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { Services as NamedQueries } from '../../queries/NamedQueries.js';
@@ -36,6 +37,10 @@ export function queryWriteFailure(
   error: unknown,
   named: boolean
 ): ReferenceResult {
+  if (error instanceof NamedQueryInUseError) {
+    const response = referenceErrors(req, 409, [{ detail: error.message }]);
+    return { ...response, body: { ...(response.body as object), meta: { usedBy: error.consumers } } };
+  }
   const name =
     req.params.name ?? (req.body && typeof req.body === 'object' ? Reflect.get(req.body, 'name') : undefined);
   input.log.error('Definition mutation failed');

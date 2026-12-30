@@ -1,3 +1,4 @@
+import { NamedQueryInUseError, type NamedQueryUsage } from './namedQueryUsage.js';
 import { assertNamedQueryParameterSafe } from './namedQueryParameters.js';
 import { bootstrapFailureDetails } from './bootstrapDiagnostics.js';
 import _ from 'lodash';
@@ -11,6 +12,7 @@ import type {
 } from '../persistence/reference/NamedQueryExecution.js';
 import { recordServiceChronicle } from '../utilities/serviceChronicle.js';
 export interface NamedQueriesInput {
+  usage(brand: BrandingModel): Promise<NamedQueryUsage>;
   readonly queries: ReferenceRepositories['namedQueries'];
   readonly log: ILogger;
   readonly config: { bootstrap?: { bootstrapDataPath?: string }; namedQuery?: { supportedCollections?: string[] } };
@@ -361,12 +363,18 @@ export namespace Services {
       return updated;
     }
 
+    public getUsage(brand: BrandingModel) {
+      return this.input.usage(brand);
+    }
+
     public async delete(brand: BrandingModel, name: string) {
       const key = `${brand.id}_${name}`;
       const existing = await this.input.queries.findByKey(key);
       if (!existing) {
         throw new Error(`Named query '${name}' not found`);
       }
+      const consumers = (await this.getUsage(brand))[name] ?? [];
+      if (consumers.length) throw new NamedQueryInUseError(consumers);
       return firstValueFrom(defer(() => this.input.queries.removeByKey(key)));
     }
 

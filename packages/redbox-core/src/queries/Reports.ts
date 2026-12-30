@@ -1,3 +1,4 @@
+import { reportSortFields, requestedReportSort } from './reportSorting.js';
 import { bootstrapFailureDetails } from './bootstrapDiagnostics.js';
 import _ from 'lodash';
 import { defer, from, map } from 'rxjs';
@@ -11,7 +12,7 @@ export interface ReportsInput {
   readonly reports: ReferenceRepositories['reports'];
   readonly namedQueries: Pick<Queries.NamedQueryService, 'getNamedQueryConfig' | 'performNamedQueryFromConfig'>;
   readonly search: Pick<SearchService, 'searchAdvanced'>;
-  readonly config: { bootstrap?: { bootstrapDataPath?: string } };
+  readonly config: { solr?: Pick<import('../config/solr.config.js').SolrSearchConfig, 'cores'>; bootstrap?: { bootstrapDataPath?: string } };
   readonly log: ILogger;
   portalUrl(parameters: ReportParameters): string;
 }
@@ -388,7 +389,9 @@ export namespace Services {
         throw new Error('Missing solrQuery in report config');
       }
       const params = new URLSearchParams(report.solrQuery.baseQuery);
-      params.append('sort', 'date_object_modified desc');
+      const sort = requestedReportSort(req, reportSortFields(report, undefined, this.input.config.solr?.cores[report.solrQuery.searchCore]?.schema));
+      if (sort) params.set('sort', `${sort.field} ${sort.direction}`);
+      else params.append('sort', 'date_object_modified desc');
       params.append('version', '2.2');
       params.append('fl', report.columns.map(column => column.property).join(','));
       params.append('start', String(start));
@@ -442,7 +445,7 @@ export namespace Services {
         }
         const paramMap = this.buildNamedQueryParamMap(req, report);
         const dbResult = await this.input.namedQueries.performNamedQueryFromConfig(
-          namedQueryConfig,
+          this.withReportSort(namedQueryConfig, report, req),
           paramMap,
           brand,
           start,
@@ -578,7 +581,7 @@ export namespace Services {
         }
         const paramMap = this.buildNamedQueryParamMap(req, report);
         const dbResult = await this.input.namedQueries.performNamedQueryFromConfig(
-          namedQueryConfig,
+          this.withReportSort(namedQueryConfig, report, req),
           paramMap,
           brand,
           start,
@@ -820,11 +823,25 @@ export namespace Services {
       return params;
     }
 
-    public getReportDto(reportModel: ReportModel): ReportDto {
-      // Keep the viewer response independent of optional editor and query fields
-      // added to the shared DTO. Never copy the stored query definition.
-      const { title, name, filter, columns } = reportModel;
-      return Object.assign(new ReportDto(), { title, name, filter, columns });
+    private withReportSort(query: NamedQueryConfig, report: ReportConfig, req: ReportParameters): NamedQueryConfig {
+      const sort = requestedReportSort(req, reportSortFields(report, query));
+      return sort ? { ...query, sort: [{ [sort.field]: sort.direction === 'asc' ? 'ASC' : 'DESC' }] } : query;
+    }
+
+    public async getReportDto(reportModel: ReportModel, brand: BrandingModel): Promise<ReportDto> {
+      const report = this.convertLegacyReport(reportModel);
+      const source = report.reportSource === ReportSource.database ? ReportSource.database : ReportSource.solr;
+      const query = source === ReportSource.database && report.databaseQuery
+        ? await this.input.namedQueries.getNamedQueryConfig(brand, report.databaseQuery.queryName) : undefined;
+      const fields = reportSortFields(report, query ?? undefined,
+        report.solrQuery ? this.input.config.solr?.cores[report.solrQuery.searchCore]?.schema : undefined);
+      // Deliberate allowlist: report viewers never receive query bodies or connection details.
+      return Object.assign(new ReportDto(), {
+        name: report.name, title: report.title, filter: report.filter,
+        reportSource: source,
+        databaseQuery: source === ReportSource.database && report.databaseQuery ? { queryName: report.databaseQuery.queryName } : null,
+        columns: report.columns.map(column => ({ ...column, sortable: fields.has(column.property) }))
+      });
     }
 
     public getReportConfigDto(reportModel: ReportModel): ReportConfigDto {

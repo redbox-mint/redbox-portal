@@ -27,7 +27,7 @@ export interface QueryReadInput {
   readonly rootContext: string;
   readonly queries: Pick<
     NamedQueries.NamedQueryService,
-    'list' | 'getSupportedCollections' | 'getNamedQueryConfig' | 'performNamedQueryFromConfig'
+    'list' | 'getUsage' | 'getSupportedCollections' | 'getNamedQueryConfig' | 'performNamedQueryFromConfig'
   >;
   readonly reports: Pick<
     Reports.Reports,
@@ -200,7 +200,7 @@ export async function get(
   if (!report) {
     return referenceErrors(request, 404, [{ title: 'Report not found' }]);
   }
-  result = input.reports.getReportDto(Object.assign(new ReportConfig(), report));
+  result = await input.reports.getReportDto(Object.assign(new ReportConfig(), report), brand);
 
   return referenceData(request, result);
 }
@@ -292,10 +292,8 @@ export async function listQueries(
   valid: ValidatedApiRouteRequest
 ): Promise<ReferenceResult> {
   const { brand } = prepare(request, valid, false, false);
-  let result: unknown;
-  result = await input.queries.list(brand);
-
-  return referenceData(request, result);
+  const [queries, usage] = await Promise.all([input.queries.list(brand), input.queries.getUsage(brand)]);
+  return referenceData(request, queries.map(query => ({ ...query, usedBy: usage[query.name ?? ''] ?? [] })));
 }
 
 export async function getCollections(
@@ -316,13 +314,13 @@ export async function getQuery(
   valid: ValidatedApiRouteRequest
 ): Promise<ReferenceResult> {
   const { query: _query, scalar, brand } = prepare(request, valid, false, false);
-  let result: unknown;
-  result = await input.queries.getNamedQueryConfig(brand, scalar('name'));
+  const result = await input.queries.getNamedQueryConfig(brand, scalar('name'));
   if (!result) {
     return referenceErrors(request, 404, [{ detail: `Named query '${scalar('name')}' not found` }]);
   }
 
-  return referenceData(request, result);
+  const usage = await input.queries.getUsage(brand);
+  return referenceData(request, { ...result, usedBy: usage[scalar('name')] ?? [] });
 }
 
 async function queryListRuns(

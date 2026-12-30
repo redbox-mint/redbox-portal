@@ -814,6 +814,29 @@ async function seed(f: Fixture) {
   assert.match(String(schema.headers.etag), /^"sha256:[a-f0-9]{64}"$/);
   return { runId: String(run.id), digest: String(schema.headers.etag).slice(8, -1) };
 }
+// Keep every original wire assertion, extending only the three successful
+// viewer responses with the capabilities and references of the seeded rows.
+function withViewerMetadata(route: Route, scenario: Scenario, expected: Wire): Wire {
+  if (expected.status !== 200 || scenario.variant === 'serialize-once') return expected;
+  const head = scenario.method === 'HEAD';
+  const source = head ? golden('read', key(route, { name: scenario.name.endsWith('v2') || scenario.name.endsWith('2.0') ? 'v2' : 'v1' })) as Wire : expected;
+  if (!source.text) return expected;
+  const envelope = JSON.parse(source.text);
+  const data = envelope.data ?? envelope;
+  function usage(query: { name: string }) {
+    const name = route.action === 'getQuery' ? 'records' : query.name;
+    const title = name === 'records' ? 'Records' :
+      /^(defaults|conversion)-/.test(name) ? 'Defaults ' + name.slice(name.indexOf('-') + 1) : '';
+    return { ...query, usedBy: title ? [{ type: 'report', name: title, path: '/admin/report/' + name }] : [] };
+  }
+  const updated = route.action === 'listQueries' ? data.map(usage) : route.action === 'getQuery' ? usage(data) : {
+    title: data.title, name: data.name, reportSource: 'database', databaseQuery: { queryName: 'records' },
+    filter: data.filter, columns: data.columns.map((column: object) => ({ ...column, sortable: true })),
+  };
+  const text = JSON.stringify(envelope.data ? { ...envelope, data: updated } : updated);
+  return { ...expected, headers: { ...expected.headers, 'content-length': String(Number(expected.headers['content-length']) + Buffer.byteLength(text) - Buffer.byteLength(source.text)) }, text: head ? '' : text };
+}
+
 const readSuiteTitle = 'FM-024 production record/query/schema differential over raw HTTP';
 const readCaseTitle = (route: { controller: string; action: string; path: string }, scenario: { name: string }) =>
   `${route.controller}.${route.action} ${route.path} ${scenario.name}`;
@@ -1144,6 +1167,9 @@ describe(readSuiteTitle, function () {
             ),
           };
           assert.deepEqual(values[0], detail);
+        } else if (route.action === 'listQueries' || route.action === 'getQuery' ||
+          (route.controller === 'ReportController' && route.action === 'get')) {
+          assert.deepEqual(values[0], withViewerMetadata(route, scenario, golden('read', key(route, scenario)) as Wire));
         } else assertProductionContract('read', key(route, scenario), values[0]);
         if (scenario.conversion) {
           assert(values[0]);
