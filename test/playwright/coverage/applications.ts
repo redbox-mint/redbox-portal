@@ -96,7 +96,8 @@ export const applicationManifest: readonly ApplicationManifestEntry[] = [
     '@researchdatabox/admin-figshare-vocabulary',
     '/default/rdmp/admin/integrations/figshare/vocabularies',
     [
-      'admin-figshare-vocabulary button:has-text("Add Figshare source")',
+      // The empty state shows its own action and hides the matching header button.
+      'admin-figshare-vocabulary button:visible:has-text("Add Figshare source")',
       'admin-figshare-vocabulary [role="tab"]:has-text("Crosswalks")',
     ],
     'vocabularies.spec.ts'

@@ -14,7 +14,8 @@ const test = base.extend<{ pdfReader: { page: Page; token: string } }>({
   pdfReader: async ({ browser, adminPage, adminCsrfToken, resources }, use) => {
     const api = new PortalApi(adminPage.context().request, adminCsrfToken);
     const reader = pdfReaderCredentials(resources);
-    const token = await createPdfReader(api, resources, reader.username, reader.password, ['Admin']);
+    // Librarians can open the record route and view the demo workflow's draft and active records.
+    const token = await createPdfReader(api, resources, reader.username, reader.password, ['Librarians']);
     const session = await createAuthenticatedContext(browser, reader);
     try {
       await use({ page: session.page, token });
