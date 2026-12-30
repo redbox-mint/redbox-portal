@@ -11,6 +11,7 @@ import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import sinon from 'sinon';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { referenceProductionFixture, referenceOrigin } from './referenceProductionFixture.js';
 
 import { uploadDeclarations, brandingUploadRoutes } from '../../../src/http/uploadRoutes.js';
@@ -1104,10 +1105,17 @@ describe('FM-034 live upload inputs and raw session publication', function () {
   const base = '/default/rdmp/record/reference-record/attach';
   const dataPath = '/default/rdmp/api/records/datastreams/reference-record';
   let f: Fixture;
+  const warnings: unknown[] = [];
   async function fixture(run: string, stage = 'beforeAction') {
     return referenceProductionFixture(true, undefined, undefined, {
       declarations,
       pages: {},
+      log: {
+        ...nothingLogger,
+        warn: (message: unknown) => {
+          warnings.push(message);
+        },
+      },
       artifacts: async (_directory, provider) => {
         const entry = provider + '/index.cjs';
         await writeFile(
@@ -1123,6 +1131,7 @@ describe('FM-034 live upload inputs and raw session publication', function () {
   afterEach(async () => {
     sinon.restore();
     await f?.close();
+    assert(!warnings.splice(0).some(message => String(message).includes('HTTP_DUPLICATE_SEND')));
   });
   it('preserves the beforeAction status on a successful multipart datastream upload', async () => {
     f = await fixture('reply.code(202)');

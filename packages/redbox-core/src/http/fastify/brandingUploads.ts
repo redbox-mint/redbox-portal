@@ -11,7 +11,6 @@ import { nativeJsonOutput } from './jsonOutput.js';
 import { resolvedRequestContract } from './validation.js';
 import { stageMultipart, validatedMultipart, finishMultipart } from './rawMultipart.js';
 import { httpReplySubmitted } from './errorBoundary.js';
-import type { ControllerInstances } from './registration.js';
 const facts = (request: FastifyRequest) => ({
   params: request.params as Record<string, unknown>,
   query: request.query as Record<string, unknown>,
@@ -42,15 +41,6 @@ export function createBrandingUploadBoundary(input: () => BrandingUploadInput) {
       } catch (error) {
         if (!httpReplySubmitted(reply)) rejectBrandingUpload(input(), facts(request), nativeJsonOutput(reply), error);
       }
-    },
-    wrap(action: ReturnType<ControllerInstances['action']>): ReturnType<ControllerInstances['action']> {
-      return async (request, reply) => {
-        try {
-          return await action(request, reply);
-        } finally {
-          await this.finish(request, reply);
-        }
-      };
     },
     async onSend(request: FastifyRequest, reply: FastifyReply, payload: unknown) {
       try {

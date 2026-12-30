@@ -356,11 +356,23 @@ export async function createControllerHost(
             controllers: {
               action: route => {
                 const action = instances.action(route);
-                if (uploadBoundary && rawUploadRoutes.some(owner => owner.declaration === route))
-                  return uploadBoundary.wrap(action);
-                if (brandingBoundary && brandingUploadRoutes.some(owner => owner.declaration === route))
-                  return brandingBoundary.wrap(action);
-                return action;
+                const multipart = rawUploadRoutes.some(owner => owner.declaration === route)
+                  ? uploadBoundary
+                  : brandingUploadRoutes.some(owner => owner.declaration === route)
+                    ? brandingBoundary
+                    : undefined;
+                if (!multipart) return action;
+                return async (request, reply) => {
+                  let result: unknown;
+                  try {
+                    result = await action(request, reply);
+                  } finally {
+                    await multipart.finish(request, reply);
+                  }
+                  // A submitted JSON response may still be in the asynchronous onSend hook.
+                  // Returning undefined here would cause Fastify to send an empty response too.
+                  return result === undefined && httpReplySubmitted(reply) ? reply : result;
+                };
               },
             },
             guards: guard,

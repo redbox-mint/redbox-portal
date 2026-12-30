@@ -7,6 +7,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sinon from 'sinon';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { session } from './mutationDifferentialSupport.js';
 import { referenceOrigin, referenceProductionFixture } from './referenceProductionFixture.js';
 import { getBrandingRepository } from '../../../src/persistence/branding/runtime.js';
@@ -316,6 +317,47 @@ describe('Admin pages and branding image drafts', function () {
       await f.close();
       await rm(assets, { recursive: true, force: true });
     }
+  });
+
+  it('sends one response per API and browser image upload while multipart cleanup settles', async () => {
+    const { brandingUploadRoutes } = await import('../../../src/http/uploadRoutes.js');
+    const warnings: unknown[] = [];
+    const f = await referenceProductionFixture(true, undefined, undefined, {
+      declarations: brandingUploadRoutes,
+      log: {
+        ...nothingLogger,
+        warn: (message: unknown) => {
+          warnings.push(message);
+        },
+      },
+    });
+    try {
+      const image = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS/8AAAAASUVORK5CYII=',
+        'base64'
+      );
+      const sha256 = createHash('sha256').update(image).digest('hex');
+      const browser = { ...(await session(f)), Origin: referenceOrigin };
+      const upload = async (channel: 'api' | 'app', revision: number, expected: number) => {
+        const body = new FormData();
+        body.set('expectedDraftRevision', String(revision));
+        body.set('logo', new Blob([image], { type: 'image/png' }), 'logo.png');
+        const response = await fetch(f.url + '/default/rdmp/' + channel + '/branding/logo', {
+          method: 'POST',
+          headers: channel === 'api' ? { Authorization: 'Bearer pilot-api-token' } : browser,
+          body,
+        });
+        const text = await response.text();
+        assert.equal(response.status, expected, text.slice(0, 160));
+        return JSON.parse(text);
+      };
+      assert.deepEqual(await upload('api', 0, 200), { hash: sha256 });
+      assert.equal((await upload('app', 1, 200)).draft.images.logo.sha256, sha256);
+      await upload('app', 0, 409);
+    } finally {
+      await f.close();
+    }
+    assert(!warnings.some(message => String(message).includes('HTTP_DUPLICATE_SEND')));
   });
 
   it('keeps drafts private, publishes and restores immutable images, and retains previews after reset', async () => {

@@ -65,15 +65,6 @@ export function createDatastreamUploadBoundary(input: () => DatastreamUploadBoun
         rejectDatastreamUpload(ports, req, res, error);
       }
     },
-    wrap(action: ReturnType<ControllerInstances['action']>): ReturnType<ControllerInstances['action']> {
-      return async (request, reply) => {
-        try {
-          return await action(request, reply);
-        } finally {
-          await finish(request, reply);
-        }
-      };
-    },
     async onSend(request: FastifyRequest, reply: FastifyReply, payload: unknown) {
       try {
         await finishMultipart(request);
