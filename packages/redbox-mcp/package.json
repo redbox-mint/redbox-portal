@@ -17,7 +17,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.0",
-    "@researchdatabox/redbox-core": "file:../redbox-core",
+    "@researchdatabox/redbox-core": "0.0.1-beta.9022",
     "jose": "6.2.12",
     "zod": "4.6.7"
   },
@@ -28,7 +28,7 @@
     "mocha": "11.7.6",
     "typescript": "5.9.3",
     "mongodb": "7.10.1",
-    "@researchdatabox/sails-ng-common": "file:../sails-ng-common"
+    "@researchdatabox/sails-ng-common": "0.2.1"
   },
   "type": "module"
 }

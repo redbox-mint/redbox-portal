@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } = require('node:fs');
+const { mkdtempSync, writeFileSync, readFileSync, readdirSync, existsSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { spawnSync } = require('node:child_process');
@@ -145,6 +145,29 @@ function imageStage(name) {
   assert.ok(stage, 'Missing Docker stage ' + name);
   return stage;
 }
+
+void test('the lockfile links local workspaces without shadowing them with registry copies', () => {
+  const { packages } = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
+  const workspaces = new Map();
+  for (const folder of readdirSync(join(root, 'packages'))) {
+    const directory = 'packages/' + folder;
+    const manifest = join(root, directory, 'package.json');
+    if (!existsSync(manifest)) continue;
+    const { name } = JSON.parse(readFileSync(manifest, 'utf8'));
+    workspaces.set(name, directory);
+    const link = packages['node_modules/' + name];
+    assert.equal(link?.link, true, name);
+    assert.equal(link.resolved, directory, name);
+  }
+  // A mismatched pin can also install a second copy below the consuming workspace.
+  for (const directory of workspaces.values()) {
+    const { dependencies, devDependencies } = packages[directory];
+    for (const name of Object.keys({ ...dependencies, ...devDependencies })) {
+      if (workspaces.has(name))
+        assert.equal(packages[directory + '/node_modules/' + name], undefined, directory + ' → ' + name);
+    }
+  }
+});
 
 void test('the runtime receives compiled entry points for all production workspaces, including lazy adapters', () => {
   const { packages } = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
