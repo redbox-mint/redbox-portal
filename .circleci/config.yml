@@ -935,7 +935,7 @@ jobs:
                 echo "No witness group ran $file; add it to test-redbox-core-authorization-witnesses." >&2
                 missing=1
               fi
-            done <<< "$missing_files"
+            done < <(printf '%s\n' "$missing_files")
             (( missing == 0 ))
             reports=()
             for report in /tmp/authorization-reports/*.json; do reports+=("--mocha-report=$report"); done
