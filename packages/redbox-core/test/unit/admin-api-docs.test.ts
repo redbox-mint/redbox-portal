@@ -109,14 +109,39 @@ describe('admin API docs', function () {
     expect(bootstrap).to.not.include('Redoc.init');
   });
 
-  it('copies the redoc bundle into the webpack public output', function () {
-    const webpackConfigPath = path.resolve(
-      sourceDirectory(import.meta.dirname),
-      '../../../redbox-dev-tools/src/webpack/portal-webpack.config.ts'
-    );
-    const contents = fs.readFileSync(webpackConfigPath, 'utf8');
-
-    expect(contents).to.include("from: './node_modules/redoc/bundles/redoc.standalone.js'");
-    expect(contents).to.include("to: './default/default/js/'");
+  it('builds the Redoc module after asset cleaning in both portal asset modes', async function () {
+    const configUrl = import.meta.resolve('../../../redbox-dev-tools/src/webpack/portal-webpack.config.js');
+    const originalAssetMode = process.env.REDBOX_ASSET_MODE;
+    const originalNodeEnv = process.env.NODE_ENV;
+    try {
+      for (const mode of ['development', 'production']) {
+        process.env.REDBOX_ASSET_MODE = mode;
+        process.env.NODE_ENV = mode;
+        // Use a separate ESM instance for each mode, as mode is read at module initialization.
+        const { webpack }: typeof import('../../../redbox-dev-tools/src/webpack/portal-webpack.config.js') =
+          await import(configUrl + '?mode=' + mode);
+        const assets = webpack.config.find(config => config.name === 'portal-assets')!;
+        const docs = webpack.config.find(config => config.name === 'api-docs')!;
+        expect(assets.mode).to.equal(mode);
+        expect(assets.optimization!.minimize).to.equal(mode === 'production');
+        expect(docs.mode).to.equal(mode);
+        expect(docs.dependencies).to.include(assets.name);
+        expect(docs.entry).to.equal(
+          path.resolve(
+            sourceDirectory(import.meta.dirname),
+            '../../../redbox-dev-tools/config/webpack/redoc-standalone.cjs'
+          )
+        );
+        expect(docs.output!.filename).to.equal('./default/default/js/redoc.standalone.js');
+        expect(docs.output!.path).to.equal(assets.output!.path);
+        expect(docs.output!.library).to.deep.equal({ type: 'module' });
+        expect(docs.output!.clean).to.not.equal(true);
+      }
+    } finally {
+      if (originalAssetMode === undefined) delete process.env.REDBOX_ASSET_MODE;
+      else process.env.REDBOX_ASSET_MODE = originalAssetMode;
+      if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = originalNodeEnv;
+    }
   });
 });

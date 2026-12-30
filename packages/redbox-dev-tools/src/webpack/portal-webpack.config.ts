@@ -17,18 +17,10 @@ const isDevelopmentAssetMode =
   process.env.REDBOX_ASSET_MODE === 'development' || process.env.NODE_ENV === 'development';
 const enableCssMinimizerPlugin = process.env.WEBPACK_ENABLE_CSS_MINI_PLUGIN === 'true';
 
-// Redoc hard-codes both attribution images. Keep the badge and link while serving its images locally.
-function localizeRedocAttribution(bundle: Buffer): string {
-  let source = bundle.toString('utf8');
-  for (const logo of ['logo-mini.svg', 'logo-mini-full.svg']) {
-    const original = '`https://cdn.redoc.ly/redoc/' + logo + '`';
-    if (source.split(original).length !== 2) {
-      throw new Error(`Review Redoc's attribution image: expected exactly one ${logo} URL in the bundle.`);
-    }
-    source = source.replace(original, `new URL('../../../images/redoc/${logo}', import.meta.url).href`);
-  }
-  return source;
-}
+const redocDir = path.resolve(
+  path.dirname(require.resolve('@researchdatabox/redbox-dev-tools/package')),
+  'config/webpack'
+);
 
 export interface WebpackConfig {
   config: Configuration[];
@@ -43,6 +35,7 @@ export interface WebpackConfig {
 export const webpack: WebpackConfig = {
   config: [
     {
+      name: 'portal-assets',
       stats: {
         loggingDebug: ['sass-loader'],
       },
@@ -85,11 +78,6 @@ export const webpack: WebpackConfig = {
             {
               from: './node_modules/jquery/dist/jquery.min.js',
               to: './default/default/js/',
-            },
-            {
-              from: './node_modules/redoc/bundles/redoc.standalone.js',
-              to: './default/default/js/',
-              transform: localizeRedocAttribution,
             },
           ],
         }),
@@ -142,6 +130,35 @@ export const webpack: WebpackConfig = {
           module: /sass-loader/,
         },
       ],
+    },
+    {
+      name: 'api-docs',
+      experiments: { html: false, outputModule: true },
+      module: {
+        // Preserve runtime module URLs for the badges and avoid embedding local build paths.
+        parser: { javascript: { importMeta: false } },
+        rules: [
+          {
+            test: /[\\/]redoc[\\/]bundles[\\/]redoc\.js$/,
+            // Resolve attribution images relative to the served ES module.
+            parser: { url: false },
+            use: path.resolve(redocDir, 'redoc-library-loader.cjs'),
+          },
+        ],
+      },
+      dependencies: ['portal-assets'],
+      // The published library also embeds its own older DOMPurify.
+      // Bundle the library with our pinned dependencies so security fixes
+      // also reach the API documentation asset served by the portal.
+      mode: isDevelopmentAssetMode ? 'development' : 'production',
+      // Keep development builds compatible with the portal's script policy.
+      devtool: false,
+      entry: path.resolve(redocDir, 'redoc-standalone.cjs'),
+      output: {
+        filename: './default/default/js/redoc.standalone.js',
+        path: outputDir,
+        library: { type: 'module' },
+      },
     },
   ],
   watch: false,

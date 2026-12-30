@@ -48,6 +48,11 @@ jobs:
       - run:
           name: Test Angular bundle stats accounting
           command: node --test support/build/angular-bundle-stats.test.cjs
+      - run:
+          name: Verify dependency compatibility with the compiled workspaces and Bruno
+          command: |
+            npm --prefix test/bruno ci --ignore-scripts --no-audit
+            node --test --test-timeout=30000 test/dependencies/{ingress,outbound,patterns,tooling,bruno}.test.cjs
       - save_cache:
           key: v1-npm-cache-{{ arch }}-{{ .Branch }}-{{ checksum "package-lock.json" }}
           paths:
@@ -67,6 +72,13 @@ jobs:
           no_output_timeout: 30m
           command: |
             timeout 1200s node support/tooling/fastify-retirement/runtime-image-audit.cjs redbox-portal:runtime --negative-control
+      - run:
+          name: Verify the documentation bundle in the built test image
+          command: |
+            docker run --rm -i --network none --entrypoint bash redbox-portal:test -ec '
+              cat > /tmp/documentation-bundle.test.cjs
+              node --experimental-vm-modules --test --test-timeout=30000 /tmp/documentation-bundle.test.cjs
+            ' < test/dependencies/documentation-bundle.test.cjs
       - run:
           name: Verify PDF hook unit tests in the built test image
           command: |
@@ -1196,18 +1208,6 @@ jobs:
       - setup_remote_docker
       - attach_workspace:
           at: /tmp
-      - run:
-          name: Upload package to Nexus
-          command: |
-            echo $CIRCLE_BRANCH
-            npm pack
-            PACKAGE_VERSION=$(cat package.json \
-            | grep version \
-            | head -1 \
-            | awk -F: '{ print $2 }' \
-            | sed 's/[", \t]//g')
-            RBPORTAL_FILENAME=$(ls redbox-portal-*.tgz)
-            curl -v -u $MAVEN_USER:$MAVEN_PASSWORD --upload-file $RBPORTAL_FILENAME "https://nexus-prod.redboxresearchdata.com.au/nexus/repository/maven-snapshots/au/edu/qcif/redbox-portal/${PACKAGE_VERSION}-SNAPSHOT/redbox-portal-${PACKAGE_VERSION}-SNAPSHOT.tgz"
       - run:
           <<: *installAuditTypeScript
       - run:
