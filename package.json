@@ -110,7 +110,7 @@
   "license": "GPL2",
   "overrides": {
     "engine.io": "6.6.13",
-    "axios": "1.22.0",
+    "axios": "1.23.0",
     "@aws-sdk/xml-builder": "3.972.16",
     "@aws-sdk/s3-request-presigner": {
       "@aws-sdk/core": {
@@ -148,7 +148,7 @@
       }
     },
     "on-headers": "1.1.0",
-    "serialize-javascript": "7.1.5",
+    "serialize-javascript": "7.1.6",
     "@uppy/companion": {
       "express": "5.3.0",
       "express-session": "1.18.2",
@@ -179,7 +179,7 @@
     },
     "mocha": {
       "minimatch": "10.2.5",
-      "serialize-javascript": "7.1.5"
+      "serialize-javascript": "7.1.6"
     },
     "morgan": {
       "on-headers": "1.1.0",
@@ -296,7 +296,7 @@
     "redoc": "3.4.1",
     "rxjs": "7.8.2",
     "sass-loader": "17.2.0",
-    "serialize-javascript": "7.1.5",
+    "serialize-javascript": "7.1.6",
     "supertest": "7.3.2",
     "ts-json-schema-generator": "3.0.0",
     "typedoc": "0.28.20",
