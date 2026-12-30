@@ -1,10 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getReferenceRepositories } from '../../../src/persistence/reference/runtime.js';
-import { readFileSync } from 'node:fs';
-import { sourcePath } from '../../support/source-paths.js';
-import { golden } from './goldenContracts.js';
+import { fixtureText, golden, goldenControls } from './goldenContracts.js';
 import { authorizationWitness } from './authorizationRequests.js';
-import { goldenControls } from './goldenContracts.js';
 import { assertProductionContract } from './productionContracts.js';
 import assert from 'node:assert/strict';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
@@ -405,9 +402,7 @@ const referenceCaseTitle = (route: Route, scenario: Scenario) =>
 
 // The editor routes were added after the original transport snapshots. The API
 // and browser contracts share the same responses, as do the three expired preview URLs.
-const editor = JSON.parse(
-  readFileSync(sourcePath(import.meta.dirname, 'fixtures/form-editor-reference.json'), 'utf8')
-) as {
+const editor = JSON.parse(fixtureText('form-editor-reference.json')) as {
   cases: Record<string, Record<string, string>>;
   responses: Record<string, Wire>;
 };

@@ -77,11 +77,7 @@ async function main() {
           const selector = kind === 'form' ? 'redbox-form[ng-version] input' : 'manage-users[ng-version] tbody tr';
           await page.locator(selector).first().waitFor({ state: 'visible', timeout: 30000 });
           if (kind === 'form') assert.equal(await page.locator(selector).first().inputValue(), 'Reference');
-          const screenshot = path.join(
-            root,
-            'support/specs/fastify-migration/evidence/FM-031-browser',
-            `${rootContext ? 'portal' : 'root'}-${kind}.png`
-          );
+          const screenshot = path.join(output, 'FM-031-browser', `${rootContext ? 'portal' : 'root'}-${kind}.png`);
           await mkdir(path.dirname(screenshot), { recursive: true });
           await page.screenshot({ path: screenshot, fullPage: true });
           reports.push({

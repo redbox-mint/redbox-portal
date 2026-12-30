@@ -3,7 +3,7 @@ import { sourcePath } from '../../support/source-paths.js';
 import { authorizationWitness } from './authorizationRequests.js';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
 import { assetCollisionExpectations } from './assetCollisionExpectations.js';
-import { goldenControls } from './goldenContracts.js';
+import { fixtureText, goldenControls } from './goldenContracts.js';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile, readFile, utimes } from 'node:fs/promises';
 import path from 'node:path';
@@ -29,7 +29,7 @@ const inventory = require(
     action: string;
   }[];
 };
-const responseContracts = require(sourcePath(import.meta.dirname, 'fixtures/asset-collision-responses.json')) as Record<
+const responseContracts = JSON.parse(fixtureText('asset-collision-responses.json')) as Record<
   string,
   Record<string, { status: number; static: boolean }>
 >;

@@ -1,6 +1,5 @@
 import { createRequire } from 'node:module';
-import { sourcePath } from '../../support/source-paths.js';
-import { assertGolden, goldenControls } from './goldenContracts.js';
+import { assertGolden, fixtureText, goldenControls } from './goldenContracts.js';
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -28,6 +27,7 @@ const owners = [
   { method: 'DELETE', path: '/api/i18n/entries/en/translation/', action: 'delete' },
   { method: 'POST', path: '/app/i18n/entries/en/translation/', action: 'write' },
 ] as const;
+let responses: Record<string, { input: unknown; output: unknown }[]>;
 const keys = [...new Set(wildcardRequestTargets.map(test => test.key))];
 const initial = (key: string) => 'Before:' + key;
 /** Real translation operations, policy/CSRF chain and production bootstrap on
@@ -142,9 +142,8 @@ export function declareTranslationWildcardTargets(wire: Exchange, normalize: (va
               const actual = results[0][index];
               assertGolden('translation-targets', profile + ':' + index, actual);
               assert(actual, 'Every target was exercised');
-              const expected = require(sourcePath(import.meta.dirname, 'fixtures/translation-responses.json'))[profile][
-                index
-              ];
+              responses ??= JSON.parse(fixtureText('translation-responses.json'));
+              const expected = responses[profile][index];
               assert.deepEqual(c, expected.input, 'Frozen translation request identity');
               assert.deepEqual(actual, expected.output, 'Frozen translation wire and persisted-state contract');
               assert.equal(

@@ -1,8 +1,12 @@
 import { savedRevisionExpectation } from './savedRevisionExpectations.js';
-import { sourceDirectory } from '../../support/source-paths.js';
+import { sourcePath } from '../../support/source-paths.js';
+import { fixtureReader } from './packedFixtures.js';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
+
+const readFixture = fixtureReader(sourcePath(import.meta.dirname, 'fixtures'));
+export function fixtureText(file: string): string {
+  return readFixture(file).toString('utf8');
+}
 
 type Table = {
   revision: string;
@@ -57,10 +61,7 @@ function goldenTable(kind: string) {
     // Mocha executes suites serially. Retain only the current family so the
     // large route corpus cannot pin every subsequent family's decoded values.
     tables.clear();
-    const source = readFileSync(
-      path.join(sourceDirectory(import.meta.dirname), 'fixtures/golden', kind + '.json'),
-      'utf8'
-    );
+    const source = fixtureText('golden/' + kind + '.json');
     const theme = kind.startsWith('asset-') || ['integration', 'prepared', 'securityInventory'].includes(kind);
     const table = JSON.parse(
       source,
@@ -81,11 +82,7 @@ export function golden(kind: string, key: string): unknown {
   function decode(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(decode);
     if (!value || typeof value !== 'object') return value;
-    if (Object.hasOwn(value, '$body'))
-      return readFileSync(
-        path.join(sourceDirectory(import.meta.dirname), 'fixtures/golden', Reflect.get(value, '$body') as string),
-        'utf8'
-      ).trim();
+    if (Object.hasOwn(value, '$body')) return fixtureText('golden/' + Reflect.get(value, '$body')).trim();
     if (Object.hasOwn(value, '$undefined')) return undefined;
     if (Object.hasOwn(value, '$concat'))
       return (Reflect.get(value, '$concat') as unknown[]).flatMap(item => decode(item) as unknown[]);
@@ -96,12 +93,7 @@ export function golden(kind: string, key: string): unknown {
     if (Object.hasOwn(value, '$ref')) {
       const ref = Reflect.get(value, '$ref') as string;
       if (!Object.hasOwn(table.shared, ref) && table.sharedFiles?.[ref.slice(0, 3)]) {
-        const chunk = JSON.parse(
-          readFileSync(
-            path.join(sourceDirectory(import.meta.dirname), 'fixtures/golden', table.sharedFiles[ref.slice(0, 3)]),
-            'utf8'
-          )
-        );
+        const chunk = JSON.parse(fixtureText('golden/' + table.sharedFiles[ref.slice(0, 3)]));
         Object.assign(table.shared, chunk);
       }
       assert(Object.hasOwn(table.shared, ref), 'Missing golden reference: ' + ref);
@@ -116,9 +108,7 @@ export function golden(kind: string, key: string): unknown {
   const external = sequence && table.sequenceFiles?.[sequence[1]];
   if (!values && external) {
     if (store.sequenceFile !== external.file) {
-      store.sequences = JSON.parse(
-        readFileSync(path.join(sourceDirectory(import.meta.dirname), 'fixtures/golden', external.file), 'utf8')
-      );
+      store.sequences = JSON.parse(fixtureText('golden/' + external.file));
       store.sequenceFile = external.file;
     }
     values = store.sequences![sequence![1]];
