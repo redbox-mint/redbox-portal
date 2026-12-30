@@ -72,10 +72,30 @@ describe('Native email template administration', function () {
       const preview = await send(path + '/preview', 'POST', { content, context: JSON.stringify({ name: 'Reader' }) });
       assert.equal(preview.subject, 'Hello Reader');
       assert.equal(preview.html, '<p>Reader</p>');
-      const frame = await wire(new URL(preview.frameUrl, f.url).toString(), 'GET', auth);
-      assert.equal(frame.status, 200);
-      assert.equal(frame.headers['content-security-policy'], EMAIL_PREVIEW_CSP);
-      assert(!frame.text.includes('alert(1)'));
+      const frameUrl = new URL(preview.frameUrl, f.url).toString();
+      const unavailable = async (url: string, headers = auth) => {
+        const response = await wire(url, 'GET', { ...headers, Accept: 'application/json', 'X-Source': 'jsclient' });
+        assert.equal(response.status, 404, response.text);
+        assert.match(String(response.headers['content-type']), /^application\/json\b/);
+        assert.match(String(response.headers['cache-control']), /no-store/);
+        assert.equal(response.headers['content-security-policy'], EMAIL_PREVIEW_CSP);
+        assert.deepEqual(JSON.parse(response.text), {
+          error: { code: 'PREVIEW_FRAME_UNAVAILABLE', message: 'Preview expired; render the preview again.' },
+          diagnostics: [],
+        });
+      };
+      await unavailable(base + '/preview-frame/' + 'x'.repeat(43));
+      await unavailable(base + '/preview-frame/invalid');
+      await unavailable(frameUrl, await session(f));
+      for (let read = 0; read < 4; read++) {
+        const frame = await wire(frameUrl, 'GET', auth);
+        assert.equal(frame.status, 200);
+        assert.match(String(frame.headers['content-type']), /^text\/html\b/);
+        assert.equal(frame.headers['content-security-policy'], EMAIL_PREVIEW_CSP);
+        assert(frame.text.includes('<p>Reader</p>'));
+        assert(!frame.text.includes('alert(1)'));
+      }
+      await unavailable(frameUrl);
       const saved = await send(path + '/draft', 'PUT', { content, expectedDraftRevision: null });
       await send(path + '/draft', 'PUT', { content, expectedDraftRevision: null }, 409);
       const published = await send(path + '/publish', 'POST', {

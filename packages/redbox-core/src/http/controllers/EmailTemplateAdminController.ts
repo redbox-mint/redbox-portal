@@ -111,8 +111,11 @@ export class EmailTemplateAdminController {
           return await emailSchemaTargets(fields, owner, caller);
         case 'contextSchema':
           return await schema(query.recordType, query.stage, query.templateId);
-        case 'previewFrame':
-          return reply.type('text/html; charset=utf-8').send(this.frames.read(params.token, brand, actor.id, session));
+        case 'previewFrame': {
+          // Lookup failures use the typed JSON error response, so only select HTML after a successful read.
+          const html = this.frames.read(params.token, brand, actor.id, session);
+          return reply.type('text/html; charset=utf-8').send(html);
+        }
         case 'searchRecords':
           return await service.searchPreviewRecords(brand, user, (query.q ?? '') as string, Number(query.page ?? 1));
         case 'recordContext':
