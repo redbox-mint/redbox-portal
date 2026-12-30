@@ -168,7 +168,7 @@
       }
     },
     "on-headers": "1.1.0",
-    "serialize-javascript": "7.1.5",
+    "serialize-javascript": "7.1.6",
     "@uppy/companion": {
       "fast-xml-parser": "5.12.1",
       "morgan": "1.12.1",
@@ -288,7 +288,7 @@
     "redoc": "3.4.1",
     "sass": "2.3.0",
     "sass-loader": "17.2.0",
-    "serialize-javascript": "7.1.5",
+    "serialize-javascript": "7.1.6",
     "sinon": "22.1.0",
     "supertest": "7.3.2",
     "svgo": "4.1.0",
