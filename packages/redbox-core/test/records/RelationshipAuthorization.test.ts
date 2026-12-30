@@ -22,4 +22,19 @@ describe('Record relationship authorization', () => {
     assert.deepEqual(result.relatedObjects, {});
     sinon.assert.notCalled(getRelatedRecords);
   });
+
+  it('omits storage-only fields from related records and preserves user metadata and the source record', async () => {
+    const visible = {
+      ...record('related'),
+      metadata: { harvestSource: 'catalogue', savedRevisionHookIntent: 'custom field' },
+    };
+    const internal = { harvestSource: { metadataHash: 'hash' }, savedRevisionHookIntent: { modes: ['onUpdate'] } };
+    const candidate = { ...visible, ...internal };
+    const graph = { rootOid: 'root', relatedObjects: { rdmp: [candidate] }, edges: [], omittedByAccess: {} };
+    const result = await filterRelationshipGraph(brand, { username: 'alice' }, graph, async (selected, actor, row) =>
+      hasViewAccess(selected, actor!, [], row)
+    );
+    assert.deepEqual(result.relatedObjects, { rdmp: [visible] });
+    assert.deepEqual(candidate, { ...visible, ...internal });
+  });
 });

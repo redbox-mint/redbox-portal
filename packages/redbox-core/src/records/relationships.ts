@@ -28,7 +28,10 @@ export async function filterRelationshipGraph(
       }
       const hasAccess = (mode === 'legacy-api' && recordOid === graph.rootOid) || (await canView(brand, user, record));
       if (hasAccess) {
-        keptRecords.push(record);
+        // Harvest replay and hook dispatch state belong to storage. Keep user
+        // metadata intact, including fields with the same names.
+        const { harvestSource: _source, savedRevisionHookIntent: _intent, ...visible } = record;
+        keptRecords.push(visible);
         allowedTargetOids.add(recordOid);
       }
     }

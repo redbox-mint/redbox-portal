@@ -2,6 +2,7 @@ import { authorizationWitness } from './authorizationRequests.js';
 import { golden, goldenControls } from './goldenContracts.js';
 import assert from 'node:assert/strict';
 import { assertNoObservedEffects, observeNoSideEffects } from './noSideEffects.js';
+import { settleMutationWork } from './mutationDifferentialSupport.js';
 import { request } from 'node:http';
 import { ObjectId } from 'mongodb';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -544,6 +545,9 @@ async function run(native: boolean, version: string, prelude = false) {
       if (c.method === 'PUT' && (result.status === 200 || c.fault === 'mutation')) {
         for (let i = 0; i < 100 && (await db.collection('recordaudit').countDocuments()) <= auditBefore; i++)
           await delay(20);
+        // A committed save queues indexing independently of its audit. Settle both
+        // before resetting this record for the next request.
+        await settleMutationWork({ client: f.native, data: f.portal.data });
       }
       const saved = await collection.findOne({ redboxOid: 'fm019-record' });
       const select = (value: typeof saved) =>
