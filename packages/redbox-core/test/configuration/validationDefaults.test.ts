@@ -380,14 +380,17 @@ describe('runtime-supplied startup defaults', () => {
       formMode: 'edit',
     });
     assert.equal(expanded.componentDefinitions[0].component.class, 'SimpleInputComponent');
-    await assert.rejects(
+    const dimensions = { rows: '4', cols: '40' };
+    const textArea = (config: object) =>
       load({
         reusableFormDefinitions: {
-          institution: [{ name: 'notes', component: { class: 'TextAreaComponent', config: { rows: 'bad' } } }],
+          institution: [{ name: 'notes', component: { class: 'TextAreaComponent', config } }],
         },
-      }),
-      /invalid domain data/
-    );
+      });
+    const configured = await textArea(dimensions);
+    assert.deepEqual(configured.reusableFormDefinitions.institution[0].component.config, dimensions);
+    for (const invalid of [{ rows: 'bad' }, { cols: 'wide' }, { rows: false }])
+      await assert.rejects(textArea(invalid), /invalid domain data/);
   });
 
   it('accepts an empty PDF filename prefix without coercion', async () => {

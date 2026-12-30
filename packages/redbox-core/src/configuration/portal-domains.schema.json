@@ -4690,8 +4690,8 @@
     "TextAreaFieldComponentConfigFrame": {
       "type": "object",
       "properties": {
-        "rows": { "type": ["string", "number"] },
-        "cols": { "type": ["string", "number"] },
+        "rows": { "pattern": "^[0-9]+$", "type": ["string", "number"] },
+        "cols": { "pattern": "^[0-9]+$", "type": ["string", "number"] },
         "placeholder": { "type": "string" },
         "relatedViewPreserved": {
           "description": "Server-derived view carrier: retain this declared related control in disabled groups.",

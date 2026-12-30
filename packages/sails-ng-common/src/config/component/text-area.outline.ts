@@ -31,7 +31,9 @@ export const TextAreaComponentName = 'TextAreaComponent' as const;
 export type TextAreaComponentNameType = typeof TextAreaComponentName;
 
 export interface TextAreaFieldComponentConfigFrame extends FieldComponentConfigFrame {
+  /** @pattern ^[0-9]+$ */
   rows?: number | string;
+  /** @pattern ^[0-9]+$ */
   cols?: number | string;
   placeholder?: string;
 }
