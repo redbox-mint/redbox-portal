@@ -225,7 +225,7 @@ export { FormConfigExports } from './form-config/index.js';
 // Config types and default values
 export * from './config/index.js';
 export * from './reporting/index.js';
-export * as ReportingService from './services/ReportingService.js';
+export * as ReportingService from './reporting/service.js';
 export * from './action-execution/index.js';
 export { Config } from './config/index.js';
 

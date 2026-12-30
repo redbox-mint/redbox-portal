@@ -39,7 +39,7 @@ import {
   inspectGraphqlNamedQuery,
   validateGraphqlNamedQuery,
 } from '../services/named-query/graphql-validation.js';
-import type { Services as Graphql } from '../record-graphql/RecordGraphql.js';
+import type { RecordGraphql } from '../record-graphql/RecordGraphql.js';
 import type { ResolvedNamedQueryConfig, Services as Queries } from '../queries/NamedQueries.js';
 import type { ReadCaller } from '../record-graphql/read-record.js';
 import { completeGraphqlCaller, GraphqlNamedQueryExecutionError } from '../services/named-query/graphql-execution.js';
@@ -71,7 +71,7 @@ export namespace Services {
         config: Pick<VocabConfig, 'queries' | 'external' | 'services'>;
         log: ILogger;
         queries: Pick<Queries.NamedQueryService, 'getNamedQueryConfig' | 'performNamedQueryFromConfig'>;
-        recordGraphql?: Pick<Graphql.RecordGraphql, 'getReadSchema' | 'getBootstrapReadSchema'>;
+        recordGraphql?: Pick<RecordGraphql, 'getReadSchema' | 'getBootstrapReadSchema'>;
         search: Pick<SearchService, 'searchAdvanced'>;
         resolveLookup(
           service: string,

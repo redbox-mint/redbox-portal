@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { canonicalHash, canonicalJson, decodeJsonPointer, GenerationError } from '../../src/model/generation/index.js';
 import { generationValues } from '../../src/persistence/generation/validation.js';
 import { generationRepository } from '../../src/persistence/generation/repository.js';
-import { Services } from '../../src/services/GenerationPersistenceService.js';
+import { GenerationPersistenceService } from '../../src/services/GenerationPersistenceService.js';
 
 describe('Generation persistence contracts', () => {
   it('normalizes object keys, preserves array order and rejects reserved pointer paths', () => {
@@ -78,7 +78,7 @@ describe('Generation persistence contracts', () => {
       count: unexpected,
       delete: unexpected,
     });
-    const service = new Services.GenerationPersistenceService(repo);
+    const service = new GenerationPersistenceService(repo);
     await assert.rejects(service.findOneScoped(repo.GenerationRun, ' ', {}), GenerationError);
     await assert.rejects(repo.GenerationRun.findOne({ brandId: ' ' }), { code: 'invalid-generation' });
     await assert.rejects(repo.GenerationRun.find({ brandId: 'brand', status: { $ne: 'queued' } }), {

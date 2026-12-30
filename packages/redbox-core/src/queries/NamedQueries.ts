@@ -43,8 +43,8 @@ import type {
   NamedQueryUpdateReview,
 } from '@researchdatabox/sails-ng-common';
 import type { ReadCaller } from '../record-graphql/read-record.js';
-import type { Services as Graphql } from '../record-graphql/RecordGraphql.js';
-import { SavedGridError, type Services as Grids } from '../services/SavedGridService.js';
+import type { RecordGraphql } from '../record-graphql/RecordGraphql.js';
+import { SavedGridError, type SavedGrids } from '../services/SavedGridService.js';
 import { validateExplorerReference } from '../services/named-query/explorer-links.js';
 import {
   assertNamedQueryDefinition,
@@ -104,8 +104,8 @@ export interface NamedQueriesInput {
     bootstrap?: { bootstrapDataPath?: string };
     namedQuery?: { supportedCollections?: string[]; queries?: Record<string, NamedQueryDefinition> };
   };
-  readonly recordGraphql?: Pick<Graphql.RecordGraphql, 'getReadSchema' | 'getBootstrapReadSchema' | 'execute'>;
-  readonly savedGrids?: Pick<Grids.SavedGrids, 'sources'>;
+  readonly recordGraphql?: Pick<RecordGraphql, 'getReadSchema' | 'getBootstrapReadSchema' | 'execute'>;
+  readonly savedGrids?: Pick<SavedGrids, 'sources'>;
   readonly defaultPortal?: string;
   readonly confirmationSecret?: string;
   readonly records?: Pick<RecordsService, 'getRelatedRecords'>;
@@ -619,35 +619,67 @@ export namespace Services {
 
     /** Declared filters are trusted configuration; parameters can only replace literal leaves. */
     private async declaredRelationCriteria(
-      filters: RelatedRecordFilter[], collectionName: string, queryParams: Record<string, QueryParameterDefinition>,
-      paramMap: Record<string, unknown>, brand: BrandingModel, user: unknown, sort: NamedQuerySortConfig | undefined
+      filters: RelatedRecordFilter[],
+      collectionName: string,
+      queryParams: Record<string, QueryParameterDefinition>,
+      paramMap: Record<string, unknown>,
+      brand: BrandingModel,
+      user: unknown,
+      sort: NamedQuerySortConfig | undefined
     ): Promise<Record<string, unknown>[]> {
       const principal = user as { username?: string; roles?: Array<{ name: string; branding: unknown }> };
       if (collectionName !== 'record' || !principal?.username || !Array.isArray(principal.roles)) {
         throw new Error('Declared relation filters require an authenticated record query');
       }
-      const safePath = (path: string) => typeof path === 'string' && path.length > 0 &&
+      const safePath = (path: string) =>
+        typeof path === 'string' &&
+        path.length > 0 &&
         _.toPath(path).every(token => /^[A-Za-z_][A-Za-z0-9_]*$/.test(token)) &&
         _.toPath(path).join('.') === path;
-      for (const entry of sort ?? []) for (const [field, direction] of Object.entries(entry)) {
-        if (!safePath(field) || !(field === 'redboxOid' || field === 'lastSaveDate' || field === 'dateCreated' ||
-          field.startsWith('metadata.') || field.startsWith('metaMetadata.')) || !['ASC', 'DESC'].includes(direction)) {
-          throw new Error('Unsupported declared relation sort');
+      for (const entry of sort ?? [])
+        for (const [field, direction] of Object.entries(entry)) {
+          if (
+            !safePath(field) ||
+            !(
+              field === 'redboxOid' ||
+              field === 'lastSaveDate' ||
+              field === 'dateCreated' ||
+              field.startsWith('metadata.') ||
+              field.startsWith('metaMetadata.')
+            ) ||
+            !['ASC', 'DESC'].includes(direction)
+          ) {
+            throw new Error('Unsupported declared relation sort');
+          }
         }
-      }
-      const roles = principal.roles.filter(role => {
-        const brandingId = typeof role.branding === 'object' ? (role.branding as { id?: unknown })?.id : role.branding;
-        return brandingId != null && String(brandingId) === String(brand.id);
-      }).map(role => role.name);
-      const acl = { $or: [
-        { 'authorization.view': principal.username }, { 'authorization.edit': principal.username },
-        { 'authorization.viewRoles': { $in: roles } }, { 'authorization.editRoles': { $in: roles } }
-      ] };
+      const roles = principal.roles
+        .filter(role => {
+          const brandingId =
+            typeof role.branding === 'object' ? (role.branding as { id?: unknown })?.id : role.branding;
+          return brandingId != null && String(brandingId) === String(brand.id);
+        })
+        .map(role => role.name);
+      const acl = {
+        $or: [
+          { 'authorization.view': principal.username },
+          { 'authorization.edit': principal.username },
+          { 'authorization.viewRoles': { $in: roles } },
+          { 'authorization.editRoles': { $in: roles } },
+        ],
+      };
       const criteria: Record<string, unknown>[] = [acl];
       const groups = new Map<string, RelatedRecordFilter[]>();
       for (const filter of filters) {
-        if (!filter.rootRecordType || !filter.relationId ||
-          Object.keys(filter).some(key => !['rootRecordType', 'relationId', 'mongoQuery', 'collectionName', 'localField', 'foreignField'].includes(key))) {
+        if (
+          !filter.rootRecordType ||
+          !filter.relationId ||
+          Object.keys(filter).some(
+            key =>
+              !['rootRecordType', 'relationId', 'mongoQuery', 'collectionName', 'localField', 'foreignField'].includes(
+                key
+              )
+          )
+        ) {
           throw new Error('Unsupported declared relation filter');
         }
         const key = JSON.stringify([filter.rootRecordType, filter.relationId]);
@@ -656,11 +688,17 @@ export namespace Services {
       for (const group of groups.values()) {
         const { rootRecordType, relationId } = group[0];
         if (!this.input.relations) throw new Error('Record relations are unavailable');
-        const relations = (await this.input.relations(brand, rootRecordType!)).filter(relation => relation.id === relationId);
+        const relations = (await this.input.relations(brand, rootRecordType!)).filter(
+          relation => relation.id === relationId
+        );
         if (relations.length !== 1) throw new Error('Unknown declared relation');
         const relation = relations[0];
         const local = relation.localField || 'redboxOid';
-        if (!safePath(local) || !safePath(relation.foreignField) || (relation.oidProperty && !safePath(relation.oidProperty))) {
+        if (
+          !safePath(local) ||
+          !safePath(relation.foreignField) ||
+          (relation.oidProperty && !safePath(relation.oidProperty))
+        ) {
           throw new Error('Unsupported literal-field relation query path');
         }
         const predicates = group.map(filter => {
@@ -668,39 +706,73 @@ export namespace Services {
           const params = _.pickBy(queryParams, param => this.getMongoQueryValue(predicate, param.path) !== undefined);
           this.setParamsInQuery(predicate, params, paramMap, undefined, true);
           const validate = (value: unknown): void => {
-            if (Array.isArray(value)) { value.forEach(validate); return; }
+            if (Array.isArray(value)) {
+              value.forEach(validate);
+              return;
+            }
             if (!_.isPlainObject(value)) return;
             for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-              if (key.startsWith('$') && !['$and', '$or', '$nor', '$eq', '$ne', '$in', '$nin', '$gt', '$gte', '$lt', '$lte', '$exists', '$not', '$regex', '$options', '$elemMatch'].includes(key)) {
+              if (
+                key.startsWith('$') &&
+                ![
+                  '$and',
+                  '$or',
+                  '$nor',
+                  '$eq',
+                  '$ne',
+                  '$in',
+                  '$nin',
+                  '$gt',
+                  '$gte',
+                  '$lt',
+                  '$lte',
+                  '$exists',
+                  '$not',
+                  '$regex',
+                  '$options',
+                  '$elemMatch',
+                ].includes(key)
+              ) {
                 throw new Error('Unsupported relation aggregation or predicate');
               }
-              if (!key.startsWith('$') && !['>', '>=', '<', '<=', '!='].includes(key) && !safePath(key)) throw new Error('Unsupported literal-field query path');
+              if (!key.startsWith('$') && !['>', '>=', '<', '<=', '!='].includes(key) && !safePath(key))
+                throw new Error('Unsupported literal-field query path');
               validate(child);
             }
           };
           validate(predicate);
           return predicate;
         });
-        const { records: sources } = await this.input.execute({
-          target: 'record', tenant: brand.id, start: 0, rows: 1001,
-          expression: { $and: [{ 'metaMetadata.type': relation.recordType }, acl, ...predicates] },
-          datePaths: Object.values(queryParams).filter(param => param.type === DataType.Date).map(param => param.path),
-        }, false);
+        const { records: sources } = await this.input.execute(
+          {
+            target: 'record',
+            tenant: brand.id,
+            start: 0,
+            rows: 1001,
+            expression: { $and: [{ 'metaMetadata.type': relation.recordType }, acl, ...predicates] },
+            datePaths: Object.values(queryParams)
+              .filter(param => param.type === DataType.Date)
+              .map(param => param.path),
+          },
+          false
+        );
         if (sources.length > 1000) throw new Error('Declared relation source ID limit exceeded');
-        const ids = _.uniq(sources.flatMap(source => {
-          // Mongo dotted paths traverse object arrays; Lodash get alone does not.
-          // Walk those arrays, then reuse the resolver's reference normalization.
-          const read = (value: unknown, tokens: string[]): unknown[] => {
-            if (!tokens.length) return [value];
-            if (Array.isArray(value)) return value.flatMap(item => read(item, tokens));
-            return read(_.get(value, [tokens[0]]), tokens.slice(1));
-          };
-          return read(source, _.toPath(relation.foreignField)).flatMap(value => {
-            const references = normalizeRelatedReferences(value);
-            if (references.invalidIndices.length) throw new Error('Unsupported relation identifier');
-            return references.values;
-          });
-        }));
+        const ids = _.uniq(
+          sources.flatMap(source => {
+            // Mongo dotted paths traverse object arrays; Lodash get alone does not.
+            // Walk those arrays, then reuse the resolver's reference normalization.
+            const read = (value: unknown, tokens: string[]): unknown[] => {
+              if (!tokens.length) return [value];
+              if (Array.isArray(value)) return value.flatMap(item => read(item, tokens));
+              return read(_.get(value, [tokens[0]]), tokens.slice(1));
+            };
+            return read(source, _.toPath(relation.foreignField)).flatMap(value => {
+              const references = normalizeRelatedReferences(value);
+              if (references.invalidIndices.length) throw new Error('Unsupported relation identifier');
+              return references.values;
+            });
+          })
+        );
         if (ids.length > 1000) throw new Error('Declared relation source ID limit exceeded');
         // Objects and scalar references share the same authorized source set.
         const reference = relation.oidProperty
@@ -729,9 +801,14 @@ export namespace Services {
     ): Promise<ListAPIResponse<NamedQueryResponseRecord>> {
       if (budget && previewDeadlineIssue({ collectionName, expandRelations, relatedRecordFilters }))
         throw new NamedQueryAssistanceError('PREVIEW_DEADLINE_UNSUPPORTED', 422);
-      const declared = relatedRecordFilters.filter(filter => filter.rootRecordType !== undefined || filter.relationId !== undefined);
-      const criteria = declared.length ? await this.declaredRelationCriteria(declared, collectionName, queryParams, paramMap, brand, _user, sort) : [];
-      if (declared.length && !(sort ?? []).some(entry => 'redboxOid' in entry)) sort = [...(sort ?? []), { redboxOid: 'ASC' }];
+      const declared = relatedRecordFilters.filter(
+        filter => filter.rootRecordType !== undefined || filter.relationId !== undefined
+      );
+      const criteria = declared.length
+        ? await this.declaredRelationCriteria(declared, collectionName, queryParams, paramMap, brand, _user, sort)
+        : [];
+      if (declared.length && !(sort ?? []).some(entry => 'redboxOid' in entry))
+        sort = [...(sort ?? []), { redboxOid: 'ASC' }];
       const rootParams = declared.length
         ? _.pickBy(queryParams, param => this.getMongoQueryValue(mongoQuery, param.path) !== undefined)
         : queryParams;
@@ -847,9 +924,12 @@ export namespace Services {
           for (const [key, value] of Object.entries(resultObjectMapping)) {
             let mapped: unknown;
             try {
-              mapped = budget ? budget.run(() => that.runTemplate(value as string, variables, budget)) : that.runTemplate(value as string, variables);
+              mapped = budget
+                ? budget.run(() => that.runTemplate(value as string, variables, budget))
+                : that.runTemplate(value as string, variables);
             } catch (error) {
-              if (!budget || !(error instanceof NamedQueryPreviewOutputLimitError || error instanceof RangeError)) throw error;
+              if (!budget || !(error instanceof NamedQueryPreviewOutputLimitError || error instanceof RangeError))
+                throw error;
               budget.outputTruncated = true;
               break;
             }
@@ -858,9 +938,10 @@ export namespace Services {
           }
           defaultMetadata = resultMetadata as NamedQueryResponseMetadata;
         } else {
-          defaultMetadata = collectionName === 'record'
-            ? that.runTemplate('record.metadata', variables) as NamedQueryResponseMetadata
-            : recordItem as unknown as NamedQueryResponseMetadata;
+          defaultMetadata =
+            collectionName === 'record'
+              ? (that.runTemplate('record.metadata', variables) as NamedQueryResponseMetadata)
+              : (recordItem as unknown as NamedQueryResponseMetadata);
           if (budget && !budget.output(defaultMetadata)) break;
         }
         if (budget?.outputTruncated) break;
@@ -952,7 +1033,9 @@ export namespace Services {
     setParamsInQuery(
       mongoQuery: Record<string, unknown>,
       queryParams: Record<string, QueryParameterDefinition>,
-      paramMap: Record<string, unknown>, budget?: NamedQueryExecutionBudget, literalParameters = false
+      paramMap: Record<string, unknown>,
+      budget?: NamedQueryExecutionBudget,
+      literalParameters = false
     ) {
       // Inspect raw client values without changing the retained conversion pipeline.
       for (const [name, definition] of Object.entries(queryParams))
@@ -984,10 +1067,12 @@ export namespace Services {
 
         // Validate the evaluated template result, including values selected from
         // undeclared request parameters, before coercion can hide its shape.
-        const primitive = (item: unknown): boolean => item == null ||
-          ['string', 'number', 'boolean', 'undefined'].includes(typeof item);
-        if (literalParameters && !(primitive(value) ||
-          (queryParam.type === DataType.Array && Array.isArray(value) && value.every(primitive)))) {
+        const primitive = (item: unknown): boolean =>
+          item == null || ['string', 'number', 'boolean', 'undefined'].includes(typeof item);
+        if (
+          literalParameters &&
+          !(primitive(value) || (queryParam.type === DataType.Array && Array.isArray(value) && value.every(primitive)))
+        ) {
           throw new Error('Relation parameters must be literal values of the declared type');
         }
 
@@ -1031,12 +1116,21 @@ export namespace Services {
 
         if (literalParameters && value != null) {
           const type = queryParam.type || DataType.String;
-          const valid = type === DataType.String ? typeof value === 'string' :
-            type === DataType.Number ? typeof value === 'number' && Number.isFinite(value) :
-            type === DataType.Boolean ? typeof value === 'boolean' :
-            type === DataType.Array ? Array.isArray(value) && value.every(primitive) :
-            type === DataType.Date ? typeof value === 'string' ||
-              (queryParam.format === NamedQueryFormatOptions.days && typeof value === 'number' && Number.isFinite(value)) : false;
+          const valid =
+            type === DataType.String
+              ? typeof value === 'string'
+              : type === DataType.Number
+                ? typeof value === 'number' && Number.isFinite(value)
+                : type === DataType.Boolean
+                  ? typeof value === 'boolean'
+                  : type === DataType.Array
+                    ? Array.isArray(value) && value.every(primitive)
+                    : type === DataType.Date
+                      ? typeof value === 'string' ||
+                        (queryParam.format === NamedQueryFormatOptions.days &&
+                          typeof value === 'number' &&
+                          Number.isFinite(value))
+                      : false;
           if (!valid) throw new Error('Relation parameters must be literal values of the declared type');
         }
 
@@ -1091,12 +1185,17 @@ export namespace Services {
       return mongoQuery;
     }
 
-    runTemplate(templateOrPath: string, variables: Record<string, unknown>, budget?: NamedQueryExecutionBudget): unknown {
+    runTemplate(
+      templateOrPath: string,
+      variables: Record<string, unknown>,
+      budget?: NamedQueryExecutionBudget
+    ): unknown {
       const templateVars = { ...variables };
 
       if (templateOrPath && templateOrPath.indexOf('{{') != -1) {
         try {
-          if (budget) return renderNamedQueryPreviewTemplate(templateOrPath, templateVars, budget.remainingOutputBytes());
+          if (budget)
+            return renderNamedQueryPreviewTemplate(templateOrPath, templateVars, budget.remainingOutputBytes());
           const compiledTemplate = handlebarsCompile(templateOrPath, { noEscape: true });
           return compiledTemplate(templateVars);
         } catch (err) {

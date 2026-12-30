@@ -1,11 +1,11 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
-import type { Services } from '../../services/SavedGridService.js';
+import type { SavedGrids } from '../../services/SavedGridService.js';
 import { savedGridAction, savedGridFailure, type SavedGridAction } from '../actions/savedGrids.js';
 import { defineController } from '../controllers.js';
 import { readAction } from '../fastify/readActions.js';
 
 export class SavedGridController {
-  constructor(private readonly service: () => Services.SavedGrids) {}
+  constructor(private readonly service: () => SavedGrids) {}
 
   private run(action: SavedGridAction, request: FastifyRequest, reply: FastifyReply) {
     return readAction(request, reply, facts => savedGridAction(this.service(), action, facts), savedGridFailure);
@@ -35,5 +35,5 @@ export class SavedGridController {
 export const savedGridController = defineController({
   name: 'SavedGridController',
   actions: ['list', 'schema', 'stages', 'read', 'create', 'update', 'remove'],
-  create: (input: () => Services.SavedGrids) => new SavedGridController(input),
+  create: (input: () => SavedGrids) => new SavedGridController(input),
 });

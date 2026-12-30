@@ -5,7 +5,7 @@ import {
   SavedGridError,
   savedGridId,
   savedGridRevision,
-  type Services,
+  type SavedGrids,
   type SavedGridCaller,
 } from '../../services/SavedGridService.js';
 import { administratorRefusal, userFromActor } from '../actors.js';
@@ -54,7 +54,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 
 export type SavedGridAction = 'list' | 'read' | 'create' | 'update' | 'remove' | 'schema' | 'stages';
 export async function savedGridAction(
-  service: Pick<Services.SavedGrids, SavedGridAction | 'publications'>,
+  service: Pick<SavedGrids, SavedGridAction | 'publications'>,
   action: SavedGridAction,
   request: ReferenceRequest
 ): Promise<ReferenceResult> {

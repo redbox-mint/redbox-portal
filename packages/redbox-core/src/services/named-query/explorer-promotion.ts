@@ -1,4 +1,4 @@
-import type { Services as Graphql } from '../../record-graphql/RecordGraphql.js';
+import type { RecordGraphql } from '../../record-graphql/RecordGraphql.js';
 import { getOperationAST, Kind, parse, type SelectionSetNode } from 'graphql';
 import { z } from 'zod';
 import { recordGridFilter, recordGridRequest, recordGridSort } from '@researchdatabox/sails-ng-common';
@@ -90,7 +90,7 @@ function candidateMappings(document: string, resultPath: string[]): GraphqlNamed
 export async function prepareExplorerNamedQuery(
   input: unknown,
   caller: ReadCaller,
-  recordGraphql: Pick<Graphql.RecordGraphql, 'execute'>
+  recordGraphql: Pick<RecordGraphql, 'execute'>
 ): Promise<NamedQueryPromotionDraft> {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Buffer.byteLength(JSON.stringify(input)) > 65536)
     throw new SavedGridError(400, 'invalid-definition');

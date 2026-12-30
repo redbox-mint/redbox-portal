@@ -1,14 +1,14 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { validateApiRouteRequest } from '../../../api-routes/validation.js';
 import { BrandingModel } from '../../../model/storage/BrandingModel.js';
-import { graphqlFailure, type Services } from '../../../record-graphql/RecordGraphql.js';
+import { graphqlFailure, type RecordGraphql } from '../../../record-graphql/RecordGraphql.js';
 import { userFromActor } from '../../actors.js';
 import { requestContext } from '../../context.js';
 import { defineController } from '../../controllers.js';
 import { sendRecordGraphql } from '../../fastify/recordGraphqlResponse.js';
 import { resolvedRequestContract } from '../../fastify/validation.js';
 
-type RecordGraphqlInput = Pick<Services.RecordGraphql, 'execute'>;
+type RecordGraphqlInput = Pick<RecordGraphql, 'execute'>;
 
 export class RecordGraphqlController {
   constructor(private readonly service: RecordGraphqlInput) {}

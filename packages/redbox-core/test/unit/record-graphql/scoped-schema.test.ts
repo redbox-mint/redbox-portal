@@ -1,7 +1,7 @@
 import { InvalidReadSchemaScopeError } from '../../../src/record-graphql/schema-scope.js';
 import assert from 'node:assert/strict';
 import type { SimpleInputFormComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
-import { Services, type RecordGraphqlDependencies } from '../../../src/services/RecordGraphqlService.js';
+import { RecordGraphql, type RecordGraphqlDependencies } from '../../../src/services/RecordGraphqlService.js';
 import {
   createCoreRecordContractContributors,
   RecordContractContributorRegistry,
@@ -41,7 +41,7 @@ function graphqlService(dependencies: Partial<RecordGraphqlDependencies> = {}) {
   const registry = new RecordContractContributorRegistry(
     createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' }))
   );
-  return new Services.RecordGraphql({
+  return new RecordGraphql({
     getConfig: () => ({ ...recordGraphql, enabled: true }),
     getContributorRegistry: () => registry,
     getReusableDefinitions: () => ({}),

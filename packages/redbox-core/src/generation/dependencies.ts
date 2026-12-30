@@ -16,7 +16,7 @@ import type { GenerationProvenanceService } from './GenerationProvenanceService.
 import type { GenerationProviderRegistry } from './GenerationProviderRegistryService.js';
 import type { GenerationSchemaService } from './GenerationSchemaService.js';
 import type { GenerationSecretResolverService } from './GenerationSecretResolverService.js';
-import type { Services } from '../services/GenerationPersistenceService.js';
+import type { GenerationPersistenceService } from '../services/GenerationPersistenceService.js';
 
 export interface GenerationInputs {
   config: Pick<PortalDomainConfiguration, 'workflow' | 'reusableFormDefinitions'> & {
@@ -50,7 +50,7 @@ export interface GenerationDependencies extends GenerationInputs {
   crypto: GenerationCryptoService;
   knowledge: GenerationKnowledgeService;
   models: GenerationModelService;
-  persistence: Services.GenerationPersistenceService;
+  persistence: GenerationPersistenceService;
   profiles: GenerationProfileService;
   prompt: GenerationPromptService;
   provenance: GenerationProvenanceService;

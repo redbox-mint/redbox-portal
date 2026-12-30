@@ -11,7 +11,7 @@ import type { FormConfigFrame, SimpleInputFormComponentDefinitionFrame } from '@
 import { reusableFormDefinitions } from '../../src/config/reusableFormDefinitions.config.js';
 import { variantKey, viewPath } from '../../src/reporting/field-path.js';
 import { computeStaticViewVisibility } from '../../src/reporting/visibility.js';
-import { Services as ReportingServices } from '../../src/services/ReportingService.js';
+import { Reporting } from '../../src/services/ReportingService.js';
 import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor.js';
 import { runtimeInput, recordTypes, principal, storedRecord } from './fixtures.js';
 
@@ -133,7 +133,7 @@ describe('Reporting runtime form and identity boundaries', () => {
   it('allows catalogue full-text search only when the core and visibility opt-in are configured', async () => {
     useCatalogue();
     const search = sinon.stub().resolves(['record-1']);
-    const service = new ReportingServices.Reporting({
+    const service = new Reporting({
       log: nothingLogger,
       registry: runtimeReportingRegistry,
       provider: () => {
@@ -235,7 +235,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     expect(firstField?.operations).to.include('group');
     expect(followupField?.operations).to.deep.equal(['read']);
     let record = storedRecord('rdmp-record', { metadata: { branch: { first: 'yes', followup: 'yes' }, faculty: 'A' } });
-    const service = new ReportingServices.Reporting({
+    const service = new Reporting({
       log: nothingLogger,
       registry: runtimeReportingRegistry,
       provider: () => ({
@@ -340,7 +340,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     const record = storedRecord('exact', {
       metadata: { [exact]: 'literal', 'dc:access-rights': { v2: ['wrong'] }, custom: { omitted: 'private' } },
     });
-    const service = new ReportingServices.Reporting({
+    const service = new Reporting({
       log: nothingLogger,
       registry: runtimeReportingRegistry,
       provider: () => {
@@ -406,7 +406,7 @@ describe('Reporting runtime form and identity boundaries', () => {
   it('fails closed on record retrieval and analytics for expressions, behaviours, runTemplate, and parent-container expressions', async () => {
     const asRecord = (result: unknown) => result as import('../../src/reporting/types.js').ReportingRecord;
     const createService = (record: ReturnType<typeof storedRecord>) =>
-      new ReportingServices.Reporting({
+      new Reporting({
         log: nothingLogger,
         registry: runtimeReportingRegistry,
         provider: () => ({
@@ -574,7 +574,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     const asRecord = (result: unknown) => result as import('../../src/reporting/types.js').ReportingRecord;
     const withoutCreatedOn = storedRecord('no-created', { dateCreated: '2026-05-01T00:00:00Z' });
     delete (withoutCreatedOn.metaMetadata as { createdOn?: string }).createdOn;
-    const service = new ReportingServices.Reporting({
+    const service = new Reporting({
       log: nothingLogger,
       registry: runtimeReportingRegistry,
       provider: () => {
@@ -727,7 +727,7 @@ describe('Reporting runtime form and identity boundaries', () => {
         hiddenList: ['Secret3'],
       },
     });
-    const service = new ReportingServices.Reporting({
+    const service = new Reporting({
       log: nothingLogger,
       registry: runtimeReportingRegistry,
       provider: () => {
@@ -798,7 +798,7 @@ describe('Reporting runtime form and identity boundaries', () => {
     let current = storedRecord('populated-list', {
       metadata: { tags: ['ai', 'ml'], authoredHidden: ['ai'], layoutHidden: ['ml'] },
     });
-    const service = new ReportingServices.Reporting({
+    const service = new Reporting({
       log: nothingLogger,
       registry: runtimeReportingRegistry,
       provider: () => {

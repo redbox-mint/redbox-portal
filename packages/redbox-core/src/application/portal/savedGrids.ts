@@ -1,12 +1,12 @@
 import { getReferenceRepositories } from '../../persistence/runtime.js';
-import { Services } from '../../services/SavedGridService.js';
+import { SavedGrids } from '../../services/SavedGridService.js';
 import type { PortalApplicationContext } from './application.js';
 import { portalRecordGraphql } from './recordGraphql.js';
 
-export function portalSavedGrids(portal: PortalApplicationContext): Services.SavedGrids {
+export function portalSavedGrids(portal: PortalApplicationContext): SavedGrids {
   const ref = portal.data.reference;
   const repositories = () => getReferenceRepositories(portal.owner);
-  return new Services.SavedGrids({
+  return new SavedGrids({
     get repository() {
       return repositories().savedGrids;
     },

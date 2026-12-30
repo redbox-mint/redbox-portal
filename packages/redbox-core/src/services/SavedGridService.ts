@@ -1,6 +1,6 @@
 import { InvalidReadSchemaScopeError, type ReadSchemaScope } from '../record-graphql/schema-scope.js';
 import type { ReadCaller } from '../record-graphql/read-record.js';
-import type { Services as Graphql } from './RecordGraphqlService.js';
+import type { RecordGraphql } from './RecordGraphqlService.js';
 import type { ReadCatalogueSources } from '../record-catalogue/candidates.js';
 import { isFormInBrand } from '../record-catalogue/candidates.js';
 import type { RecordTypeConfig } from '../config/recordtype.config.js';
@@ -143,225 +143,223 @@ const discoveryQuery = `query SavedGridFields($type: String!, $stages: [String!]
 
 export interface SavedGridDependencies {
   readonly repository: SavedGridRepository;
-  readonly graphql: Pick<Graphql.RecordGraphql, 'execute' | 'describeReadSchema'>;
+  readonly graphql: Pick<RecordGraphql, 'execute' | 'describeReadSchema'>;
   readonly catalogue: ReadCatalogueSources;
   readonly recordTypes: RecordTypeConfig;
   publications(brandId: string): Promise<readonly { name: string; graphql?: unknown }[]>;
   warn(message: string): void;
 }
 
-export namespace Services {
-  export class SavedGrids {
-    constructor(private readonly input: SavedGridDependencies) {}
-    public get recordTypes() {
-      return this.input.recordTypes;
+export class SavedGrids {
+  constructor(private readonly input: SavedGridDependencies) {}
+  public get recordTypes() {
+    return this.input.recordTypes;
+  }
+  public publications(brandId: string) {
+    return this.input.publications(brandId);
+  }
+  public sources(scope: SavedGridScope, ids: readonly string[]) {
+    return this.input.repository.findByIds(scope, ids);
+  }
+  private present(row: SavedGridRow) {
+    const parsed = savedGridDefinition.safeParse(row.definition);
+    if (!parsed.success || !savedGridRevision.safeParse(row.revision).success)
+      throw new SavedGridError(503, 'persistence-failed');
+    return {
+      ...parsed.data,
+      id: row.id,
+      revision: row.revision,
+      updatedAt: row.updatedAt ?? null,
+      updatedBy: row.updatedBy ?? null,
+    };
+  }
+  public async list(scope: SavedGridScope, after?: string, options: SavedGridListOptions = {}) {
+    const parsed = savedGridListOptions.safeParse(options);
+    if (!parsed.success || (after !== undefined && !savedGridId.safeParse(after).success))
+      throw new SavedGridError(400, 'invalid-definition');
+    const rows = await this.input.repository.list(scope, after, parsed.data);
+    const page = rows.slice(0, 100);
+    return {
+      grids: page.map(row => this.present(row)),
+      next: rows.length > 100 ? page[page.length - 1].id : null,
+    };
+  }
+  /** Discover variants without compiling/enumerating their fields. The parent's recordFields
+   * resolver builds the entire field catalogue even for a variants-only selection. */
+  public async stages(caller: SavedGridCaller, recordType: string): Promise<{ stages: string[] }> {
+    const type = await firstValueFrom(this.input.catalogue.types.get(caller.brand, recordType));
+    if (!type) throw new SavedGridError(404, 'schema-changed');
+    const [steps, forms] = await Promise.all([
+      firstValueFrom(this.input.catalogue.workflows.getAllForRecordTypeIncludingHidden(type)),
+      firstValueFrom(this.input.catalogue.forms.listForms(caller.brand.id)),
+    ]);
+    if (steps.length > 100 || forms.length > 1000) throw new SavedGridError(413, 'catalogue-limit');
+    const formNames = new Set(
+      forms.filter(form => isFormInBrand(form, caller.brand) && !!form.configuration).map(form => form.name)
+    );
+    const stages = new Set<string>();
+    for (const step of steps) {
+      const config: unknown = step.config;
+      if (!config || typeof config !== 'object' || !formNames.has(Reflect.get(config, 'form'))) continue;
+      const workflow: unknown = Reflect.get(config, 'workflow');
+      const stage: unknown = workflow && typeof workflow === 'object' ? Reflect.get(workflow, 'stage') : undefined;
+      stages.add(typeof stage === 'string' && stage ? stage : step.name);
     }
-    public publications(brandId: string) {
-      return this.input.publications(brandId);
+    return { stages: [...stages] };
+  }
+  /** Admin-only bridge to the parent's real public SDL tooling; introspection stays forbidden. */
+  public async schema(caller: SavedGridCaller, scope?: ReadSchemaScope) {
+    try {
+      const sdl = await this.input.graphql.describeReadSchema(caller, scope);
+      if (Buffer.byteLength(sdl) > 262144)
+        throw new Error(`Editor schema exceeds 262144-byte bound (${Buffer.byteLength(sdl)} bytes).`);
+      return { sdl };
+    } catch (error) {
+      if (error instanceof InvalidReadSchemaScopeError) throw new SavedGridError(400, 'invalid-definition');
+      this.input.warn('Saved grid schema unavailable');
+      throw new SavedGridError(503, 'schema-unavailable');
     }
-    public sources(scope: SavedGridScope, ids: readonly string[]) {
-      return this.input.repository.findByIds(scope, ids);
-    }
-    private present(row: SavedGridRow) {
-      const parsed = savedGridDefinition.safeParse(row.definition);
-      if (!parsed.success || !savedGridRevision.safeParse(row.revision).success)
-        throw new SavedGridError(503, 'persistence-failed');
-      return {
-        ...parsed.data,
-        id: row.id,
-        revision: row.revision,
-        updatedAt: row.updatedAt ?? null,
-        updatedBy: row.updatedBy ?? null,
-      };
-    }
-    public async list(scope: SavedGridScope, after?: string, options: SavedGridListOptions = {}) {
-      const parsed = savedGridListOptions.safeParse(options);
-      if (!parsed.success || (after !== undefined && !savedGridId.safeParse(after).success))
-        throw new SavedGridError(400, 'invalid-definition');
-      const rows = await this.input.repository.list(scope, after, parsed.data);
-      const page = rows.slice(0, 100);
-      return {
-        grids: page.map(row => this.present(row)),
-        next: rows.length > 100 ? page[page.length - 1].id : null,
-      };
-    }
-    /** Discover variants without compiling/enumerating their fields. The parent's recordFields
-     * resolver builds the entire field catalogue even for a variants-only selection. */
-    public async stages(caller: SavedGridCaller, recordType: string): Promise<{ stages: string[] }> {
-      const type = await firstValueFrom(this.input.catalogue.types.get(caller.brand, recordType));
-      if (!type) throw new SavedGridError(404, 'schema-changed');
-      const [steps, forms] = await Promise.all([
-        firstValueFrom(this.input.catalogue.workflows.getAllForRecordTypeIncludingHidden(type)),
-        firstValueFrom(this.input.catalogue.forms.listForms(caller.brand.id)),
-      ]);
-      if (steps.length > 100 || forms.length > 1000) throw new SavedGridError(413, 'catalogue-limit');
-      const formNames = new Set(
-        forms.filter(form => isFormInBrand(form, caller.brand) && !!form.configuration).map(form => form.name)
-      );
-      const stages = new Set<string>();
-      for (const step of steps) {
-        const config: unknown = step.config;
-        if (!config || typeof config !== 'object' || !formNames.has(Reflect.get(config, 'form'))) continue;
-        const workflow: unknown = Reflect.get(config, 'workflow');
-        const stage: unknown = workflow && typeof workflow === 'object' ? Reflect.get(workflow, 'stage') : undefined;
-        stages.add(typeof stage === 'string' && stage ? stage : step.name);
-      }
-      return { stages: [...stages] };
-    }
-    /** Admin-only bridge to the parent's real public SDL tooling; introspection stays forbidden. */
-    public async schema(caller: SavedGridCaller, scope?: ReadSchemaScope) {
+  }
+  public async read(scope: SavedGridScope, id: string) {
+    if (!savedGridId.safeParse(id).success) throw new SavedGridError(400, 'invalid-definition');
+    const [row] = await this.sources(scope, [id]);
+    if (!row) throw new SavedGridError(404, 'grid-missing');
+    return this.present(row);
+  }
+  private async validate(input: unknown, caller: SavedGridCaller): Promise<SavedGridDefinition> {
+    if (Buffer.byteLength(JSON.stringify(input) ?? '', 'utf8') > 65536)
+      throw new SavedGridError(413, 'invalid-definition');
+    const parsed = savedGridDefinition.safeParse(input);
+    if (!parsed.success) throw new SavedGridError(400, 'invalid-definition');
+    const grid = parsed.data;
+    if (grid.mode === 'graphql') {
+      // The parent is the authority for read-only operations, validation, permissions,
+      // work/selection budgets and response bounds. A save validates by executing a read.
       try {
-        const sdl = await this.input.graphql.describeReadSchema(caller, scope);
-        if (Buffer.byteLength(sdl) > 262144)
-          throw new Error(`Editor schema exceeds 262144-byte bound (${Buffer.byteLength(sdl)} bytes).`);
-        return { sdl };
-      } catch (error) {
-        if (error instanceof InvalidReadSchemaScopeError) throw new SavedGridError(400, 'invalid-definition');
-        this.input.warn('Saved grid schema unavailable');
-        throw new SavedGridError(503, 'schema-unavailable');
-      }
-    }
-    public async read(scope: SavedGridScope, id: string) {
-      if (!savedGridId.safeParse(id).success) throw new SavedGridError(400, 'invalid-definition');
-      const [row] = await this.sources(scope, [id]);
-      if (!row) throw new SavedGridError(404, 'grid-missing');
-      return this.present(row);
-    }
-    private async validate(input: unknown, caller: SavedGridCaller): Promise<SavedGridDefinition> {
-      if (Buffer.byteLength(JSON.stringify(input) ?? '', 'utf8') > 65536)
-        throw new SavedGridError(413, 'invalid-definition');
-      const parsed = savedGridDefinition.safeParse(input);
-      if (!parsed.success) throw new SavedGridError(400, 'invalid-definition');
-      const grid = parsed.data;
-      if (grid.mode === 'graphql') {
-        // The parent is the authority for read-only operations, validation, permissions,
-        // work/selection budgets and response bounds. A save validates by executing a read.
-        try {
-          const ast = parse(grid.document, { maxTokens: 2000 });
-          const cursorVariables = new Set<string>();
-          visit(ast, {
-            Argument(node) {
-              if (node.name.value !== 'after') return;
-              if (node.value.kind === Kind.NULL) return;
-              if (node.value.kind === Kind.VARIABLE && grid.variables[node.value.name.value] == null) {
-                cursorVariables.add(node.value.name.value);
-                return;
-              }
-              throw new Error('Do not persist result cursors');
-            },
-          });
-          visit(ast, {
-            VariableDefinition(node) {
-              if (
-                cursorVariables.has(node.variable.name.value) &&
-                node.defaultValue &&
-                node.defaultValue.kind !== Kind.NULL
-              )
-                throw new Error('Do not persist cursor defaults');
-            },
-          });
-        } catch {
-          throw new SavedGridError(400, 'invalid-document');
-        }
-        const response = await this.input.graphql.execute(caller, {
-          query: grid.document,
-          variables: grid.variables,
+        const ast = parse(grid.document, { maxTokens: 2000 });
+        const cursorVariables = new Set<string>();
+        visit(ast, {
+          Argument(node) {
+            if (node.name.value !== 'after') return;
+            if (node.value.kind === Kind.NULL) return;
+            if (node.value.kind === Kind.VARIABLE && grid.variables[node.value.name.value] == null) {
+              cursorVariables.add(node.value.name.value);
+              return;
+            }
+            throw new Error('Do not persist result cursors');
+          },
         });
-        if ([401, 403].includes(response.status)) throw new SavedGridError(403, 'auth-required');
-        if (response.status >= 500) throw new SavedGridError(503, 'query-unavailable');
-        if (response.status !== 200 || response.data.errors) throw new SavedGridError(400, 'invalid-document');
-        if (Buffer.byteLength(JSON.stringify(response.data)) > 262144) throw new SavedGridError(413, 'query-limit');
-        return grid;
+        visit(ast, {
+          VariableDefinition(node) {
+            if (
+              cursorVariables.has(node.variable.name.value) &&
+              node.defaultValue &&
+              node.defaultValue.kind !== Kind.NULL
+            )
+              throw new Error('Do not persist cursor defaults');
+          },
+        });
+      } catch {
+        throw new SavedGridError(400, 'invalid-document');
       }
       const response = await this.input.graphql.execute(caller, {
-        query: discoveryQuery,
-        variables: { type: grid.recordType, stages: grid.workflowStage ? [grid.workflowStage] : undefined },
+        query: grid.document,
+        variables: grid.variables,
       });
       if ([401, 403].includes(response.status)) throw new SavedGridError(403, 'auth-required');
       if (response.status >= 500) throw new SavedGridError(503, 'query-unavailable');
-      const found = discovery.safeParse(response.data);
-      if (
-        response.status !== 200 ||
-        !found.success ||
-        (typeof response.data === 'object' && response.data !== null && Reflect.get(response.data, 'errors'))
-      )
-        throw new SavedGridError(400, 'schema-changed');
-      const fields = found.data.data.recordFields.fields;
-      const selectable = (id: string) =>
-        fields.find(
-          field =>
-            field.id === id &&
-            field.selectable &&
-            (field.repeating ||
-              ['STRING', 'NUMBER', 'INTEGER', 'BOOLEAN', 'DATETIME', 'OBJECT'].includes(field.scalarType))
-        );
-      if (grid.columns.some(id => !selectable(id))) throw new SavedGridError(400, 'schema-changed');
-      // Shared checks reject capability, type and cardinality drift. A legacy
-      // definition (no expected cardinality) is SCALAR and must be repaired explicitly.
-      const shared = <T>(check: () => T): T => {
-        try {
-          return check();
-        } catch (error) {
-          const code = error instanceof Error ? error.message : '';
-          if (
-            [
-              'schema-changed',
-              'filter-type-changed',
-              'filter-cardinality-changed',
-              'sort-type-changed',
-              'sort-cardinality-changed',
-            ].includes(code)
-          )
-            throw new SavedGridError(400, code);
-          throw new SavedGridError(400, 'invalid-definition');
-        }
-      };
-      const sort = grid.sort;
-      if (sort) {
-        const field = fields.find(candidate => candidate.id === sort.fieldId);
-        if (!field) throw new SavedGridError(400, 'schema-changed');
-        shared(() => recordGridSort(sort, field));
-      }
-      for (const filter of grid.filters) {
-        const field = fields.find(candidate => candidate.id === filter.fieldId);
-        if (!field || !field.operators.includes(filter.operator.toUpperCase()))
-          throw new SavedGridError(400, 'schema-changed');
-        shared(() => recordGridFilter(filter, field));
-      }
+      if (response.status !== 200 || response.data.errors) throw new SavedGridError(400, 'invalid-document');
+      if (Buffer.byteLength(JSON.stringify(response.data)) > 262144) throw new SavedGridError(413, 'query-limit');
       return grid;
     }
-    public async create(scope: SavedGridScope, input: unknown, caller: SavedGridCaller) {
-      const definition = await this.validate(input, caller);
-      const updatedBy = author(caller);
-      return this.present(await this.input.repository.create(scope, { definition, ...(updatedBy && { updatedBy }) }));
-    }
-    public async update(scope: SavedGridScope, id: string, revision: number, input: unknown, caller: SavedGridCaller) {
-      if (
-        !savedGridId.safeParse(id).success ||
-        !savedGridRevision.safeParse(revision).success ||
-        revision === Number.MAX_SAFE_INTEGER - 1
-      )
+    const response = await this.input.graphql.execute(caller, {
+      query: discoveryQuery,
+      variables: { type: grid.recordType, stages: grid.workflowStage ? [grid.workflowStage] : undefined },
+    });
+    if ([401, 403].includes(response.status)) throw new SavedGridError(403, 'auth-required');
+    if (response.status >= 500) throw new SavedGridError(503, 'query-unavailable');
+    const found = discovery.safeParse(response.data);
+    if (
+      response.status !== 200 ||
+      !found.success ||
+      (typeof response.data === 'object' && response.data !== null && Reflect.get(response.data, 'errors'))
+    )
+      throw new SavedGridError(400, 'schema-changed');
+    const fields = found.data.data.recordFields.fields;
+    const selectable = (id: string) =>
+      fields.find(
+        field =>
+          field.id === id &&
+          field.selectable &&
+          (field.repeating ||
+            ['STRING', 'NUMBER', 'INTEGER', 'BOOLEAN', 'DATETIME', 'OBJECT'].includes(field.scalarType))
+      );
+    if (grid.columns.some(id => !selectable(id))) throw new SavedGridError(400, 'schema-changed');
+    // Shared checks reject capability, type and cardinality drift. A legacy
+    // definition (no expected cardinality) is SCALAR and must be repaired explicitly.
+    const shared = <T>(check: () => T): T => {
+      try {
+        return check();
+      } catch (error) {
+        const code = error instanceof Error ? error.message : '';
+        if (
+          [
+            'schema-changed',
+            'filter-type-changed',
+            'filter-cardinality-changed',
+            'sort-type-changed',
+            'sort-cardinality-changed',
+          ].includes(code)
+        )
+          throw new SavedGridError(400, code);
         throw new SavedGridError(400, 'invalid-definition');
-      const definition = await this.validate(input, caller);
-      const updatedBy = author(caller);
-      const row = await this.input.repository.update(scope, id, revision, {
-        definition,
-        ...(updatedBy && { updatedBy }),
-      });
-      if (!row) {
-        await this.read(scope, id);
-        throw new SavedGridError(409, 'revision-conflict');
       }
-      return this.present(row);
+    };
+    const sort = grid.sort;
+    if (sort) {
+      const field = fields.find(candidate => candidate.id === sort.fieldId);
+      if (!field) throw new SavedGridError(400, 'schema-changed');
+      shared(() => recordGridSort(sort, field));
     }
-    public async remove(scope: SavedGridScope, id: string, revision: number) {
-      if (!savedGridId.safeParse(id).success || !savedGridRevision.safeParse(revision).success)
-        throw new SavedGridError(400, 'invalid-definition');
-      if (!(await this.input.repository.remove(scope, id, revision))) {
-        await this.read(scope, id);
-        throw new SavedGridError(409, 'revision-conflict');
-      }
-      return { deleted: true };
+    for (const filter of grid.filters) {
+      const field = fields.find(candidate => candidate.id === filter.fieldId);
+      if (!field || !field.operators.includes(filter.operator.toUpperCase()))
+        throw new SavedGridError(400, 'schema-changed');
+      shared(() => recordGridFilter(filter, field));
     }
+    return grid;
+  }
+  public async create(scope: SavedGridScope, input: unknown, caller: SavedGridCaller) {
+    const definition = await this.validate(input, caller);
+    const updatedBy = author(caller);
+    return this.present(await this.input.repository.create(scope, { definition, ...(updatedBy && { updatedBy }) }));
+  }
+  public async update(scope: SavedGridScope, id: string, revision: number, input: unknown, caller: SavedGridCaller) {
+    if (
+      !savedGridId.safeParse(id).success ||
+      !savedGridRevision.safeParse(revision).success ||
+      revision === Number.MAX_SAFE_INTEGER - 1
+    )
+      throw new SavedGridError(400, 'invalid-definition');
+    const definition = await this.validate(input, caller);
+    const updatedBy = author(caller);
+    const row = await this.input.repository.update(scope, id, revision, {
+      definition,
+      ...(updatedBy && { updatedBy }),
+    });
+    if (!row) {
+      await this.read(scope, id);
+      throw new SavedGridError(409, 'revision-conflict');
+    }
+    return this.present(row);
+  }
+  public async remove(scope: SavedGridScope, id: string, revision: number) {
+    if (!savedGridId.safeParse(id).success || !savedGridRevision.safeParse(revision).success)
+      throw new SavedGridError(400, 'invalid-definition');
+    if (!(await this.input.repository.remove(scope, id, revision))) {
+      await this.read(scope, id);
+      throw new SavedGridError(409, 'revision-conflict');
+    }
+    return { deleted: true };
   }
 }

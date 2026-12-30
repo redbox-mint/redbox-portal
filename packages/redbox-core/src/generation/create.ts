@@ -1,4 +1,4 @@
-import { Services } from '../services/GenerationPersistenceService.js';
+import { GenerationPersistenceService } from '../services/GenerationPersistenceService.js';
 import type { GenerationInputs } from './dependencies.js';
 import { GenerationBindingService } from './GenerationBindingService.js';
 import { GenerationBootstrapService } from './GenerationBootstrapService.js';
@@ -20,7 +20,7 @@ import { GenerationWorkerService } from './GenerationWorkerService.js';
 export function createGeneration(input: GenerationInputs) {
   const { config, repository, appConfigs, branding, translation, records, user } = input;
   const authorization = { config, repository, branding, records, user };
-  const persistence = new Services.GenerationPersistenceService(repository);
+  const persistence = new GenerationPersistenceService(repository);
   const registry = new GenerationProviderRegistry({ config });
   const resolver = new GenerationSecretResolverService({ appConfigs });
   const crypto = new GenerationCryptoService({ config, resolver });

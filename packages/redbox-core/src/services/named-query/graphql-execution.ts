@@ -1,4 +1,4 @@
-import type { Services as Graphql } from '../../record-graphql/RecordGraphql.js';
+import type { RecordGraphql } from '../../record-graphql/RecordGraphql.js';
 import type { GraphqlNamedQueryResult } from '@researchdatabox/sails-ng-common';
 import type { BrandingModel } from '../../model/storage/BrandingModel.js';
 import type { ReadCaller } from '../../record-graphql/read-record.js';
@@ -49,7 +49,7 @@ export function completeGraphqlCaller(caller: ReadCaller | undefined, brand: Bra
 }
 
 export async function executeGraphqlNamedQuery(
-  recordGraphql: Pick<Graphql.RecordGraphql, 'getReadSchema' | 'execute'> | undefined,
+  recordGraphql: Pick<RecordGraphql, 'getReadSchema' | 'execute'> | undefined,
   definition: unknown,
   parameters: Record<string, unknown>,
   brand: BrandingModel,

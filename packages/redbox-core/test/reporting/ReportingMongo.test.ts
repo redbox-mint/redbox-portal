@@ -7,7 +7,7 @@ import { compileReportingPipeline, MongoReportingProvider } from '../../src/repo
 import type { MongoReportingQuery } from '../../src/reporting/query.js';
 import { ReportingError } from '../../src/reporting/types.js';
 import { validateReportingQuery } from '../../src/reporting/registry.js';
-import { Services as ReportingServices } from '../../src/services/ReportingService.js';
+import { Reporting } from '../../src/services/ReportingService.js';
 import { principal, registry, storedRecord } from './fixtures.js';
 
 // Use an isolated real database. This suite never touches portal records or existing test databases.
@@ -137,7 +137,7 @@ import { principal, registry, storedRecord } from './fixtures.js';
       });
       const provider = new MongoReportingProvider(isolated, loadRegistry);
       const records = new Map([covered, historical, excluded].map(record => [record.redboxOid, record]));
-      const service = new ReportingServices.Reporting({
+      const service = new Reporting({
         log: nothingLogger,
         registry: loadRegistry,
         provider: () => provider,

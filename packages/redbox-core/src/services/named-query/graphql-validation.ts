@@ -1,4 +1,4 @@
-import type { Services as Graphql } from '../../record-graphql/RecordGraphql.js';
+import type { RecordGraphql } from '../../record-graphql/RecordGraphql.js';
 import {
   Kind,
   GraphQLError,
@@ -704,7 +704,7 @@ export async function inspectGraphqlNamedQuery(
   input: unknown,
   caller: ReadCaller | undefined,
   brandId: string,
-  recordGraphql: Pick<Graphql.RecordGraphql, 'getReadSchema'> | undefined
+  recordGraphql: Pick<RecordGraphql, 'getReadSchema'> | undefined
 ): Promise<ReturnType<typeof validateGraphqlNamedQuery>> {
   if (
     !caller?.user?.username ||

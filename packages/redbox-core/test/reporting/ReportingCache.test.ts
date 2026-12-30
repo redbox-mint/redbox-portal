@@ -8,7 +8,7 @@ import { RecordContractCompiler } from '../../src/record-contract/index.js';
 import { SharedReadCatalogueCache } from '../../src/record-catalogue/compiler-cache.js';
 import { MongoReportingProvider } from '../../src/reporting/mongo.js';
 import { reportingPrincipal } from '../../src/reporting/authorization.js';
-import { Services as ReportingServices } from '../../src/services/ReportingService.js';
+import { Reporting } from '../../src/services/ReportingService.js';
 import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor.js';
 import { BrandingModel, RoleModel } from '../../src/model/storage/index.js';
 import { runtimeInput, makeRegistry, principal, storedRecord } from './fixtures.js';
@@ -71,7 +71,7 @@ describe('Reporting catalogue caches', () => {
   it('shares builds on the service and Mongo provider passes and rechecks live configuration on each resolution', async () => {
     const aggregate = sinon.stub().returns({ toArray: async () => [{ count: 1 }] });
     const provider = new MongoReportingProvider({ aggregate }, runtimeReportingRegistry);
-    const service = new ReportingServices.Reporting({
+    const service = new Reporting({
       log: nothingLogger,
       registry: runtimeReportingRegistry,
       provider: () => provider,

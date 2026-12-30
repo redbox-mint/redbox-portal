@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { canonicalHash } from '../../src/model/generation/index.js';
-import { Services } from '../../src/services/GenerationPersistenceService.js';
+import { GenerationPersistenceService } from '../../src/services/GenerationPersistenceService.js';
 import { getGenerationRepository, initializeGenerationPersistence } from '../../src/persistence/generation/runtime.js';
 import { ensureGenerationPersistenceIndexes } from '../../src/persistence/generation/preflight.js';
 import { migrateGenerationArtifactExpiry } from '../../src/persistence/generation/migrateArtifactExpiry.js';
@@ -174,7 +174,7 @@ for (const [provider, url] of [
     });
 
     it('admits one worker, enforces the transition graph and preserves attempt and lease checks', async () => {
-      const service = new Services.GenerationPersistenceService(repo);
+      const service = new GenerationPersistenceService(repo);
       const run = await repo.GenerationRun.create({
         brandId,
         bindingId: 'binding',

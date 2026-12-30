@@ -11,7 +11,7 @@ import {
   savedGridDefinition,
   savedGridId,
   savedGridRevision,
-  type Services,
+  type SavedGrids,
   SavedGridError,
   type SavedGridDefinition,
   type SavedGridScope,
@@ -39,7 +39,7 @@ export function explorerReference(operation?: GraphqlNamedQueryOperation) {
  * boundary. Keeping an unchanged reference permits editing after source deletion
  * or later revisions; it never refreshes the published revision implicitly. */
 export async function validateExplorerReference(
-  service: Pick<Services.SavedGrids, 'sources'>,
+  service: Pick<SavedGrids, 'sources'>,
   definition: NamedQueryDefinition,
   caller?: ReadCaller,
   previous?: { source?: unknown; graphql?: unknown }
@@ -96,7 +96,7 @@ export function explorerRecordTypeLabel(recordType: string | null, recordTypes: 
 
 /** One brand-scoped named-query read for a whole saved-query page. */
 export async function publishedExplorations<T extends { id: string; revision: number }>(
-  service: Pick<Services.SavedGrids, 'publications'>,
+  service: Pick<SavedGrids, 'publications'>,
   scope: SavedGridScope,
   grids: T[]
 ) {
@@ -126,7 +126,7 @@ export async function publishedExplorations<T extends { id: string; revision: nu
 export async function namedQueryExplorerSources<
   T extends { source?: unknown; valid?: boolean; graphql?: GraphqlNamedQueryOperation },
 >(
-  service: Pick<Services.SavedGrids, 'sources' | 'recordTypes'>,
+  service: Pick<SavedGrids, 'sources' | 'recordTypes'>,
   scope: SavedGridScope,
   definitions: T[]
 ): Promise<Array<T & { sourceSavedQuery?: NamedQueryExplorerSource | null }>> {

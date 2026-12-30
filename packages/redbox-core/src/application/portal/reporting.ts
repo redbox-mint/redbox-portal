@@ -6,7 +6,7 @@ import {
   resolveReportingIdentity,
   type ReportingIdentitySource,
 } from '../../reporting/runtime.js';
-import { Services } from '../../services/ReportingService.js';
+import { Reporting } from '../../services/ReportingService.js';
 import type { PortalApplicationContext } from './application.js';
 
 function identities(portal: PortalApplicationContext): ReportingIdentitySource {
@@ -29,10 +29,10 @@ export function resolveReportingUsername(portal: PortalApplicationContext, usern
   return resolveReportingIdentity(identities(portal), brandName, { username, type: 'oidc' });
 }
 
-const services = new WeakMap<PortalApplicationContext, Services.Reporting>();
+const services = new WeakMap<PortalApplicationContext, Reporting>();
 
 /** Binding is offline. Resolve owned domains and datastore handles only while serving requests. */
-export function portalReporting(portal: PortalApplicationContext): Services.Reporting {
+export function portalReporting(portal: PortalApplicationContext): Reporting {
   const existing = services.get(portal);
   if (existing) return existing;
   const { data, config, log } = portal;
@@ -54,7 +54,7 @@ export function portalReporting(portal: PortalApplicationContext): Services.Repo
     },
   });
   const provider = reportingProvider(portal.owner, runtime.registry);
-  const service = new Services.Reporting({
+  const service = new Reporting({
     ...runtime,
     log,
     provider: () => provider,

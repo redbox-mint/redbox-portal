@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { Services, type SavedGridDependencies, type SavedGridRow } from '../../src/services/SavedGridService.js';
+import { SavedGrids, type SavedGridDependencies, type SavedGridRow } from '../../src/services/SavedGridService.js';
 import { InvalidReadSchemaScopeError } from '../../src/record-graphql/schema-scope.js';
 import { savedGridContext, savedGridFailure } from '../../src/http/actions/savedGrids.js';
 import {
@@ -89,7 +89,7 @@ function fixture() {
     publications: async () => [],
     warn: () => {},
   };
-  return { input, service: new Services.SavedGrids(input), field };
+  return { input, service: new SavedGrids(input), field };
 }
 
 describe('Saved grid contracts', () => {
@@ -214,7 +214,7 @@ describe('Saved grid contracts', () => {
       },
     }).savedGrids;
     input.repository.list = repository.list;
-    const service = new Services.SavedGrids(input);
+    const service = new SavedGrids(input);
     const page = await service.list(scope, id, { q: ' A[B] ', mode: 'visual' });
     assert.equal(page.grids.length, 100);
     assert.equal(page.next, page.grids[99].id);

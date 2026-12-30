@@ -10,7 +10,7 @@ import { ReportingError } from '../../src/reporting/types.js';
 import { validateReportingQuery, resolveReportingRegistry, reportingDate } from '../../src/reporting/registry.js';
 import { compileReportingPipeline } from '../../src/reporting/mongo.js';
 import { reportingSearchInput } from '../../src/reporting/query.js';
-import { Services } from '../../src/services/ReportingService.js';
+import { Reporting } from '../../src/services/ReportingService.js';
 import { principal, brand, user, role, registry, storedRecord, configuration, recordTypes } from './fixtures.js';
 
 const bad = async (action: () => unknown, code = 'INVALID_QUERY') => {
@@ -170,7 +170,7 @@ describe('Reporting authorization and validation', () => {
 });
 
 describe('ReportingService safety and independent use', () => {
-  let service: Services.Reporting;
+  let service: Reporting;
   const info = sinon.spy();
   const record = storedRecord();
   const getMeta = sinon.stub();
@@ -190,7 +190,7 @@ describe('ReportingService safety and independent use', () => {
     project.resolves({ faculty: 'A' });
     search.resolves(['record-1']);
     executeReporting.resolves({ count: 10 });
-    service = new Services.Reporting({
+    service = new Reporting({
       log: { info },
       registry: resolveRegistry,
       provider: () => ({ executeReporting }),

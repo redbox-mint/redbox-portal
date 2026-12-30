@@ -14,7 +14,7 @@ import {
 import { apiRouteRegistrations, composeRoutes, createPortalRouter } from '../../../src/http/fastify/routes.js';
 import { recordQueryReadDeclarations } from '../../../src/http/readRoutes.js';
 import { RecordContractContributorRegistry } from '../../../src/record-contract/index.js';
-import { Services } from '../../../src/services/RecordGraphqlService.js';
+import { RecordGraphql } from '../../../src/services/RecordGraphqlService.js';
 import { gridCaller, gridRecord } from '../../fixtures/record-grid.fixtures.js';
 
 describe('Record GraphQL native route', () => {
@@ -77,7 +77,7 @@ describe('Record GraphQL native route', () => {
     const registry = new RecordContractContributorRegistry([]);
     let enabled = false;
     let reads = 0;
-    const service = new Services.RecordGraphql({
+    const service = new RecordGraphql({
       getConfig: () => ({ ...recordGraphql, enabled }),
       getCandidates: async () => [],
       getContributorRegistry: () => registry,

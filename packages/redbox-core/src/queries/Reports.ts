@@ -5,7 +5,7 @@ import { defer, from, map } from 'rxjs';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
 import type { ReferenceRepositories } from '../persistence/reference/ReferenceRepositories.js';
 import type { Services as Queries } from './NamedQueries.js';
-import type { Services as Graphql } from '../record-graphql/RecordGraphql.js';
+import type { RecordGraphql } from '../record-graphql/RecordGraphql.js';
 import type { RecordGraphqlConfig } from '../config/recordGraphql.config.js';
 import type { ReadCaller } from '../record-graphql/read-record.js';
 import { GRAPHQL_NAMED_QUERY_ROWS } from '../services/named-query/graphql-execution.js';
@@ -24,7 +24,7 @@ export interface ReportParameters {
 export interface ReportsInput {
   readonly reports: ReferenceRepositories['reports'];
   readonly namedQueries: Pick<Queries.NamedQueryService, 'getNamedQueryConfig' | 'performNamedQueryFromConfig'>;
-  readonly recordGraphql?: Pick<Graphql.RecordGraphql, 'getReadSchema' | 'execute'>;
+  readonly recordGraphql?: Pick<RecordGraphql, 'getReadSchema' | 'execute'>;
   readonly search: Pick<SearchService, 'searchAdvanced'>;
   readonly config: {
     recordGraphql?: Pick<RecordGraphqlConfig, 'cursorSecret' | 'reportExport'>;

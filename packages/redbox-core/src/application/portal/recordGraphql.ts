@@ -2,18 +2,18 @@ import { GraphQLError } from 'graphql';
 import { firstValueFrom } from 'rxjs';
 import { configuredReadContracts } from '../../record-catalogue/candidates.js';
 import { isObject } from '../../record-graphql/renderer.js';
-import { Services } from '../../record-graphql/RecordGraphql.js';
+import { RecordGraphql } from '../../record-graphql/RecordGraphql.js';
 import type { PortalApplicationContext } from './application.js';
 
-const services = new WeakMap<PortalApplicationContext, Services.RecordGraphql>();
+const services = new WeakMap<PortalApplicationContext, RecordGraphql>();
 
 /** Share schema compilation across callers within one portal. Domain handles are lazy until a request. */
-export function portalRecordGraphql(portal: PortalApplicationContext): Services.RecordGraphql {
+export function portalRecordGraphql(portal: PortalApplicationContext): RecordGraphql {
   const existing = services.get(portal);
   if (existing) return existing;
   const { data, config } = portal;
   const ref = data.reference;
-  const service = new Services.RecordGraphql({
+  const service = new RecordGraphql({
     getConfig: () => config.recordGraphql,
     getCandidates: caller =>
       configuredReadContracts(
