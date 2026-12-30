@@ -1,3 +1,5 @@
+import { listAppConfigsRoute } from '../../../src/api-routes/groups/admin.js';
+import { publicConfig } from './inventoryExpectations.js';
 import { authorizationWitness } from './authorizationRequests.js';
 import { golden, goldenControls } from './goldenContracts.js';
 import { assertProductionContract } from './productionContracts.js';
@@ -567,19 +569,56 @@ function expectRoleSummary(wire: Wire, foreign = false) {
   if (wire.text) wire.text = text;
   wire.headers['content-length'] = String(Buffer.byteLength(text));
 }
-function assertAdminUserContract(key: string, action: string, scenario: Scenario, actual: unknown) {
+// The identity capture predates ONI file classification and the funder mapping update.
+// Reuse the independent security inventory capture, keeping this fixture's own auth and SIEM settings.
+let capturedOniPublishing: unknown;
+function assertAdminContract(key: string, route: Route, scenario: Scenario, actual: unknown) {
+  const { action } = route;
   const baseline = structuredClone(golden('identity', key)) as { wire: Wire; state: Record<string, unknown[]> };
   const { wire } = baseline;
-  const replaceBody = (body: unknown) => {
+  const replaceBody = (body: unknown, extraBytes = 0) => {
     const text = JSON.stringify(body);
     // Preserve the original byte count of normalized timestamps and identifiers.
     wire.headers['content-length'] = String(
-      Number(wire.headers['content-length']) + Buffer.byteLength(text) - Buffer.byteLength(wire.text)
+      Number(wire.headers['content-length']) + Buffer.byteLength(text) - Buffer.byteLength(wire.text) + extraBytes
     );
     wire.text = text;
   };
-  if (action === 'getBrandRoles' && !['once', 'serialization'].includes(scenario.fault ?? '')) {
+  if (route === listAppConfigsRoute && wire.status === 200 && scenario.fault !== 'once') {
+    if (!capturedOniPublishing) {
+      const records = golden(
+        'securityInventory',
+        'Admin path rule core-http-get-fd908404cdf69ec8 GET /:branding/:portal/api/admin/config'
+      ) as { wire: Wire }[];
+      capturedOniPublishing = JSON.parse(records.find(r => r.wire.status === 200)!.wire.text).oniPublishing;
+    }
+    const body = JSON.parse(wire.text);
+    const config = publicConfig({ ...(body.data ?? body), oniPublishing: capturedOniPublishing });
+    replaceBody(body.data ? { ...body, data: config } : config);
+  } else if (action === 'getBrandRoles' && !['once', 'serialization'].includes(scenario.fault ?? '')) {
     expectRoleSummary(wire, scenario.brand === 'other');
+  } else if (action === 'listUsers' && scenario.name === 'unfiltered-users') {
+    // #5096 honours includeDisabled=true. The two extra accounts push the last user onto page two.
+    const body = JSON.parse(wire.text);
+    const records: Record<string, unknown>[] = body.records;
+    const disabled = (template: Record<string, unknown>, id: string, username: string) => ({
+      ...template,
+      id,
+      email: username + '@example.invalid',
+      loginDisabled: true,
+      name: username,
+      username,
+      effectivePrimaryUsername: username,
+      effectiveLoginDisabled: true,
+    });
+    const [admin, reader] = records;
+    records.splice(5, 0, disabled(reader, ids.disabled, 'disabled'));
+    records.splice(8, 0, disabled(admin, ids.disabledAdmin, 'disabled-admin'));
+    body.summary.numFound = records.length;
+    body.records = records.slice(0, 10);
+    // One net extra record has four ISO user/role timestamps and an empty lastLogin, all normalized to <time>.
+    const marker = '<time>'.length;
+    replaceBody(body, 4 * (new Date(0).toISOString().length - marker) - marker);
   } else if (action === 'getUsers' && scenario.name === 'pagination') {
     replaceBody({
       records: JSON.parse(wire.text),
@@ -999,8 +1038,12 @@ describe(identitySuiteTitle, function () {
       if (effects) assertNoObservedEffects(effects);
       const values = observations.get(key)!;
       assert.equal(values.length, 1);
-      if (['getBrandRoles', 'getUsers', 'updateUserRoles'].includes(route.action))
-        assertAdminUserContract(key, route.action, s, values[0]);
+      if (
+        route === listAppConfigsRoute ||
+        ['getBrandRoles', 'getUsers', 'updateUserRoles'].includes(route.action) ||
+        (route.action === 'listUsers' && s.name === 'unfiltered-users')
+      )
+        assertAdminContract(key, route, s, values[0]);
       else assertProductionContract('identity', key, values[0]);
       const expected = values[0] as {
         wire: Wire;

@@ -181,8 +181,14 @@ export function assertPage(route: string, credential: string | undefined, text: 
   assert.equal(pageSignature(route, credential, text, status), pages[route][role], route + ' ' + role);
 }
 
-function publicConfig(text: string) {
-  const { dashboardConfigLegacySnapshot, ...config } = JSON.parse(text);
+export function publicConfig({
+  dashboardConfigLegacySnapshot,
+  ...config
+}: {
+  dashboardConfigLegacySnapshot: unknown;
+  systemMessage: object;
+  figsharePublishing: { enabled: boolean };
+}) {
   const { enabled, ...figshare } = config.figsharePublishing;
   // The inventory uses the default sidebar. Pin it independently of the
   // rendering checks so a new default cannot update both sides silently.
@@ -190,7 +196,7 @@ function publicConfig(text: string) {
     createHash('sha256').update(JSON.stringify(DEFAULT_ADMIN_SIDEBAR_CONFIG)).digest('hex'),
     '7e5e8f18ea99fdf84654ea46ce7288e5c7492d479571662c90246bd34b1f52f7'
   );
-  return JSON.stringify({
+  return {
     ...config,
     systemMessage: { ...config.systemMessage, style: 'info' },
     adminSidebar: DEFAULT_ADMIN_SIDEBAR_CONFIG,
@@ -198,7 +204,7 @@ function publicConfig(text: string) {
     mcp: { enabled: false },
     mcpSetup: { clients: {} },
     dashboardConfigLegacySnapshot,
-  });
+  };
 }
 
 export function missingReportName(route: string, status: number, reducedPolicy = false) {
@@ -267,7 +273,7 @@ export function expectedResponse(
       };
     }
     case '/api/admin/config':
-      return { ...wire, text: publicConfig(text) };
+      return { ...wire, text: JSON.stringify(publicConfig(JSON.parse(text))) };
     case '/api/branding/config':
     case '/app/branding/config': {
       const original = JSON.parse(text);
