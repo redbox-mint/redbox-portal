@@ -10,7 +10,12 @@ import type { RaidPublishingConfigData } from '../configmodels/RaidPublishing.js
 import { raid } from './raid.config.js';
 import { OniPublishing, type OniPublishingConfigData } from '../configmodels/OniPublishing.js';
 
-export interface BrandAuthLocalConfig {
+export interface UserPostHookConfig {
+  /** Deadline in milliseconds for each regular post hook. Defaults to 30000. */
+  postHookTimeoutMs?: number;
+}
+
+export interface BrandAuthLocalConfig extends UserPostHookConfig {
   usernameField: string;
   passwordField: string;
   default?: {
@@ -23,7 +28,7 @@ export interface BrandAuthLocalConfig {
   hooks?: Record<string, unknown>;
 }
 
-export interface BrandAuthAafConfig {
+export interface BrandAuthAafConfig extends UserPostHookConfig {
   defaultRole: string;
   attributesField: string;
   usernameField: string;
@@ -32,7 +37,7 @@ export interface BrandAuthAafConfig {
   templatePath: string;
 }
 
-export interface BrandAuthOidcConfig {
+export interface BrandAuthOidcConfig extends UserPostHookConfig {
   identifier?: string;
   debugMode?: boolean;
   discoverAttemptsMax?: number;

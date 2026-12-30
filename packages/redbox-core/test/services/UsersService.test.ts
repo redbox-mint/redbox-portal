@@ -15,7 +15,7 @@ import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
 import { installStorageRecordMock } from '../helpers/storageRecordMock.js';
 import { installIdentityRepositoryMock } from '../helpers/identityMock.js';
 import * as sinon from 'sinon';
-import { of, throwError } from 'rxjs';
+import { of, throwError, EMPTY, Subject, Observable } from 'rxjs';
 import {
   installRepositoryFixtures,
   restoreRepositoryFixtures,
@@ -1246,29 +1246,332 @@ describe('UsersService', function () {
   });
 
   describe('triggerPostSaveTriggers', function () {
-    it('should not throw when no hooks configured', async function () {
-      const user = { username: 'test' };
-      const config = {};
-
-      await UsersService.input.accounts.triggerPostSaveTriggers(user, config, 'onUpdate');
+    const user = { username: 'test' };
+    beforeEach(() => {
+      hooks.set('testPost', (_user, options: any) => options.run());
+      hooks.set('testCreate', (user, options: any) => options.run(user, options.key));
+    });
+    afterEach(() => hooks.clear());
+    const configFor = (...runs: Array<() => unknown>) => ({
+      hooks: {
+        onUpdate: {
+          post: runs.map(run => ({
+            function: 'testPost',
+            options: { run },
+          })),
+        },
+      },
     });
 
-    it('should execute hooks when configured', async function () {
-      const user = { username: 'test' };
-      // Create a global function that the trigger can call
-      hooks.set('testTriggerFunction', sinon.stub().resolves({ success: true }));
+    it('bounds never-settling Promises and emitting infinite Observables with ordered nonfatal outcomes', async function () {
+      const clock = sinon.useFakeTimers();
+      const teardown = sinon.spy();
+      try {
+        const infinite = new Observable<string>(subscriber => {
+          const interval = setInterval(() => subscriber.next('still running'), 5);
+          return () => {
+            clearInterval(interval);
+            teardown();
+          };
+        });
+        const completion = UsersService.input.accounts.triggerPostSaveTriggers(user, {
+          ...configFor(
+            () => new Promise(() => {}),
+            () => infinite,
+            () => 'success'
+          ),
+          postHookTimeoutMs: 20,
+        });
+        await clock.tickAsync(19);
+        expect(teardown.called).to.be.false;
+        await clock.tickAsync(1);
+        const results = await completion;
+        expect(results.map((result: PromiseSettledResult<unknown>) => result.status)).to.deep.equal([
+          'rejected',
+          'rejected',
+          'fulfilled',
+        ]);
+        expect(results[0].reason.message).to.equal('User post-save hook timed out after 20ms');
+        expect(results[1].reason.message).to.equal('User post-save hook timed out after 20ms');
+        expect(results[2].value).to.equal('success');
+        expect(teardown.calledOnce).to.be.true;
+        expect(clock.countTimers()).to.equal(0);
+      } finally {
+        clock.restore();
+      }
+    });
 
-      const config = {
-        hooks: {
-          onUpdate: {
-            post: [{ function: 'testTriggerFunction', options: { key: 'value' } }],
+    it('clears deadlines after success, rejection and Observable errors', async function () {
+      const clock = sinon.useFakeTimers();
+      try {
+        const failure = new Error('failure');
+        await UsersService.input.accounts.triggerPostSaveTriggers(
+          user,
+          configFor(
+            () => of('done'),
+            () => Promise.reject(failure),
+            () => throwError(() => failure),
+            () => EMPTY
+          )
+        );
+        expect(clock.countTimers()).to.equal(0);
+      } finally {
+        clock.restore();
+      }
+    });
+
+    it('handles a Promise rejection after its timeout without an unhandled rejection', async function () {
+      let reject!: (error: Error) => void;
+      const late = new Promise((_resolve, fail) => {
+        reject = fail;
+      });
+      const unhandled = sinon.spy();
+      process.on('unhandledRejection', unhandled);
+      try {
+        await UsersService.input.accounts.triggerPostSaveTriggers(user, {
+          ...configFor(() => late),
+          postHookTimeoutMs: 1,
+        });
+        reject(new Error('late rejection'));
+        await new Promise(resolve => setImmediate(resolve));
+        expect(unhandled.called).to.be.false;
+      } finally {
+        process.removeListener('unhandledRejection', unhandled);
+      }
+    });
+
+    for (const postHookTimeoutMs of [undefined, 0, -1, NaN, Infinity, 1.5, 2147483648, '20']) {
+      it(`uses the bounded default for invalid timeout ${postHookTimeoutMs}`, async function () {
+        const clock = sinon.useFakeTimers();
+        try {
+          let completed = false;
+          const completion = UsersService.input.accounts
+            .triggerPostSaveTriggers(user, {
+              ...configFor(() => new Promise(() => {})),
+              postHookTimeoutMs,
+            })
+            .then((results: unknown) => {
+              completed = true;
+              return results;
+            });
+          await clock.tickAsync(29999);
+          expect(completed).to.be.false;
+          await clock.tickAsync(1);
+          const results = await completion;
+          expect(results[0].reason.message).to.include('30000ms');
+          expect(clock.countTimers()).to.equal(0);
+        } finally {
+          clock.restore();
+        }
+      });
+    }
+
+    it('returns an empty result when hooks are absent or have no function', async function () {
+      expect(await UsersService.input.accounts.triggerPostSaveTriggers(user, {})).to.deep.equal([]);
+      expect(
+        await UsersService.input.accounts.triggerPostSaveTriggers(user, { hooks: { onUpdate: { post: [{}] } } })
+      ).to.deep.equal([]);
+    });
+
+    it('waits for delayed hooks and returns results in configuration order', async function () {
+      let finish!: (value: string) => void;
+      const delayed = new Promise<string>(resolve => {
+        finish = resolve;
+      });
+      const laterHook = sinon.stub().returns('immediate');
+      let settled = false;
+      const completion = UsersService.input.accounts
+        .triggerPostSaveTriggers(
+          user,
+          configFor(() => delayed, laterHook)
+        )
+        .then((results: PromiseSettledResult<unknown>[]) => {
+          settled = true;
+          return results;
+        });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(laterHook.calledOnce).to.be.true;
+      expect(settled).to.be.false;
+      finish('delayed');
+      expect(await completion).to.deep.equal([
+        { status: 'fulfilled', value: 'delayed' },
+        { status: 'fulfilled', value: 'immediate' },
+      ]);
+    });
+
+    it('collects rejected promises and synchronous throws while allowing every hook to settle', async function () {
+      const rejection = new Error('rejected');
+      const thrown = new Error('thrown');
+      let finish!: (value: string) => void;
+      const delayed = new Promise<string>(resolve => {
+        finish = resolve;
+      });
+      let settled = false;
+      const unhandled = sinon.spy();
+      process.on('unhandledRejection', unhandled);
+      try {
+        const completion = UsersService.input.accounts
+          .triggerPostSaveTriggers(
+            user,
+            configFor(
+              () => Promise.reject(rejection),
+              () => {
+                throw thrown;
+              },
+              () => delayed
+            )
+          )
+          .then((results: PromiseSettledResult<unknown>[]) => {
+            settled = true;
+            return results;
+          });
+        await new Promise(resolve => setImmediate(resolve));
+        expect(settled).to.be.false;
+        finish('last');
+        expect(await completion).to.deep.equal([
+          { status: 'rejected', reason: rejection },
+          { status: 'rejected', reason: thrown },
+          { status: 'fulfilled', value: 'last' },
+        ]);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(unhandled.called).to.be.false;
+        expect(fixture.log.error.calledTwice).to.be.true;
+      } finally {
+        process.removeListener('unhandledRejection', unhandled);
+      }
+    });
+
+    it('captures unregistered hook names without skipping later hooks', async function () {
+      const config = configFor(() => 'later');
+      config.hooks.onUpdate.post.unshift(
+        { function: 'missingUserPostSaveHook', options: { run: () => null } },
+        { function: '42', options: { run: () => null } }
+      );
+      const results = await UsersService.input.accounts.triggerPostSaveTriggers(user, config);
+      expect(results[0].status).to.equal('rejected');
+      expect(results[0].reason).to.be.instanceOf(TypeError);
+      expect(results[1].status).to.equal('rejected');
+      expect(results[1].reason).to.be.instanceOf(TypeError);
+      expect(results[2]).to.deep.equal({ status: 'fulfilled', value: 'later' });
+    });
+
+    it('waits for Observable completion, returning its last value and retaining late errors', async function () {
+      const success = new Subject<string>();
+      const failure = new Subject<string>();
+      const error = new Error('observable failed after emitting');
+      let settled = false;
+      const completion = UsersService.input.accounts
+        .triggerPostSaveTriggers(
+          user,
+          configFor(
+            () => success,
+            () => failure
+          )
+        )
+        .then((results: PromiseSettledResult<unknown>[]) => {
+          settled = true;
+          return results;
+        });
+      success.next('first');
+      failure.next('before error');
+      await new Promise(resolve => setImmediate(resolve));
+      expect(settled).to.be.false;
+      failure.error(error);
+      success.next('last');
+      success.complete();
+      expect(await completion).to.deep.equal([
+        { status: 'fulfilled', value: 'last' },
+        { status: 'rejected', reason: error },
+      ]);
+    });
+
+    it('supports empty Observables, void, plain values, and thenables with the selected mode and options', async function () {
+      const run = sinon.stub().returns('created');
+      const results = await UsersService.input.accounts.triggerPostSaveTriggers(
+        user,
+        {
+          hooks: {
+            onCreate: {
+              post: [{ function: 'testCreate', options: { run, key: 'value' } }],
+            },
           },
         },
+        'onCreate'
+      );
+      expect(run.calledOnceWithExactly(user, 'value')).to.be.true;
+      expect(results).to.deep.equal([{ status: 'fulfilled', value: 'created' }]);
+      expect(
+        await UsersService.input.accounts.triggerPostSaveTriggers(
+          user,
+          configFor(
+            () => EMPTY,
+            () => undefined,
+            () => ({ plain: true }),
+            () => ({ then: (resolve: (value: string) => void) => resolve('thenable') })
+          )
+        )
+      ).to.deep.equal([
+        { status: 'fulfilled', value: undefined },
+        { status: 'fulfilled', value: undefined },
+        { status: 'fulfilled', value: { plain: true } },
+        { status: 'fulfilled', value: 'thenable' },
+      ]);
+    });
+
+    it('awaits regular login work while retaining a sequential postSync chain through shutdown', async function () {
+      const accounts = UsersService.input.accounts;
+      const input = accounts.input;
+      const account = { id: 'fixture', type: 'local', username: 'test' };
+      input.repository = {
+        one: sinon.stub().resolves(account),
+        verifyPassword: sinon.stub().resolves(true),
+        update: sinon.stub().resolves([account]),
       };
-
-      await UsersService.input.accounts.triggerPostSaveTriggers(user, config, 'onUpdate');
-
-      hooks.delete('testTriggerFunction');
+      input.defaultBrand = () => ({ name: 'default' });
+      input.authConfig = () => ({
+        local: {
+          hooks: {
+            onUpdate: {
+              post: [{ function: 'regular' }, { function: 'failed' }],
+              postSync: [{ function: 'sync1' }, { function: 'sync2' }],
+            },
+          },
+        },
+      });
+      const regular = Promise.withResolvers<void>();
+      const background = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const retain = sinon.spy();
+      input.retainFollowup = retain;
+      const events: string[] = [];
+      hooks.set('regular', () => {
+        events.push('regular');
+        return regular.promise;
+      });
+      hooks.set('failed', () => Promise.reject(new Error('regular failure')));
+      hooks.set('sync1', () => {
+        events.push('sync1');
+        return 'next';
+      });
+      hooks.set('sync2', (_user, _options, previous) => {
+        events.push(String(previous));
+        started.resolve();
+        return background.promise;
+      });
+      sinon.stub(accounts, 'resolveLinkedUserCandidate').resolves(account);
+      let issued = false;
+      const login = accounts.authenticateLocal('test', 'example').then((saved: unknown) => {
+        issued = true;
+        return saved;
+      });
+      await started.promise;
+      assert.deepEqual(events, ['regular', 'sync1', 'next']);
+      assert.equal(issued, false);
+      regular.resolve();
+      assert.deepEqual(await login, account);
+      assert.equal(retain.callCount, 1);
+      background.reject(new Error('background failure'));
+      await retain.firstCall.args[0];
     });
   });
 

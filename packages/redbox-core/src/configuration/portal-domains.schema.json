@@ -983,7 +983,11 @@
         },
         "templatePath": { "type": "string" },
         "postLoginRedir": { "type": "string" },
-        "hooks": { "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E" }
+        "hooks": { "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E" },
+        "postHookTimeoutMs": {
+          "description": "Deadline in milliseconds for each regular post hook. Defaults to 30000.",
+          "type": "number"
+        }
       },
       "required": ["passwordField", "postLoginRedir", "templatePath", "usernameField"]
     },
@@ -995,7 +999,11 @@
         "usernameField": { "type": "string" },
         "postLoginRedir": { "type": "string" },
         "opts": { "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E" },
-        "templatePath": { "type": "string" }
+        "templatePath": { "type": "string" },
+        "postHookTimeoutMs": {
+          "description": "Deadline in milliseconds for each regular post hook. Defaults to 30000.",
+          "type": "number"
+        }
       },
       "required": ["attributesField", "defaultRole", "opts", "postLoginRedir", "templatePath", "usernameField"]
     },
@@ -1037,7 +1045,11 @@
           },
           "required": ["client", "issuer"]
         },
-        "templatePath": { "type": "string" }
+        "templatePath": { "type": "string" },
+        "postHookTimeoutMs": {
+          "description": "Deadline in milliseconds for each regular post hook. Defaults to 30000.",
+          "type": "number"
+        }
       },
       "required": ["opts"]
     },

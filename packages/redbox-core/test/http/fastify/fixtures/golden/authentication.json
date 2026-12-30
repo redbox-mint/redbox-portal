@@ -459,15 +459,15 @@
         "usersPreSaveOutcome": "success"
       },
       {
-        "usersPostSaveOutcome": "success"
-      },
-      {
         "usersPostSaveSyncHookCount": 1,
         "usersPostSaveSyncMode": "onUpdate"
       },
       {
         "usersPostSaveSyncHookIndex": 0,
         "usersPostSaveSyncOutcome": "success"
+      },
+      {
+        "usersPostSaveOutcome": "success"
       },
       {
         "brandId": "brand:default",
@@ -492,15 +492,15 @@
         "usersPreSaveOutcome": "success"
       },
       {
-        "usersPostSaveOutcome": "success"
-      },
-      {
         "usersPostSaveSyncHookCount": 1,
         "usersPostSaveSyncMode": "onUpdate"
       },
       {
         "usersPostSaveSyncHookIndex": 0,
         "usersPostSaveSyncOutcome": "success"
+      },
+      {
+        "usersPostSaveOutcome": "success"
       }
     ],
     "v000016": {

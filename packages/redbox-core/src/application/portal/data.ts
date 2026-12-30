@@ -144,6 +144,7 @@ export function portalDataPlan(
       authorizedEmails: name =>
         reference.appConfigs.get().getAppConfigurationForBrand(name).authorizedDomainsEmails ?? {},
       resolveHook: name => input.resolveAccountHook(name),
+      retainFollowup: work => input.retainFollowup(work),
       event: (info, errors, level) => recordServiceChronicle(log, info, errors, level),
       postLogoutRedirect: config.auth.postLogoutRedir,
     })

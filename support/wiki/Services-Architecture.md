@@ -61,6 +61,16 @@ finite list of historic built-in hook names solely to rewrite persisted data.
 See the [API2 migration guide](../specs/fastify-migration/extension-api2.md) for
 factory bindings and conversion of persisted institution operations.
 
+### User post-save hooks
+
+After saving the user, local, AAF and OIDC sign-in start the provider's regular `post` hooks and sequential `postSync` chain. Account creation selects `onCreate`. Updates select `onUpdate`. Register hook names in the application bindings.
+
+`AuthenticationAccounts.triggerPostSaveTriggers(user, config, mode)` runs regular hooks concurrently and returns a promise of settled results in configuration order. Each hook receives the user and its options. Missing function names are skipped. A failed lookup, thrown error, rejected promise or Observable error produces a rejected result and a log entry. Observable results use the last value on completion, or `undefined` for an empty stream.
+
+Login waits for regular hooks. Each has a deadline of 30 seconds by default. Set `postHookTimeoutMs` on the provider, for example `auth.local.postHookTimeoutMs`. Use a positive integer up to 2147483647. Emissions do not restart the timer. A timeout records a rejection and unsubscribes an Observable. Promise work can continue after timeout and late rejections are handled. Synchronous code blocking the event loop cannot be interrupted.
+
+The `postSync` chain starts alongside the regular hooks and passes each result to the next step. The application retains that work through shutdown. Login can complete while this chain is running. Failures in either group are recorded and the saved account remains in place. The deadline applies only to regular post hooks.
+
 ## Persistence and important extension contracts
 
 Repository methods require an explicit initialized owner. Keep imports and

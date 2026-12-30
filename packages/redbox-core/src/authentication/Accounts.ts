@@ -1,5 +1,5 @@
 import _ from 'lodash';
-import { type Observable, of, firstValueFrom, isObservable, defer } from 'rxjs';
+import { type Observable, of, firstValueFrom, isObservable, defer, Subscription } from 'rxjs';
 import { mergeMap as flatMap, map } from 'rxjs/operators';
 import type { IdentityRepositories } from '../persistence/identity/IdentityRepositories.js';
 import { identityProfilePatch } from '../persistence/identity/profile.js';
@@ -9,12 +9,13 @@ import type { BrandingModel } from '../model/storage/BrandingModel.js';
 import type { RoleModel } from '../model/storage/RoleModel.js';
 import type { AuthorizedDomainsEmails } from '../configmodels/AuthorizedDomainsEmails.js';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
+import type { UserPostHookConfig } from '../config/brandingConfigurationDefaults.config.js';
 export type AnyRecord = Record<string, unknown>;
 const DEFAULT_AAF_ATTRIBUTES_FIELD = 'https://aaf.edu.au/attributes';
 const DEFAULT_AAF_USERNAME_FIELD = 'sub';
 export interface AuthBrandConfig {
   active?: string[];
-  local?: {
+  local?: UserPostHookConfig & {
     hooks?: AnyRecord;
     usernameField?: string;
     passwordField?: string;
@@ -25,7 +26,7 @@ export interface AuthBrandConfig {
       token?: string;
     };
   };
-  aaf?: {
+  aaf?: UserPostHookConfig & {
     defaultRole?: string;
     usernameField?: string;
     attributesField?: string;
@@ -34,7 +35,7 @@ export interface AuthBrandConfig {
   oidc?: OidcAuthConfig | OidcAuthConfig[];
 }
 
-export interface OidcAuthConfig {
+export interface OidcAuthConfig extends UserPostHookConfig {
   identifier?: string;
   opts: {
     issuer: unknown;
@@ -59,6 +60,7 @@ export interface AuthenticationAccountsInput {
   defaultAuthenticatedRole(brand: BrandingModel): RoleModel | undefined;
   nestedRoles(name: string, roles: RoleModel[]): RoleModel[];
   authorizedEmails(brand: string): Partial<AuthorizedDomainsEmails>;
+  retainFollowup?(work: Promise<void>): void;
   resolveHook(name: string): (...args: unknown[]) => unknown;
   event(info: Record<string, unknown>, errors?: unknown[], level?: 'debug' | 'info' | 'warn'): void;
 }
@@ -215,23 +217,95 @@ export class AuthenticationAccounts {
     }
     return response;
   }
-  public async triggerPostSaveTriggers(user: AnyRecord, config: AnyRecord, mode = 'onUpdate'): Promise<void> {
-    const hooks: unknown = _.get(config, `hooks.${mode}.post`, []);
-    if (!Array.isArray(hooks)) return;
-    await Promise.all(
-      hooks.map(async hook => {
-        const name: unknown = _.get(hook, 'function');
-        if (name == null) return;
+  /**
+   * Run configured user post-save hooks concurrently and return their outcomes in
+   * configuration order. Failures are logged and returned as rejected entries;
+   * they do not reject the aggregate promise or prevent other hooks from running.
+   * Entries without a function are skipped. Observables settle on completion,
+   * yielding their last value (undefined for an empty Observable).
+   * Each hook has an absolute deadline (postHookTimeoutMs, default 30000ms).
+   * Timeout is a rejected outcome; Observable subscriptions are disposed.
+   * Unlike postSync hooks, these hooks do not form a sequential response chain.
+   */
+  public triggerPostSaveTriggers(
+    user: AnyRecord,
+    config: AnyRecord,
+    mode: string = 'onUpdate'
+  ): Promise<PromiseSettledResult<unknown>[]> {
+    const hooks = _.get(config, `hooks.${mode}.post`, null);
+    if (!Array.isArray(hooks)) {
+      return Promise.resolve([]);
+    }
+    const configuredTimeout = config.postHookTimeoutMs;
+    const timeoutMs =
+      typeof configuredTimeout === 'number' &&
+      Number.isInteger(configuredTimeout) &&
+      configuredTimeout > 0 &&
+      configuredTimeout <= 2147483647
+        ? configuredTimeout
+        : 30000;
+    const responses = hooks
+      .filter(hook => _.get(hook, 'function', null) != null)
+      .map(async hook => {
+        const functionString = _.get(hook, 'function');
         try {
-          const operation = this.input.resolveHook(String(name));
-          await this.resolveHookResponse(operation(user, _.get(hook, 'options', {})));
+          const hookFunction = this.input.resolveHook(String(functionString));
+          if (!_.isFunction(hookFunction)) {
+            throw new TypeError(`Post save function: '${functionString}' did not resolve to a valid function`);
+          }
+          const hookResponse = hookFunction(user, _.get(hook, 'options', {}));
+          const result = await this.resolvePostHookResponse(hookResponse, timeoutMs);
           this.updateChronicle({ usersPostSaveOutcome: 'success' });
+          return result;
         } catch (error) {
           this.updateChronicle({ usersOperation: 'triggerPostSaveTriggers', usersOutcome: 'failed' }, [error]);
+          throw error;
         }
-      })
-    );
+      });
+    return Promise.allSettled(responses);
   }
+
+  private async runLoginPostSaveTriggers(user: AnyRecord, config: AnyRecord, mode: string): Promise<void> {
+    const completion = this.triggerPostSaveTriggers(user, config, mode);
+    // A regular hook can depend on a step in the sequential postSync chain.
+    // Start both immediately and retain the background chain through shutdown.
+    const followup = this.triggerPostSaveSyncTriggers(user, config, mode).then(
+      () => undefined,
+      error => this.updateChronicle({ usersOperation: 'loginPostSync', usersOutcome: 'failed' }, [error])
+    );
+    this.input.retainFollowup?.(followup);
+    await completion;
+  }
+
+  private async resolvePostHookResponse(response: unknown, timeoutMs: number): Promise<unknown> {
+    const subscription = new Subscription();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`User post-save hook timed out after ${timeoutMs}ms`)), timeoutMs);
+      });
+      const completion = isObservable(response)
+        ? new Promise<unknown>((resolve, reject) => {
+            let value: unknown;
+            subscription.add(
+              response.subscribe({
+                next: next => {
+                  value = next;
+                },
+                error: reject,
+                complete: () => resolve(value),
+              })
+            );
+          })
+        : Promise.resolve(response);
+      // race attaches rejection handlers even when a Promise rejects after timeout.
+      return await Promise.race([completion, deadline]);
+    } finally {
+      clearTimeout(timer);
+      subscription.unsubscribe();
+    }
+  }
+
   public resolveHookResponse(hookResponse: unknown) {
     if (isObservable(hookResponse)) {
       return firstValueFrom(hookResponse);
@@ -239,7 +313,7 @@ export class AuthenticationAccounts {
       return Promise.resolve(hookResponse);
     }
   }
-  /** Await login profile writes and all configured hooks before issuing a session. */
+  /** Await login profile writes and regular post hooks before issuing a session. */
   public async authenticateLocal(username: string, password: string): Promise<AnyRecord | null> {
     const user = await localCredentialUser(this.input.repository, username, password);
     if (!user) return null;
@@ -264,8 +338,7 @@ export class AuthenticationAccounts {
         lastLogin: new Date(),
       }
     );
-    await this.triggerPostSaveTriggers(candidate, config as AnyRecord);
-    await this.triggerPostSaveSyncTriggers(candidate, config as AnyRecord);
+    await this.runLoginPostSaveTriggers(candidate, config as AnyRecord, 'onUpdate');
     return this.resolveLinkedUserCandidate(candidate);
   }
 
@@ -305,8 +378,7 @@ export class AuthenticationAccounts {
       saved = (await this.input.repository.create('user', candidate)) as unknown as AnyRecord;
       postSubject = saved;
     }
-    await this.triggerPostSaveTriggers(postSubject, config, mode);
-    await this.triggerPostSaveSyncTriggers(postSubject, config, mode);
+    await this.runLoginPostSaveTriggers(postSubject, config, mode);
     return this.resolveLinkedUserCandidate(saved);
   }
 
