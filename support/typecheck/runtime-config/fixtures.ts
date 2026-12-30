@@ -169,26 +169,29 @@ export const invalidRelatedSelection: RelatedMetadataRequest = {
 };
 // @ts-expect-error Service reads require an identified caller and a real principal.
 export const invalidServiceContext: RelatedRecordReadContext = { audience: 'service' };
+
+function expectType<T>(_value: T): void {
+  // TypeScript checks assignability at the call site.
+}
+
 export function relatedSignatures(
   service: RecordsService,
   record: Readonly<RecordModel>,
   context: RelatedRecordReadContext
 ): void {
-  const resolved: Promise<RelatedMetadata> = service.resolveRelatedMetadata(record, context, relatedRequest);
-  const enriched: Promise<RecordModel> = service.enrichWithRelatedMetadata(record, context, relatedRequest);
-  const loaded: Promise<RecordModel> = service.getMetaWithRelatedMetadata(record.redboxOid, context, relatedRequest);
-  void [resolved, enriched, loaded];
+  expectType<Promise<RelatedMetadata>>(service.resolveRelatedMetadata(record, context, relatedRequest));
+  expectType<Promise<RecordModel>>(service.enrichWithRelatedMetadata(record, context, relatedRequest));
+  expectType<Promise<RecordModel>>(service.getMetaWithRelatedMetadata(record.redboxOid, context, relatedRequest));
 }
 
 export function relatedContextTypeChecks(
   brand: RelatedRecordReadContext['brand'],
   user: RelatedRecordReadContext['user']
 ): void {
-  const browser: RelatedRecordReadContext = { brand, user, audience: 'browser' };
-  const service: RelatedRecordReadContext = { brand, user, audience: 'service', serviceId: 'email' };
+  expectType<RelatedRecordReadContext>({ brand, user, audience: 'browser' });
+  expectType<RelatedRecordReadContext>({ brand, user, audience: 'service', serviceId: 'email' });
   // @ts-expect-error A service audience requires its calling service identity.
-  const missingService: RelatedRecordReadContext = { brand, user, audience: 'service' };
+  expectType<RelatedRecordReadContext>({ brand, user, audience: 'service' });
   // @ts-expect-error Browser contexts cannot claim a service identity.
-  const browserService: RelatedRecordReadContext = { brand, user, audience: 'browser', serviceId: 'email' };
-  void [browser, service, missingService, browserService];
+  expectType<RelatedRecordReadContext>({ brand, user, audience: 'browser', serviceId: 'email' });
 }

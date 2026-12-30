@@ -58,7 +58,7 @@ esac
   }
 }
 
-test('the test archive is verified before loading without registry access', () => {
+void test('the test archive is verified before loading without registry access', () => {
   for (const overrides of [{}, { DOCKER_USER: '' }, { DOCKER_PASS: '' }, { CIRCLE_BRANCH: 'develop' }]) {
     const result = run('publish', overrides);
     assert.equal(result.status, 0, result.stderr);
@@ -75,7 +75,7 @@ test('the test archive is verified before loading without registry access', () =
   }
 });
 
-test('corrupt, substituted or missing archives fail before Docker loads them', () => {
+void test('corrupt, substituted or missing archives fail before Docker loads them', () => {
   for (const overrides of [
     { ARCHIVE_CONTENT: `${content}corrupt` },
     { ARCHIVE_CONTENT: 'different-image' },
@@ -87,7 +87,7 @@ test('corrupt, substituted or missing archives fail before Docker loads them', (
   }
 });
 
-test('malformed/missing metadata fails before Docker, and failed producers remove stale metadata', () => {
+void test('malformed/missing metadata fails before Docker, and failed producers remove stale metadata', () => {
   for (const metadata of [undefined, '', 'invalid\n', `${id}\nextra\n`, `$(touch /tmp/unsafe)\n`]) {
     const result = run('receive', {}, metadata);
     assert.notEqual(result.status, 0);
@@ -98,18 +98,18 @@ test('malformed/missing metadata fails before Docker, and failed producers remov
   assert.equal(failed.metadata, undefined);
 });
 
-test('verified archives still require a successful Docker load', () => {
+void test('verified archives still require a successful Docker load', () => {
   assert.notEqual(run('receive', { FAIL_LOAD: 'true' }, `${id}\n`).status, 0);
 });
 
-test('handoff is independent of Docker manifest IDs and config annotations', () => {
+void test('handoff is independent of Docker manifest IDs and config annotations', () => {
   for (const PULLED_ID of ['<no value>', `sha256:${'b'.repeat(64)}`]) {
     const result = run('receive', { PULLED_ID }, `${id}\n`);
     assert.equal(result.status, 0, result.stderr);
   }
 });
 
-test('runtime images travel separately from the test archive and each other', () => {
+void test('runtime images travel separately from the test archive and each other', () => {
   for (const tag of ['runtime', 'runtime-pdfgen-test']) {
     const saved = run('publish', {}, undefined, tag);
     assert.equal(saved.status, 0, saved.stderr);
@@ -124,7 +124,7 @@ test('runtime images travel separately from the test archive and each other', ()
   }
   assert.notEqual(run('publish', {}, undefined, 'unknown').status, 0);
 });
-test('each workspace consumer verifies the archive and each producer persists the checksum', () => {
+void test('each workspace consumer verifies the archive and each producer persists the checksum', () => {
   const config = readFileSync(join(__dirname, '../../.circleci/config.yml'), 'utf8');
   assert.doesNotMatch(config, /docker (save|load) .*docker-images/);
   for (const [tag, consumers] of [

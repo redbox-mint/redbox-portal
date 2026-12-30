@@ -9,7 +9,7 @@ const { test } = require('node:test');
 
 const core = createRequire(path.resolve('packages/redbox-core/package.json'));
 
-test('glob preserves application patterns and stops filesystem work after cancellation', async t => {
+void test('glob preserves application patterns and stops filesystem work after cancellation', async t => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'redbox-glob-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   for (let i = 0; i < 16; i++) {
@@ -64,7 +64,7 @@ test('glob preserves application patterns and stops filesystem work after cancel
   }
 });
 
-test('minimatch preserves braces, hidden paths and extglobs', () => {
+void test('minimatch preserves braces, hidden paths and extglobs', () => {
   const { minimatch } = createRequire(createRequire(core.resolve('@fastify/static')).resolve('glob/package.json'))(
     'minimatch'
   );
@@ -74,7 +74,7 @@ test('minimatch preserves braces, hidden paths and extglobs', () => {
   assert.equal(minimatch('records/item.json', '**/!(*.yaml)'), true);
 });
 
-test('Mocha and coverage consumers preserve include and exclude discovery', () => {
+void test('Mocha and coverage consumers preserve include and exclude discovery', () => {
   for (const manifest of [
     'package.json',
     'packages/redbox-core/package.json',
@@ -118,7 +118,7 @@ test('Mocha and coverage consumers preserve include and exclude discovery', () =
   assert.equal(exclude.shouldInstrument(testFile), false);
 });
 
-test('WebDAV filtering preserves basename, braces, extglobs and hidden files', async () => {
+void test('WebDAV filtering preserves basename, braces, extglobs and hidden files', async () => {
   const response = await import(
     path.join(path.dirname(createRequire(core.resolve('@uppy/companion')).resolve('webdav')), 'response.js')
   );
@@ -129,7 +129,7 @@ test('WebDAV filtering preserves basename, braces, extglobs and hidden files', a
   assert.deepEqual(response.processGlobFilter(files, '@(item.json|draft.yaml)'), files.slice(0, 2));
 });
 
-test('TypeDoc expands nested entrypoints and excludes private files', async t => {
+void test('TypeDoc expands nested entrypoints and excludes private files', async t => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'redbox-typedoc-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   await mkdir(path.join(cwd, 'src/nested'), { recursive: true });

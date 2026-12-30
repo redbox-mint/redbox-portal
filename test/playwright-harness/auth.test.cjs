@@ -5,7 +5,7 @@ const { once } = require('node:events');
 const { request } = require('playwright');
 const { loginWithCsrf } = require('../../.tmp/playwright-harness/fixtures/auth.js');
 
-test('a fresh browser session supplies brand context before CSRF and login', async t => {
+void test('a fresh browser session supplies brand context before CSRF and login', async t => {
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');

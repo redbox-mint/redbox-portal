@@ -37,7 +37,8 @@ before(async () => {
   richType = metadataTypeName(contracts[1]);
   const recordsService = new Services.Records();
   const branding = {
-    getBrand: (name: string) => ({ ...caller.brand, name, id: name === 'default' ? 'brand-default' : 'brand-other' }),
+    getBrand: (name: string) =>
+      Object.assign({}, caller.brand, { name, id: name === 'default' ? 'brand-default' : 'brand-other' }),
     getAvailable: () => ['default', 'other'],
   };
   Object.assign(globalThis, {
@@ -151,7 +152,7 @@ async function request(method: string, route: string, token?: string, body?: unk
   return { status: response.status, body: text ? JSON.parse(text) : undefined, headers: response.headers };
 }
 
-test('dispatches Yoga through Sails with the existing API policy chain and bearer authentication', async () => {
+void test('dispatches Yoga through Sails with the existing API policy chain and bearer authentication', async () => {
   const start = reads;
   seenPolicies.length = 0;
   const response = await request('POST', '/default/rdmp/api/graphql', 'reader', {
@@ -165,7 +166,7 @@ test('dispatches Yoga through Sails with the existing API policy chain and beare
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
 });
 
-test('blocks unauthenticated and route-denied requests before storage access', async () => {
+void test('blocks unauthenticated and route-denied requests before storage access', async () => {
   for (const token of [undefined, 'route-denied']) {
     const start = reads;
     const response = await request('POST', '/default/rdmp/api/graphql', token, {
@@ -176,7 +177,7 @@ test('blocks unauthenticated and route-denied requests before storage access', a
   }
 });
 
-test('preserves record denial and brand isolation through GraphQL and projection HTTP routes', async () => {
+void test('preserves record denial and brand isolation through GraphQL and projection HTTP routes', async () => {
   const denied = await request('POST', '/default/rdmp/api/graphql', 'stranger', {
     query: '{ record(oid: "draft") { oid } }',
   });
@@ -190,7 +191,7 @@ test('preserves record denial and brand isolation through GraphQL and projection
   assert.equal((await request('GET', '/other/rdmp/api/record-metadata-projection/draft', 'reader')).status, 404);
 });
 
-test('preserves full default metadata and applies projection only when fields is supplied', async () => {
+void test('preserves full default metadata and applies projection only when fields is supplied', async () => {
   const start = reads;
   const full = await request('GET', '/default/rdmp/api/record-metadata-projection/draft', 'reader');
   assert.deepEqual(full.body, { data: record.metadata, meta: { oid: 'draft' } });
@@ -206,7 +207,7 @@ test('preserves full default metadata and applies projection only when fields is
   assert.equal(reads - start, 2);
 });
 
-test('bounds response size and rejects malformed projection input', async () => {
+void test('bounds response size and rejects malformed projection input', async () => {
   const original = record;
   record = { ...record, metadata: { ...record.metadata, title: 'x'.repeat(270_000) } };
   try {

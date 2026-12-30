@@ -11,7 +11,7 @@ const { createPortalRouter } = core('./dist/http/fastify/router.js');
 const { prepareNativeParsers } = core('./dist/http/fastify/parsers.js');
 const { StreamingMultipart } = core('./dist/http/integrations/multipart.js');
 
-test('Fastify parses compressed JSON, route captures and nested query values together', async t => {
+void test('Fastify parses compressed JSON, route captures and nested query values together', async t => {
   const app = createPortalRouter();
   t.after(() => app.close());
   prepareNativeParsers(app);
@@ -30,7 +30,7 @@ test('Fastify parses compressed JSON, route captures and nested query values tog
   assert.equal((await post(Buffer.from('truncated'))).statusCode, 400);
 });
 
-test('Fastify compression returns a readable gzip response', async t => {
+void test('Fastify compression returns a readable gzip response', async t => {
   const app = createPortalRouter();
   t.after(() => app.close());
   await app.register(core('@fastify/compress'), { threshold: 1 });
@@ -41,7 +41,7 @@ test('Fastify compression returns a readable gzip response', async t => {
   assert.equal(zlib.gunzipSync(response.rawPayload).toString(), content);
 });
 
-test('Busboy streams a binary upload and text field, then removes the staged file', async t => {
+void test('Busboy streams a binary upload and text field, then removes the staged file', async t => {
   const files = new Map();
   const multipart = new StreamingMultipart(
     {
@@ -76,7 +76,7 @@ test('Busboy streams a binary upload and text field, then removes the staged fil
   assert.equal(files.size, 0);
 });
 
-test('WebSocket fragments preserve UTF-8 content across message boundaries', async t => {
+void test('WebSocket fragments preserve UTF-8 content across message boundaries', async t => {
   const { WebSocket, WebSocketServer } = core('ws');
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   t.after(() => {

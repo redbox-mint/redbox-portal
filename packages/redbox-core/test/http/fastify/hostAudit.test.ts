@@ -240,8 +240,8 @@ describe('FM-043 Express closure controls', function () {
       name: 'consumer',
       lockfileVersion: 3,
       packages: {
-        '': { name: 'consumer', dependencies: { '@uppy/companion': '7.1.1' } },
-        'node_modules/@uppy/companion': { version: '7.1.1', dependencies: { express: '5.3.0' } },
+        '': { name: 'consumer', dependencies: { '@uppy/companion': '7.3.0' } },
+        'node_modules/@uppy/companion': { version: '7.3.0', dependencies: { express: '5.3.0' } },
         'node_modules/express': { version: '5.3.0' },
       },
     };
@@ -253,7 +253,7 @@ describe('FM-043 Express closure controls', function () {
     for (const dependencies of [{ '@fastify/express': { version: '4.0.0' } }, { express: { version: '99.0.0' } }])
       assert(
         audit.graphProblems(
-          { name: 'server', dependencies: { '@uppy/companion': { version: '7.1.1', dependencies } } },
+          { name: 'server', dependencies: { '@uppy/companion': { version: '7.3.0', dependencies } } },
           'npm ls'
         ).violations.length
       );
@@ -326,14 +326,14 @@ describe('physical Companion containment controls', () => {
       return target;
     };
     try {
-      install('packages/redbox-core', '@researchdatabox/redbox-core', '1.0.0', { '@uppy/companion': '7.1.1' });
-      const provider = install('node_modules/@uppy/companion', '@uppy/companion', '7.1.1', {
+      install('packages/redbox-core', '@researchdatabox/redbox-core', '1.0.0', { '@uppy/companion': '7.3.0' });
+      const provider = install('node_modules/@uppy/companion', '@uppy/companion', '7.3.0', {
         '@types/express': '5.0.6',
       });
       const types = install('node_modules/@types/express', '@types/express', '5.0.6', {
-        '@types/express-serve-static-core': '5.1.1',
+        '@types/express-serve-static-core': '5.1.5',
       });
-      install('node_modules/@types/express-serve-static-core', '@types/express-serve-static-core', '5.1.1');
+      install('node_modules/@types/express-serve-static-core', '@types/express-serve-static-core', '5.1.5');
       writeFileSync(path.join(types, 'index.d.ts'), "import type * as core from 'express-serve-static-core';");
       writeFileSync(path.join(provider, 'index.d.ts'), "import type * as core from 'express-serve-static-core';");
       assert.deepEqual(audit.auditRuntimeFilesystem(directory, directory).violations, []);
@@ -363,12 +363,12 @@ describe('physical Companion containment controls', () => {
       ['@fastify/view', '12.0.1', ['benchmark/express.js']],
       [
         '@uppy/companion',
-        '7.1.1',
+        '7.3.0',
         ['dist/server/controllers/googlePicker.d.ts', 'dist/server/controllers/url.d.ts', 'dist/standalone/index.d.ts'],
       ],
       ['express-interceptor', '1.2.0', ['examples/json.js', 'test/issue35.js']],
       ['light-my-request', '6.8.0', ['test/index.test.js']],
-      ['openid-client', '6.8.8', ['build/passport.js', 'build/passport.js.map', 'build/passport.d.ts']],
+      ['openid-client', '6.9.1', ['build/passport.js', 'build/passport.js.map', 'build/passport.d.ts']],
     ];
     try {
       for (const [name, version, files] of rows) {
@@ -427,10 +427,10 @@ describe('physical Companion containment controls', () => {
     };
     try {
       writePackage('packages/redbox-core', '@researchdatabox/redbox-core', '1.0.0', {
-        '@uppy/companion': '7.1.1',
+        '@uppy/companion': '7.3.0',
         express: '5.3.0',
       });
-      const provider = writePackage('node_modules/@uppy/companion', '@uppy/companion', '7.1.1', { express: '5.3.0' });
+      const provider = writePackage('node_modules/@uppy/companion', '@uppy/companion', '7.3.0', { express: '5.3.0' });
       writePackage('node_modules/express', 'express', '5.3.0');
       writeFileSync(path.join(provider, 'index.js'), "module.exports = require('express');");
       assert.deepEqual(audit.auditRuntimeFilesystem(directory, directory).violations, []);

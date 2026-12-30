@@ -16,7 +16,7 @@ async function waitForRender(mount, expected) {
   }
 }
 
-test('served ReDoc bundle uses the installed DOMPurify and renders API descriptions', async () => {
+void test('served ReDoc bundle uses the installed DOMPurify and renders API descriptions', async () => {
   const { JSDOM } = core('jsdom');
   const bundle = fs.readFileSync(path.resolve('.tmp/public/default/default/js/redoc.standalone.js'), 'utf8');
   assert.ok(bundle.includes(core('dompurify').version), 'bundle uses the installed DOMPurify version');
@@ -126,7 +126,7 @@ test('served ReDoc bundle uses the installed DOMPurify and renders API descripti
   }
 });
 
-test('ReDoc wrapper reuses roots and cancels deferred hydration during teardown', async () => {
+void test('ReDoc wrapper reuses roots and cancels deferred hydration during teardown', async () => {
   const vm = require('node:vm');
   const sourcePath = path.resolve('packages/redbox-dev-tools/config/webpack/redoc-standalone.cjs');
   const source = fs.readFileSync(sourcePath, 'utf8');

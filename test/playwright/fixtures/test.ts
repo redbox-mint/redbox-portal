@@ -39,9 +39,7 @@ export const test = base.extend<Fixtures>({
     },
     { auto: true },
   ],
-  adminPage: async ({ page, diagnostics, adminCsrfToken }, use) => {
-    void diagnostics;
-    void adminCsrfToken;
+  adminPage: async ({ page, diagnostics: _diagnostics, adminCsrfToken: _adminCsrfToken }, use) => {
     await assertAuthenticated(page);
     await use(page);
   },

@@ -8,7 +8,7 @@ const { test } = require('node:test');
 
 for (const name of ['redbox-core', 'raido', 'rva-registry', 'redbox-dev-tools']) {
   const consumer = createRequire(path.resolve('packages', name, 'package.json'));
-  test(name + ' follows an Axios redirect and honours the configured redirect limit', async t => {
+  void test(name + ' follows an Axios redirect and honours the configured redirect limit', async t => {
     const server = http.createServer((request, response) => {
       if (request.url === '/record') response.writeHead(302, { location: '/data?name=Ren%C3%A9e' });
       else {
@@ -40,7 +40,7 @@ for (const name of ['redbox-core', 'raido', 'rva-registry', 'redbox-dev-tools'])
 
 const core = createRequire(path.resolve('packages/redbox-core/package.json'));
 
-test('Axios multipart form data round-trips text and file bytes through the web platform', async () => {
+void test('Axios multipart form data round-trips text and file bytes through the web platform', async () => {
   const axios = core('axios');
   const FormData = createRequire(core.resolve('axios'))('form-data');
   const form = axios.toFormData({ title: 'Résumé' }, new FormData());
@@ -52,7 +52,7 @@ test('Axios multipart form data round-trips text and file bytes through the web 
   assert.deepEqual(await buffer(parsed.get('file').stream()), bytes);
 });
 
-test('Handlebars preserves escaped titles in compiled and precompiled templates', () => {
+void test('Handlebars preserves escaped titles in compiled and precompiled templates', () => {
   const h = core('handlebars');
   const source = '{{#each records}}<p>{{title}}</p>{{/each}}';
   const records = [{ title: 'Lovelace & Co.' }, { title: '<Archive>' }];
@@ -62,7 +62,7 @@ test('Handlebars preserves escaped titles in compiled and precompiled templates'
   assert.equal(h.template(spec)({ records }), expected);
 });
 
-test('qs round-trips nested filters, duplicate values and Unicode', () => {
+void test('qs round-trips nested filters, duplicate values and Unicode', () => {
   const qs = core('qs');
   const filter = { filter: { fields: ['Résumé', 'R&D'] }, page: '2' };
   assert.deepEqual(qs.parse(qs.stringify(filter, { arrayFormat: 'repeat' })), filter);

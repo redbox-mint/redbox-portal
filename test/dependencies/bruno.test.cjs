@@ -13,7 +13,7 @@ const bruno = createRequire(path.resolve('test/bruno/package.json'));
 const cli = createRequire(bruno.resolve('@usebruno/cli/package.json'));
 const requests = createRequire(cli.resolve('@usebruno/requests/package.json'));
 
-test('Bruno CSV loader preserves quoted values, BOM, Unicode and empty lines', async () => {
+void test('Bruno CSV loader preserves quoted values, BOM, Unicode and empty lines', async () => {
   const { parseCSV } = cli('./src/utils/filesystem.js');
   assert.deepEqual(await parseCSV('\uFEFFname,note\n"Ada, Lovelace","a ""quote"""\n\nÉmile,hello\n'), [
     { name: 'Ada, Lovelace', note: 'a "quote"' },
@@ -23,7 +23,7 @@ test('Bruno CSV loader preserves quoted values, BOM, Unicode and empty lines', a
 
 const field = (name, type, extra = {}) => ({ name, type, ...extra });
 
-test('Bruno gRPC sample generation retains Faker scalar, nested and repeated data', async () => {
+void test('Bruno gRPC sample generation retains Faker scalar, nested and repeated data', async () => {
   const { generateGrpcSampleMessage } = await import(
     pathToFileURL(requests.resolve('./src/grpc/grpcMessageGenerator.js'))
   );
@@ -59,7 +59,7 @@ test('Bruno gRPC sample generation retains Faker scalar, nested and repeated dat
   assert.equal(typeof value.children[0].name, 'string');
 });
 
-test('Bruno CLI executes a real collection with CSV iterations and assertions', async () => {
+void test('Bruno CLI executes a real collection with CSV iterations and assertions', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'redbox-bruno-'));
   const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
@@ -133,7 +133,7 @@ tests {
   }
 });
 
-test('Bruno parses YAML environments and preserves Unicode variables', () => {
+void test('Bruno parses YAML environments and preserves Unicode variables', () => {
   const { parseEnvironment } = bruno('@usebruno/filestore');
   const env = parseEnvironment('name: local\nvariables:\n  - name: label\n    value: Résumé\n', { format: 'yml' });
   assert.equal(env.name, 'local');

@@ -7,7 +7,7 @@ const angular = createRequire(path.resolve('angular/package.json'));
 const core = createRequire(path.resolve('packages/redbox-core/package.json'));
 const tools = createRequire(path.resolve('packages/redbox-dev-tools/package.json'));
 
-test('webpack and Mocha serializers preserve dates, regular expressions and Unicode text', () => {
+void test('webpack and Mocha serializers preserve dates, regular expressions and Unicode text', () => {
   for (const client of [
     root,
     createRequire(tools.resolve('copy-webpack-plugin')),
@@ -23,7 +23,7 @@ test('webpack and Mocha serializers preserve dates, regular expressions and Unic
   }
 });
 
-test('core YAML readers preserve aliases and ordered lists', () => {
+void test('core YAML readers preserve aliases and ordered lists', () => {
   const contents = 'defaults: &fields [title, author]\ncolumns: *fields\n';
   for (const parse of [core('yaml').parse, core('js-yaml').load]) {
     const data = parse(contents);
@@ -32,7 +32,7 @@ test('core YAML readers preserve aliases and ordered lists', () => {
   }
 });
 
-test('the CSS optimiser preserves the SVG view box and path', () => {
+void test('the CSS optimiser preserves the SVG view box and path', () => {
   const postcss = createRequire(tools.resolve('postcss-svgo'));
   const { optimize } = postcss('svgo');
   const { data } = optimize('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M0 0L10 10"/></svg>');
@@ -40,8 +40,8 @@ test('the CSS optimiser preserves the SVG view box and path', () => {
   assert.match(data, /<path d="/);
 });
 
-for (const [name, consumer] of [['portal', root], ['core', core]]) {
-  test(`${name}: ExcelJS can stream a workbook through unzipper`, async () => {
+for (const [name, consumer] of Object.entries({ portal: root, core })) {
+  void test(`${name}: ExcelJS can stream a workbook through unzipper`, async () => {
     const { Readable } = require('node:stream');
     const ExcelJS = consumer('exceljs');
     const workbook = new ExcelJS.Workbook();
@@ -55,12 +55,12 @@ for (const [name, consumer] of [['portal', root], ['core', core]]) {
   });
 }
 
-test('Angular critical CSS keeps matching selectors and drops unused rules', async () => {
+void test('Angular critical CSS keeps matching selectors and drops unused rules', async () => {
   const Beasties = angular('beasties');
   const processor = new Beasties({ logLevel: 'silent' });
   const result = await processor.process(
     '<html><head><style>main > .title {color:blue} .unused {color:red}</style></head>' +
-    '<body><main><h1 class="title">Record</h1></main></body></html>'
+      '<body><main><h1 class="title">Record</h1></main></body></html>'
   );
   assert.match(result, /color:\s*blue/);
   assert.doesNotMatch(result, /\.unused/);

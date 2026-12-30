@@ -23,7 +23,7 @@ function check(tests, url = 'mongodb://127.0.0.1') {
   );
 }
 const target = 'Atomic Figshare source intent and guarded record writes';
-test('a passing unrelated suite cannot hide missing or skipped storage tests', () => {
+void test('a passing unrelated suite cannot hide missing or skipped storage tests', () => {
   const unrelated = ['A different integration', 'passed'];
   assert.match(check([unrelated]).stderr, /Missing required suite/);
   for (const state of ['pending', 'failed', undefined]) {
