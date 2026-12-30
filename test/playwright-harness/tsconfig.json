@@ -12,6 +12,7 @@
     "../playwright/fixtures/auth.ts",
     "../playwright/fixtures/diagnostics.ts",
     "../playwright/fixtures/resources.ts",
+    "../playwright/helpers/configuration-fallback.ts",
     "../playwright/helpers/response-gate.ts"
   ]
 }

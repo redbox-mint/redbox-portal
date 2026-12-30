@@ -40,7 +40,16 @@ export const fontStylesheetUrls = new Set([
   'https://fonts.googleapis.com/css?family=Open+Sans:400italic,600',
 ]);
 
+export const redocLogoUrl = 'https://cdn.redoc.ly/redoc/logo-mini-full.svg';
+export const stubbedExternalAssetUrls = new Set([...fontStylesheetUrls, redocLogoUrl]);
+
 export async function installExternalAssetStubs(context: BrowserContext): Promise<void> {
+  await context.route(redocLogoUrl, route =>
+    route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="#646cff"/></svg>',
+    })
+  );
   await context.route(
     url => fontStylesheetUrls.has(url.href),
     async route => {
