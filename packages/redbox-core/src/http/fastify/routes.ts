@@ -445,26 +445,42 @@ function checkOverlaps(
       fail('host', 'invalid route precedence declaration (method-scoped overrides are unsupported): ' + override.name);
     overrideNames.add(override.name);
   }
-  const owners = [...new Set(bindings.map(binding => binding.route))];
+  // Keep source order and identity, but group optional paths and methods only
+  // once instead of scanning every binding for every pair of declarations.
+  const owners = [...Map.groupBy(bindings, binding => binding.route)].map(([route, group]) => ({
+    name: route.declaration.name,
+    methods: [...new Set(group.map(binding => binding.method))],
+    paths: [...new Set(group.map(binding => binding.path))].map(path => ({
+      path,
+      literals:
+        path.template
+          ?.toLowerCase()
+          .split('/')
+          .map(part => (part.startsWith(':') || part.includes('*') ? '' : part)) ?? [],
+    })),
+  }));
   const overlaps: RouteOverlap[] = [];
   const unresolved: string[] = [];
   for (let index = 0; index < owners.length; index++) {
     const first = owners[index];
-    for (const second of owners.slice(index + 1)) {
-      const firstBindings = bindings.filter(binding => binding.route === first);
-      const secondBindings = bindings.filter(binding => binding.route === second);
+    for (let other = index + 1; other < owners.length; other++) {
+      const second = owners[other];
       let witness: string | undefined;
-      for (const a of new Set(firstBindings.map(binding => binding.path))) {
-        for (const b of new Set(secondBindings.map(binding => binding.path))) {
-          witness = overlapWitnesses(a.template ?? a.url, b.template ?? b.url).find(
-            url => findRoute(probeFor(a), 'GET', url) && findRoute(probeFor(b), 'GET', url)
+      for (const a of first.paths) {
+        for (const b of second.paths) {
+          // Translated alternatives have only terminal wildcards. Unequal
+          // fixed segments cannot match, even with case-insensitive routing.
+          // All other pairs still go through both native routers.
+          if (a.literals.some((part, i) => part && b.literals[i] && part !== b.literals[i])) continue;
+          witness = overlapWitnesses(a.path.template ?? a.path.url, b.path.template ?? b.path.url).find(
+            url => findRoute(probeFor(a.path), 'GET', url) && findRoute(probeFor(b.path), 'GET', url)
           );
           if (witness) break;
         }
         if (witness) break;
       }
       if (!witness) continue;
-      const pair = [first.declaration.name, second.declaration.name];
+      const pair = [first.name, second.name];
       const overrides = precedence.filter(override => pair.includes(override.winner) && pair.includes(override.over));
       if (overrides.length > 1) fail('host', 'conflicting route precedence declarations: ' + pair.join(' / '));
       if (!overrides.length)
@@ -473,8 +489,8 @@ function checkOverlaps(
         first: pair[0],
         second: pair[1],
         witness,
-        firstMethods: [...new Set(firstBindings.map(binding => binding.method))],
-        secondMethods: [...new Set(secondBindings.map(binding => binding.method))],
+        firstMethods: first.methods,
+        secondMethods: second.methods,
         ...(overrides[0] ? { precedence: overrides[0] } : {}),
       });
     }

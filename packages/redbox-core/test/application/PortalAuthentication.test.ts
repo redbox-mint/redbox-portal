@@ -230,11 +230,18 @@ async function callbackFixture(denied: boolean) {
         const configs = portal.data.reference.appConfigs.get();
         const get = configs.getAppConfigurationForBrand.bind(configs);
         const override = sinon.stub(configs, 'getAppConfigurationForBrand').callsFake(name => {
-          selected.push(name);
+          // Scheduled SIEM delivery reads every brand's configuration. Observe
+          // only reads of the settings used to authenticate a callback.
           return {
             ...get(name),
-            auth: hydrated,
-            authorizedDomainsEmails: denied ? { enabled: true, domainsAaf: ['allowed.invalid'] } : {},
+            get auth() {
+              selected.push(name);
+              return hydrated;
+            },
+            get authorizedDomainsEmails() {
+              selected.push(name);
+              return denied ? { enabled: true, domainsAaf: ['allowed.invalid'] } : {};
+            },
           } as never;
         });
         restoreConfig = () => override.restore();
@@ -292,6 +299,7 @@ async function callbackFixture(denied: boolean) {
   return {
     ...f,
     selected,
+    authenticateAaf: sandbox.spy(f.data.accounts.get(), 'authenticateAaf'),
     async close() {
       restoreConfig();
       await f.close();
@@ -355,11 +363,12 @@ describe('validated AAF callback context in production composition', function ()
         const users = await f.client.db().collection('user').find({ type: 'aaf' }).toArray();
         if (source === 'invalid') {
           assert.equal(users.length, 0);
-          // Config is also read by CSRF/branding. No callback account lookup is permitted.
+          assert.equal(f.authenticateAaf.callCount, 0);
           assert.equal(f.selected.filter(name => name === 'other').length, 0);
         } else {
           assert.equal(users.length, 1);
-          const account = f.data.accounts.get();
+          assert.equal(f.authenticateAaf.callCount, 1);
+          assert.equal(f.authenticateAaf.firstCall.args[0].name, 'other');
           const repository = identityPersistence.getIdentityRepositories(f.owner);
           const user = await repository.one('user', { username: users[0].username }, { populate: ['roles'] });
           assert(user);

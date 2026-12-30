@@ -301,6 +301,16 @@ export async function resolvePortalInstallation(
     input.declarations.some(route => route.controller === recordController.name) &&
     !readTargets.has(recordController.name) &&
     !mutationTargets.has(recordController.name);
+  // Route identity includes path validation and canonicalization. Resolve it
+  // once per declaration when selecting CSRF policies for the installation.
+  const routeNames = (routes: readonly { method: string; path: string }[]) =>
+    new Set(routes.map(route => coreRouteName(route.method, route.path)));
+  const uploadNames = routeNames(uploadDeclarations);
+  const brandingUploadNames = routeNames(brandingUploadRoutes);
+  const integrationNames = routeNames(integrationDeclarations);
+  const mutationNames = routeNames(mutationDeclarations);
+  const identityNames = routeNames(identityAdministrationDeclarations);
+  const postReadNames = routeNames(recordQueryReadDeclarations.filter(read => read.method === 'post'));
   const coreRoutes = [
     ...apiRouteRegistrations({
       declarations: [
@@ -318,9 +328,8 @@ export async function resolvePortalInstallation(
       provider: '@researchdatabox/redbox-core',
     } satisfies ProductionApiRouteOptions).map(route => ({
       ...route,
-      effectiveCsrf: uploadDeclarations.some(item => route.declaration.name === coreRouteName(item.method, item.path))
-        ? brandingUploadRoutes.some(item => route.declaration.name === coreRouteName(item.method, item.path)) &&
-          route.declaration.path.includes('/app/')
+      effectiveCsrf: uploadNames.has(route.declaration.name)
+        ? brandingUploadNames.has(route.declaration.name) && route.declaration.path.includes('/app/')
           ? 'protect'
           : 'apiProtect'
         : (route.declaration.api?.controller === updateMetaRoute.controller &&
@@ -329,19 +338,17 @@ export async function resolvePortalInstallation(
               route.declaration.api?.controller === progressSocketGrantRoute.controller &&
               route.declaration.method !== 'get')
           ? 'apiProtect'
-          : integrationDeclarations.some(item => route.declaration.name === coreRouteName(item.method, item.path))
+          : integrationNames.has(route.declaration.name)
             ? route.declaration.method === 'get'
               ? 'none'
               : route.declaration.path.includes('/api/')
                 ? 'apiProtect'
                 : 'protect'
-            : mutationDeclarations.some(write => route.declaration.name === coreRouteName(write.method, write.path))
+            : mutationNames.has(route.declaration.name)
               ? route.declaration.path.includes('/api/')
                 ? 'apiProtect'
                 : 'protect'
-              : identityAdministrationDeclarations.some(
-                    identity => route.declaration.name === coreRouteName(identity.method, identity.path)
-                  )
+              : identityNames.has(route.declaration.name)
                 ? route.declaration.controller === 'webservice/AdminController'
                   ? route.declaration.action === 'getAppConfig'
                     ? 'none'
@@ -351,9 +358,7 @@ export async function resolvePortalInstallation(
                     : route.declaration.path.includes('/api/')
                       ? 'apiProtect'
                       : 'protect'
-                : recordQueryReadDeclarations.some(
-                      read => read.method === 'post' && route.declaration.name === coreRouteName(read.method, read.path)
-                    )
+                : postReadNames.has(route.declaration.name)
                   ? route.declaration.path.includes('/api/')
                     ? 'apiProtect'
                     : 'protect'

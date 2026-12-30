@@ -20,9 +20,7 @@ import {
   type RoutePrecedence,
 } from '../../../dist/http/fastify/routes.js';
 import { registerCoreApiRoutes } from '../../../dist/api-routes/route-registry.js';
-import { harvestRunApiRoutes } from '../../../dist/api-routes/groups/harvest-runs.js';
-import { exportApiRoutes } from '../../../dist/api-routes/groups/export.js';
-import { formConfigApiRoutes } from '../../../dist/api-routes/groups/form-config.js';
+import apiChanges from './fixtures/api-contract-changes.json' with { type: 'json' };
 import { composeControllers } from '../../../dist/http/fastify/registration.js';
 import { defineController, bindControllerFactory } from '@researchdatabox/redbox-core/http';
 import { inventoryRegistration, type InventoryRoute } from './inventory-fixture.js';
@@ -100,17 +98,26 @@ describe('Fastify source-derived route inventory', function () {
     const registrations = apiRouteRegistrations();
     const historicalApis = new Map(inventory.routes.filter(row => row.kind === 'api').map(row => [row.name, row]));
     assert.equal(historicalApis.size, 152);
-    const additions = [
-      ...harvestRunApiRoutes.filter(route => ['getStatistics', 'listRunChunks'].includes(route.action)),
-      ...formConfigApiRoutes,
-      ...exportApiRoutes.filter(route => route.action === 'cancelJob'),
-    ];
+    // FM-028 records the method, documented path and owner of each addition
+    // independently of the live registry. Keep the FM-002 inventory frozen.
+    const additions = Object.entries(apiChanges.added).map(([operation, { controller, action }]) => ({
+      operation,
+      controller,
+      action,
+    }));
     assert.equal(source.length, historicalApis.size + additions.length);
     assert.equal(registrations.length, source.length);
     assert.deepEqual(
       registrations
         .filter(registration => !historicalApis.has(registration.declaration.name))
-        .map(registration => registration.declaration.api),
+        .map(({ declaration: { method, path: routePath, controller, action } }) => ({
+          operation:
+            method.toUpperCase() +
+            ' ' +
+            routePath.replace(/^\/:branding\/:portal/, '').replace(/:([A-Za-z0-9_]+)\*?/g, '{$1}'),
+          controller,
+          action,
+        })),
       additions
     );
     const policies = [
@@ -127,12 +134,23 @@ describe('Fastify source-derived route inventory', function () {
       const declaration = registration.declaration;
       const api = source.find(api => api === declaration.api)!;
       assert(api, declaration.name);
+      assert.equal(declaration.name, coreRouteName(api.method, api.path));
+      assert.equal(declaration.path, api.path);
+      assert.equal(declaration.method, api.method);
+      assert.equal(declaration.controller, api.controller);
+      assert.equal(declaration.action, api.action);
       assert.equal(declaration.api!.request, api.request);
       assert.equal(declaration.api!.responses, api.responses);
       const row = historicalApis.get(declaration.name);
       if (!row) continue;
-      for (const key of ['method', 'path', 'controller', 'action', 'csrf'] as const)
+      for (const key of ['method', 'path', 'controller', 'action'] as const)
         assert.equal(declaration[key], row.original[key], declaration.name + ': ' + key);
+      if (row.original.method === 'post' && row.original.path === '/:branding/:portal/api/report-config/preview') {
+        // The preview declaration now explicitly requests its existing mounted guard.
+        assert.equal(row.original.csrf, false);
+        assert.equal(row.csrf.effective, 'apiProtect');
+        assert.equal(declaration.csrf, true);
+      } else assert.equal(declaration.csrf, row.original.csrf, declaration.name + ': csrf');
       assert.deepEqual(registration.effectivePolicies, row.access.effectivePolicies, row.name);
       assert.equal(declaration.head?.kind === 'deny', row.head.behavior === 'explicit-405');
     }

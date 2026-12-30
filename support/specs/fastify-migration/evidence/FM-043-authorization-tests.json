@@ -36,7 +36,7 @@
     "packages/redbox-core/src/http/actions/vocabularyAdministration.ts": "451ddad72618b609956a0b53901bbced114da304c5f58f7dd4edb9d9bd53b527",
     "packages/redbox-core/src/http/actions/vocabularyIntegrations.ts": "b4b708af704a2541f8493f1fc470c8bc9dadfb001f13ca72eebc94d60b7f00b0",
     "packages/redbox-core/src/http/fastify/assetCookies.ts": "0d5f692761a54910e34b5b27bfc4f80a509d774f5fd104280b88ed977e8f1e4b",
-    "packages/redbox-core/src/http/fastify/assets.ts": "c48cfaa8b586efc8bccb341d4d1dd586136ae0d44d48a61673eb7009fc3ea259",
+    "packages/redbox-core/src/http/fastify/assets.ts": "40e454ba8894199b8dc2c29c47344c12efe6b48d9d1ef2aba3431aa2f6744d6a",
     "packages/redbox-core/src/http/fastify/authentication.ts": "14a5d59736dedc4366c0bb59fc3d7c8d8c1a0dd3d2bc50439186e882abe4153a",
     "packages/redbox-core/src/http/fastify/brandingUploads.ts": "c05ba28508d35147d89dcbdeb75e287390d456a16e51b4f0984aa452869f5af7",
     "packages/redbox-core/src/http/fastify/composition.ts": "65de91b9dfb3ad66ebf315898920fdc8a3f18ab9be446253e0f2beeaf48fd394",
@@ -67,12 +67,13 @@
     "packages/redbox-core/src/http/fastify/registration.ts": "6e3898a931f11942f1c53918636bd6592001ced2e96848033e23709bd4ee1cc6",
     "packages/redbox-core/src/http/fastify/registry.ts": "7db67a2b0504ea921abb75a5c73ee062b2d5c0e2033aa042b7677f887f77bb60",
     "packages/redbox-core/src/http/fastify/requestOwnership.ts": "69aee3e251cda2247af4da8dfca4294f3bd9b98bc8e1a502ea16d1985d6d3f3d",
+    "packages/redbox-core/src/http/fastify/responseCompression.ts": "45b3e8c9618294d735c5b047020dba2662e4f785f96104a2d6de558ea0ebe578",
     "packages/redbox-core/src/http/fastify/responses.ts": "24bbe85f9c00434e50870ef0e865dfba8677a2e0b4d1dcde8e96be7671c80672",
-    "packages/redbox-core/src/http/fastify/resumableUploads.ts": "306c0b564a06a539a0745a306063f04a5261f67a23492cc1d3146b4bfce78a19",
+    "packages/redbox-core/src/http/fastify/resumableUploads.ts": "0623b55006d6fed7ce1bf1703e13d1f8bc5bba5ebf836eca70af86e8fc2ca9f5",
     "packages/redbox-core/src/http/fastify/routeFormSession.ts": "df2d4df33af400e901c4de0eb8d676ef69a9f9298647a541e540c1fc360a35c8",
     "packages/redbox-core/src/http/fastify/routePlugins.ts": "09fee7e84f4942e1e28d15c6ddaed254e427c44779045aa9e6af86b3ed737144",
     "packages/redbox-core/src/http/fastify/router.ts": "9d775a9fdc6acd5683a14438e5b6e1081ba2feeb19fcb302e02edc02b66076c0",
-    "packages/redbox-core/src/http/fastify/routes.ts": "f4b07e3eecb58bb2249e0d2cad461c7ba161e02f5ca16cdf6cdea94bbb67a735",
+    "packages/redbox-core/src/http/fastify/routes.ts": "3f4b34b93329bd7c87ce8c05a3abdbcbcaef83c85da7b807f1f30b290d036db3",
     "packages/redbox-core/src/http/fastify/session.ts": "9362379b52dcfd3e41c0553514fc23cee7a4f405f2a058122c8a2b4ed0a31174",
     "packages/redbox-core/src/http/fastify/staticOwnership.ts": "a43ea2d123e0ce968ed068927b145b88c1b964c97a9af11acfe6343fde39d5b0",
     "packages/redbox-core/src/http/fastify/targetNames.ts": "ee8bebee4ae25cfc433dd1bd53d7fea0dc0212f63cf96599061374e3b2b615ad",
@@ -7184,6 +7185,18 @@
           "asserts": "Foreign, null and missing Origin each receive 403 on polling and upgrade, before any grant or room changes. Canonical Origin grants access, authenticates, subscribes and upgrades on the same listener."
         }
       ]
+    },
+    "bd9859f663ff2544": {
+      "outOfScope": "Selects identity or compressed transfer of an already authorised public response. The payload and access decision are unchanged."
+    },
+    "48f1739ee5dbb3ce": {
+      "outOfScope": "A cookie or authorization header disables compression on a non-static response. It never grants or refuses access."
+    },
+    "11029cf4cd082a88": {
+      "outOfScope": "Removes range support after selecting a compressed representation. The action and body are already determined."
+    },
+    "fdfd8a049bdf3682": {
+      "outOfScope": "Removes the original length when compressing the response. There is no change in access or visible fields."
     }
   }
 }
