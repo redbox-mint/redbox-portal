@@ -637,6 +637,14 @@
         "skipOnVariables": { "type": "boolean" },
         "returnEmptyString": { "type": "boolean" },
         "ns": { "type": "array", "items": { "type": "string" } },
+        "defaultNS": {
+          "description": "Passed through to i18next, including namespace lists and false.",
+          "anyOf": [
+            { "type": "array", "items": { "type": "string" } },
+            { "const": false, "type": "boolean" },
+            { "type": "string" }
+          ]
+        },
         "detection": { "$ref": "#/definitions/I18nDetectionConfig" }
       },
       "required": [
@@ -779,10 +787,31 @@
     "SolrPreIndexConfig": {
       "type": "object",
       "properties": {
+        "template": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "source": { "type": "string" },
+              "dest": { "type": "string" },
+              "template": { "type": "string" }
+            },
+            "required": ["template"]
+          }
+        },
+        "jsonString": { "type": "array", "items": { "$ref": "#/definitions/SolrPreIndexJsonStringConfig" } },
         "move": { "type": "array", "items": { "$ref": "#/definitions/SolrPreIndexMoveConfig" } },
         "copy": { "type": "array", "items": { "$ref": "#/definitions/SolrPreIndexCopyConfig" } },
         "flatten": { "$ref": "#/definitions/SolrPreIndexFlattenConfig" }
       }
+    },
+    "SolrPreIndexJsonStringConfig": {
+      "type": "object",
+      "properties": {
+        "source": { "type": "string" },
+        "dest": { "description": "Destination path. Defaults to the source path when omitted.", "type": "string" }
+      },
+      "required": ["source"]
     },
     "SolrPreIndexMoveConfig": {
       "type": "object",
@@ -994,6 +1023,7 @@
     "BrandAuthAafConfig": {
       "type": "object",
       "properties": {
+        "loginUrl": { "description": "AAF authentication request URL rendered by the login page.", "type": "string" },
         "defaultRole": { "type": "string" },
         "attributesField": { "type": "string" },
         "usernameField": { "type": "string" },
@@ -1017,6 +1047,19 @@
         "defaultRole": { "type": "string" },
         "postLoginRedir": { "type": "string" },
         "claimMappings": { "$ref": "#/definitions/Record%3Cstring%2Cstring%3E" },
+        "userInfoSource": {
+          "description": "Use tokenset_claims to read identity claims directly from the token set.",
+          "type": "string"
+        },
+        "claimMappingOptions": {
+          "type": "object",
+          "properties": {
+            "usernameToLowercase": {
+              "description": "Lowercase the mapped username before looking up or creating the user.",
+              "type": "boolean"
+            }
+          }
+        },
         "opts": {
           "type": "object",
           "properties": {
@@ -1041,7 +1084,19 @@
               },
               "required": ["client_id"]
             },
-            "params": { "type": "object", "properties": { "scope": { "type": "string" } } }
+            "params": {
+              "type": "object",
+              "properties": {
+                "claims": {
+                  "type": "object",
+                  "properties": {
+                    "userinfo": { "$ref": "#/definitions/Record%3Cstring%2CBrandOidcClaimRequest%7Cnull%3E" },
+                    "id_token": { "$ref": "#/definitions/Record%3Cstring%2CBrandOidcClaimRequest%7Cnull%3E" }
+                  }
+                },
+                "scope": { "type": "string" }
+              }
+            }
           },
           "required": ["client", "issuer"]
         },
@@ -1053,6 +1108,7 @@
       },
       "required": ["opts"]
     },
+    "Record<string,BrandOidcClaimRequest|null>": { "type": "object" },
     "BrandingMenuConfig": {
       "type": "object",
       "properties": {

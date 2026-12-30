@@ -29,12 +29,20 @@ export interface BrandAuthLocalConfig extends UserPostHookConfig {
 }
 
 export interface BrandAuthAafConfig extends UserPostHookConfig {
+  /** AAF authentication request URL rendered by the login page. */
+  loginUrl?: string;
   defaultRole: string;
   attributesField: string;
   usernameField: string;
   postLoginRedir: string;
   opts: Record<string, unknown>;
   templatePath: string;
+}
+
+export interface BrandOidcClaimRequest {
+  essential?: boolean;
+  value?: string | number | boolean;
+  values?: (string | number | boolean)[];
 }
 
 export interface BrandAuthOidcConfig extends UserPostHookConfig {
@@ -45,6 +53,12 @@ export interface BrandAuthOidcConfig extends UserPostHookConfig {
   defaultRole?: string;
   postLoginRedir?: string;
   claimMappings?: Record<string, string>;
+  /** Use tokenset_claims to read identity claims directly from the token set. */
+  userInfoSource?: string;
+  claimMappingOptions?: {
+    /** Lowercase the mapped username before looking up or creating the user. */
+    usernameToLowercase?: boolean;
+  };
   opts: {
     issuer: string | { issuer: string; [key: string]: unknown };
     client: {
@@ -54,6 +68,10 @@ export interface BrandAuthOidcConfig extends UserPostHookConfig {
       post_logout_redirect_uris?: string[];
     };
     params?: {
+      claims?: {
+        userinfo?: Record<string, BrandOidcClaimRequest | null>;
+        id_token?: Record<string, BrandOidcClaimRequest | null>;
+      };
       scope?: string;
     };
   };

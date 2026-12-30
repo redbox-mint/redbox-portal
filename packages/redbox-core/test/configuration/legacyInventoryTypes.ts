@@ -20,7 +20,6 @@ export const baselineConfigurationFixtures = [
       auth: {
         active: ['aaf', 'local'],
         aaf: {
-          // @ts-expect-error B inherited declaration omission: loginUrl; see configuration-acceptance.json typingBacklog
           loginUrl: 'https://rapid.test.aaf.edu.au/jwt/authnrequest/research/HRPmRAGB6vO44YkivF4yZA',
           opts: {
             secretOrKey:
@@ -66,7 +65,6 @@ export const baselineConfigurationFixtures = [
       auth: {
         active: ['aaf', 'local'],
         aaf: {
-          // @ts-expect-error B inherited declaration omission: loginUrl; see configuration-acceptance.json typingBacklog
           loginUrl: 'https://rapid.test.aaf.edu.au/jwt/authnrequest/research/OTG8tPdB2H_aT0yZ4s63zQ',
           opts: {
             secretOrKey:
@@ -144,7 +142,6 @@ export const baselineConfigurationFixtures = [
       auth: {
         active: ['aaf', 'local'],
         aaf: {
-          // @ts-expect-error B inherited declaration omission: loginUrl; see configuration-acceptance.json typingBacklog
           loginUrl: 'https://rapid.test.aaf.edu.au/jwt/authnrequest/research/OTG8tPdB2H_aT0yZ4s63zQ',
           opts: {
             secretOrKey:
@@ -216,7 +213,6 @@ export const baselineConfigurationFixtures = [
       auth: {
         active: ['aaf', 'local', 'oidc'],
         aaf: {
-          // @ts-expect-error B inherited declaration omission: loginUrl; see configuration-acceptance.json typingBacklog
           loginUrl: 'https://rapid.test.aaf.edu.au/jwt/authnrequest/research/OTG8tPdB2H_aT0yZ4s63zQ',
           opts: {
             secretOrKey:
@@ -242,7 +238,6 @@ export const baselineConfigurationFixtures = [
             cn: 'name',
             displayName: 'name',
           },
-          // @ts-expect-error B inherited declaration omission: claimMappingOptions; see configuration-acceptance.json typingBacklog
           claimMappingOptions: {
             usernameToLowercase: true,
           },
@@ -311,7 +306,6 @@ export const baselineConfigurationFixtures = [
       auth: {
         active: ['aaf', 'local'],
         aaf: {
-          // @ts-expect-error B inherited declaration omission: loginUrl; see configuration-acceptance.json typingBacklog
           loginUrl: 'https://rapid.test.aaf.edu.au/jwt/authnrequest/research/OTG8tPdB2H_aT0yZ4s63zQ',
           opts: {
             secretOrKey:
@@ -6521,7 +6515,6 @@ export const baselineConfigurationFixtures = [
                 dest: 'storage_id',
               },
             ],
-            // @ts-expect-error B inherited declaration omission: jsonString; see configuration-acceptance.json typingBacklog
             jsonString: [],
             template: [],
             flatten: {
@@ -6557,7 +6550,6 @@ export const baselineConfigurationFixtures = [
           preIndex: {
             move: [],
             copy: [],
-            // @ts-expect-error B inherited declaration omission: jsonString; see configuration-acceptance.json typingBacklog
             jsonString: [],
             template: [],
             flatten: {
@@ -6616,7 +6608,6 @@ export const baselineConfigurationFixtures = [
           fallbackLng: ['en'],
           supportedLngs: ['en', 'de', 'fr'],
           ns: ['translation'],
-          // @ts-expect-error B inherited declaration omission: defaultNS; see configuration-acceptance.json typingBacklog
           defaultNS: 'translation',
         },
       },

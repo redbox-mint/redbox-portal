@@ -53,7 +53,15 @@ export interface SolrPreIndexFlattenConfig {
   special?: SolrPreIndexFlattenSpecial[];
 }
 
+export interface SolrPreIndexJsonStringConfig {
+  source: string;
+  /** Destination path. Defaults to the source path when omitted. */
+  dest?: string;
+}
+
 export interface SolrPreIndexConfig {
+  template?: { source?: string; dest?: string; template: string }[];
+  jsonString?: SolrPreIndexJsonStringConfig[];
   move?: SolrPreIndexMoveConfig[];
   copy?: SolrPreIndexCopyConfig[];
   flatten?: SolrPreIndexFlattenConfig;

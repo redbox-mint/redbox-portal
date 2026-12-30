@@ -1,3 +1,5 @@
+import type { InitOptions } from 'i18next';
+
 /**
  * i18n Config Interface and Default Values
  * Auto-generated from config/i18n.js
@@ -24,6 +26,8 @@ export interface I18nNextInitConfig {
   skipOnVariables: boolean;
   returnEmptyString: boolean;
   ns: string[];
+  /** Passed through to i18next, including namespace lists and false. */
+  defaultNS?: InitOptions['defaultNS'];
   detection: I18nDetectionConfig;
 }
 
