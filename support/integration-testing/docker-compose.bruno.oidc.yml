@@ -24,6 +24,8 @@ x-bruno-service: &bruno-service
       aliases:
         - bruno
   init: true
+  environment:
+    - "BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}"
   entrypoint:
     - bash
     - /opt/bruno-tests/run-bruno-oidc.sh
@@ -37,7 +39,6 @@ x-rbportal-env: &rbportal-env
   - NODE_OPTIONS=--max-old-space-size=1024
   - "RBPORTAL_REMOTE_DEBUG=${RBPORTAL_REMOTE_DEBUG:-}"
   - LOAD_DEFAULT_FORMS=true
-  - "BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}"
 
 x-rbportal-depends: &rbportal-depends
   keycloak:

@@ -22,6 +22,7 @@ x-bruno-service: &bruno-service
     - '../../support/integration-testing/run-bruno-general.sh:/opt/bruno-tests/run-bruno-general.sh'
     - '../../test/bruno/validate-bruno-files.js:/opt/bruno-tests/validate-bruno-files.js'
   environment:
+    - 'BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}'
     - &datacite-fixture BRUNO_DATACITE_BASE_URL=http://bruno-stubs:8787
   working_dir: /opt/bruno-tests
   stop_grace_period: 30m
@@ -58,7 +59,6 @@ x-rbportal-env: &rbportal-env
   - LOAD_DEFAULT_FORMS=true
   # Keep the real DOI adapter on the owned Bruno fixture.
   - *datacite-fixture
-  - 'BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}'
 
 x-rbportal-depends: &rbportal-depends
   bruno-stubs:
