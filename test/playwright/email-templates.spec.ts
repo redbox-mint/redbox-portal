@@ -10,6 +10,8 @@ test.beforeEach(async ({ page }) => {
 });
 
 const api = '/default/rdmp/app/email-templates';
+const rdmpSchema = (target: URL) =>
+  target.pathname === `${api}/context-schema` && target.searchParams.get('recordType') === 'rdmp';
 const templateId = 'test';
 const template = `${api}/templates/${templateId}`;
 
@@ -690,10 +692,37 @@ test.describe('stage 4 email editor regressions', () => {
 
     await page.unroute('**/app/email-templates/context-schema?**');
     page.on('dialog', dialog => dialog.accept());
+    // The v6 integration profile compiles RDMP. Partial coverage still uses the record schema.
+    const response = page.waitForResponse(res => rdmpSchema(new URL(res.url())));
+    await page.reload();
+    await page.locator('#et-schema-type').selectOption('rdmp');
+    const compiled = await (await response).json();
+    expect(compiled).toMatchObject({
+      recordType: 'rdmp',
+      stage: 'draft',
+      precision: 'record-schema',
+      completeness: 'partial',
+    });
+    await expect(page.locator('#et-schema-status')).toContainText('Using the record schema for rdmp · draft');
+
+    // Exercise the alternate form-config UI with the same field names but no inferred leaf types.
+    const fields = Object.keys(compiled.schema.properties.record.properties.metadata.properties);
+    expect(fields.length).toBeGreaterThan(0);
+    await page.route(rdmpSchema, async route => {
+      const fallback = structuredClone(compiled);
+      fallback.precision = 'form-config';
+      fallback.schema.properties.record.properties.metadata = {
+        type: 'object',
+        additionalProperties: true,
+        properties: Object.fromEntries(fields.map(name => [name, {}])),
+      };
+      await route.fulfill({ json: fallback });
+    });
     await page.reload();
     await page.locator('#et-schema-type').selectOption('rdmp');
     await expect(page.locator('#et-schema-status')).toContainText('Field list from the rdmp form config');
     await page.locator('.et-help summary').click();
+    await expect(page.locator('.et-help-precision')).toContainText('may be incomplete');
     await shot(page, '11-form-config-precision', page.locator('email-templates-schema-target'));
     await shot(page, '12-field-tree-form-config', page.locator('.et-fields'));
   });
