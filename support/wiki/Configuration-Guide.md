@@ -93,7 +93,9 @@ Lowering limits later affects only new uploads: already active or retained faces
 Return pure `config` data in `registerRedboxExtension()`. First-listed-highest
 `hookLoadPriority` remains deterministic; ordinary arrays replace. Factories and
 executable positions require explicit contracts, not arbitrary config functions.
-See [extension loading](Redbox-Loader.md).
+For extension contributions, `auth.rules` appends independent grants and removes
+exact duplicates. A complete replacement requires `_dontMerge: ['rules']` on
+`auth`. See [extending authorization rules](Redbox-Loader.md#extending-authorization-rules).
 
 ### Developer-only Figshare fixture mode
 

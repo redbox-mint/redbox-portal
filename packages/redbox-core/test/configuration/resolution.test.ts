@@ -319,6 +319,57 @@ describe('Startup configuration', () => {
   });
 });
 
+describe('extension authorization rules', () => {
+  const grant = { path: '/shared', role: 'Admin', can_update: true };
+  const read = { path: '/shared', role: 'Admin', can_read: true };
+  const guest = { path: '/public', role: 'Guest', can_read: true };
+  const core = { source: 'core', values: { auth: { rules: [grant], roles: ['Admin', 'Guest'] } } };
+  const schema = z.object({ auth: z.object({ rules: z.array(z.json()), roles: z.array(z.string()) }) });
+  const resolve = (auth: Record<string, unknown>[], application?: Record<string, unknown>) =>
+    resolveStartupConfiguration({
+      schema,
+      core,
+      extensions: {
+        providers: auth.map((settings, i) => ({ name: 'hook-' + i, declaration: { config: { auth: settings } } })),
+      },
+      application: application && { source: 'application', values: { auth: application } },
+    }).auth;
+
+  it('preserves core and hook ordering and removes only structurally identical grants', () => {
+    const branded = { ...read, branding: 'institution' };
+    const reordered = { can_read: true, role: 'Admin', path: '/shared' };
+    const role = { ...read, role: 'Researcher' };
+    const first = { rules: [read, reordered, branded] };
+    const second = { rules: [grant, guest, role, { ...read, can_update: false }], roles: ['Guest'] };
+    const expected = [grant, read, branded, guest, role, { ...read, can_update: false }];
+    for (let i = 0; i < 2; i++) {
+      const result = resolve([first, second]);
+      assert.deepEqual(result.rules, expected);
+      assert.deepEqual(result.roles, ['Guest']);
+      assert.notEqual(result.rules[1], read);
+    }
+    assert(!Object.isFrozen(read));
+    assert.deepEqual(first.rules, [read, reordered, branded]);
+  });
+
+  it('keeps explicit replacements verbatim, appends later hook grants, and ignores missing siblings', () => {
+    const replacement = { _dontMerge: ['rules'], rules: [read, read] };
+    assert.deepEqual(resolve([replacement]).rules, [read, read]);
+    assert.deepEqual(resolve([replacement, { rules: [guest] }]).rules, [read, guest]);
+    assert.deepEqual(resolve([{ rules: [guest] }, { _dontMerge: ['rules'] }]).rules, [grant, guest]);
+    assert.deepEqual(resolve([{ rules: [guest] }, { _dontMerge: ['rules'], rules: [] }]).rules, []);
+    assert.deepEqual(replacement._dontMerge, ['rules']);
+  });
+
+  it('strips nested directives on the owned rule and retains explicit application policy overrides', () => {
+    const rule = { ...read, _dontMerge: ['can_update'] };
+    assert.deepEqual(resolve([{ rules: [rule] }]).rules, [grant, read]);
+    assert.deepEqual(rule._dontMerge, ['can_update']);
+    assert.deepEqual(resolve([{ rules: [read] }], { rules: [guest] }).rules, [guest]);
+    assert.deepEqual(resolve([{ rules: [read] }], { rules: [] }).rules, []);
+  });
+});
+
 describe('offline awaited configuration loading', () => {
   it('imports the compiled public surface without Sails, clients or listeners', () => {
     execFileSync(

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { z } from 'zod';
 import type { ExtensionData } from '../extensions/contract.js';
 
@@ -136,7 +137,8 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
     target: Record<string, unknown>,
     values: Record<string, unknown>,
     source: string,
-    path: string[] = []
+    path: string[] = [],
+    extension = false
   ) => {
     const replacements = Array.isArray(values._dontMerge) ? values._dontMerge : [];
     const fields = sources.get(target) ?? new Map<string, string>();
@@ -158,27 +160,39 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
           value.driver !== existing.driver;
         // Disk configs belong to their driver; filesystem roots cannot leak into GridFS or S3.
         if (!isConfigurationObject(existing) || changesDiskDriver || replacements.includes(key)) target[key] = {};
-        merge(target[key] as Record<string, unknown>, value, source, location);
+        merge(target[key] as Record<string, unknown>, value, source, location, extension);
       } else {
         if (Array.isArray(value)) stripReplacementMarkers(value);
-        target[key] = value;
+        // Hooks contribute independent bootstrap grants, never array-index patches.
+        // The application's own policy layers retain their replacement semantics.
+        if (
+          extension &&
+          path.length === 1 &&
+          path[0] === 'auth' &&
+          key === 'rules' &&
+          Array.isArray(value) &&
+          !replacements.includes(key)
+        ) {
+          const previous = target[key];
+          const rules = [...(Array.isArray(previous) ? previous : []), ...value];
+          target[key] = rules.filter(
+            (rule, i) => rules.findIndex(candidate => isDeepStrictEqual(candidate, rule)) === i
+          );
+        } else target[key] = value;
       }
     }
   };
-  const layers = [
-    options.core,
-    ...(options.extensions?.providers ?? []).flatMap(provider => {
-      const declaration = provider.declaration;
-      return [
-        { source: provider.name, values: declaration.config ?? {} },
-        ...(declaration.workflows ? [{ source: provider.name, values: { workflow: declaration.workflows } }] : []),
-        ...(declaration.jobs ? [{ source: provider.name, values: { agendaQueue: { jobs: declaration.jobs } } }] : []),
-      ];
-    }),
-    options.application,
-    options.environment,
-    options.local,
-  ].filter((layer): layer is ConfigurationLayer => !!layer);
+  const extensionLayers: ConfigurationLayer[] = (options.extensions?.providers ?? []).flatMap(provider => {
+    const declaration = provider.declaration;
+    return [
+      { source: provider.name, values: declaration.config ?? {} },
+      ...(declaration.workflows ? [{ source: provider.name, values: { workflow: declaration.workflows } }] : []),
+      ...(declaration.jobs ? [{ source: provider.name, values: { agendaQueue: { jobs: declaration.jobs } } }] : []),
+    ];
+  });
+  const layers = [options.core, ...extensionLayers, options.application, options.environment, options.local].filter(
+    (layer): layer is ConfigurationLayer => !!layer
+  );
   const inputs = (
     values: Readonly<Record<string, string | undefined>>,
     bindings: Readonly<Record<string, ConfigurationInput>>,
@@ -243,7 +257,7 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
   for (const layer of layers) {
     const values = copy(layer.values, layer.source, [], options.executablePaths ?? []);
     if (!isConfigurationObject(values)) throw new ConfigurationError(layer.source, 'root', 'expected an object');
-    merge(result, values, layer.source);
+    merge(result, values, layer.source, [], extensionLayers.includes(layer));
     validate();
   }
   return freeze(validate());

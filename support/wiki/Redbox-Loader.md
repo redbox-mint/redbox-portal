@@ -53,6 +53,25 @@ Ordinary arrays replace as a whole. Agenda jobs merge by name. Put
 `_dontMerge: ['jobs']` on `agendaQueue` to replace all jobs, or
 `_dontMerge: ['options']` on a job to replace its options.
 
+### Extending authorization rules
+
+An API2 extension can add bootstrap rules with its `config` declaration.
+
+```js
+{ auth: { rules: [{ path: '/:branding/:portal/ws/catalog(/*)', role: 'Researcher', can_update: true }] } }
+```
+
+Extension rules append after core rules in processing order. Exact duplicates
+collapse even when object keys are ordered differently. A rule with different
+flags or a different role remains independent. Adding a narrower grant cannot
+revoke an earlier grant. Use `auth: { _dontMerge: ['rules'], rules: [...] }` to
+replace the entire list. Later extensions may append again. Application,
+environment and local arrays continue to replace the list.
+
+The portal seeds rules for the default brand only when no stored path rules
+exist. Existing installations retain their stored policies and need a separate
+review of any desired grant changes.
+
 To retire shims in an upgraded checkout, run the offline tool with a trusted manifest from the original generated output.
 
 ```sh
