@@ -1,4 +1,5 @@
 import { expect, chromium, type Cookie } from '@playwright/test';
+import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -201,6 +202,7 @@ export async function relatedPdfProof(options: {
       ),
       { signal: abort.signal }
     );
+    assert(generation instanceof Promise, 'Expected PDF generation to return a promise before waiting for readiness.');
     await Promise.race([
       ready,
       generation.then((exit: any) => {
@@ -229,7 +231,7 @@ export async function relatedPdfProof(options: {
     if (options.requiredError) {
       expect(exit._tag).toBe('Failure');
       const failure = Cause.failureOption(exit.cause);
-      expect(failure.value._tag).toBe('BrowserError');
+      expect(failure.value?._tag, 'Expected the PDF readiness failure to be a BrowserError').toBe('BrowserError');
       // Puppeteer can report a thrown polling predicate as a readiness timeout.
       // The actual error marker plus no print/storage proves the required-source failure path.
       expect(requiredState).toBe('error');

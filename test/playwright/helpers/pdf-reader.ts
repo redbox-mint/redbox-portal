@@ -1,7 +1,16 @@
 import { expect } from '@playwright/test';
+import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { type PortalApi, type ResourceLedger } from '../fixtures/resources';
 import { findUser, trackUser } from './users';
+
+function assertKeyStatus(body: unknown, operation: 'issue' | 'revoke'): asserts body is { status: true } {
+  // Keep the response body out of failure messages because it can contain the key.
+  assert(
+    body !== null && typeof body === 'object' && 'status' in body && body.status === true,
+    `The portal did not confirm the PDF reader key ${operation} request.`
+  );
+}
 
 /** Create a dedicated browser and PDF reader for the disposable development portal. */
 export async function createPdfReader(
@@ -21,18 +30,21 @@ export async function createPdfReader(
   const issued = await api.mutate('post', 'admin/users/genKey', { userid: user.id });
   expect(issued.ok()).toBeTruthy();
   const body = await issued.json();
-  expect(body.status).toBe(true);
+  assertKeyStatus(body, 'issue');
   resources.track({
     kind: 'pdf-user-key',
     id: user.id,
     cleanup: async () => {
       const revoked = await api.mutate('post', 'admin/users/revokeKey', { userid: user.id });
       expect(revoked.ok()).toBeTruthy();
-      expect((await revoked.json()).status).toBe(true);
+      assertKeyStatus(await revoked.json(), 'revoke');
     },
   });
-  if (typeof body.message !== 'string' || !body.message) throw new Error('Test PDF reader was not provisioned.');
-  return body.message as string;
+  assert(
+    'message' in body && typeof body.message === 'string' && body.message.length > 0,
+    'The portal confirmed PDF reader key issuance without returning a key.'
+  );
+  return body.message;
 }
 
 export function pdfReaderCredentials(resources: ResourceLedger) {
