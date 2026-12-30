@@ -166,8 +166,8 @@ describe('Branding public font delivery and layouts (native production)', functi
         assert.equal((entry.data as { revision: number }).revision, 0);
       } else assert(JSON.stringify(result).includes('branding-conflict'));
     });
-  it('recognises public font paths as static assets with same-origin font CSP', () => {
-    assert(isImmutableAssetPath(`/fonts/branding/default/${'a'.repeat(64)}.woff2`));
+  it('leaves caching to verified font delivery and allows same-origin font CSP', () => {
+    assert(!isImmutableAssetPath(`/fonts/branding/default/${'a'.repeat(64)}.woff2`));
     assert(csp.directives['font-src']!.includes("'self'"));
   });
 });

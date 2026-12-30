@@ -158,7 +158,10 @@ describe('Branding public font delivery and layouts', function () {
       }
     }
     const brandingStyles = fs.readFileSync(path.join(appsRoot, 'branding', 'src', 'styles.scss'), 'utf8');
-    expect(brandingStyles).to.contain('var(--rb-brand-font-family, Arial, Helvetica, sans-serif)');
+    // The editor inherits portal typography. Only the preview may override the draft font.
+    expect(brandingStyles).not.to.match(/(?:^|\n)\s*(?:body|html)\s*\{[^}]*font(?:-family)?\s*:/);
+    const theme = fs.readFileSync(repoPath('assets/styles/default-theme.scss'), 'utf8');
+    expect(theme).to.match(/body,\s*\.preview-root\s*\{[^}]*font-family:\s*var\(--rb-brand-font-family,/);
   });
   afterEach(() => sinon.restore());
 });
