@@ -192,11 +192,29 @@ An administrator can use `explain('executionStats')` against a pipeline produced
 
 ## Verification
 
-After installing workspace dependencies and building core, run the package checks from the repository root. Use a disposable MongoDB server to include the provider test.
+From the repository root, install the workspace dependencies and compile the
+server and tests after source changes. Then run the
+[local reporting checks](../integration-testing/verify-reporting.sh).
 
 ```bash
-npm --workspace packages/redbox-mcp run build
-REDBOX_REPORTING_MONGO_URL=mongodb://127.0.0.1:27017 npm --workspace packages/redbox-mcp test
+npm run compile:server
+npm --workspace packages/redbox-core run test:compile
+bash support/integration-testing/verify-reporting.sh
 ```
 
-Without the URL, the MongoDB case skips. It creates and removes its own UUID-named database. Other package tests use signed local test tokens, the official MCP client, loopback HTTP and in-memory transports. The [core reporting tests](../../packages/redbox-core/test/reporting) cover the native Fastify REST routes and configuration gates. Before deployment, verify OAuth registration, role grants, schema discovery and representative queries against your own forms.
+The last command starts MongoDB on a random loopback port with Docker and
+removes the container and its data on exit. To use an existing disposable
+MongoDB server, set `REDBOX_REPORTING_MONGO_URL` before running it. The tests
+create and remove their own UUID-named databases.
+
+The [core reporting tests](../../packages/redbox-core/test/reporting) exercise
+Fastify REST routes, configuration gates, permissions and MongoDB aggregation.
+The MCP tests use the official client, signed local test tokens, loopback HTTP
+and in-memory transports. The checks run without enabling MCP on a portal.
+The [PostgreSQL runner](../../packages/redbox-core/test/persistence/postgresql-jobs.sh)
+covers the PostgreSQL provider separately.
+
+For the MCP package alone, run `npm --workspace packages/redbox-mcp test`.
+That command skips the MongoDB case unless `REDBOX_REPORTING_MONGO_URL` is set.
+Before deployment, verify OAuth registration, role grants, schema discovery
+and representative queries against your own forms.
