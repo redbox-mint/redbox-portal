@@ -13,6 +13,8 @@ services:
     volumes:
       - "../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno"
       - "../../test/bruno:/opt/bruno-tests"
+    environment:
+      - &datacite-fixture BRUNO_DATACITE_BASE_URL=http://bruno-stubs:8787
     working_dir: /opt/bruno-tests
     depends_on:
       redboxportal:
@@ -63,7 +65,7 @@ services:
       - NODE_ENV=integrationtest
       - RBPORTAL_TEST_PROFILE=general
       - RBPORTAL_BRUNO_GENERAL=true
-      - BRUNO_DATACITE_BASE_URL=http://bruno-stubs:8787
+      - *datacite-fixture
       - BRUNO_GENERATION_KEY=ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=
       - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/portal-integration.config.cjs
       - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
