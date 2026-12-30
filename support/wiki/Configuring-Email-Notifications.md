@@ -200,12 +200,22 @@ history exists, choose whether to complete the recorded change or roll it back.
 Pass the inspected version and the operator's identity to the maintenance call.
 
 ```ts
-await portal.providers.emailTemplates.reconcileTransition(brandId, templateId, {
-  action: 'complete',
-  expectedVersion: inspected.version,
-  writersQuiesced: true,
-  actor: { id: operator.id, name: operator.name }
-});
+import type { PortalApplicationContext } from '@researchdatabox/redbox-core/portal';
+
+export async function completeAfterDrainingWriters(
+  portal: PortalApplicationContext,
+  brandId: string,
+  templateId: string,
+  inspected: { version: number },
+  operator: { id: string; name: string }
+) {
+  return portal.providers.emailTemplates.reconcileTransition(brandId, templateId, {
+    action: 'complete',
+    expectedVersion: inspected.version,
+    writersQuiesced: true,
+    actor: { id: operator.id, name: operator.name }
+  });
+}
 ```
 
 Use `action: 'rollback'` for a rollback. The selected outcome is audited and
@@ -216,14 +226,20 @@ the version remains consumed. Repeat the inspection before resuming writers.
 Use the injected email service with a trusted brand for per-brand overrides.
 
 ```ts
-await email.sendTemplate(recipient, undefined, 'test', data, { brandId: brand.id });
+import type { PortalApplicationContext } from '@researchdatabox/redbox-core/portal';
+
+type Email = ReturnType<PortalApplicationContext['providers']['email']['get']>;
+
+export function sendTest(email: Email, recipient: string, data: Record<string, unknown>, brand: { id: string }) {
+  return email.sendTemplate(recipient, undefined, 'test', data, { brandId: brand.id });
+}
 ```
 
 Passing an explicit subject or format takes precedence over a saved override.
 Calls without a trusted brand use the supplied files. The renderer ignores brand
 selection in template data.
 
-`EmailService.sendTemplate(to, subject, template, data)` returns a
+`email.sendTemplate(to, subject, template, data)` returns a
 `Promise<{ success: boolean, msg: string }>` that resolves after template building
 and delivery complete, with the successful `sendMessage` result. It rejects for
 build or delivery errors, a non-200 template build status, or a delivery result
@@ -233,12 +249,19 @@ When email is disabled, the existing successful “Email services disabled.” r
 is preserved.
 
 ```typescript
-try {
-  const result = await EmailService.sendTemplate(to, subject, 'my-template', data);
-  log.info(result.msg);
-} catch (error) {
-  // Handle failed template building or delivery in the calling workflow.
-  log.error(error);
+import type { ILogger } from '@researchdatabox/redbox-core';
+import type { PortalApplicationContext } from '@researchdatabox/redbox-core/portal';
+
+type Email = ReturnType<PortalApplicationContext['providers']['email']['get']>;
+
+export async function notify(email: Email, log: ILogger, to: string, subject: string, data: Record<string, unknown>) {
+  try {
+    const result = await email.sendTemplate(to, subject, 'my-template', data);
+    log.info(result.msg);
+  } catch (error) {
+    log.error(error);
+    throw error;
+  }
 }
 ```
 

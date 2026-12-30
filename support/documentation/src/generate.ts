@@ -87,10 +87,7 @@ function generateSchema(): Record<string, unknown> {
   fs.mkdirSync(path.dirname(schemaPath), { recursive: true });
   run(
     process.execPath,
-    [
-      path.join(repositoryRoot, 'support/documentation/form-config-schema.cjs'),
-      schemaPath,
-    ],
+    [path.join(repositoryRoot, 'support/documentation/form-config-schema.cjs'), schemaPath],
     'FormConfig JSON Schema generation'
   );
   return JSON.parse(fs.readFileSync(schemaPath, 'utf8')) as Record<string, unknown>;
@@ -128,9 +125,7 @@ async function validateExamples(
       })
     | undefined;
   try {
-    ({ ConstructFormConfigVisitor } = require(
-      path.join(repositoryRoot, 'packages/redbox-core/src/visitor/construct.visitor.ts')
-    ));
+    ({ ConstructFormConfigVisitor } = require('@researchdatabox/redbox-core'));
   } catch (error) {
     diagnostics.push({
       code: 'invalid-example',

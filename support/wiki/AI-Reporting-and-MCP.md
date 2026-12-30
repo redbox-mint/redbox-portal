@@ -33,7 +33,9 @@ While disabled, `/:branding/mcp`, protected-resource discovery and connection-pa
 Adapt [the typed example](../../packages/redbox-mcp/examples/reporting-config.ts) to the record type and workflow.
 
 ```ts
-reporting: {
+import type { RecordTypeReportingConfig } from '@researchdatabox/redbox-core';
+
+export const reporting: RecordTypeReportingConfig = {
   enabled: true,
   allowedRoles: ['Researcher', 'Librarians', 'Admin'],
   forms: ['rdmp-reporting-view'],
@@ -49,7 +51,7 @@ reporting: {
     { id: 'workflowStage', label: 'Workflow stage',
       path: 'workflow.stage', type: 'category', operations: ['filter', 'group', 'read'] },
   ]
-}
+};
 ```
 
 The example form is illustrative: align its paths, form name and workflow coverage with the customer's authoritative RDMP forms. Existing RDMPs may store faculty elsewhere. Nested scalar paths work; arrays of category strings support grouping and filtering. Arrays of objects and multiple array grouping dimensions are outside this milestone.
@@ -100,14 +102,28 @@ Results include `total`, `returned`, `offset`, and `truncated` for paging. Group
 
 ## Direct and REST access
 
-Inside the portal, use the server-owned identity and the application’s [reporting binding](../../packages/redbox-core/src/application/portal/reporting.ts).
+Inside the portal, the application’s [reporting binding](../../packages/redbox-core/src/application/portal/reporting.ts) supplies the service and resolves the authenticated identity. The following example uses the same public identity resolver with the server’s trusted identity source.
 
 ```ts
-const principal = await resolveReportingPrincipal(portal, authenticatedBrandName, authenticatedUserId);
-const count = await portalReporting(portal).count(principal, {
-  recordType: 'rdmp',
-  filters: [{field:'created',operator:'between',start:'2026-01-01',end:'2027-01-01'}]
-});
+import {
+  resolveReportingIdentity,
+  type ReportingIdentitySource,
+  type ReportingApi,
+} from '@researchdatabox/redbox-core';
+
+export async function countPlans(
+  reporting: ReportingApi,
+  identities: ReportingIdentitySource,
+  authenticatedBrandName: string,
+  authenticatedUserId: string
+) {
+  const principal = await resolveReportingIdentity(identities, authenticatedBrandName, { id: authenticatedUserId });
+  return reporting.execute(principal, {
+    operation: 'count',
+    recordType: 'rdmp',
+    filters: [{ field: 'created', operator: 'between', start: '2026-01-01', end: '2027-01-01' }]
+  });
+}
 ```
 
 The authenticated REST API exposes two routes.

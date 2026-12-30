@@ -151,13 +151,18 @@ the original payload. Disabling new audits still allows outstanding deliveries.
 A service that needs [declared related metadata](Configuring-Related-Records.md#resolve-current-metadata-from-a-related-record) can use its injected records service. Build the read context from the operation's authenticated principal and branding.
 
 ```ts
-const request = { relations: [{ relationId: 'primaryActivity' }] };
-const context = { brand, user, audience: 'service' as const, serviceId: 'plan-export' };
-const plan = await records.getMetaWithRelatedMetadata(oid, context, request);
-const activity = plan.relatedMetadata?.primaryActivity;
-if (activity?.status === 'resolved') {
-  const title = activity.records[0]?.metadata.title;
-  // Render the permitted value in this operation.
+import type { RecordsService, RelatedRecordReadContext } from '@researchdatabox/redbox-core';
+
+export async function primaryActivityTitle(
+  records: RecordsService,
+  oid: string,
+  { brand, user }: Pick<RelatedRecordReadContext, 'brand' | 'user'>
+) {
+  const request = { relations: [{ relationId: 'primaryActivity' }] };
+  const context = { brand, user, audience: 'service' as const, serviceId: 'plan-export' };
+  const plan = await records.getMetaWithRelatedMetadata(oid, context, request);
+  const activity = plan.relatedMetadata?.primaryActivity;
+  if (activity?.status === 'resolved') return activity.records[0]?.metadata.title;
 }
 ```
 

@@ -92,7 +92,8 @@ describe('documentation TypeScript block gate', function () {
     const diagnostics = checkBlocks(process.cwd(), blocks);
     assert.equal(diagnostics.length, 5, diagnostics.join('\n'));
     assert.ok(diagnostics.some(d => /example.md:5:.*TS2304.*value/.test(d)));
-    assert.ok(diagnostics.some(d => /TS2305.*createPortalHost/.test(d)));
+    // The ESM facade has a default export, so TypeScript suggests it for a missing named import.
+    assert.ok(diagnostics.some(d => /example.md:8:10: TS2614: .*has no exported member 'createPortalHost'/.test(d)));
     assert.ok(diagnostics.some(d => /TS2724.*PortalHttpOptions/.test(d)));
     assert.ok(diagnostics.some(d => /TS2339.*requestLogging/.test(d)));
     assert.ok(diagnostics.some(d => /TS2322/.test(d)));

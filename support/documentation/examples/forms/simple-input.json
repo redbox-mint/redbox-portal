@@ -1,6 +1,7 @@
 {
   "name": "simple-input-example",
   "debugValue": false,
+  "serverSyncOnSave": "preserveLocalEdits",
   "validators": [],
   "componentDefinitions": [
     {

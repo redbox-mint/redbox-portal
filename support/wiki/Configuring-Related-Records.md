@@ -85,7 +85,9 @@ By properly configuring the `relatedTo` attribute, you enhance the ReDBox platfo
 Use a reference when a plan should show the latest activity title and dates. Enable resolution on the plan's `relatedTo` entry and select only the source fields that consumers need. Existing relationships without `resolution` continue to work as links.
 
 ```ts
-{
+import type { RecordRelation } from '@researchdatabox/redbox-core';
+
+export const primaryActivity: RecordRelation = {
   id: 'primaryActivity',
   recordType: 'related-activity',
   localField: 'metadata.primaryActivity',
@@ -93,7 +95,7 @@ Use a reference when a plan should show the latest activity title and dates. Ena
   cardinality: 'one',
   direction: 'outbound',
   resolution: { metadataFields: ['/title', '/startDate', '/endDate'] }
-}
+};
 ```
 
 Each field is a JSON pointer relative to source metadata. The example stores one OID in `metadata.primaryActivity`. For several references such as `[{ oid: 'a' }, { oid: 'b' }]`, declare a separate relation with `cardinality: 'many'`, `oidProperty: 'oid'` and its own local field. Keep relation IDs stable across forms, validators and consumers.

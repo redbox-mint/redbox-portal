@@ -38,9 +38,11 @@ fields from lower-priority layers. For example, the following contribution
 clears an inherited query map and leaves other vocabulary settings in place.
 
 ```ts
-config: {
+import type { RedboxExtensionV2 } from '@researchdatabox/redbox-core/extensions';
+
+export const config: RedboxExtensionV2['config'] = {
   vocab: { _dontMerge: ['queries'], queries: {} }
-}
+};
 ```
 
 Names are literal keys, including any dots. A missing or undefined sibling
