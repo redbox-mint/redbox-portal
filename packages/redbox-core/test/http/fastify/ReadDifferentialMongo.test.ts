@@ -812,6 +812,33 @@ const readSuiteTitle = 'FM-024 production record/query/schema differential over 
 const readCaseTitle = (route: { controller: string; action: string; path: string }, scenario: { name: string }) =>
   `${route.controller}.${route.action} ${route.path} ${scenario.name}`;
 
+// The API now accepts only scalar string filters. These cases stop at the
+// request schema, before the historical query-conversion or storage responses.
+const invalidNamedQueryShapes: Record<string, string[]> = {
+  'nested-pagination': Array(5).fill('object'),
+  'duplicate-pagination': Array(3).fill('array'),
+  'nested-scalars': ['array', 'object', 'object', 'object', 'object'],
+  'structured-sort': ['object', 'object'],
+  'structured-search': ['object', 'array'],
+  'structured-relationships': ['object', 'array'],
+};
+
+function namedQueryValidation(scenario: Scenario) {
+  const message = (type: string) => 'Invalid input: expected string, received ' + type;
+  const shapes = invalidNamedQueryShapes[scenario.name];
+  if (shapes) return { message: shapes.map(message).join(' | '), details: '' };
+  for (const key of new URLSearchParams(scenario.query).keys()) {
+    const match = /^(term|title|value|apiVersion|apiversion)\[([^\]]*)\]/.exec(key);
+    if (!match) continue;
+    const title = 'query.' + match[1];
+    const detail = message(/^\d*$/.test(match[2]) ? 'array' : 'object');
+    return scenario.headers?.['X-ReDBox-API-Version'] === '2.0'
+      ? { errors: [{ title, detail }], meta: {} }
+      : { message: title, details: detail };
+  }
+  return undefined;
+}
+
 describe(readSuiteTitle, function () {
   this.timeout(900000);
   before(async () => {
@@ -1040,6 +1067,24 @@ describe(readSuiteTitle, function () {
         const effects = schemaEffects.get(key(route, scenario));
         if (effects) assertNoObservedEffects(effects);
         assert(values?.[0], JSON.stringify(modes.map(mode => [mode, failures.get(mode + ':' + key(route, scenario))])));
+        const refusal = route.action === 'executeNamedQuery' && namedQueryValidation(scenario);
+        if (refusal) {
+          const text = JSON.stringify(refusal);
+          assert.deepEqual(values[0], {
+            status: 400,
+            headers: {
+              'cross-origin-opener-policy': 'same-origin-allow-popups',
+              'cache-control': 'no-cache, private',
+              pragma: 'no-cache',
+              expires: '0',
+              'surrogate-control': 'no-store',
+              'content-type': 'application/json; charset=utf-8',
+              'content-length': String(Buffer.byteLength(text)),
+            },
+            text,
+          });
+          return;
+        }
         assertProductionContract('read', key(route, scenario), values[0]);
         if (scenario.conversion) {
           assert(values[0]);
