@@ -51,7 +51,7 @@ export class HeaderSortComponent extends BaseComponent {
   @Input() variable: string = '';
   @Output() headerSortChanged = new EventEmitter<{ title: string; variable: string; sort: string; step: string }>();
 
-  constructor(@Inject(LoggerService) private loggerService: LoggerService) {
+  constructor(@Inject(LoggerService) _loggerService: LoggerService) {
     super();
     // no deps
     this.initDependencies = [];

@@ -1,3 +1,4 @@
+import { draftText } from './form-config-draft';
 import { inspectFiles } from '@researchdatabox/sails-ng-common';
 import type { Inspection, InspectionContext } from './form-config-specialised-inspection.component';
 
@@ -69,14 +70,14 @@ export function inspect({ node, editor }: InspectionContext): Inspection {
   const config = node.definition.component.config ?? {};
   const settings = inspectFiles(config, node.definition.component.class === 'PDFListComponent');
   if (!settings.limits) {
-    const prefix = String(settings.family);
+    const prefix = draftText(settings.family);
     return {
       rawLabel: 'PDF history field JSON',
       sections: [
         {
           rows: [
             { label: 'PDF family', value: pdfFamilies.get(prefix) ?? 'PDFs starting with ' + JSON.stringify(prefix) },
-            { label: 'Recent files shown', value: String(settings.recent) },
+            { label: 'Recent files shown', value: draftText(settings.recent) },
             { label: 'Version column', value: settings.version },
             ...(settings.counter ? [{ label: 'Version counter', value: settings.counter }] : []),
             { label: 'Source and storage', value: 'Generated PDFs attached to the record' },
@@ -86,7 +87,7 @@ export function inspect({ node, editor }: InspectionContext): Inspection {
       ],
     };
   }
-  const pickerNote = editor.translate(String(config['uppyDashboardNote'] ?? '@form-file-upload-max-size'));
+  const pickerNote = editor.translate(draftText(config['uppyDashboardNote'] ?? '@form-file-upload-max-size'));
   const listed = uploadListed({ node, editor });
   return {
     rawLabel: 'Upload field JSON',

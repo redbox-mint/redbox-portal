@@ -842,7 +842,7 @@ export class GenerationSidePanelComponent implements OnDestroy {
         question.type === 'boolean'
           ? (control: AbstractControl): ValidationErrors | null =>
               control.value === null || control.value === undefined ? { required: true } : null
-          : Validators.required
+          : control => Validators.required(control)
       );
     }
     if (question.maxLength !== undefined && ['text', 'textarea'].includes(question.type)) {

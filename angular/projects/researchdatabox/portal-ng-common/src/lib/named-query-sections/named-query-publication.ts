@@ -32,7 +32,7 @@ export interface PublishVariable {
   value?: import('@researchdatabox/sails-ng-common').NamedQueryJson;
   consumerAllowed: boolean;
 }
-const literal = (value: unknown): ValueNode =>
+const literal = (value: NamedQueryJson): ValueNode =>
   value === null
     ? { kind: Kind.NULL }
     : Array.isArray(value)
@@ -72,7 +72,7 @@ export function initializePublish(
       const object = filter as Record<string, unknown>;
       const operator = Object.keys(object).find(k => k !== 'field')!;
       const value = object[operator];
-      const node = literal(object);
+      const node = literal(filter);
       const scalarKey = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value)[0] : null;
       const scalar = scalarKey ? (value as Record<string, unknown>)[scalarKey] : value;
       if (

@@ -80,7 +80,7 @@ describe('FormFieldBaseComponent', () => {
         compConfigJson: { name: 'title', component: { class: 'SimpleInputComponent' } },
         model: component.model,
       };
-      component.formControl.setValidators(Validators.required);
+      component.formControl.setValidators(control => Validators.required(control));
       component.formControl.updateValueAndValidity();
     });
 
@@ -98,7 +98,7 @@ describe('FormFieldBaseComponent', () => {
     it('reveals a touched field without revealing an untouched sibling', () => {
       const sibling = TestBed.runInInjectionContext(() => new TestFormFieldBaseComponent());
       sibling.model = new TestFormFieldModel({ class: 'SimpleInputModel', config: { value: null } });
-      sibling.formControl.setValidators(Validators.required);
+      sibling.formControl.setValidators(control => Validators.required(control));
       sibling.formControl.updateValueAndValidity();
 
       component.formControl.markAsTouched();

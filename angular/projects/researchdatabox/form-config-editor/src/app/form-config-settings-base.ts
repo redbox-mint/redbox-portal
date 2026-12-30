@@ -67,11 +67,20 @@ export abstract class FormConfigSettingsBase {
   }
 }
 
+function hasInvalidPathCharacter(value: string): boolean {
+  if (/[\\{}]/.test(value)) return true;
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) < 32) return true;
+  }
+  return false;
+}
+
 export function portalRelativePath(value: string): boolean {
-  if (!(value.startsWith('/') && !value.startsWith('//')) || /[\\\s\u0000-\u001f{}]/.test(value)) return false;
+  if (!value.startsWith('/') || value.startsWith('//') || /\s/.test(value) || hasInvalidPathCharacter(value))
+    return false;
   try {
     const decoded = decodeURIComponent(value);
-    return !decoded.startsWith('//') && !/[\\\u0000-\u001f{}]/.test(decoded);
+    return !decoded.startsWith('//') && !hasInvalidPathCharacter(decoded);
   } catch {
     return false;
   }

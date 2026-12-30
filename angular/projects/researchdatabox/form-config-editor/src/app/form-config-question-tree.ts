@@ -12,7 +12,7 @@ import {
   type QuestionTreeQuestion,
   type QuestionTreeQuestionRules,
 } from '@researchdatabox/sails-ng-common';
-import { isObject, type Node } from './form-config-draft';
+import { draftText, isObject, type Node } from './form-config-draft';
 import { readableLabel } from './form-config-labels';
 import { treeAnyCondition, treeConditionSentence, type DisplayCondition } from './form-config-question-tree-rule';
 import { treeValidatorLabel } from './form-config-question-tree-validator-label';
@@ -356,7 +356,7 @@ export function questionTreeBindings(
           ? [
               {
                 label: readableLabel(String(sibling.name)),
-                detail: String(expression['name'] ?? 'Expression'),
+                detail: draftText(expression['name'] ?? 'Expression'),
                 name: String(sibling.name ?? ''),
                 pointer,
                 matches,

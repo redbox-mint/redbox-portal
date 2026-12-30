@@ -108,7 +108,7 @@ export class RecordTableComponent extends BaseComponent {
 
   constructor(
     @Inject(LoggerService) private loggerService: LoggerService,
-    @Inject(UtilityService) private utilService: UtilityService,
+    @Inject(UtilityService) _utilService: UtilityService,
     @Inject(HandlebarsTemplateService) private handlebarsTemplateService: HandlebarsTemplateService
   ) {
     super();

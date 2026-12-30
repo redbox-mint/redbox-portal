@@ -67,10 +67,9 @@ describe('SaveButtonComponent', () => {
     it(`uses the initial validity and dirtiness for ${description}`, async () => {
       const initSave = SaveButtonComponent.prototype.initComponent;
       const initField = SimpleInputComponent.prototype.initComponent;
-      let renderedSave!: SaveButtonComponent;
-      let saveInitialized!: () => void;
+      let saveInitialized!: (button: SaveButtonComponent) => void;
       let releaseField!: () => void;
-      const saveReady = new Promise<void>(resolve => {
+      const saveReady = new Promise<SaveButtonComponent>(resolve => {
         saveInitialized = resolve;
       });
       const fieldReady = new Promise<void>(resolve => {
@@ -81,8 +80,7 @@ describe('SaveButtonComponent', () => {
         entry
       ) {
         await initSave.call(this, entry);
-        renderedSave = this;
-        saveInitialized();
+        saveInitialized(this);
       });
       spyOn(SimpleInputComponent.prototype, 'initComponent').and.callFake(async function (
         this: SimpleInputComponent,
@@ -115,7 +113,7 @@ describe('SaveButtonComponent', () => {
         },
         oid === undefined ? { editMode: true } : { editMode: true, oid }
       );
-      await saveReady;
+      const renderedSave = await saveReady;
       // A workflow button can render before the FormGroup exists.
       expect(renderedSave.disabled()).toBe(disableWhenPristine === true);
       releaseField();

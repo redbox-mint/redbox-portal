@@ -2,7 +2,7 @@ import { FormConfigRawJson } from './form-config-raw-json.component';
 import { afterNextRender, ChangeDetectorRef, Component, inject, Injector, Input } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { FormConfigApiService, type Finding, type RuleIndex } from './form-config-api.service';
-import { changes, isObject, json, readPointer, type Change } from './form-config-draft';
+import { draftText, changes, isObject, json, readPointer, type Change } from './form-config-draft';
 import type { FormConfigEditorComponent } from './form-config-editor.component';
 import { FormConfigBehaviourPipeline } from './form-config-behaviour-pipeline.component';
 import {
@@ -560,10 +560,12 @@ export class FormConfigBehaviours {
           const label = this.editor.arrangementLabel(node);
           const rules = (node.definition.expressions ?? []).flatMap((rule, index) => {
             if (!isObject(rule['config']) || rule['config']['target'] !== state) return [];
-            return [{ pointer: owner + '/expressions/' + index, name: String(rule['name'] || 'Rule ' + (index + 1)) }];
+            return [
+              { pointer: owner + '/expressions/' + index, name: draftText(rule['name'] || 'Rule ' + (index + 1)) },
+            ];
           });
           if ((state === 'model.value' && this.editor.answerKinds?.[owner] !== 'calculated') || rules.length) {
-            writes.set(owner + String(state), { owner, label, rules });
+            writes.set(owner + draftText(state), { owner, label, rules });
           }
         }
       }

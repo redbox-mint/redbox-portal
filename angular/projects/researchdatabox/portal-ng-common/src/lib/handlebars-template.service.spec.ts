@@ -1,3 +1,4 @@
+import { loadHandlebarsFixture } from '../../test/handlebars-fixture.spec';
 import { TestBed } from '@angular/core/testing';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
 import { APP_BASE_HREF } from '@angular/common';
@@ -131,9 +132,9 @@ describe('HandlebarsTemplateService', () => {
   });
 
   it('loads the template runtime before exposing a report module for synchronous evaluation', async () => {
-    const spec = new Function(
-      'return ' + handlebarsPrecompile('Report: {{title}} {{{markdownToHtml content "markdown"}}}')
-    )();
+    const spec = loadHandlebarsFixture(
+      handlebarsPrecompile('Report: {{title}} {{{markdownToHtml content "markdown"}}}')
+    );
     utilityServiceSpy.getDynamicImport.and.resolveTo({
       evaluate: (_keys: string[], context: any, options: any) => options.libraries.handlebars(spec)(context),
     });
@@ -149,7 +150,7 @@ describe('HandlebarsTemplateService', () => {
       const templateString = 'Precompiled: {{title}}';
       const precompiledString = handlebarsPrecompile(templateString);
       // Convert string to spec object (simulating what the build/loader does)
-      const templateSpec = new Function('return ' + precompiledString)();
+      const templateSpec = loadHandlebarsFixture(precompiledString);
 
       const mockModule = {
         evaluate: jasmine.createSpy('evaluate').and.callFake((keyParts, context, options) => {

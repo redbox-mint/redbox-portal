@@ -296,7 +296,9 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     if (action === 'refresh' && this.refreshRequired && !this.changeAction()) return this.refresh(true);
     const leave = () => {
       if (action === 'back') this.backToQueue.emit();
-      else this[action]();
+      else if (action === 'toggle') this.toggle();
+      else if (action === 'reconcile') this.reconcile();
+      else this.refresh();
     };
     const review = this.review();
     if (review) review.confirmDiscard(leave);
@@ -394,7 +396,7 @@ export class FigshareAdminPanelComponent implements OnInit, OnChanges, OnDestroy
     if (!this.portal) return null;
     const base = new URL(this.portal, location.origin);
     if (base.origin !== location.origin || base.pathname.startsWith('//')) return null;
-    if (!this.oid || this.oid === '.' || this.oid === '..' || /[\/\\]/.test(this.oid)) return null;
+    if (!this.oid || this.oid === '.' || this.oid === '..' || /[/\\]/.test(this.oid)) return null;
     return base.pathname + '/record/edit/' + encodeURIComponent(this.oid);
   }
 

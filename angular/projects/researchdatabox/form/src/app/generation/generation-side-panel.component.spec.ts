@@ -30,6 +30,7 @@ describe('GenerationSidePanelComponent', () => {
   let eventBus: jasmine.SpyObj<FormComponentEventBus>;
   let applier: jasmine.SpyObj<GenerationPatchApplierService>;
   let provenance: jasmine.SpyObj<GenerationProvenanceStoreService>;
+  let store: jasmine.SpyObj<Store>;
   let provenanceFields: WritableSignal<Record<string, GenerationFieldProvenanceView>>;
   let saveSuccess$: Subject<ReturnType<typeof createFormSaveSuccessEvent>>;
 
@@ -96,7 +97,7 @@ describe('GenerationSidePanelComponent', () => {
       ['clear', 'setPending', 'markReviewed', 'markEdited', 'load'],
       { byPointer: provenanceFields }
     );
-    const store = jasmine.createSpyObj<Store>('Store', ['selectSignal', 'dispatch']);
+    store = jasmine.createSpyObj<Store>('Store', ['selectSignal', 'dispatch']);
     store.selectSignal.and.returnValue(signal(true));
 
     await TestBed.configureTestingModule({
@@ -186,7 +187,7 @@ describe('GenerationSidePanelComponent', () => {
     trackPointers(['/a/title', '/b/title']);
     fieldChanges$.next(createFieldValueChangedEvent({ fieldId: 'title', value: 'Edited' }));
     expect(provenance.markEdited).not.toHaveBeenCalled();
-    expect(TestBed.inject(Store).dispatch).not.toHaveBeenCalled();
+    expect(store.dispatch).not.toHaveBeenCalled();
   });
 
   it('includes non-generated siblings when checking whether a leaf edit is ambiguous', () => {
@@ -230,7 +231,7 @@ describe('GenerationSidePanelComponent', () => {
       form.get(['b', 'title'])?.setValue('Edited B');
       expect(provenance.markEdited).toHaveBeenCalledWith('/b/title', 'Edited B');
       expect(provenance.markEdited.calls.allArgs().every(args => args[0] === '/b/title')).toBeTrue();
-      expect(TestBed.inject(Store).dispatch).toHaveBeenCalledWith(jasmine.objectContaining({ fieldId: '/b/title' }));
+      expect(store.dispatch).toHaveBeenCalledWith(jasmine.objectContaining({ fieldId: '/b/title' }));
     } finally {
       producer.destroy();
       subscription.unsubscribe();
@@ -466,9 +467,7 @@ describe('GenerationSidePanelComponent', () => {
     await expectAsync(reviewing).toBeResolved();
 
     expect(component.reviewError()).toBeNull();
-    expect(TestBed.inject(Store).dispatch).not.toHaveBeenCalledWith(
-      jasmine.objectContaining({ type: '[Generation] Field Reviewed' })
-    );
+    expect(store.dispatch).not.toHaveBeenCalledWith(jasmine.objectContaining({ type: '[Generation] Field Reviewed' }));
   });
 
   it('starts a document-only run in the same target form without a source record', async () => {
@@ -1021,7 +1020,7 @@ describe('GenerationSidePanelComponent', () => {
     fixture.detectChanges();
     await new Promise<void>(resolve => setTimeout(resolve, 800));
     component.activeSession.set(session);
-    const clearsBeforeReset = (component.provenance.clear as jasmine.Spy).calls.count();
+    const clearsBeforeReset = provenance.clear.calls.count();
     fixture.componentRef.setInput('session', null);
     fixture.detectChanges();
     finish({ ...run('old-run', 'completed', []), result: candidate });
@@ -1031,7 +1030,7 @@ describe('GenerationSidePanelComponent', () => {
     expect(component.effectiveSession()).toBeNull();
     expect(component.run()).toBeNull();
     expect(component.candidate()).toBeNull();
-    expect(component.provenance.clear).toHaveBeenCalledTimes(clearsBeforeReset);
+    expect(provenance.clear).toHaveBeenCalledTimes(clearsBeforeReset);
   });
 
   it('ignores a completed execution after the form is replaced', async () => {

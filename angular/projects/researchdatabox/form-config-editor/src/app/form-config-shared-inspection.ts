@@ -1,5 +1,5 @@
 import type { SharedField } from '@researchdatabox/sails-ng-common';
-import { decodePointerKey, type Definition, isObject } from './form-config-draft';
+import { draftText, decodePointerKey, type Definition, isObject } from './form-config-draft';
 import type { Inspection, InspectionContext } from './form-config-specialised-inspection.component';
 
 export function inspect({ node, editor }: InspectionContext): Inspection {
@@ -54,7 +54,8 @@ export function inspect({ node, editor }: InspectionContext): Inspection {
               ? 'when the whole form is validated'
               : group === 'none'
                 ? 'when checking without a validation group'
-                : 'when checking ' + (editor.draft?.validationGroups?.[group]?.description || editor.groupLabel(group))
+                : 'when checking ' +
+                  draftText(editor.draft?.validationGroups?.[group]?.description || editor.groupLabel(group))
           )
           .join(' or ');
       const included = timing(groups?.include);

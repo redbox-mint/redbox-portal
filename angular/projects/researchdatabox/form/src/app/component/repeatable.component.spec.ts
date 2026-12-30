@@ -343,6 +343,8 @@ describe('RepeatableComponent', () => {
       release = resolve;
     });
     let delayNext = true;
+    // Capture the original before installing the spy. The fake supplies the actual component as the receiver.
+    // oxlint-disable-next-line typescript/unbound-method
     const original = FormBaseWrapperComponent.prototype.initWrapperComponent;
     spyOn(FormBaseWrapperComponent.prototype, 'initWrapperComponent').and.callFake(async function (
       this: FormBaseWrapperComponent<unknown>,

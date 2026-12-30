@@ -359,6 +359,7 @@ describe('CheckboxWithDetailsComponent', () => {
 
   it('hydrates manual undo after lookup and clears it on authoritative replacement during lookup', async () => {
     const saved = [{ value: 'tabulated', details: { volume: 'Original estimate' } }];
+    const search = spyOn(TestBed.inject(TypeaheadDataService), 'searchVocabularyEntries');
     for (const replace of [false, true]) {
       const definition = field('formats', saved);
       delete definition.component.config!.options;
@@ -367,10 +368,6 @@ describe('CheckboxWithDetailsComponent', () => {
       const lookup = new Promise<TypeaheadOption[]>(done => {
         resolve = done;
       });
-      const service = TestBed.inject(TypeaheadDataService);
-      const search = jasmine.isSpy(service.searchVocabularyEntries)
-        ? (service.searchVocabularyEntries as jasmine.Spy)
-        : spyOn(service, 'searchVocabularyEntries');
       search.and.returnValue(lookup);
       const { fixture, formComponent } = await createFormAndWaitForReady(config([definition]), { editMode: true });
       const root: HTMLElement = fixture.nativeElement;

@@ -9,15 +9,15 @@ import { FormService } from '../../form.service';
 import { RelatedFormDescriptors, projectRelatedDisplayMetadata } from '@researchdatabox/sails-ng-common';
 
 // Record the actual default random seed without changing Karma/Jasmine options.
-jasmine
-  .getEnv()
-  .addReporter({
-    jasmineStarted: info => console.info(`RR-12 Jasmine random=${info.order.random} seed=${info.order.seed}`),
-  });
+jasmine.getEnv().addReporter({
+  jasmineStarted: info => console.info(`RR-12 Jasmine random=${info.order.random} seed=${info.order.seed}`),
+});
 
 const payloadService = {
   shouldIncludeInFormControlMap: () => true,
-  recordFormPayload: FormService.prototype.recordFormPayload,
+  recordFormPayload(...args: Parameters<FormService['recordFormPayload']>) {
+    return FormService.prototype.recordFormPayload.apply(this, args);
+  },
 };
 
 const contract: RelatedFormDescriptors = {

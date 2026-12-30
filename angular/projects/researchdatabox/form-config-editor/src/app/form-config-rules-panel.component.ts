@@ -2,7 +2,6 @@ import {
   ChangeDetectionStrategy,
   afterNextRender,
   Component,
-  ElementRef,
   inject,
   Injector,
   Input,
@@ -120,7 +119,6 @@ export class FormConfigRulesPanel implements OnChanges {
   @Input() location?: { pointer: string };
 
   private readonly ruleChoices = inject(FormConfigRuleChoices);
-  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
   private readonly buffers = new WeakMap<Definition, Map<number, RuleDraft>>();
   private readonly opened = new WeakMap<Definition, Set<number>>();

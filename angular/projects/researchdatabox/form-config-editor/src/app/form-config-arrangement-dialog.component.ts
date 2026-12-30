@@ -236,7 +236,7 @@ export class FormConfigArrangementDialog implements OnDestroy {
       }
       this.notes = [
         ...this.relatedNotes(removed),
-        ...references(current.draft, current.nodes, removed, context.label).map(
+        ...references(current.draft, current.nodes, removed, node => context.label(node)).map(
           item => item + ' may refer to a removed component.'
         ),
       ];
@@ -392,7 +392,7 @@ export class FormConfigArrangementDialog implements OnDestroy {
               )
             );
           })
-          .map(this.context.label)
+          .map(node => this.context.label(node))
           .join(' / ')
       : topOfForm;
   }
@@ -917,7 +917,9 @@ export class FormConfigArrangementDialog implements OnDestroy {
       if (previous !== next) notes.push(this.context.label(node) + '. Before: ' + previous + ' After: ' + next);
     }
     notes.push(
-      ...references(draft, nodes, affected, this.context.label).map(item => item + ' may refer to the old location.')
+      ...references(draft, nodes, affected, node => this.context.label(node)).map(
+        item => item + ' may refer to the old location.'
+      )
     );
     const behaviours = behaviourRelocations(draft, this.context.ruleEditor.rules, nodes, affected, node => {
       const projected = projection.byDefinition.get(node.definition);
@@ -1156,7 +1158,7 @@ export class FormConfigArrangementDialog implements OnDestroy {
       current.nodes,
       projection.nodes,
       pointer => previous.get(pointer),
-      this.context.label,
+      node => this.context.label(node),
       this.context.sharedFields
     );
   }

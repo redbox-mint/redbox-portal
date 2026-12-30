@@ -1,5 +1,14 @@
 import { jsonataCompile, QuestionTreeOutcomeInfoKey } from '@researchdatabox/sails-ng-common';
-import { flatten, isObject, outline, readPointer, type Definition, type Draft, type Node } from './form-config-draft';
+import {
+  draftText,
+  flatten,
+  isObject,
+  outline,
+  readPointer,
+  type Definition,
+  type Draft,
+  type Node,
+} from './form-config-draft';
 import { trimAnswer, visibleStoredValue, type TreeConfig } from './form-config-question-tree-edit';
 import { treeValidatorLabel } from './form-config-question-tree-validator-label';
 
@@ -412,7 +421,7 @@ export function treeReferences(
             {
               ...change,
               pointer: binding.pointer + '/expressions/' + index,
-              label: label(binding) + ' · ' + (item['name'] || 'Expression'),
+              label: label(binding) + ' · ' + draftText(item['name'] || 'Expression'),
               current: item,
             },
           ]

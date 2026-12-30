@@ -17,7 +17,7 @@ export function prepareUploadForCreate(uppy?: Uppy<UploadData, UploadData>): str
   // Dashboard is rendered outside the form, so the form's inert state will not close it.
   const dashboard = uppy.getPlugin('Dashboard') as Dashboard<UploadData, UploadData> | undefined;
   if (dashboard?.isModalOpen()) {
-    dashboard.closeModal();
+    void dashboard.closeModal();
   }
   return undefined;
 }

@@ -26,7 +26,7 @@ import {
 } from '@researchdatabox/sails-ng-common';
 import { FormConfigFieldCombobox, type FieldOption, type FieldOptions } from './form-config-field-combobox.component';
 import { FormConfigApiService, type FormCheck } from './form-config-api.service';
-import { isObject, json, outline, readPointer, type Definition, type Node } from './form-config-draft';
+import { draftText, isObject, json, outline, readPointer, type Definition, type Node } from './form-config-draft';
 import type { FormConfigEditorComponent } from './form-config-editor.component';
 import { FormConfigRuleChoices } from './form-config-rule-choices';
 import {
@@ -171,7 +171,7 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
         }));
     } else if (this.kind === 'calculate') {
       const config = this.index === undefined ? undefined : this.node.definition.expressions?.[this.index]?.['config'];
-      this.template = isObject(config) ? String(config['template'] ?? '') : '';
+      this.template = isObject(config) ? draftText(config['template'] ?? '') : '';
       if (this.template && !this.lockOnly) {
         const rule = this.node.definition.expressions?.[this.index!];
         const basic = calculationStarter(
@@ -804,7 +804,7 @@ export class FormConfigRuleBuilder implements OnInit, OnDestroy {
   }
 
   private writerName(node: Node, index: number): string {
-    return String(node.definition.expressions?.[index]?.['name'] ?? 'Unnamed rule');
+    return draftText(node.definition.expressions?.[index]?.['name'] ?? 'Unnamed rule');
   }
 
   writerSummary(node: Node, row: ReviewRow): RuleSummary {

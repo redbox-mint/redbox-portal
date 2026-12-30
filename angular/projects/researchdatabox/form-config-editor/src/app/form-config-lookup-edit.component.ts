@@ -10,7 +10,7 @@ import {
   type LookupProvider,
   type TypeaheadSourceType,
 } from '@researchdatabox/sails-ng-common';
-import { isObject, json } from './form-config-draft';
+import { draftText, isObject, json } from './form-config-draft';
 import { FormConfigSpecialisedEdit, patchConfig, wholeNumber } from './form-config-specialised-edit';
 
 const sources = [
@@ -57,7 +57,7 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
     this.minimum = String(typeaheadMinChars(config['minChars']));
     this.selection = config['requireSelection'] === true;
     this.options = Array.isArray(config['staticOptions']) ? structuredClone(config['staticOptions']) : [];
-    this.custom = config['multiSelect'] === true || !!String(config['labelTemplate'] ?? '').trim();
+    this.custom = config['multiSelect'] === true || !!draftText(config['labelTemplate'] ?? '').trim();
     this.setPaths(true);
     this.resetMapping();
   }
@@ -284,7 +284,7 @@ export class FormConfigLookupEdit extends FormConfigSpecialisedEdit {
   }
 
   optionText(option: unknown, key: 'value' | 'label'): string {
-    return isObject(option) ? String(option[key] ?? '') : '';
+    return isObject(option) ? draftText(option[key] ?? '') : '';
   }
 
   editOption(index: number, key: 'value' | 'label', value: string): void {

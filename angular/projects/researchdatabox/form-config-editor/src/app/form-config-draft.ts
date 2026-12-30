@@ -219,6 +219,12 @@ export function flatten(nodes: Node[]): Node[] {
   return nodes.flatMap(node => [node, ...flatten(node.children)]);
 }
 
+// Draft fields can contain legacy values of any JSON type. Keep their original
+// text coercion for display and for comparisons that decide whether to save a change.
+export function draftText(value: unknown): string {
+  return String(value);
+}
+
 export const json = (value: unknown): string => JSON.stringify(value, null, 2) ?? '';
 
 export interface Change {

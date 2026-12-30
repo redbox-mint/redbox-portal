@@ -11,7 +11,7 @@
  */
 
 import { Injectable, inject, InjectionToken } from '@angular/core';
-import { Actions, createEffect } from '@ngrx/effects';
+import { createEffect } from '@ngrx/effects';
 import { Store } from '@ngrx/store';
 import { Observable, EMPTY, from } from 'rxjs';
 import { map, mergeMap, throttleTime, tap, filter, catchError, withLatestFrom } from 'rxjs/operators';
@@ -122,7 +122,6 @@ function formatErrorsForMessage(errors: any): string {
  */
 @Injectable()
 export class FormEventBusAdapterEffects {
-  private readonly actions$ = inject(Actions);
   private readonly store = inject(Store);
   private readonly eventBus = inject(FormComponentEventBus);
   private readonly logger = inject(LoggerService);

@@ -1038,7 +1038,7 @@ describe('FormConfigEditorComponent', () => {
     const current = panel.buffer!;
     panel.setRawMode(current, true);
     panel.changeRaw(current, JSON.stringify(source.behaviours[0]));
-    panel.review(current);
+    await panel.review(current);
     expect(component.dirty).toBeFalse();
     expect(component.formSettingsUndo).toBeUndefined();
 
@@ -1337,7 +1337,7 @@ describe('FormConfigEditorComponent', () => {
     fixture.ngZone!.run(() => component.editSource(JSON.stringify(draft)));
     await fixture.whenStable();
     const question = component.allNodes.find(node => node.definition.name === 'description')!;
-    fixture.ngZone!.run(() => component.tryPreviewTrigger(question));
+    await fixture.ngZone!.run(() => component.tryPreviewTrigger(question));
     await fixture.whenStable();
     fixture.detectChanges();
     const send = spyOn(frame().contentWindow!, 'postMessage');
@@ -2814,7 +2814,7 @@ describe('FormConfigEditorComponent', () => {
     fixture.detectChanges();
     const jump = page.querySelector<HTMLButtonElement>('.fc-inspector-link')!;
     const heading = page.querySelector<HTMLElement>('#fc-inspector-heading')!;
-    spyOn(heading, 'scrollIntoView');
+    const scrollIntoView = spyOn(heading, 'scrollIntoView');
     expect(jump.textContent?.trim()).toBe('Edit Project title');
     expect(jump.closest('.fc-tree-wrap')).toBe(page.querySelector('.fc-tree')?.parentElement ?? null);
     for (const selector of ['[aria-label="Filter fields"]', '#fc-add-root', '#fc-tree-keys']) {
@@ -2822,7 +2822,7 @@ describe('FormConfigEditorComponent', () => {
     }
     jump.click();
     expect(document.activeElement).toBe(heading);
-    expect(heading.scrollIntoView).toHaveBeenCalledWith(jasmine.objectContaining({ behavior: 'instant' }));
+    expect(scrollIntoView).toHaveBeenCalledWith(jasmine.objectContaining({ behavior: 'instant' }));
     component.editName(component.allNodes[2].definition, 'pdf');
     component.select(component.allNodes[2]);
     fixture.detectChanges();
@@ -3163,13 +3163,13 @@ describe('FormConfigEditorComponent', () => {
     const heading = page.querySelector<HTMLElement>('.fc-matrix-scroll thead th:nth-child(4)')!;
     const cell = page.querySelector<HTMLTableCellElement>('.fc-matrix-cell:has(input[aria-label^="submit for "])')!;
     spyOn(heading, 'getBoundingClientRect').and.returnValue(new DOMRect(0, -320, 80, 30));
-    spyOn(cell, 'scrollIntoView');
+    const scrollIntoView = spyOn(cell, 'scrollIntoView');
     const scroll = spyOn(window, 'scrollBy');
     const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     heading.style.position = 'static';
     cell.querySelector('input')!.focus();
     await nextFrame();
-    expect(cell.scrollIntoView).toHaveBeenCalledWith(jasmine.objectContaining({ behavior: 'instant' }));
+    expect(scrollIntoView).toHaveBeenCalledWith(jasmine.objectContaining({ behavior: 'instant' }));
     expect(scroll).not.toHaveBeenCalled();
 
     heading.style.position = 'sticky';

@@ -158,14 +158,6 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
   private validationRefreshDeferredHandle: ReturnType<typeof setTimeout> | undefined;
   private formChangesBound = false;
   private readonly validationControlSubscriptions = new Map<AbstractControl, Subscription>();
-  private readonly focusableSelector = [
-    'input:not([type="hidden"]):not([disabled])',
-    'select:not([disabled])',
-    'textarea:not([disabled])',
-    'button:not([disabled])',
-    'a[href]:not([disabled])',
-    '[tabindex]:not([tabindex="-1"])',
-  ].join(',');
 
   constructor() {
     super();

@@ -1,3 +1,4 @@
+import { loadHandlebarsFixture } from '../../../../portal-ng-common/test/handlebars-fixture.spec';
 import { executeBehaviourAction, BehaviourActionExecutionContext } from '../form-state/behaviours/behaviour-actions';
 import { BehaviourPipelineContext } from '../form-state/behaviours/behaviour-processors';
 import { LoggerService } from '@researchdatabox/portal-ng-common';
@@ -80,9 +81,7 @@ describe('ContentComponent', () => {
                   return context?.translationService?.t?.('@missing.translation.key') ?? '';
                 }
                 if (context?.outputFormat === 'markdown') {
-                  const spec = new Function(
-                    'return ' + handlebarsPrecompile('{{{markdownToHtml content outputFormat}}}')
-                  )();
+                  const spec = loadHandlebarsFixture(handlebarsPrecompile('{{{markdownToHtml content outputFormat}}}'));
                   return extra?.libraries?.handlebars?.(spec)(context);
                 }
                 return handlebarsCompile('<h3>{{content}}</h3>')(context);
@@ -408,7 +407,7 @@ describe('ContentComponent', () => {
         template,
       },
     };
-    const spec = new Function('return ' + handlebarsPrecompile(template))();
+    const spec = loadHandlebarsFixture(handlebarsPrecompile(template));
     const evaluate = jasmine
       .createSpy('evaluate')
       .and.callFake((_key, context, extra) => extra.libraries.handlebars(spec)(context));

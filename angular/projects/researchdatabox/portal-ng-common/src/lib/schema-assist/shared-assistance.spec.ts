@@ -3,7 +3,6 @@ import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
 import {
   flattenContextFields,
-  namedQueryMappingFields,
   queryResultFields,
   storedRecordFields,
   storedRecordPathFields,

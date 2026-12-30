@@ -74,7 +74,7 @@ export class AppConfigService extends HttpClientService {
     @Inject(APP_BASE_HREF) public override rootContext: string,
     @Inject(UtilityService) protected override utilService: UtilityService,
     @Inject(ConfigService) protected override configService: ConfigService,
-    @Inject(LoggerService) private loggerService: LoggerService
+    @Inject(LoggerService) _loggerService: LoggerService
   ) {
     super(http, rootContext, utilService, configService);
   }

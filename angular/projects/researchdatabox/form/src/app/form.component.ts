@@ -148,7 +148,6 @@ import {
 import { FormStateFacade } from './form-state/facade/form-state.facade';
 import { Store } from '@ngrx/store';
 import * as FormActions from './form-state/state/form.actions';
-import { FormComponentValueChangeEventConsumer } from './form-state/events/';
 import { DebugInfo, FormDebugStateService } from './form-debug/form-debug-state.service';
 import { FormBehaviourManager } from './form-state/behaviours/form-behaviour-manager.service';
 import { FormServerSyncService, type ServerSyncResult } from './form-server-sync.service';
@@ -454,10 +453,6 @@ export class FormComponent extends BaseComponent implements OnDestroy {
   componentDefQuerySource?: JSONataQuerySource;
   private readonly requestParamsState = signal<FormRequestParamsMap>({});
   public readonly requestParams = this.requestParamsState.asReadonly();
-  /**
-   * The value change event consumer
-   */
-  private valueChangeEventConsumer = new FormComponentValueChangeEventConsumer(this.eventBus);
   /**
    * Form-level behaviour runtime.
    *
@@ -1062,15 +1057,6 @@ export class FormComponent extends BaseComponent implements OnDestroy {
     this.formGroupStatus.set(this.dataStatus);
     this.refreshAllDebugInfo();
     // TODO: Placeholder for form-level expressions handling
-    // Init the change event consumer
-    // if (this.formDefMap?.formConfig.expressions){
-    //   this.valueChangeEventConsumer.bind({
-    //     formComponent: this,
-    //     customHandlerFn: async (event: FormComponentEventBase) => {
-    //       this.loggerService.debug(`${this.logName}: Value change event received: `, event);
-    //     }
-    //   });
-    // }
   }
   /**
    * Refresh the form group status signal and publish a FORM_VALIDATION_BROADCAST

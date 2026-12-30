@@ -255,7 +255,7 @@ describe('DateInputComponent', () => {
       expect(input.value).toBe(DateTime.fromISO(authored).toFormat('yyyy/MM/dd'));
       expect(time.value).toBe(DateTime.fromISO(authored).toFormat('HH:mm'));
       const sample = '2026-03-06T16:45:00+10:30';
-      setControlValue(field.formControl, sample);
+      await setControlValue(field.formControl, sample);
       await fixture.whenStable();
       fixture.detectChanges();
       expect(input.value).toBe(DateTime.fromISO(sample).toFormat('yyyy/MM/dd'));

@@ -5,7 +5,16 @@ import {
   widensFormVisibility,
 } from '@researchdatabox/sails-ng-common';
 import { containing, emptiesGroup, project, writeLists, type ListChange } from './form-config-arrangement';
-import { flatten, isObject, json, outline, type Definition, type Draft, type Node } from './form-config-draft';
+import {
+  draftText,
+  flatten,
+  isObject,
+  json,
+  outline,
+  type Definition,
+  type Draft,
+  type Node,
+} from './form-config-draft';
 import { applyFormValidatorReferences, formValidatorReferences } from './form-config-form-validator-references';
 import type { FormCheck } from './form-config-api.service';
 import type { ReviewedEdit } from './form-config-reviewed-edit';
@@ -73,7 +82,7 @@ export function splittableField(definition: Definition): boolean {
   return (
     definition.component.class === 'TextAreaComponent' ||
     (definition.component.class === 'SimpleInputComponent' &&
-      (type === undefined || ['text', 'number', 'email', 'tel', 'url'].includes(String(type))))
+      (type === undefined || ['text', 'number', 'email', 'tel', 'url'].includes(draftText(type))))
   );
 }
 

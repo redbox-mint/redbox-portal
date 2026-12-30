@@ -586,7 +586,7 @@ export class DateInputComponent extends FormFieldBaseComponent<DateInputModelVal
 
   private updatePickerConfig(): void {
     const config = (this.componentDefinition?.config as DateInputFieldComponentConfigFrame | undefined)?.bsFullConfig;
-    const bsFullConfig: any = { ...(config ?? {}) };
+    const bsFullConfig: any = { ...config };
     for (const name of ['minDate', 'maxDate']) {
       const raw = bsFullConfig[name];
       if (raw == null || raw === '') {

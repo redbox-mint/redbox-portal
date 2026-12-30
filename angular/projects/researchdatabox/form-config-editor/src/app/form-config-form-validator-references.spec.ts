@@ -96,10 +96,9 @@ describe('Structural edits to form validator references', () => {
       pointer => pointer,
       node => node.label
     );
-    expect(reference.keep?.rule['targetField']).toEqual({ dataModel: ['renamed', 'second'] });
-    expect(
-      recogniseFormValidatorTemplate((reference.keep?.rule['config'] as { expression: string }).expression)?.paths
-    ).toEqual([
+    const kept = reference.keep!.rule;
+    expect(kept['targetField']).toEqual({ dataModel: ['renamed', 'second'] });
+    expect(recogniseFormValidatorTemplate((kept['config'] as { expression: string }).expression)?.paths).toEqual([
       ['renamed', 'first'],
       ['renamed', 'second'],
       ['renamed', 'third'],

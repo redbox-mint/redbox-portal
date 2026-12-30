@@ -84,7 +84,7 @@ describe('RecordTableComponent', () => {
   let fixture: ComponentFixture<RecordTableComponent>;
   let component: RecordTableComponent;
   let currentPage: RecordPageDto;
-  let source: RecordSource;
+  let source: jasmine.SpyObj<RecordSource>;
   let refresh: jasmine.Spy;
   let renderTemplate: jasmine.Spy;
 
@@ -108,15 +108,19 @@ describe('RecordTableComponent', () => {
     fixture = TestBed.createComponent(RecordTableComponent);
     component = fixture.componentInstance;
     currentPage = { records: [{ title: 'Page one' }], total: 30, pageNum: 1 };
-    source = {
-      getCurrentPage: () => currentPage,
-      gotoPage: jasmine.createSpy('gotoPage').and.callFake(async (pageNum: number) => {
-        currentPage = { ...currentPage, pageNum, records: [{ title: `Page ${pageNum}` }] };
-        return currentPage;
-      }),
-      recordTableAction: jasmine.createSpy('recordTableAction').and.resolveTo(),
-      headerSortChanged: jasmine.createSpy('headerSortChanged').and.resolveTo(),
-    };
+    source = jasmine.createSpyObj<RecordSource>('RecordSource', [
+      'getCurrentPage',
+      'gotoPage',
+      'recordTableAction',
+      'headerSortChanged',
+    ]);
+    source.getCurrentPage.and.callFake(() => currentPage);
+    source.gotoPage.and.callFake(async (pageNum: number) => {
+      currentPage = { ...currentPage, pageNum, records: [{ title: `Page ${pageNum}` }] };
+      return currentPage;
+    });
+    source.recordTableAction.and.resolveTo();
+    source.headerSortChanged.and.resolveTo();
     component.dataSource = source;
     component.columnConfig = [{ property: 'title', label: 'Title' }] as RecordPropViewMetaDto[];
   });
@@ -201,7 +205,7 @@ describe('RecordTableComponent', () => {
     let finish!: (value: RecordPageDto) => void;
     // Consumers report their own load errors and retain their last successful page.
     // Resolve with that retained page, as Report and Deleted Records do on failure.
-    const goto = source.gotoPage as jasmine.Spy;
+    const goto = source.gotoPage;
     goto.and.returnValue(
       new Promise<RecordPageDto>(resolve => {
         finish = resolve;
@@ -250,7 +254,7 @@ describe('RecordTableComponent', () => {
 
   it('releases the paginator and restores its selection when a source rejects', async () => {
     await render();
-    const goto = source.gotoPage as jasmine.Spy;
+    const goto = source.gotoPage;
     goto.and.rejectWith(new Error('Offline'));
     const paginator = fixture.debugElement.query(By.directive(NgModel));
     await expectAsync(component.gotoPage(2, paginator.injector.get(NgModel))).toBeRejectedWithError('Offline');

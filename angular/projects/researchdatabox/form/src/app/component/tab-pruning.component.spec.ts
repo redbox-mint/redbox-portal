@@ -194,7 +194,7 @@ describe('Authorization-pruned tabs', () => {
   }
 
   for (const removed of [[0], [1], [2], [0, 1], [0, 1, 2]]) {
-    it(`keeps named navigation, pane/control mapping and original compiled indices after removing ${removed}`, async () => {
+    it(`keeps named navigation, pane/control mapping and original compiled indices after removing ${removed.join(',')}`, async () => {
       const { fixture, mainTab, formComponent, element, compiledKeys, config } = await render(removed);
       const remaining = [0, 1, 2].filter(index => !removed.includes(index));
       expect(mainTab.tabs.map(tab => tab.name)).toEqual(remaining.map(index => `tab${index}`));

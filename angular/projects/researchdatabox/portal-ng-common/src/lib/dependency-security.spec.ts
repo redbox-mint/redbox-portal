@@ -1,3 +1,4 @@
+import { loadHandlebarsFixture } from '../../test/handlebars-fixture.spec';
 import HttpApi from 'i18next-http-backend';
 import { createInstance } from 'i18next';
 import { handlebarsInstance, handlebarsPrecompile, handlebarsTemplate } from '@researchdatabox/sails-ng-common';
@@ -5,9 +6,10 @@ import { handlebarsInstance, handlebarsPrecompile, handlebarsTemplate } from '@r
 describe('Shared browser dependency security', () => {
   it('precompiles hostile script text without creating an inline script boundary', () => {
     const input = 'safe</script><script>window.injected=true</script><script>';
-    const source = String(handlebarsPrecompile(input));
+    const source = handlebarsPrecompile(input);
+    if (typeof source !== 'string') throw new Error('Expected precompiled Handlebars source');
     expect(source).not.toMatch(/<\/script/i);
-    const specification = new Function(`return (${source})`)();
+    const specification = loadHandlebarsFixture(source);
     expect(handlebarsTemplate(specification)({})).toBe(input);
   });
 

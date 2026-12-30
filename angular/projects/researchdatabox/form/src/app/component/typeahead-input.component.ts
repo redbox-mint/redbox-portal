@@ -288,7 +288,7 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     // Silent record writes do not emit valueChanges. Reconcile before rendering,
     // including non-empty displays left over from a previous selection.
     if (this.model && !Object.is(this.model.getValue(), this.lastSyncedModelValue)) {
-      this.syncDisplayFromModel();
+      void this.syncDisplayFromModel();
     }
     if (this.model) {
       this.syncDisplayControlDisabled();
@@ -639,12 +639,12 @@ export class TypeaheadInputComponent extends FormFieldBaseComponent<TypeaheadInp
     });
     this.formControl.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(value => {
       if (!this.modelWriteInProgress && !Object.is(value, this.lastSyncedModelValue)) {
-        this.syncDisplayFromModel();
+        void this.syncDisplayFromModel();
       }
     });
     this.formControl.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
       if (event instanceof FormResetEvent) {
-        this.syncDisplayFromModel();
+        void this.syncDisplayFromModel();
       }
     });
   }

@@ -1223,11 +1223,11 @@ describe('RelatedObjectDataComponent request lifecycle', () => {
     const b = pending();
     service.resolveRelatedMetadata.and.returnValues(a.promise, b.promise);
     form.disable();
-    const first = component.refreshRelatedData();
+    void component.refreshRelatedData();
     expect(lastValue().value.loading).toBeTrue();
     flushMicrotasks();
     form.get('canonical/reference')!.setValue('B');
-    const second = component.refreshRelatedData();
+    void component.refreshRelatedData();
     flushMicrotasks();
     const state = TestBed.inject(RelatedDataStateService);
     expect(state.state).toBe('pending');
@@ -1275,7 +1275,7 @@ describe('RelatedObjectDataComponent request lifecycle', () => {
   it('unlinks without reading and invalidates an in-flight result', fakeAsync(() => {
     const a = pending();
     service.resolveRelatedMetadata.and.returnValue(a.promise);
-    const first = component.refreshRelatedData();
+    void component.refreshRelatedData();
     flushMicrotasks();
     form.get('canonical/reference')!.setValue(null);
     void component.refreshRelatedData();
@@ -1420,7 +1420,7 @@ describe('RelatedObjectDataComponent request lifecycle', () => {
   it('does not publish after destruction', fakeAsync(() => {
     const a = pending();
     service.resolveRelatedMetadata.and.returnValue(a.promise);
-    const first = component.refreshRelatedData();
+    void component.refreshRelatedData();
     flushMicrotasks();
     expect(TestBed.inject(RelatedDataStateService).state).toBe('pending');
     component.ngOnDestroy();

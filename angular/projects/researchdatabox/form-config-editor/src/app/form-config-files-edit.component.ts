@@ -12,7 +12,7 @@ import {
   type PdfVersionAccess,
   type PdfVersionKind,
 } from '@researchdatabox/sails-ng-common';
-import { isObject, json, type Definition, type Node } from './form-config-draft';
+import { draftText, isObject, json, type Definition, type Node } from './form-config-draft';
 import {
   allowedTypes,
   fileTypeGroups,
@@ -195,16 +195,16 @@ export class FormConfigFilesEdit extends FormConfigSpecialisedEdit {
     this.any = allowed == null;
     this.enabled = Array.isArray(config['enabledSources']) ? [...config['enabledSources']] : [];
     this.size = this.restrictions['maxFileSize'] == null ? '' : String(Number(this.restrictions['maxFileSize']) / mib);
-    this.count = String(this.restrictions['maxNumberOfFiles'] ?? '');
+    this.count = draftText(this.restrictions['maxNumberOfFiles'] ?? '');
     this.preSave = config['allowUploadWithoutSave'] === true;
-    this.note = String(config['uppyDashboardNote'] ?? '');
-    this.initialFamily = this.family = String(config['startsWith'] ?? this.planFamily);
+    this.note = draftText(config['uppyDashboardNote'] ?? '');
+    this.initialFamily = this.family = draftText(config['startsWith'] ?? this.planFamily);
     if (this.pdf && !pdfFamilies.has(this.family)) {
       const seen = customPdfFamilies.get(this.node.definition) ?? new Set<string>();
       seen.add(this.family);
       customPdfFamilies.set(this.node.definition, seen);
     }
-    this.recent = String(config['recentPdfLimit'] ?? '');
+    this.recent = draftText(config['recentPdfLimit'] ?? '');
     this.version = config['showVersionColumn'] === true;
     this.versionSource = this.initialVersionSource;
     if (this.pdf) this.findVersionSources();
@@ -311,7 +311,7 @@ export class FormConfigFilesEdit extends FormConfigSpecialisedEdit {
       if (this.recent !== '' && recent === undefined)
         return 'Enter a whole number of at least 1, or leave it blank for the default.';
       if (this.family !== this.initialFamily) config['startsWith'] = this.family;
-      if (String(config['recentPdfLimit'] ?? '') !== this.recent) patchConfig(config, 'recentPdfLimit', recent);
+      if (draftText(config['recentPdfLimit'] ?? '') !== this.recent) patchConfig(config, 'recentPdfLimit', recent);
       if (this.versionSource !== this.initialVersionSource)
         patchConfig(config, 'versionColumnValueField', this.versionSource || undefined);
       if (this.version !== (config['showVersionColumn'] === true)) config['showVersionColumn'] = this.version;
@@ -344,7 +344,7 @@ export class FormConfigFilesEdit extends FormConfigSpecialisedEdit {
       config['enabledSources'] = this.enabled;
     if (this.preSave !== (this.original['allowUploadWithoutSave'] === true))
       config['allowUploadWithoutSave'] = this.preSave;
-    if (this.note !== String(this.original['uppyDashboardNote'] ?? '')) config['uppyDashboardNote'] = this.note;
+    if (this.note !== draftText(this.original['uppyDashboardNote'] ?? '')) config['uppyDashboardNote'] = this.note;
     const issue = invalidFileLimits(config, false)[0];
     if (issue) return issue.message;
     const attachments = this.editor.draft?.attachmentFields ?? [];

@@ -236,7 +236,7 @@ export class RichTextEditorComponent extends FormFieldBaseComponent<string> impl
   private valueSyncSub?: Subscription;
 
   @ViewChild('editorSurface')
-  private set editorSurface(surface: ElementRef<HTMLElement> | undefined) {
+  protected set editorSurface(surface: ElementRef<HTMLElement> | undefined) {
     if (!surface || !this.editor) {
       return;
     }

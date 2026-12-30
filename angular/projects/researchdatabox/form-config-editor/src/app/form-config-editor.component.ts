@@ -247,7 +247,7 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
   private get recordPreview() {
     return this.recordPreviews?.find(frame => !frame.nativeElement.hidden);
   }
-  @ViewChild('previewToolbar', { read: ElementRef }) private set previewToolbar(
+  @ViewChild('previewToolbar', { read: ElementRef }) protected set previewToolbar(
     ref: ElementRef<HTMLElement> | undefined
   ) {
     const toolbar = ref?.nativeElement;
@@ -5030,7 +5030,7 @@ export class FormConfigEditorComponent implements OnInit, AfterViewInit, OnDestr
         if (target) {
           target.removeAttribute('data-preview-focus-target');
           const pointer = typeof message['pointer'] === 'string' ? message['pointer'] : undefined;
-          this.finishPreviewFieldFocus(
+          void this.finishPreviewFieldFocus(
             this.previewFieldRequest,
             target,
             { name, pointer },

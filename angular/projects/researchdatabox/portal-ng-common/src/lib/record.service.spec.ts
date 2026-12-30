@@ -1383,7 +1383,7 @@ describe('RecordService', () => {
           ? recordService.restoreDeletedRecord('deleted', { entityTag: entityTag(3) })
           : recordService.destroyDeletedRecord('deleted', { entityTag: entityTag(3) });
       let result: RecordActionResult | undefined;
-      pending.then(value => {
+      void pending.then(value => {
         result = value;
       });
       flushMicrotasks();
@@ -1403,7 +1403,7 @@ describe('RecordService', () => {
       { oid: 'two', revision: 3 },
     ]);
     let result: any;
-    promise.then(value => (result = value));
+    void promise.then(value => (result = value));
     const first = httpTestingController.expectOne(req => req.url.endsWith('/record/delete/one'));
     first.flush({ data: {}, meta: { revision: 3, entityTag: entityTag(3) } }, { headers: { ETag: entityTag(3) } });
     flushMicrotasks();
@@ -1425,7 +1425,7 @@ describe('RecordService', () => {
 
   it('treats a missing bulk result as unknown and never silently reports success', fakeAsync(() => {
     let result: any;
-    recordService.bulkDeletedRecords('destroy', [{ oid: 'one', revision: 3 }]).then(value => (result = value));
+    void recordService.bulkDeletedRecords('destroy', [{ oid: 'one', revision: 3 }]).then(value => (result = value));
     httpTestingController
       .expectOne(req => req.url.endsWith('/record/delete/one'))
       .flush({ data: {}, meta: { revision: 3, entityTag: entityTag(3) } }, { headers: { ETag: entityTag(3) } });

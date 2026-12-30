@@ -46,7 +46,7 @@ export interface InspectionContext {
   editor: FormConfigEditorComponent;
 }
 
-const inspectors: Record<string, () => Promise<{ inspect(context: InspectionContext): Inspection }>> = {
+const inspectors: Record<string, () => Promise<{ inspect: (context: InspectionContext) => Inspection }>> = {
   'Suggestions and stored answer': () => import('./form-config-lookup-inspection'),
   'Shared fields': () => import('./form-config-shared-inspection'),
   'File settings': () => import('./form-config-files-inspection'),

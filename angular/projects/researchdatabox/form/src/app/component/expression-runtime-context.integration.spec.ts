@@ -209,8 +209,8 @@ describe('Expression runtime context integration', () => {
       expect(content.isVisible).toBe(scenario.expected > 0);
       expect(calls.length).toBe(scenario.expected);
       if (scenario.expected) {
-        expect(calls[0]).toContain('\"expressions\",0,\"config\",\"template\"');
-        expect(calls[1]).toContain('\"expressions\",1,\"config\",\"template\"');
+        expect(calls[0]).toContain('"expressions",0,"config","template"');
+        expect(calls[1]).toContain('"expressions",1,"config","template"');
         expect(maxActive).toBe(1);
         expect((fixture.nativeElement as HTMLElement).textContent).toContain('Saved answer');
       }
@@ -612,6 +612,8 @@ describe('Expression runtime context integration', () => {
     const initializing = new Promise<void>(resolve => {
       started = resolve;
     });
+    // Capture the original before installing the spy. The fake supplies the actual component as the receiver.
+    // oxlint-disable-next-line typescript/unbound-method
     const init = SimpleInputComponent.prototype.initComponent;
     spyOn(SimpleInputComponent.prototype, 'initComponent').and.callFake(async function (
       this: SimpleInputComponent,

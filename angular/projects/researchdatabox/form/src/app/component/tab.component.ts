@@ -80,7 +80,7 @@ import { DefaultLayoutComponent } from './default-layout.component';
 })
 export class TabComponentLayout extends DefaultLayoutComponent<undefined> {
   protected override logName = TabLayoutName;
-  private readonly tabFormService = inject(FormService);
+  protected readonly tabFormService = inject(FormService);
   public override componentDefinition?: TabFieldLayoutDefinitionFrame;
 
   protected get tabConfig(): TabFieldComponentConfigFrame {
