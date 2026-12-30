@@ -54,6 +54,14 @@ Relevant current coverage includes `test/integration/services/AdminUserManagemen
 
 ### 3. API Integration Tests (`test:bruno`)
 
+The general runner passes optional request and folder paths to Bruno. Inside the
+general test container, use `bash /opt/bruno-tests/run-bruno-general.sh "2 - AJAX calls"`
+to select the AJAX folder. Run the full collection before merging.
+
+The native email template lifecycle and session checks live in
+[`EmailTemplateAdminMongo.test.ts`](../../packages/redbox-core/test/http/fastify/EmailTemplateAdminMongo.test.ts).
+They use the disposable MongoDB and Solr services from the core HTTP test job.
+
 These tests use **Bruno** to make actual HTTP requests against a running instance of the portal.
 
 - **Commands**: `npm run test:bruno`, `npm run test:bruno:general`, `npm run test:bruno:oidc`
@@ -100,6 +108,24 @@ Some packages have their own independent test suites.
   npm run test:sails-ng-common
   ```
   Runs Mocha tests specifically for the shared models package.
+
+### Compact test fixtures
+
+Keep the Fastify HTTP expectations independent of the running portal. The
+[fixture reader](../../packages/redbox-core/test/http/fastify/packedFixtures.ts)
+checks the compressed bytes, original size and original SHA-256 when opening
+a packed baseline. To inspect the original files, run the following from
+the repository root with Node 26 and a fresh output directory.
+
+```bash
+scratch=$(mktemp -d)
+node packages/redbox-core/test/http/fastify/packedFixtures.ts --unpack "$scratch/http"
+node support/tooling/fixture-history.cjs verify
+```
+
+The [migration archive](../specs/fixture-history/README.md) contains the
+historical reports, screenshots and configuration baselines. Current CI
+reports still come from running the tests on the candidate commit.
 
 ## Continuous Integration
 Tests are automatically run in CircleCI on every push. API route validation and OpenAPI generation now run in a dedicated `generate-api-docs` job that builds redbox-core first, while the main build job stays focused on linting and runtime image packaging. See `.circleci/config.yml` for the full pipeline definition.
