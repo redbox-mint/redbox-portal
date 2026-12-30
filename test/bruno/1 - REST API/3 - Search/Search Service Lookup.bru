@@ -42,5 +42,10 @@ tests {
 }
 
 script:pre-request {
-  await require("./bruno-helpers.js").csrf({bru, req});
+  // Live DataCite availability must not gate the default integration suite.
+  if (bru.getProcessEnv("RUN_LIVE_INTEGRATION_TESTS") !== "true") {
+    bru.runner.skipRequest();
+  } else {
+    await require("./bruno-helpers.js").csrf({bru, req});
+  }
 }

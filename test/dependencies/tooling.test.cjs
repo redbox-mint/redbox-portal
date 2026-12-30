@@ -3,6 +3,7 @@ const { createRequire } = require('node:module');
 const path = require('node:path');
 const { test } = require('node:test');
 const root = createRequire(path.resolve('package.json'));
+const angular = createRequire(path.resolve('angular/package.json'));
 const core = createRequire(path.resolve('packages/redbox-core/package.json'));
 const tools = createRequire(path.resolve('packages/redbox-dev-tools/package.json'));
 
@@ -37,4 +38,30 @@ test('the CSS optimiser preserves the SVG view box and path', () => {
   const { data } = optimize('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M0 0L10 10"/></svg>');
   assert.match(data, /viewBox="0 0 20 20"/);
   assert.match(data, /<path d="/);
+});
+
+for (const [name, consumer] of [['portal', root], ['core', core]]) {
+  test(`${name}: ExcelJS can stream a workbook through unzipper`, async () => {
+    const { Readable } = require('node:stream');
+    const ExcelJS = consumer('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('Records').addRow(['Title', 'Identifier']);
+    const input = Readable.from([await workbook.xlsx.writeBuffer()]);
+    const rows = [];
+    for await (const sheet of new ExcelJS.stream.xlsx.WorkbookReader(input)) {
+      for await (const row of sheet) rows.push(row.values.slice(1));
+    }
+    assert.deepEqual(rows, [['Title', 'Identifier']]);
+  });
+}
+
+test('Angular critical CSS keeps matching selectors and drops unused rules', async () => {
+  const Beasties = angular('beasties');
+  const processor = new Beasties({ logLevel: 'silent' });
+  const result = await processor.process(
+    '<html><head><style>main > .title {color:blue} .unused {color:red}</style></head>' +
+    '<body><main><h1 class="title">Record</h1></main></body></html>'
+  );
+  assert.match(result, /color:\s*blue/);
+  assert.doesNotMatch(result, /\.unused/);
 });
