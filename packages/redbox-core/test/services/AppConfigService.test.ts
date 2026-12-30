@@ -79,6 +79,27 @@ describe('AppConfigService', function () {
     sinon.restore(); // Restores models stubs
   });
 
+  describe('form field order', function () {
+    for (const order of [undefined, [], ['third', 'unknown', 'first', 'third']]) {
+      it(`preserves all schema properties with order ${JSON.stringify(order)}`, async function () {
+        class Model {}
+        if (order !== undefined) Object.assign(Model, { getFieldOrder: () => order });
+        (models.getModelInfo as sinon.SinonStub).returns({
+          modelName: 'OrderedModel',
+          class: Model,
+          schema: {
+            type: 'object',
+            properties: { first: { type: 'string' }, second: { type: 'string' }, third: { type: 'string' } },
+          },
+        });
+        const form = await service.getAppConfigForm(branding.getBrand('default'), 'test');
+        expect(form.fieldOrder).to.deep.equal(
+          order?.length ? ['third', 'first', 'second'] : ['first', 'second', 'third']
+        );
+      });
+    }
+  });
+
   it('rejects malformed integration settings before creating or replacing a record', async () => {
     const invalid = { sites: 'invalid' };
     const error = { status: 400, message: 'Invalid integration configuration' };
@@ -1233,7 +1254,9 @@ describe('AppConfig form schemas', () => {
         expect(status, key).to.equal(200);
         expect(body, key).to.have.keys('schema', 'model', 'fieldOrder');
         expect(body.schema, key).to.deep.equal(JSON.parse(JSON.stringify(schema)));
-        expect(body.fieldOrder, key).to.deep.equal(modelClass.getFieldOrder?.() ?? []);
+        const fields = Object.keys(body.schema.properties ?? {});
+        const ordered = (modelClass.getFieldOrder?.() ?? []).filter(field => fields.includes(field));
+        expect(body.fieldOrder, key).to.deep.equal([...new Set([...ordered, ...fields])]);
       }
     });
   });

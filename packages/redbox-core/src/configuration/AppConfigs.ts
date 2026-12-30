@@ -692,12 +692,16 @@ export class AppConfigs {
     }
     const modelCtor = modelDefinition.class;
     const model = _.get(appConfig, configForm, new modelCtor()) as object;
-    const fieldOrder = typeof modelCtor.getFieldOrder === 'function' ? modelCtor.getFieldOrder() : [];
+    const properties = (modelDefinition.schema as { properties?: Record<string, unknown> })?.properties ?? {};
+    const configured = modelCtor.getFieldOrder?.() ?? [];
+    const fieldOrder = [...new Set([...configured, ...Object.keys(properties)])].filter(key =>
+      Object.hasOwn(properties, key)
+    );
     const preparedModel = this.prepareConfigModelForForm(configForm, model);
     const configData = {
       model: this.maskSecretFields(configForm, preparedModel),
       schema: modelDefinition.schema,
-      fieldOrder: fieldOrder,
+      fieldOrder,
     };
     return configData;
   }
