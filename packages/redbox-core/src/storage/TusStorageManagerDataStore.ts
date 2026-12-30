@@ -1,3 +1,4 @@
+import trim from 'lodash/trim.js';
 import { Readable } from 'node:stream';
 import { DataStore, Upload, ERRORS } from '@tus/utils';
 import { record as defaultRecordConfig } from '../config/record.config.js';
@@ -258,7 +259,7 @@ export class TusStorageManagerDataStore extends DataStore {
 
   private normalizePrefix(prefix?: string): string {
     const raw = typeof prefix === 'string' ? prefix.trim() : '.tus';
-    const cleaned = raw.replace(/^\/+|\/+$/g, '');
+    const cleaned = trim(raw, '/');
     return cleaned || '.tus';
   }
 

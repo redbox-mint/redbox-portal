@@ -18,6 +18,7 @@ describe('Figshare sync administration on the production host', function () {
           const { brandingConfigurationDefaults: defaults } = provider.configuration;
           const f = await referenceProductionFixture(true, undefined, undefined, {
             declarations: figshareAdminApiRoutes,
+            pages: {},
             configuration: {
               ...provider.configuration,
               brandingConfigurationDefaults: {
@@ -38,6 +39,11 @@ describe('Figshare sync administration on the production host', function () {
             assert.equal(queue.status, enabled ? 200 : 404, queue.text);
             if (!enabled) return;
             assert.deepEqual(JSON.parse(queue.text).data.rows, []);
+            const page = await wire(f.url + '/default/rdmp/admin/integrations/figshare/sync', 'GET', login);
+            assert.equal(page.status, 200, page.text.slice(0, 300));
+            assert.match(String(page.headers['content-type']), /^text\/html\b/);
+            assert.match(page.text, /<admin-figshare-sync\b/);
+            assert.match(page.text, /\/angular\/admin-figshare-sync\/browser\/main/);
             const read = await wire(base + '/sample', 'GET', headers);
             assert.equal(read.status, 404, read.text);
             assert.equal(JSON.parse(read.text).errors[0].code, 'record_not_found');

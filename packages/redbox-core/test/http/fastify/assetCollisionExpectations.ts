@@ -26,15 +26,34 @@ export function collisionWire(wire: Wire, route: string, auth: string | undefine
   return { ...wire, body: pageSignature(route, auth, text, wire.status, root) };
 }
 
+// The fixture's editable record has no workflow stage authorizing the
+// alternate finalisation form. Other actors still get their original denial.
+export function finaliseConflict(route: string, auth: string | undefined) {
+  return route === '/record/finalise/:recordType/edit/:oid' && auth === 'pilot-api-token';
+}
+
 // Preserve the original collision and no-file responses independently. Update only
 // the changed contracts, without duplicating every HTML page and API document.
-export function assetCollisionExpectations(key: string, root: string, target: string, method: string, route: string) {
+export function assetCollisionExpectations(
+  key: string,
+  root: string,
+  target: string,
+  method: string,
+  route: string,
+  auth: string | undefined
+) {
   const snapshot = golden('asset-collisions', key) as Collision;
   const isHead = method === 'HEAD';
   const reducedPolicy = key.startsWith('reduced:');
   const expected = (side: keyof Collision) => {
     const wire = snapshot[side];
     const headers = { ...wire.headers };
+    if (finaliseConflict(route, auth)) {
+      const body = Buffer.from('{"message":"form-definition-changed"}');
+      delete headers['transfer-encoding'];
+      headers['content-length'] = String(body.length);
+      return { status: 409, headers, body: isHead ? '' : body.toString('base64') };
+    }
     if (/^\/(?:default\/rdmp\/(?:images\/(?:logo|favicon)|styles\/theme\.css)|fonts\/branding\/)/.test(target)) {
       if (wire.status === 404) {
         if (route === '/images/logo' && headers['content-type'] === 'image/png')

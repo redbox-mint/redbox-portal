@@ -15,10 +15,23 @@ const markup: Record<string, string> = JSON.parse(
   readFileSync(sourcePath(import.meta.dirname, 'fixtures/page-markup.json'), 'utf8')
 );
 const newAdminPages =
-  /\/admin\/(?:ai-models|ai-profiles|mcp|parties|data-grids|form-config(?:\/preview)?|api-docs\/reference|email-templates|integrations\/figshare\/sync) /;
+  /\/admin\/(?:ai-models|ai-profiles|mcp|parties|data-grids|form-config(?:\/preview)?|api-docs\/reference|email-templates) /;
 
 export function assertPageContract(kind: 'page' | 'browser', profile: string, scenario: string, actual: PageWire) {
   const key = profile + ':' + scenario;
+  // The fixture brand has Figshare administration disabled. Its policy hides
+  // the page before authentication, including for session and bearer requests.
+  if (kind === 'browser' && scenario.startsWith('/:branding/:portal/admin/integrations/figshare/sync ')) {
+    const headers: PageWire['headers'] = {
+      'cache-control': 'no-store, no-cache, must-revalidate, proxy-revalidate',
+      expires: '0',
+      pragma: 'no-cache',
+      'surrogate-control': 'no-store',
+    };
+    if (scenario.endsWith(' session')) headers['transfer-encoding'] = 'chunked';
+    else if (!scenario.endsWith('HEAD')) headers['content-length'] = '0';
+    return assert.deepEqual(actual, { status: 404, headers, text: '' }, key);
+  }
   // The new admin pages have the same access rules, redirects and cookies as
   // the existing branding page. Only successful documents have unique markup.
   // The contract fixture has MCP disabled, so an authorized request should

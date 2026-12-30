@@ -89,27 +89,32 @@ function fixture() {
   ]);
   const server = Fastify();
   const csrf = createNativeCsrf({ origins: ['https://example.test'] });
+  // Each test has a fresh in-process server and a bounded number of authenticated requests.
+  let requests = 0;
+  server.addHook('onRequest', async (_request, reply) => {
+    if (++requests > 16) return reply.code(429).send();
+  });
+  server.addHook('preHandler', async request => {
+    resolveRequestBrand(request, { name: 'default', id: 'brand' }, 'rdmp');
+    const role = request.headers['x-test-role'];
+    if (typeof role === 'string')
+      resolveRequestActor(request, {
+        id: 'user',
+        username: 'test',
+        roles: [
+          { id: 'local', brandId: 'brand', name: role },
+          { id: 'foreign', brandId: 'other', name: 'Admin' },
+        ],
+      });
+    request.session = { get: () => 'csrf' } as unknown as FastifyRequest['session'];
+  });
   for (const declaration of exportJobRoutes) {
     const binding = { route: { declaration: { api: declaration } } } as RouteBinding;
     server.route({
       method: declaration.method.toUpperCase() as 'GET' | 'POST' | 'DELETE',
       url: declaration.path,
       config: { redboxRoute: binding },
-      preHandler: async (request, reply) => {
-        resolveRequestBrand(request, { name: 'default', id: 'brand' }, 'rdmp');
-        const role = request.headers['x-test-role'];
-        if (typeof role === 'string')
-          resolveRequestActor(request, {
-            id: 'user',
-            username: 'test',
-            roles: [
-              { id: 'local', brandId: 'brand', name: role },
-              { id: 'foreign', brandId: 'other', name: 'Admin' },
-            ],
-          });
-        request.session = { get: () => 'csrf' } as unknown as FastifyRequest['session'];
-        if (declaration.csrf) return csrf.apiProtect(request, reply);
-      },
+      preHandler: declaration.csrf ? csrf.apiProtect : undefined,
       handler: handlers.get(declaration.action)!,
     });
   }

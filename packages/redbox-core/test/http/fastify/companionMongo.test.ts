@@ -4,6 +4,7 @@ import { assertWireContract } from './wireContracts.js';
 import assert from 'node:assert/strict';
 import { assertNoNewConnections } from './ownedCleanup.js';
 import { fork } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -342,11 +343,17 @@ for (const native of [true])
     it('persists provider session mutations before its raw logout reply', async () => {
       const session = await login(url);
       await c.call('seedGrant');
+      const seeded = await c.call('grantStatus');
+      assert(seeded.authenticated > 0);
+      assert.equal(seeded.grants, seeded.authenticated);
       const result = await wire(url + '/imports/drive/logout', 'GET', session);
       assert.equal(result.status, 200, result.body);
       assert.deepEqual(JSON.parse(result.body), { ok: true, revoked: false });
-      const grants = await c.call('savedGrant');
-      assert(grants.some((grant: any) => grant.state === null && grant.dynamic === null));
+      // Companion 7.3 removes the whole grant on logout, retaining the signed-in portal session.
+      assert.deepEqual(await c.call('grantStatus'), {
+        authenticated: seeded.authenticated,
+        grants: seeded.grants - 1,
+      });
       // Grant matches originalUrl against server.path without implicitPath in the pinned baseline.
       assert.equal((await wire(url + '/imports/connect/googledrive', 'GET', session)).status, 404);
     });
@@ -517,7 +524,10 @@ for (const mode of ['drive', 'onedrive', 'streaming']) {
         it(`${provider} authenticates via callback, lists and transfers provider bytes through portal TUS`, async () => {
           const session = await login(url);
           await c.call('seedProviderGrant', provider);
-          const callback = await wire(url + '/imports/' + provider + '/callback', 'GET', session);
+          const target = url + '/imports/' + provider + '/callback';
+          // The OAuth redirect is a browser navigation. A fetch must not consume the pending grant.
+          assert.equal((await wire(target, 'GET', { ...session, 'Sec-Fetch-Mode': 'cors' })).status, 403);
+          const callback = await wire(target, 'GET', { ...session, 'Sec-Fetch-Mode': 'navigate' });
           assert.equal(callback.status, 302, callback.body);
           const authToken = new URL(String(callback.headers.location)).searchParams.get('uppyAuthToken');
           assert(authToken);
@@ -631,7 +641,7 @@ for (const mode of ['drive', 'onedrive', 'streaming']) {
             const callback = await wire(
               url + '/imports/' + provider + '/callback',
               'GET',
-              hostile,
+              { ...hostile, 'Sec-Fetch-Mode': 'navigate' },
               undefined,
               target('/callback')
             );
@@ -653,7 +663,9 @@ for (const mode of ['drive', 'onedrive', 'streaming']) {
               target('/send-token?uppyAuthToken=synthetic')
             );
             assert.equal(popup.status, 200, popup.body);
-            assert(popup.body.includes('https://portal.example.invalid'));
+            const config = popup.body.match(/id="companion-send-token-config">([^<]+)</)?.[1];
+            assert(config, popup.body);
+            assert.equal(JSON.parse(config.replaceAll('&quot;', '"')).targetOrigin, canonical);
             assert(!popup.body.includes('hostile.invalid'));
           });
       }
@@ -687,7 +699,7 @@ for (const mode of ['drive', 'onedrive', 'streaming']) {
       });
       it('keeps callback upgrades independent and rejects unknown/hostile upgrade paths', async () => {
         const callback = new WebSocket(
-          url.replace('http:', 'ws:') + '/imports/api2/auth-callback/token/' + 'x'.repeat(32),
+          url.replace('http:', 'ws:') + '/imports/api2/auth-callback/token/' + randomUUID(),
           { headers: { Origin: canonical, Host: 'hostile.invalid' } }
         );
         callback.on('error', () => {});
@@ -723,12 +735,13 @@ for (const mode of ['drive', 'onedrive', 'streaming']) {
           return client;
         };
         // The owner authorizes the parsed target and forwards the normalized path.
-        const callback = open('/api2/auth-callback/token/' + 'x'.repeat(32), canonical);
+        const callbackPath = '/api2/auth-callback/token/' + randomUUID();
+        const callback = open(callbackPath, canonical);
         await once(callback, 'open');
         assert.equal(callback.readyState, WebSocket.OPEN);
         callback.close();
         await once(callback, 'close');
-        await refused(open('/api2/auth-callback/token/' + 'x'.repeat(32), 'https://hostile.invalid'), 403);
+        await refused(open(callbackPath, 'https://hostile.invalid'), 403);
         await refused(open('/api/unknown', canonical), 403);
       });
       it('drains a retained in-flight transfer with open sockets before graceful stop completes', async () => {

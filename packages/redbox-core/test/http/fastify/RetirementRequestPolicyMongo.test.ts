@@ -946,6 +946,7 @@ describe('Production denial effect observer', function () {
           res.end('destination reached');
         };
         let server: ReturnType<typeof createServer> | ReturnType<typeof createHttpsServer> | undefined;
+        let trustedCertificate: Buffer | undefined;
         let directory: string | undefined;
         const f = await referenceProductionFixture(true, undefined, undefined, { declarations: [getFormRoute] });
         try {
@@ -965,6 +966,8 @@ describe('Production denial effect observer', function () {
                 '1',
                 '-subj',
                 '/CN=fixture-provider.invalid',
+                '-addext',
+                'subjectAltName=DNS:fixture-provider.invalid',
                 '-keyout',
                 key,
                 '-out',
@@ -972,7 +975,8 @@ describe('Production denial effect observer', function () {
               ],
               { stdio: 'ignore', timeout: 10000 }
             );
-            server = createHttpsServer({ key: await readFile(key), cert: await readFile(cert) }, handler);
+            trustedCertificate = await readFile(cert);
+            server = createHttpsServer({ key: await readFile(key), cert: trustedCertificate }, handler);
           } else server = createServer(handler);
           const listener = server;
           await new Promise<void>((resolve, reject) => listener.once('error', reject).listen(0, '127.0.0.1', resolve));
@@ -988,7 +992,8 @@ describe('Production denial effect observer', function () {
               assert.equal((await wire(origin, 'GET', headers)).text, 'destination reached');
             } else {
               const text = await new Promise<string>((resolve, reject) => {
-                httpsGet(origin, { headers, rejectUnauthorized: false }, res => {
+                assert(trustedCertificate);
+                httpsGet(origin, { headers, ca: trustedCertificate, servername: 'fixture-provider.invalid' }, res => {
                   let content = '';
                   res.setEncoding('utf8').on('data', part => {
                     content += part;

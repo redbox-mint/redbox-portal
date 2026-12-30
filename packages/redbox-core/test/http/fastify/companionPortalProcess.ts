@@ -304,9 +304,15 @@ export async function run() {
         await collection.updateOne({ _id: row._id }, { $set: { session: JSON.stringify(session) } });
       }
     },
-    async savedGrant() {
+    async grantStatus() {
       const sessions = await f.native.db().collection('pilotSessions').find({}).toArray();
-      return sessions.map(row => JSON.parse(row.session).grant).filter(Boolean);
+      const authenticated = sessions
+        .map(row => JSON.parse(row.session))
+        .filter(session => session.passport?.user === f.user.id);
+      return {
+        authenticated: authenticated.length,
+        grants: authenticated.filter(session => Object.hasOwn(session, 'grant')).length,
+      };
     },
     holdMeta() {
       metaStarted = Promise.withResolvers<void>();

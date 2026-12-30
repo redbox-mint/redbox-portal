@@ -1,3 +1,4 @@
+import trimEnd from 'lodash/trimEnd.js';
 import axios, { type AxiosRequestConfig } from 'axios';
 import type { IntegrationConnectionResult, IntegrationKey } from '../api-routes/groups/appconfig.js';
 import {
@@ -70,7 +71,7 @@ export async function testIntegrationConnection(
   });
   const send = async (base: string, path: string, options: AxiosRequestConfig = {}) => {
     const origin = configuredUrl(base);
-    const target = new URL(`${base.replace(/\/+$/, '')}${path}`);
+    const target = new URL(`${trimEnd(base, '/')}${path}`);
     if (target.origin !== origin.origin) throw new Error('configuration');
     httpStatus = undefined;
     const response = await axios.request({
@@ -101,7 +102,7 @@ export async function testIntegrationConnection(
         configuredUrl(ingestion.apiUrl);
         if (!credential(ingestion.adminToken)) throw new Error('configuration');
         configured = true;
-        const path = oniIndexStatusUrl(ingestion, 'structural').slice(ingestion.apiUrl.replace(/\/+$/, '').length);
+        const path = oniIndexStatusUrl(ingestion, 'structural').slice(trimEnd(ingestion.apiUrl, '/').length);
         const body = await send(ingestion.apiUrl, path, {
           headers: oniIngestionHeaders(ingestion),
           timeout: ingestion.timeoutMs,

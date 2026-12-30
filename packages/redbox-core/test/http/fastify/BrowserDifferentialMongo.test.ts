@@ -399,12 +399,26 @@ describe(browserSuiteTitle, function () {
                       redbox: { extension: './index.cjs' },
                     })
                   );
-                  const live =
-                    "if(request.headers['x-fm030-live']==='yes'){request.body={fixture:'body'};request.params={...request.params,oid:request.params.oid?'reference-record':undefined};REPLACE_QUERY}";
-                  const contribution = `hooks:[{name:'fm030-live',stage:'beforeAction',scope:{kind:'routes',names:${JSON.stringify(pageRoutes.map(route => coreRouteName(route.method, route.path)))}},run:async request=>{${live.replace('REPLACE_QUERY', "request.query={rdmp:'hook',titleLabel:'live'};")}}}]`;
+                  await writeFile(
+                    path.join(root, 'routes.json'),
+                    JSON.stringify(pageRoutes.map(route => coreRouteName(route.method, route.path)))
+                  );
                   await writeFile(
                     path.join(root, 'index.cjs'),
-                    `exports.registerRedboxExtension=()=>({apiVersion:${2},${contribution}});`
+                    `exports.registerRedboxExtension = () => ({
+                      apiVersion: 2,
+                      hooks: [{
+                        name: 'fm030-live', stage: 'beforeAction',
+                        scope: { kind: 'routes', names: require('./routes.json') },
+                        run: async request => {
+                          if (request.headers['x-fm030-live'] === 'yes') {
+                            request.body = { fixture: 'body' };
+                            request.params = { ...request.params, oid: request.params.oid ? 'reference-record' : undefined };
+                            request.query = { rdmp: 'hook', titleLabel: 'live' };
+                          }
+                        }
+                      }]
+                    });`
                   );
                 },
               }
@@ -800,6 +814,8 @@ describe(browserSuiteTitle, function () {
           // This deployment has no MCP adapter or enabled brand.
           assert.equal(values[0].status, 404);
           assert(!values[0].text.includes('<mcp-connect'));
+        } else if (scenario.name.endsWith('/admin/integrations/figshare/sync admin')) {
+          assert.equal(values[0].status, 404);
         } else if (scenario.name.endsWith(' admin')) {
           assert.equal(values[0].status, scenario.name.includes('/dashboard/consolidated') ? 302 : 200);
         }

@@ -171,7 +171,7 @@ function crossingUrls(routePaths = paths, visit?: (crossing: Crossing) => void):
     }))
   );
   const result = new Set<string>();
-  const concrete = (segment: string) => segment.replace(/:[A-Za-z_][A-Za-z0-9_]*/g, 'Value').replace('*', 'one/two');
+  const concrete = (segment: string) => segment.replace(/:[A-Za-z_][A-Za-z0-9_]*/g, 'Value').replaceAll('*', 'one/two');
   for (let a = 0; a < templates.length; a++)
     for (let b = a + 1; b < templates.length; b++) {
       const left = templates[a].parts;
@@ -1033,10 +1033,16 @@ describe('FM-010 review regressions', () => {
   it('keeps regex parameter bounds native and permits long, encoded-slash values at the portal bound', async () => {
     const limited = fastify({ routerOptions: { ...portalRouterOptions, maxParamLength: 128 } });
     try {
-      for (const path of translateRoutePath('/limits/:id')) limited.get(path.url, async request => request.params);
+      const matched: { id: string }[] = [];
+      for (const path of translateRoutePath('/limits/:id'))
+        limited.get<{ Params: { id: string } }>(path.url, async request => {
+          matched.push({ ...request.params });
+          return { matched: true };
+        });
       assert.equal((await limited.inject('/limits/' + 'x'.repeat(128))).statusCode, 200);
       assert.equal((await limited.inject('/limits/' + 'x'.repeat(129))).statusCode, 414);
-      assert.deepEqual((await limited.inject('/limits/A%2FB')).json(), { id: 'A/B' });
+      assert.deepEqual((await limited.inject('/limits/A%2FB')).json(), { matched: true });
+      assert.deepEqual(matched, [{ id: 'x'.repeat(128) }, { id: 'A/B' }]);
     } finally {
       await limited.close();
     }

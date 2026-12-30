@@ -139,6 +139,22 @@ describe('Startup configuration', () => {
     assert(Object.isFrozen(config.server.tags));
     assert(!Object.isFrozen(core.values.server));
   });
+  it('retains enumerable named fields and their sibling settings across overrides', () => {
+    const resolved = resolveStartupConfiguration({
+      schema: z.object({ fields: z.record(z.string(), z.object({ label: z.string(), order: z.number() })) }),
+      core: {
+        source: 'core',
+        values: { fields: { title: { label: 'Title', order: 1 }, status: { label: 'Status', order: 2 } } },
+      },
+      application: { source: 'application', values: { fields: { title: { label: 'Project' } } } },
+      local: { source: 'local', values: { fields: { title: { order: 3 } } } },
+    });
+    assert.deepEqual(Object.entries(resolved.fields), [
+      ['title', { label: 'Project', order: 3 }],
+      ['status', { label: 'Status', order: 2 }],
+    ]);
+    assert(Object.isFrozen(resolved.fields.title));
+  });
   it('merges declared workflows after provider config and before higher providers and application layers', () => {
     const workflowSchema = schema.extend({ workflow: z.record(z.string(), z.record(z.string(), z.unknown())) });
     const workflows = { review: { draft: { form: 'declared' } } };

@@ -149,8 +149,10 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
       const location = [...path, key];
       const value = path.length === 1 && path[0] === 'agendaQueue' && key === 'jobs' ? jobs(raw, source) : raw;
       fields.set(key, source);
+      // Merge only the owned snapshot. A configuration key always defines a data property.
+      const existing = Object.hasOwn(target, key) ? target[key] : undefined;
+      let merged: unknown = value;
       if (isConfigurationObject(value)) {
-        const existing = target[key];
         const changesDiskDriver =
           path.length === 2 &&
           path[0] === 'storage' &&
@@ -159,8 +161,10 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
           isConfigurationObject(existing) &&
           value.driver !== existing.driver;
         // Disk configs belong to their driver; filesystem roots cannot leak into GridFS or S3.
-        if (!isConfigurationObject(existing) || changesDiskDriver || replacements.includes(key)) target[key] = {};
-        merge(target[key] as Record<string, unknown>, value, source, location, extension);
+        const nested =
+          isConfigurationObject(existing) && !changesDiskDriver && !replacements.includes(key) ? existing : {};
+        merge(nested, value, source, location, extension);
+        merged = nested;
       } else {
         if (Array.isArray(value)) stripReplacementMarkers(value);
         // Hooks contribute independent bootstrap grants, never array-index patches.
@@ -173,13 +177,11 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
           Array.isArray(value) &&
           !replacements.includes(key)
         ) {
-          const previous = target[key];
-          const rules = [...(Array.isArray(previous) ? previous : []), ...value];
-          target[key] = rules.filter(
-            (rule, i) => rules.findIndex(candidate => isDeepStrictEqual(candidate, rule)) === i
-          );
-        } else target[key] = value;
+          const rules = [...(Array.isArray(existing) ? existing : []), ...value];
+          merged = rules.filter((rule, i) => rules.findIndex(candidate => isDeepStrictEqual(candidate, rule)) === i);
+        }
       }
+      Object.defineProperty(target, key, { value: merged, enumerable: true, writable: true, configurable: true });
     }
   };
   const extensionLayers: ConfigurationLayer[] = (options.extensions?.providers ?? []).flatMap(provider => {

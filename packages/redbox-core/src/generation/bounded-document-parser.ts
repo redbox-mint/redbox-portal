@@ -23,13 +23,14 @@ export function startBoundedDocumentParser(script: string, addressSpaceMiB = 102
     MALLOC_ARENA_MAX: '1',
     DISABLE_SYSTEM_FONTS_LOAD: '1',
   });
+  // prlimit applies both limits in bytes before replacing itself with the IPC worker.
+  const bytes = addressSpaceMiB * 1024 * 1024;
   return spawn(
-    '/bin/sh',
+    '/usr/bin/prlimit',
     [
-      '-c',
-      'ulimit -c 0 || exit 70; ulimit -v "$1" || exit 70; shift; exec "$@"',
-      'generation-document-parser',
-      String(addressSpaceMiB * 1024),
+      '--core=0:0',
+      `--as=${bytes}:${bytes}`,
+      '--',
       process.execPath,
       '--jitless',
       '--max-old-space-size=128',

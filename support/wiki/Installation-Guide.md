@@ -8,6 +8,11 @@ API2 extension artifacts. G7 covers local qualification of candidate revision 5.
 The upgrade/rollback rehearsal and institutional production acceptance are pending.
 [G7 closure](../specs/fastify-migration/evidence/FM-048.md) · [Database matrix](../specs/fastify-migration/evidence/FM-046.md#deployment-matrix)
 
+Document parsing for generation requires Linux and `/usr/bin/prlimit` from
+`util-linux`. The parser starts with limits on address space and core dumps.
+The application image includes this executable. For a manual deployment,
+verify it is available to the service user before enabling document parsing.
+
 ## Evaluation and development
 
 Install Docker/Compose, use the repository's exact pins, and follow

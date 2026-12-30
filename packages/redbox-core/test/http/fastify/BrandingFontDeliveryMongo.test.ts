@@ -214,7 +214,7 @@ describe('Admin pages and branding image drafts', function () {
         '/portal/default/rdmp/styles/default-fonts.css',
       ])
         assert(email.includes(marker), marker);
-      assert(!email.includes('fonts.googleapis.com'));
+      assert.doesNotMatch(email, /(?:^|[^a-z0-9-])fonts\.googleapis\.com(?![a-z0-9-])/i);
       assert(!email.includes('/admin/mcp"'));
       assert.equal((await fetch(f.url + '/default/rdmp/admin/mcp', { headers: auth })).status, 404);
       for (const feature of ['ai-models', 'ai-profiles']) {

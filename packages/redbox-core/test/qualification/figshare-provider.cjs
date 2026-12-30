@@ -9,7 +9,7 @@ const { nothingLogger: log } = require('@researchdatabox/sails-ng-common');
 const { ApplicationRuntime } = require('../../dist/application');
 const { createFigshareProvider } = require('../../dist/integrations/figshare/provider');
 const { FigshareSourceIntents } = require('../../dist/records/FigshareSourceIntents');
-const { hasEditAccess } = require('../../dist/records/access');
+const { hasEditAccess, hasViewAccess } = require('../../dist/records/access');
 const { FigsharePublishing } = require('../../dist/configmodels/FigsharePublishing');
 const { Services: Disks } = require('../../dist/storage/StorageManager');
 const { Services: Audits } = require('../../dist/queries/IntegrationAudits');
@@ -76,8 +76,8 @@ test(
         throw new Error('Unexpected Figshare qualification route: ' + request.pathname);
       } catch (error) {
         providerErrors.push(String(error));
-        res.writeHead(500);
-        res.end(String(error));
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end('{"error":"Figshare fixture failed"}');
       }
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -128,7 +128,7 @@ test(
         serviceUserType: 'local',
       });
       const brand = { id: 'qualified-brand', name: 'qualified', roles: [{ id: 'qualified-admin', name: 'Admin' }] };
-      const actor = { username: 'qualified-service', type: 'local', roles: brand.roles };
+      const actor = { id: 'qualified-service-user', username: 'qualified-service', type: 'local', roles: brand.roles };
       const recordType = {
         id: 'qualified-type',
         name: 'publication',
@@ -197,6 +197,7 @@ test(
           getMeta: oid => storage.getMeta(oid),
           getFigshareIntentStorage: () => storage,
           hasEditAccess,
+          hasViewAccess,
           setRecordFields: (...args) => storage.setRecordFields(...args),
           updateMetaInternal: unexpected,
         },

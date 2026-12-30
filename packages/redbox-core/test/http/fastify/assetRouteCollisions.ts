@@ -3,7 +3,7 @@ import { sourcePath } from '../../support/source-paths.js';
 import { authorizationWitness } from './authorizationRequests.js';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
 import { missingReportName } from './inventoryExpectations.js';
-import { assetCollisionExpectations, collisionWire } from './assetCollisionExpectations.js';
+import { assetCollisionExpectations, collisionWire, finaliseConflict } from './assetCollisionExpectations.js';
 import { fixtureText, goldenControls } from './goldenContracts.js';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile, readFile, utimes } from 'node:fs/promises';
@@ -300,7 +300,7 @@ export function declareAssetRouteCollisions(wire: typeof assetWire, normalize: (
                 native: collisionWire(native, route, c.auth, profile.root),
                 baseline: collisionWire(nativeBase, route, c.auth, profile.root),
               },
-              assetCollisionExpectations(key, profile.root, c.row.target, c.method, route),
+              assetCollisionExpectations(key, profile.root, c.row.target, c.method, route, c.auth),
               new assert.AssertionError({ message: 'Complete native collision contract: ' + key })
             );
             const expected = responseContracts[profile.name]![c.name]!;
@@ -310,7 +310,11 @@ export function declareAssetRouteCollisions(wire: typeof assetWire, normalize: (
               value.headers['content-length'] === String(Buffer.byteLength(marker));
             assert.equal(
               native.status,
-              missingReportName(route, expected.status, profile.name === 'reduced') ? 400 : expected.status,
+              finaliseConflict(route, c.auth)
+                ? 409
+                : missingReportName(route, expected.status, profile.name === 'reduced')
+                  ? 400
+                  : expected.status,
               'qualified native status'
             );
             assert.equal(staticFile(native), expected.static, 'qualified static-versus-route selection');

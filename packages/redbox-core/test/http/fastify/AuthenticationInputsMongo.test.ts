@@ -170,7 +170,7 @@ describe('Historical authentication input acceptance through production Fastify'
         assert.deepEqual(await auditRows(f), []);
         // NUL and LF are rejected by different predicates of the same
         // identifier guard and share the archived wire and no-effect contract.
-        await pin(f, query.includes('%00') ? name.replace('%00', '%0A') : name, { result, provider: provider.calls });
+        await pin(f, name.replaceAll('%00', '%0A'), { result, provider: provider.calls });
       } finally {
         await f?.close();
         await provider.close();

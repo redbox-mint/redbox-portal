@@ -61,9 +61,9 @@ describe('Public notification options through production HTTP and SMTP', functio
           assert.equal(response.status, 200, response.text);
           assert.equal(provider.deliveries.length, 1);
           const message = provider.deliveries[0];
-          assert.match(
-            message,
-            new RegExp('^Reply-To: ' + (replyTo ?? trustedReply).replace(/\./g, '\\.') + '\\r?$', 'm')
+          assert.deepEqual(
+            message.split(/\r?\n/).filter(line => line.startsWith('Reply-To:')),
+            ['Reply-To: ' + (replyTo ?? trustedReply)]
           );
           assert.match(message, /^To: recipient@example\.invalid\r?$/m);
           assert.match(message, /^Subject: Notification\r?$/m);

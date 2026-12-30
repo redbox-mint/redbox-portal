@@ -13,6 +13,8 @@ export async function oidcFixture() {
   const codes = new Map<string, { challenge: string; redirect: string; subject: string; nonce?: string }>();
   const access = new Map<string, string>();
   const calls = { discovery: 0, authorization: 0, token: 0, userinfo: 0, pkce: 0, logout: 0 };
+  const requestErrors: unknown[] = [];
+  let loginUri: string | undefined, logoutUri: string | undefined;
   let mode = 'good';
   let tokenWork: (() => Promise<void>) | undefined;
   let issuer = '';
@@ -58,7 +60,9 @@ export async function oidcFixture() {
         assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
         assert(url.searchParams.get('scope')?.includes('openid'));
         assert(url.searchParams.get('state'));
-        const redirect = url.searchParams.get('redirect_uri')!;
+        const redirect = loginUri;
+        if (!redirect || url.searchParams.get('redirect_uri') !== redirect)
+          return json({ error: 'invalid_redirect_uri' }, 400);
         const callback = new URL(redirect);
         // Provider identifiers are response parameters, not part of redirect_uri
         // (openid-client strips response query parameters for token exchange).
@@ -134,14 +138,18 @@ export async function oidcFixture() {
       }
       if (url.pathname === '/logout') {
         calls.logout++;
-        res.writeHead(302, { location: url.searchParams.get('post_logout_redirect_uri') ?? '/' });
+        const requested = url.searchParams.get('post_logout_redirect_uri');
+        if (requested !== null && requested !== logoutUri)
+          return json({ error: 'invalid_post_logout_redirect_uri' }, 400);
+        res.writeHead(302, { location: requested === null ? '/' : logoutUri });
         res.end();
         return;
       }
       json({ error: 'not-found' }, 404);
     } catch (error) {
-      res.writeHead(500);
-      res.end(String(error));
+      requestErrors.push(error);
+      res.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end('{"error":"OIDC fixture failed"}');
     }
   });
   await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
@@ -159,6 +167,8 @@ export async function oidcFixture() {
       tokenWork = work;
     },
     config(port: number, subject = 'allowed', identifier?: string, claims = false): AuthBrandConfig {
+      loginUri = `http://127.0.0.1:${port}/portal/user/login_oidc`;
+      logoutUri = `http://127.0.0.1:${port}/portal/default/rdmp/home`;
       return {
         active: ['local', 'aaf', 'oidc'],
         aaf: { opts: { secretOrKey: 'fm015-synthetic-aaf-signature-secret', algorithms: ['HS256'] } },
@@ -170,8 +180,8 @@ export async function oidcFixture() {
             client: {
               client_id: 'redbox',
               client_secret: 'fixture-client-secret',
-              redirect_uris: [`http://127.0.0.1:${port}/portal/user/login_oidc`],
-              post_logout_redirect_uris: [`http://127.0.0.1:${port}/portal/default/rdmp/home`],
+              redirect_uris: [loginUri],
+              post_logout_redirect_uris: [logoutUri],
             },
             params: {
               scope: 'openid profile email',
@@ -192,6 +202,7 @@ export async function oidcFixture() {
     async close() {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
+      assert.deepEqual(requestErrors, []);
     },
   };
 }

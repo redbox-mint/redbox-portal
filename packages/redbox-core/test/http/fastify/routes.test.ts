@@ -62,7 +62,9 @@ function route(name: string, overrides: Partial<RouteDeclaration> = {}, provider
 const compose = (routes: readonly RouteRegistration[], policyNames: readonly string[] = [], rootContext = '') =>
   composeRoutes(routes, { policyNames, rootContext });
 function sample(url: string): string {
-  return url.replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, (_match, name: string) => 'Value_' + name).replace('*', 'One/Two/');
+  return url
+    .replace(/:([A-Za-z_][A-Za-z0-9_]*)/g, (_match, name: string) => 'Value_' + name)
+    .replaceAll('*', 'One/Two/');
 }
 async function withRoutes(
   routes: readonly RouteRegistration[],
@@ -406,6 +408,13 @@ describe('FM-010 original grammar before compatibility normalization', () => {
 });
 
 describe('Fastify route collisions and explicit policies', () => {
+  it('accepts only segment-bounded absolute root contexts', async () => {
+    const routes = [route('rooted', { path: '/example' })];
+    const { bindings } = await compose(routes, [], '/research/v6_beta-1');
+    assert.equal(bindings.find(binding => binding.kind === 'action')?.path.url, '/research/v6_beta-1/example');
+    for (const root of ['/', 'relative', '/research//v6', '/research/', '/research?'])
+      await assert.rejects(compose(routes, [], root), /rootContext/, root);
+  });
   for (const [first, second] of [
     ['/THING/:id', '/thing/:other/'],
     ['/x/:id.json', '/X/:name.JSON'],

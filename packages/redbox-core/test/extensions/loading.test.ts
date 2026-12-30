@@ -71,7 +71,7 @@ describe('installed async extensions', () => {
       await fixture(
         name,
         { exports, redbox: { extension: entry } },
-        `exports.registerRedboxExtension = () => ${JSON.stringify(name)};`
+        "exports.registerRedboxExtension = () => require('./package.json').name;"
       );
     }
     await writeFile(

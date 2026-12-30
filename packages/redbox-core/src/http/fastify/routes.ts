@@ -1,3 +1,4 @@
+import trimEnd from 'lodash/trimEnd.js';
 import { createHash } from 'node:crypto';
 import { METHODS } from 'node:http';
 import { Readable } from 'node:stream';
@@ -186,7 +187,7 @@ function fail(provider: string, message: string): never {
 /** Parse Express groups explicitly; never forward unchecked Express/Fastify grammar. */
 export function translateRoutePath(path: string): readonly TranslatedPath[] {
   const runtime = expressRuntimePath(path);
-  const tokens = parse(runtime === '/' ? runtime : runtime.replace(/\/+$/, '')).tokens;
+  const tokens = parse(runtime === '/' ? runtime : trimEnd(runtime, '/')).tokens;
   for (const [index, token] of tokens.entries()) {
     if (token.type !== 'group') continue;
     const optionalSegment =
@@ -367,7 +368,8 @@ function invalidRequest(request: FastifyRequest, reply: FastifyReply) {
  */
 function overlapWitnesses(a: string, b: string): string[] {
   const capture = /^:[A-Za-z_][A-Za-z0-9_]*/;
-  const concrete = (url: string) => url.replace(/:[A-Za-z_][A-Za-z0-9_]*/g, 'route-value').replace('*', 'route-value');
+  const concrete = (url: string) =>
+    url.replace(/:[A-Za-z_][A-Za-z0-9_]*/g, 'route-value').replaceAll('*', 'route-value');
   const merge = (left: string, right: string) => {
     const parts = left.split('/');
     const other = right.split('/');
@@ -613,7 +615,7 @@ export async function composeRoutes(
 ): Promise<RouteComposition> {
   const targets = new HttpTargetNamespace();
   const root = options.rootContext ?? '';
-  if (root && (!/^\/(?:[A-Za-z0-9_-]+\/?)+$/.test(root) || root.endsWith('/') || root.includes('//')))
+  if (root && !/^(?:\/[A-Za-z0-9_-]+)+$/.test(root))
     fail('host', 'rootContext must be a segment-bounded absolute prefix without a trailing slash');
   const selected = new Map<string, ResolvedHttpRoute>();
   const aliases = new Map<string, { owner: ResolvedHttpRoute; method: PortalHttpMethod }>();

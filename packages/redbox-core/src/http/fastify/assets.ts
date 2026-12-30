@@ -1,3 +1,4 @@
+import trim from 'lodash/trim.js';
 import { referenceErrors } from '../actions/reference.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { createReadStream } from 'node:fs';
@@ -63,7 +64,7 @@ function assetPreconditionFailed(request: FastifyRequest, reply: FastifyReply): 
       (match !== '*' &&
         match
           .split(',')
-          .map(token => token.replace(/^ +| +$/g, ''))
+          .map(token => trim(token, ' '))
           .filter(Boolean)
           .every(token => token !== etag && token !== 'W/' + etag && 'W/' + token !== etag))
     );

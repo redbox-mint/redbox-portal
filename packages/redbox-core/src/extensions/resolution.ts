@@ -1,3 +1,4 @@
+import trimEnd from 'lodash/trimEnd.js';
 import path from 'node:path';
 import { parse, pathToRegexp, TokenData, type Token } from 'path-to-regexp';
 import type { ExtensionData, ExtensionFactory, ExtensionWork } from './contract.js';
@@ -137,7 +138,7 @@ type FlatRouteToken = Exclude<Token, { type: 'group' }>;
  * Express loosens declaration slashes, except for the root, before parsing them.
  */
 function httpRoutePath(routePath: string): { patterns: string[]; identity: string } {
-  const loosened = routePath === '/' ? routePath : routePath.replace(/\/+$/, '');
+  const loosened = routePath === '/' ? routePath : trimEnd(routePath, '/');
   // Validate exactly what Express compiles, including its 256-alternative bound.
   pathToRegexp(loosened);
   const expand = (tokens: Token[]): FlatRouteToken[][] => {

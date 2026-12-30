@@ -36,7 +36,7 @@
     "packages/redbox-core/src/http/actions/vocabularyAdministration.ts": "451ddad72618b609956a0b53901bbced114da304c5f58f7dd4edb9d9bd53b527",
     "packages/redbox-core/src/http/actions/vocabularyIntegrations.ts": "b4b708af704a2541f8493f1fc470c8bc9dadfb001f13ca72eebc94d60b7f00b0",
     "packages/redbox-core/src/http/fastify/assetCookies.ts": "0d5f692761a54910e34b5b27bfc4f80a509d774f5fd104280b88ed977e8f1e4b",
-    "packages/redbox-core/src/http/fastify/assets.ts": "40e454ba8894199b8dc2c29c47344c12efe6b48d9d1ef2aba3431aa2f6744d6a",
+    "packages/redbox-core/src/http/fastify/assets.ts": "3f1a1ce596ce35c143b2c2ddfb083a9b739ae2a4553d7b2b1312b7ba3f2fe622",
     "packages/redbox-core/src/http/fastify/authentication.ts": "14a5d59736dedc4366c0bb59fc3d7c8d8c1a0dd3d2bc50439186e882abe4153a",
     "packages/redbox-core/src/http/fastify/brandingUploads.ts": "c05ba28508d35147d89dcbdeb75e287390d456a16e51b4f0984aa452869f5af7",
     "packages/redbox-core/src/http/fastify/composition.ts": "65de91b9dfb3ad66ebf315898920fdc8a3f18ab9be446253e0f2beeaf48fd394",
@@ -73,7 +73,7 @@
     "packages/redbox-core/src/http/fastify/routeFormSession.ts": "df2d4df33af400e901c4de0eb8d676ef69a9f9298647a541e540c1fc360a35c8",
     "packages/redbox-core/src/http/fastify/routePlugins.ts": "09fee7e84f4942e1e28d15c6ddaed254e427c44779045aa9e6af86b3ed737144",
     "packages/redbox-core/src/http/fastify/router.ts": "9d775a9fdc6acd5683a14438e5b6e1081ba2feeb19fcb302e02edc02b66076c0",
-    "packages/redbox-core/src/http/fastify/routes.ts": "3f4b34b93329bd7c87ce8c05a3abdbcbcaef83c85da7b807f1f30b290d036db3",
+    "packages/redbox-core/src/http/fastify/routes.ts": "54ae17bd3dd837c86af9cf817dc8019b4d403c9f65aa464d0dce3773d5a84c8a",
     "packages/redbox-core/src/http/fastify/session.ts": "7e7b4729d6c546023cf97cba37d8a15984bdbdd1e60500456f323acba4e204ac",
     "packages/redbox-core/src/http/fastify/staticOwnership.ts": "a43ea2d123e0ce968ed068927b145b88c1b964c97a9af11acfe6343fde39d5b0",
     "packages/redbox-core/src/http/fastify/targetNames.ts": "ee8bebee4ae25cfc433dd1bd53d7fea0dc0212f63cf96599061374e3b2b615ad",
@@ -4646,10 +4646,10 @@
         }
       ]
     },
-    "5dc2399751abff67": {
+    "4b9a09e22b8e2be8": {
       "outOfScope": "HTTP ETag freshness; these tokens are entity tags, not credentials."
     },
-    "620dca32285f7079": {
+    "eb53debbabfcf8d4": {
       "outOfScope": "HTTP ETag freshness; these tokens are entity tags, not credentials."
     },
     "20190d434a3eb2dc": {

@@ -19,15 +19,25 @@ describe('Opt-in native response compression', () => {
     const file = join(directory, 'app.js');
     await writeFile(file, bytes);
     app.addHook('onSend', compressPublicResponse);
-    app.get('/asset', async (request, reply) => {
-      reply.header('Cache-Control', 'public, immutable');
-      await sendAssetFile(request, reply, file, true);
-      return reply;
-    });
-    app.get('/identity', async (request, reply) => {
-      await sendAssetFile(request, reply, file);
-      return reply;
-    });
+    // Bound file access over the lifetime of this injection-only server, including HEAD and range requests.
+    let fileRequests = 0;
+    for (const [url, compress] of [
+      ['/asset', true],
+      ['/identity', false],
+    ] as const) {
+      app.route({
+        method: 'GET',
+        url,
+        onRequest: async (_request, reply) => {
+          if (++fileRequests > 16) return reply.code(429).send();
+        },
+        handler: async (request, reply) => {
+          if (compress) reply.header('Cache-Control', 'public, immutable');
+          await sendAssetFile(request, reply, file, compress);
+          return reply;
+        },
+      });
+    }
     app.get('/sample/:kind', async (request, reply) => {
       const { kind } = request.params as { kind: string };
       reply.type('text/plain').header('Cache-Control', 'public, max-age=600').header('Vary', 'Origin');

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -8,6 +9,7 @@ import { ObjectId } from 'mongodb';
 import { of } from 'rxjs';
 import { generation, generationSchema, validateGenerationConfig } from '../../src/config/generation.config.js';
 import { createGeneration } from '../../src/generation/create.js';
+import { startBoundedDocumentParser } from '../../src/generation/bounded-document-parser.js';
 import { extractGenerationDocument } from '../../src/generation/document-extractor.js';
 import { generationRepository } from '../../src/persistence/generation/repository.js';
 import type { FormAttributes } from '../../src/persistence/rows/index.js';
@@ -336,6 +338,26 @@ describe('Native generation lifecycle', () => {
       (await repository.GenerationRun.findOne({ brandId, id: runId }))?.errorCode,
       'GENERATION_SOURCE_FORBIDDEN'
     );
+  });
+  it('applies the requested address-space and core limits before the parser starts', async function () {
+    if (process.platform !== 'linux') this.skip();
+    this.timeout(20000);
+    const directory = await mkdtemp(join(tmpdir(), 'redbox parser '));
+    try {
+      const script = join(directory, 'read limits.cjs');
+      await writeFile(script, "process.send(require('node:fs').readFileSync('/proc/self/limits', 'utf8'));");
+      const parser = startBoundedDocumentParser(script, 960);
+      let limits = '';
+      parser.once('message', message => {
+        if (typeof message === 'string') limits = message;
+      });
+      assert.deepEqual(await once(parser, 'close'), [0, null]);
+      assert.match(limits, /^Max core file size\s+0\s+0\s+bytes\b/m);
+      // Both limits use bytes. 960 MiB is 1,006,632,960 bytes.
+      assert.match(limits, /^Max address space\s+1006632960\s+1006632960\s+bytes\b/m);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   });
   for (const format of ['txt', 'pdf', 'docx'] as const)
     it('extracts bounded ' + format + ' context', async function () {

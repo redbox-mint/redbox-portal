@@ -275,13 +275,30 @@ describe('FM-029 production pages: retained Express / shared Express / Fastify r
                         redbox: { extension: './index.cjs' },
                       })
                     );
-                    const live =
-                      name === 'fm029-high'
-                        ? `,hooks:[{name:'fm029-live-input',stage:'beforeAction',scope:{kind:'routes',names:[${JSON.stringify(coreRouteName('all', '/:branding/:portal/home'))}]},run:async request=>{if(request.headers['x-fm029-live']==='yes'){request.query={lng:'fr',rdmp:'hook'};request.body={fixture:'body'};request.params={...request.params};}}}]`
-                        : '';
+                    if (name === 'fm029-high') {
+                      await writeFile(
+                        path.join(root, 'routes.json'),
+                        JSON.stringify([coreRouteName('all', '/:branding/:portal/home')])
+                      );
+                    }
                     await writeFile(
                       path.join(root, 'index.cjs'),
-                      `exports.registerRedboxExtension=()=>({apiVersion:${2},views:['views'],assets:['assets']${live}});`
+                      name === 'fm029-high'
+                        ? `exports.registerRedboxExtension = () => ({
+                            apiVersion: 2, views: ['views'], assets: ['assets'],
+                            hooks: [{
+                              name: 'fm029-live-input', stage: 'beforeAction',
+                              scope: { kind: 'routes', names: require('./routes.json') },
+                              run: async request => {
+                                if (request.headers['x-fm029-live'] === 'yes') {
+                                  request.query = { lng: 'fr', rdmp: 'hook' };
+                                  request.body = { fixture: 'body' };
+                                  request.params = { ...request.params };
+                                }
+                              }
+                            }]
+                          });`
+                        : "exports.registerRedboxExtension = () => ({ apiVersion: 2, views: ['views'], assets: ['assets'] });"
                     );
                     await writeFile(
                       path.join(

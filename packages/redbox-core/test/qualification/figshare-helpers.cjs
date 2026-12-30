@@ -34,6 +34,7 @@ test(
       embargoWrites = 0;
     let article = { id: 51, is_embargoed: false },
       uploaded;
+    const providerErrors = [];
     const server = createServer(async (req, res) => {
       try {
         const path = new URL(req.url, baseUrl).pathname;
@@ -83,8 +84,9 @@ test(
         }
         throw new Error('Unexpected qualification HTTP route: ' + path);
       } catch (error) {
-        res.writeHead(500);
-        res.end(String(error));
+        providerErrors.push(error);
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end('{"error":"Figshare fixture failed"}');
       }
     });
     try {
@@ -195,6 +197,7 @@ test(
       const embargo = createFigshareEmbargo({ bindings, bindingContext: context.createBindingContext });
       await embargo.syncEmbargoPhase(client, config, record, '51');
       await embargo.syncEmbargoPhase(client, config, record, '51');
+      assert.deepEqual(providerErrors, []);
       assert.equal(embargoWrites, 1, 'unchanged remote embargo is idempotent');
       assert.equal(global.sails, undefined);
       assert(!Object.keys(require.cache).some(file => /[/\\](CoreBase|CoreService|compat[/\\]sails[/\\])/.test(file)));

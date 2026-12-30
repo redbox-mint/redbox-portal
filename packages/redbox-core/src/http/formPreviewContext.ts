@@ -1,3 +1,4 @@
+import trimEnd from 'lodash/trimEnd.js';
 import type { RouteDeclaration } from './fastify/routes.js';
 
 export const FORM_PREVIEW_PAGE = '/admin/form-config/preview';
@@ -20,7 +21,7 @@ const previewReadAllowList = {
 };
 
 export function isFormPreviewPage(pathname: string): boolean {
-  return pathname.replace(/\/+$/, '').endsWith(FORM_PREVIEW_PAGE);
+  return trimEnd(pathname, '/').endsWith(FORM_PREVIEW_PAGE);
 }
 
 type PreviewHeaders = { referer?: string; [name: string]: unknown };

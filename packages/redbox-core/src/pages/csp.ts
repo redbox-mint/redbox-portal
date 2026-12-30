@@ -1,3 +1,4 @@
+import trimEnd from 'lodash/trimEnd.js';
 import * as crypto from 'node:crypto';
 import { isFormPreviewPage } from '../http/formPreviewContext.js';
 export interface CspConfig {
@@ -89,7 +90,7 @@ export function pageCsp(input: {
   }
 
   // Redoc runs in a same-origin frame. Keep the parent admin shell on the ordinary nonce policy.
-  if (input.pathname.replace(/\/+$/, '').endsWith('/admin/api-docs/reference')) {
+  if (trimEnd(input.pathname, '/').endsWith('/admin/api-docs/reference')) {
     directives['frame-ancestors'] = ["'self'"];
     addNonceTo = [];
 
