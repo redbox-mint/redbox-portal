@@ -28,14 +28,15 @@ const id = (value: unknown): string => {
     throw new PersistenceError('identity-value', 'Identity writes require a valid ObjectId.');
   return value.toLowerCase();
 };
-function filter(entity: IdentityCollection, input: Values): Values {
+function filter(entity: IdentityCollection, input: Values, caseInsensitivePartialMatch = false): Values {
   const criteria = (input.where ?? input) as Values;
   const clauses: Values[] = [];
   for (const [key, value] of Object.entries(criteria)) {
     if (value === undefined) continue;
     if (key === 'or' || key === 'and') {
       if (!Array.isArray(value)) throw new PersistenceError('identity-query', 'Invalid identity predicate.');
-      if (value.length) clauses.push({ ['$' + key]: value.map(branch => filter(entity, branch)) });
+      if (value.length)
+        clauses.push({ ['$' + key]: value.map(branch => filter(entity, branch, caseInsensitivePartialMatch)) });
       continue;
     }
     const field = key === 'id' ? '_id' : key;
@@ -59,7 +60,10 @@ function filter(entity: IdentityCollection, input: Values): Values {
         if (['contains', 'startsWith', 'endsWith'].includes(op)) {
           const escaped = String(item).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
           clauses.push({
-            [field]: { $regex: `${op === 'startsWith' ? '^' : ''}${escaped}${op === 'endsWith' ? '$' : ''}` },
+            [field]: {
+              $regex: `${op === 'startsWith' ? '^' : ''}${escaped}${op === 'endsWith' ? '$' : ''}`,
+              ...(caseInsensitivePartialMatch ? { $options: 'i' } : {}),
+            },
           });
           continue;
         }
@@ -201,7 +205,7 @@ export function identityRepositories(
           throw new PersistenceError('identity-query', 'Undeclared identity sort field.');
         sort[field === 'id' ? '_id' : field] = direction.toLowerCase() === 'desc' ? -1 : 1;
       }
-    const stored = await documents.list(entity, filter(entity, criteria), {
+    const stored = await documents.list(entity, filter(entity, criteria, options.caseInsensitivePartialMatch), {
       sort,
       start: options.skip || undefined,
       rows: options.limit || undefined,

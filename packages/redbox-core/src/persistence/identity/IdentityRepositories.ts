@@ -17,6 +17,7 @@ export interface IdentityRows {
 }
 export type IdentityCollection = keyof IdentityRows;
 export interface IdentityRead {
+  caseInsensitivePartialMatch?: boolean;
   populate?: readonly string[];
   sort?: readonly Record<string, string>[];
   skip?: number;
