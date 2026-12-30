@@ -24,6 +24,7 @@ import {
 import type { ValidatedApiRouteRequest } from '../../api-routes/validation.js';
 import { create as attachment } from 'content-disposition';
 export interface QueryReadInput {
+  readonly rootContext: string;
   readonly queries: Pick<
     NamedQueries.NamedQueryService,
     'list' | 'getSupportedCollections' | 'getNamedQueryConfig' | 'performNamedQueryFromConfig'
@@ -414,22 +415,31 @@ export const getDeliveryStatus = (
   valid: ValidatedApiRouteRequest
 ) => queryGetEvents(input, request, valid, true);
 
+export function rawRecordAuditUrl(rootContext: string, brand: string, portal: string, oid: string): string {
+  const root = rootContext.split('/').filter(Boolean);
+  return (
+    '/' +
+    [
+      ...root,
+      encodeURIComponent(brand),
+      encodeURIComponent(portal),
+      'api',
+      'records',
+      'audit',
+      encodeURIComponent(oid),
+    ].join('/')
+  );
+}
+
 export async function getAuditData(
-  input: Pick<QueryReadInput, 'audit'>,
+  input: Pick<QueryReadInput, 'audit' | 'rootContext'>,
   request: ReferenceRequest,
   valid: ValidatedApiRouteRequest
 ): Promise<ReferenceResult> {
   const { query, scalar, brand, user, portal } = prepare(request, valid, false, true);
-  let result: unknown;
-  result = await input.audit.audit(
-    brand,
-    user,
-    scalar('oid'),
-    query,
-    `/${brand.name}/${portal}/api/records/audit/${encodeURIComponent(scalar('oid'))}`
-  );
-
-  return referenceData(request, result);
+  const oid = scalar('oid');
+  const url = rawRecordAuditUrl(input.rootContext, brand.name, portal, oid);
+  return referenceData(request, await input.audit.audit(brand, user, oid, query, url));
 }
 
 export async function getPermissionsData(

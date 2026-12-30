@@ -53,6 +53,7 @@ export function portalReadHttpInputs(portal: PortalApplicationContext) {
     translate: (key, brand) => ref.translation.get().t(key, undefined, 'en', brand),
   };
   const queries: QueryReadInput = {
+    rootContext: config.server.rootContext,
     get queries() {
       return ref.queries.get();
     },

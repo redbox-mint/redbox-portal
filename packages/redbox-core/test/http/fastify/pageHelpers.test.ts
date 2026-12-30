@@ -1,3 +1,4 @@
+import { rawRecordAuditUrl } from '../../../src/http/actions/queryReads.js';
 import assert from 'node:assert/strict';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import { HttpFailure, safeHttpErrorStatus } from '../../../src/http/fastify/errorBoundary.js';
@@ -65,4 +66,25 @@ describe('FM-029 shared page boundaries', () => {
     assert.equal(headers['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups');
     assert.equal(headers.Pragma, undefined);
   });
+});
+
+describe('Raw record audit links', () => {
+  for (const [root, prefix] of [
+    ['', ''],
+    ['/', ''],
+    ['research', '/research'],
+    ['/research/', '/research'],
+    ['research/portal/', '/research/portal'],
+    ['/research/portal', '/research/portal'],
+  ]) {
+    it('uses the configured deployment root ' + JSON.stringify(root), () => {
+      const oid = 'ark:/123/a b?query#fragment%2F/é';
+      const url = rawRecordAuditUrl(root, 'test-brand_2', 'data_portal-2', oid);
+      assert.equal(
+        url,
+        prefix + '/test-brand_2/data_portal-2/api/records/audit/ark%3A%2F123%2Fa%20b%3Fquery%23fragment%252F%2F%C3%A9'
+      );
+      assert.equal(decodeURIComponent(url.slice(url.lastIndexOf('/') + 1)), oid);
+    });
+  }
 });

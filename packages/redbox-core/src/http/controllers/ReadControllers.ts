@@ -274,7 +274,7 @@ export const apiIntegrationAuditReadController = defineController({
   create: (input: ApiIntegrationAuditReadControllerInput) => new ApiIntegrationAuditReadController(input),
 });
 
-export type RecordAuditReadControllerInput = Pick<q.QueryReadInput, 'audit'>;
+export type RecordAuditReadControllerInput = Pick<q.QueryReadInput, 'audit' | 'rootContext'>;
 export class RecordAuditReadController {
   constructor(protected readonly input: RecordAuditReadControllerInput) {}
   async getAuditData(request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
