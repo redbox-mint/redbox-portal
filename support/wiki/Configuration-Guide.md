@@ -176,6 +176,10 @@ at startup. Generate the schema during development or the hook build, review
 it for existing form metadata and ship it with the compiled hook. Hooks that
 call `AppConfigs.registerConfigModel()` also supply the static schema there.
 
+## Resumable attachments
+
+`record.maxUploadSize` limits the complete upload. Set `record.attachments.maxChunkSize` to a positive integer in bytes to limit each TUS PATCH or creation request with a body. HTTP requests default to 32 MiB. A larger request must be split by the client. The server writes storage parts of up to 8 MiB and advances the resumable offset only after the parts have been written.
+
 ## AppConfig secret storage
 
 [AppConfig secrets in AWS Secrets Manager](AppConfig-Secrets.md) describes optional AWS storage for branding-aware password and token fields, deployment setup, and migration behavior.

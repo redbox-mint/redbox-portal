@@ -133,6 +133,7 @@ const pipeline = z
     attachments: z
       .object({
         path: z.string(),
+        maxChunkSize: positive.optional(),
         store: z.enum(['file', 's3']).optional(),
         file: z.object({ directory: z.string() }).strict().optional(),
         s3: z

@@ -22,6 +22,7 @@ export interface ResumableUploadsInput {
   disk: Disks.IDisk;
   records: Pick<RecordsService, 'getMeta' | 'hasEditAccess'>;
   maxSize: number;
+  maxChunkSize?: number;
   stagingFilesystem?: { root: string; reserveBytes: number };
   origins: readonly string[];
   rootContext?: string;
@@ -52,7 +53,8 @@ export class ResumableUploads {
     this.datastore = new TusStorageManagerDataStore({
       disk: input.disk,
       logger: input.log,
-      maxChunkBytes: 32 * 1024 * 1024,
+      maxSize: input.maxSize,
+      maxChunkSize: input.maxChunkSize ?? 32 * 1024 * 1024,
     });
     const current = () => {
       const value = this.context.getStore();

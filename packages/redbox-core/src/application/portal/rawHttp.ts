@@ -61,6 +61,7 @@ export class PortalRawHttp implements ApplicationModule {
         disk: data.disks.get().stagingDisk(),
         records: data.records.get(),
         maxSize: config.record.maxUploadSize,
+        maxChunkSize: config.record.attachments.maxChunkSize,
         origins: [new URL(config.server.publicUrl).origin],
         rootContext: config.server.rootContext,
         log: this.portal.log,

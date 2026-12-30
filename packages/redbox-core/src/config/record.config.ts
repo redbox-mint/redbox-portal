@@ -42,6 +42,12 @@ export interface RecordSearchConfig {
 
 export interface RecordAttachmentsConfig {
   path: string;
+  /**
+   * Maximum body bytes per TUS PATCH or creation-with-upload request, across all
+   * internal storage parts (buffered at up to 8 MiB each). The HTTP default
+   * is 32 MiB. Must be a positive safe integer. The total upload limit also applies.
+   */
+  maxChunkSize?: number;
   store?: 'file' | 's3';
   file?: {
     directory: string;
