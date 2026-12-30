@@ -5,6 +5,7 @@ import { authorizationWitness } from './authorizationRequests.js';
 import {
   assertProductionContract,
   recordTypeListExpectation,
+  systemMessageExpectation,
   withDefinitionBytes,
   withRefreshManaged,
 } from './productionContracts.js';
@@ -427,24 +428,6 @@ async function prepareEditorResponses(f: Fixture) {
 
 // The default system message gained a severity. Its admin schema supplies
 // translation keys, the style selector and explicit override/secret metadata.
-function systemMessageExpectation(text: string): string {
-  return text
-    .replace('"dismissalDurationHours":8}', '"dismissalDurationHours":8,"style":"info"}')
-    .replace('"System Messages"', '"admin-config-label-system-messages"')
-    .replace('"Enabled"', '"admin-config-label-enabled"')
-    .replace('"Message Title"', '"admin-config-label-message-title"')
-    .replace('"Message Body"', '"admin-config-label-message-body"')
-    .replace('"Dismissal Duration (hours)"', '"admin-config-label-dismissal-duration-hours"')
-    .replace(
-      '"dismissalDurationHours":{',
-      '"style":{"type":"string","title":"admin-config-label-message-style","enum":["info","warning","critical"],"default":"info"},"dismissalDurationHours":{'
-    )
-    .replace(
-      '"fieldOrder":["enabled","title","message","dismissalDurationHours"]}',
-      '"fieldOrder":["enabled","title","message","dismissalDurationHours","style"],"title":"admin-nav-system-msg","descriptionKey":"admin-config-description-systemMessage","secretFields":[],"hasOverride":false}'
-    );
-}
-
 // Removing the replaceable database row ID from the form fingerprint changes
 // the two pinned contracts (create and edit) without changing their wire length.
 const formFingerprints = new Map([

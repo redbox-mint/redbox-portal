@@ -83,7 +83,7 @@
 
 <body>
   <% if (typeof body === 'string' && body.includes('id="rb-admin-main"')) { %>
-    <a class="rb-admin-skip" href="<%= req.originalUrl %>#rb-admin-main"><%= page.t('admin-skip-main') %></a>
+    <a class="rb-admin-skip" href="<%= req.localUrl %>#rb-admin-main"><%= page.t('admin-skip-main') %></a>
   <% } %>
   <!-- Branding-aware web analytics (noscript fallback) -->
   <%- include('analytics', { position: 'body' }) %>
@@ -126,7 +126,7 @@
                     <%
                     for (const language of languages) {
                       if (language.code !== lang) {
-                        const langUrl = new URL(req.originalUrl, page.origin);
+                        const langUrl = new URL(req.localUrl, page.origin);
                         const params = new URLSearchParams(langUrl.search);
                         params.set('lng', language.code);
                         langUrl.search = params;

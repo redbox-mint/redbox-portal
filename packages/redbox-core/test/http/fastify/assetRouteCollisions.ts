@@ -2,7 +2,8 @@ import { createRequire } from 'node:module';
 import { sourcePath } from '../../support/source-paths.js';
 import { authorizationWitness } from './authorizationRequests.js';
 import { mutationWitnessCases } from './mutationWitnessSelection.js';
-import { assetCollisionExpectations } from './assetCollisionExpectations.js';
+import { missingReportName } from './inventoryExpectations.js';
+import { assetCollisionExpectations, collisionWire } from './assetCollisionExpectations.js';
 import { fixtureText, goldenControls } from './goldenContracts.js';
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile, readFile, utimes } from 'node:fs/promises';
@@ -293,9 +294,13 @@ export function declareAssetRouteCollisions(wire: typeof assetWire, normalize: (
             const native = results[index]!;
             const nativeBase = baseline[index]!;
             const key = profile.name + ':' + c.name;
+            const route = c.row.path.replace(/^\/:branding\/:portal/, '');
             assert.deepEqual(
-              { native, baseline: nativeBase },
-              assetCollisionExpectations(key, profile.root, c.row.target, c.method),
+              {
+                native: collisionWire(native, route, c.auth, profile.root),
+                baseline: collisionWire(nativeBase, route, c.auth, profile.root),
+              },
+              assetCollisionExpectations(key, profile.root, c.row.target, c.method, route),
               new assert.AssertionError({ message: 'Complete native collision contract: ' + key })
             );
             const expected = responseContracts[profile.name]![c.name]!;
@@ -303,7 +308,11 @@ export function declareAssetRouteCollisions(wire: typeof assetWire, normalize: (
               value.status === 200 &&
               value.headers['last-modified'] === 'Thu, 01 Jan 2026 00:00:00 GMT' &&
               value.headers['content-length'] === String(Buffer.byteLength(marker));
-            assert.equal(native.status, expected.status, 'qualified native status');
+            assert.equal(
+              native.status,
+              missingReportName(route, expected.status, profile.name === 'reduced') ? 400 : expected.status,
+              'qualified native status'
+            );
             assert.equal(staticFile(native), expected.static, 'qualified static-versus-route selection');
             if (expected.static) {
               assert.equal(native.body, c.method === 'HEAD' ? '' : Buffer.from(marker).toString('base64'));

@@ -6,7 +6,7 @@ import type { FastifyRequest, FastifyReply } from 'fastify';
 import { HttpFailure, safeHttpErrorStatus } from '../../../src/http/fastify/errorBoundary.js';
 import { pagePreparationFailure, nativePageRenderingFacts } from '../../../src/http/fastify/pages.js';
 import { resolveRequestBrand } from '../../../src/http/context.js';
-import type { PageRenderingInput } from '../../../src/pages/rendering.js';
+import { pageNavigationTargets, type PageRenderingInput } from '../../../src/pages/rendering.js';
 import { applyPageHeaders } from '../../../src/pages/headers.js';
 
 describe('FM-029 shared page boundaries', () => {
@@ -42,6 +42,25 @@ describe('FM-029 shared page boundaries', () => {
     assert.equal(facts.context.brand.id, 'brand');
     assert(facts.acceptsHtml());
   });
+  for (const rootContext of ['', '/portal'])
+    for (const authority of ['', 'https://proxy.example.org:8081'])
+      it(`keeps page navigation local at ${rootContext || '/'} with ${authority ? 'absolute' : 'origin'}-form requests`, () => {
+        const path = '/default/rdmp/admin/api-docs';
+        const query = '?tab=one%2Ftwo&tab=three+four&return=https%3A%2F%2Fexample.org';
+        const target = authority + rootContext + path + query;
+        const request = { raw: { url: target }, session: {} } as unknown as FastifyRequest;
+        resolveRequestBrand(request, { id: 'brand', name: 'default' }, 'rdmp');
+        const facts = nativePageRenderingFacts(request, { rootContext } as PageRenderingInput, () => 'csrf');
+        assert.equal(facts.requestTarget, target);
+        assert.equal(facts.relativeTarget, authority + path + query);
+        assert.deepEqual(pageNavigationTargets(facts, rootContext), {
+          path: rootContext + path,
+          localUrl: rootContext + path + query,
+          relativeUrl: path + query,
+        });
+        assert.equal(facts.pathname, path);
+        assert.equal(request.raw.url, target);
+      });
   it('does not turn a missing hashed artifact into public cacheable content', () => {
     const headers: Record<string, string> = {};
     const response = {

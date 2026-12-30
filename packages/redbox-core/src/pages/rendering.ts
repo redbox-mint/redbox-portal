@@ -52,6 +52,15 @@ export interface PageRenderingInput {
   readonly loginView?: string;
 }
 
+// Keep the raw URL fields for extension templates. Built-in links and active
+// navigation use the routed pathname, even for absolute-form request targets.
+export function pageNavigationTargets(req: Pick<PageRenderingFacts, 'pathname' | 'requestTarget'>, root: string) {
+  const query = req.requestTarget.indexOf('?');
+  const suffix = query === -1 ? '' : req.requestTarget.slice(query);
+  const path = root + req.pathname;
+  return { path, localUrl: path + suffix, relativeUrl: req.pathname + suffix };
+}
+
 /** Read live request facts after hooks; the native host uses the EJS/locals/error implementation. */
 export async function preparePageRendering(
   req: PageRenderingFacts,
@@ -73,6 +82,7 @@ export async function preparePageRendering(
   const t = (key: string, values?: Record<string, unknown>) => input.translate(brand.name!, language, key, values);
   const hasRole = (name: string) => actor?.roles.some(role => role.brandId === brand.id && role.name === name) === true;
   const param = (name: string) => req.routeParameters[name] ?? req.bodyValues?.[name] ?? req.queryValues[name];
+  const targets = pageNavigationTargets(req, input.rootContext);
   const initialLocals = {
     branding: brand.name,
     portal,
@@ -81,7 +91,7 @@ export async function preparePageRendering(
     req: {
       query: req.queryValues,
       url: req.relativeTarget,
-      path: req.requestTarget.split('?')[0],
+      ...targets,
       originalUrl: req.requestTarget,
       session: req.session,
       user: actor,
@@ -139,7 +149,7 @@ export async function preparePageRendering(
       user: actor,
       brand: Object.assign(new BrandingModel(), brand),
       brandPortalPath: locals.page.base,
-      currentPath: req.requestTarget.split('?')[0],
+      currentPath: targets.path,
     },
     configuration: settings,
     mcpEnabled: locals.mcpEnabled === true,

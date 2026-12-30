@@ -1,0 +1,171 @@
+{
+  "/admin": {
+    "rootBytes": 24152,
+    "portalBytes": 24732,
+    "rootSignature": "23951 230c86ed9fa3bbe9291a7272d50aeffffd0ee7a2c0061e5f36b829c21c37be9f"
+  },
+  "/admin/api-docs": {
+    "rootBytes": 19321,
+    "portalBytes": 19719,
+    "rootSignature": "19120 b2aadb6d41d5dd3a29cd5cd4ce94b0d8a1f3c3094ed2b25e7bd22fd20bb3649d"
+  },
+  "/admin/appconfig/edit/:appConfigId": {
+    "rootBytes": 19796,
+    "portalBytes": 20187,
+    "rootSignature": "19578 e4eb4dc3540eb6605d1b32fcd547610ffd5cd46837dbad49e89906624af5d121",
+    "portalSignature": "19969 c453f820eaa9d87793cf7ae53c055e9ab2650049f5952d03af87c082e12eb756"
+  },
+  "/admin/branding": {
+    "rootBytes": 19797,
+    "portalBytes": 20188,
+    "rootSignature": "19562 a250018dbec7741d04b33c846dc852e0b24e5e3dd38bbc84c334bcf411e7c5f6"
+  },
+  "/admin/dashboard-config": {
+    "rootBytes": 19837,
+    "portalBytes": 20228,
+    "rootSignature": "19619 f03a1f577516ae9f205ed31b4f86a4895a7f2992a25ebc2f331ec64f91993f13"
+  },
+  "/admin/deletedRecords": {
+    "rootBytes": 19793,
+    "portalBytes": 20184,
+    "rootSignature": "19575 8e887923a001fc13a63d4ff107639c51a3a9bd93644d61d275586a6e34d0b823"
+  },
+  "/admin/export": {
+    "rootBytes": 19740,
+    "portalBytes": 20131,
+    "rootSignature": "19522 956544f72efd8b718b1512f861eddd9b3ccd644a449186ad3d1776b5a72302d2"
+  },
+  "/admin/harvest-runs": {
+    "rootBytes": 20667,
+    "portalBytes": 21072,
+    "rootSignature": "20449 12406edf0b7377d43737d7722409a8b61bc7c8d0ce15aab67686629bfc602381"
+  },
+  "/admin/integrations/figshare/vocabularies": {
+    "rootBytes": 19862,
+    "portalBytes": 20253,
+    "rootSignature": "19644 0a968449eedde4cc3984a9aa3fc747888f1fc9fff434b966d21b1f17c4c9fa5d"
+  },
+  "/admin/named-query": {
+    "rootBytes": 19861,
+    "portalBytes": 20259,
+    "rootSignature": "19643 c7c41dbd326e7e8bf5f8a3a8540ad5f0c60aa8937fad49d366e125b8eb1034a4"
+  },
+  "/admin/report/:name": {
+    "rootBytes": 19742,
+    "portalBytes": 20133,
+    "rootSignature": "19524 0fd02e1bd7e41b9184ee066a36b398adbaa877ad917c149de41ea0492a153039",
+    "portalSignature": "19915 cf5c1e869ba25ff62edeb58b120cd217345b8cc1e5852d7d8709cad106959805"
+  },
+  "/admin/reports": {
+    "rootBytes": 19809,
+    "portalBytes": 20200,
+    "rootSignature": "19591 34edc98122a77fb5a6e8d3e3f735466bdd55f1c49440b03ce2fd91779ff2a907"
+  },
+  "/admin/roles": {
+    "rootBytes": 19745,
+    "portalBytes": 20136,
+    "rootSignature": "19527 6dbb1c9e313bb63b977f5c1f10176dca7d43323236634261cc53c34e25ff254e"
+  },
+  "/admin/siem": {
+    "rootBytes": 19798,
+    "portalBytes": 20189,
+    "rootSignature": "19580 b6c9bfdbbaf119e95c9de3e23a45a38bbdd3c800bfb6667ed2d8f25b0103e342"
+  },
+  "/admin/translation": {
+    "rootBytes": 19744,
+    "portalBytes": 20135,
+    "rootSignature": "19526 a86d5964920de452a55f861d4d87feef7aae597f2bc3023151688647aeef65bc"
+  },
+  "/admin/users": {
+    "rootBytes": 19745,
+    "portalBytes": 20136,
+    "rootSignature": "19527 850832e659085e167c17577887abf899da7148d59540cb6142259163caf6407f"
+  },
+  "/admin/vocabulary/manager": {
+    "rootBytes": 19776,
+    "portalBytes": 20167,
+    "rootSignature": "19558 f47abfb11376b78aaa75610cce9706c661ad0f486ddac8277c03d23d5ea10729"
+  },
+  "/availableServicesList": {
+    "rootBytes": 6390,
+    "portalBytes": 6529,
+    "rootSignature": "6223 3ab5ad53e4aa16746b19d1b52671888b101f743f1473032d3772641fe93c9eaa"
+  },
+  "/dashboard-view/:dashboardView": {
+    "rootBytes": 6781,
+    "portalBytes": 6934,
+    "rootSignature": "6597 b2affa6f46e3aa1de34b269302795964e193f453f069269aa8c6bfb1654a656a",
+    "portalSignature": "6750 d36068ae67775784f40abef3c8d9b12ac247964dac4289e439fd5db71b3f2cff"
+  },
+  "/dashboard/:recordType": {
+    "rootBytes": 6822,
+    "portalBytes": 6975,
+    "rootSignature": "6638 5a180f781b7d104ea92c8956f190d810aad5e260348feb2459119d36e5bce6ba",
+    "portalSignature": "6791 ada4b77b4713a0883487b157e0d446978ebbd14c8a16ee17c48eea6406c636ba"
+  },
+  "/export": {
+    "rootBytes": 19650,
+    "portalBytes": 20041,
+    "rootSignature": "19432 d1dd07387caef3fd7cf9df38e15a5bbf87634aae4f60ffeb7d12b826ceedb967"
+  },
+  "/getAdvice": {
+    "rootBytes": 6358,
+    "portalBytes": 6497,
+    "rootSignature": "6191 65ffb473280fe1e4f0fb5cc5591773af2fd72abdb655b9677025df2853fda803"
+  },
+  "/home": {
+    "rootBytes": 6453,
+    "portalBytes": 6592,
+    "rootSignature": "6286 cc68b4c3ce65b57e203b11f0d530365bd994aec2a79e4baf451766b305e00e5e"
+  },
+  "/record/:recordType/edit": {
+    "rootBytes": 6760,
+    "portalBytes": 6927,
+    "rootSignature": "6576 9b2b355cbba44aabaf2eead3eea5a7adf4466016444dc469760a8aca5e05febc",
+    "portalSignature": "6743 072f82f909759eb1783e23b0c1a28826be15af550f186215aea68ae77ff5ceb1"
+  },
+  "/record/edit/:oid": {
+    "rootBytes": 6756,
+    "portalBytes": 6923,
+    "rootSignature": "6572 8195a7ad346230d1177d336754e7bf6a24c2592fb636cc5a5b8ec5ef3c83a07a",
+    "portalSignature": "6739 e4fe2a5711116329e5e43f25a0456acbb789fbd37669a0131acff62f318ab641"
+  },
+  "/record/search": {
+    "rootBytes": 6460,
+    "portalBytes": 6613,
+    "rootSignature": "6276 22300505b94462b981e32c4f151fbd43d5852d633c5782cfc505092b5032d636"
+  },
+  "/record/view-orig/:oid": {
+    "rootBytes": 6671,
+    "portalBytes": 6838,
+    "rootSignature": "6487 e6209fad804b950584520c9016c3d3a0e701b2ef9ca1a5797e5ce0eeed12ca15",
+    "portalSignature": "6654 d5f64651e467ec26944e2956f2de9027075ea8e43c5e01cd8f59be4d9d63c4fb"
+  },
+  "/record/view/:oid": {
+    "rootBytes": 6671,
+    "portalBytes": 6838,
+    "rootSignature": "6487 e6209fad804b950584520c9016c3d3a0e701b2ef9ca1a5797e5ce0eeed12ca15",
+    "portalSignature": "6654 d5f64651e467ec26944e2956f2de9027075ea8e43c5e01cd8f59be4d9d63c4fb"
+  },
+  "/record/viewAudit/:oid": {
+    "rootBytes": 6316,
+    "portalBytes": 6469,
+    "rootSignature": "6132 fa5ce8d62c136a45a641dcc1e5793629c25a3cf419954482d26a269efb787f61",
+    "portalSignature": "6285 d94e39a794baf09908230e100e791f7040b6fbd39daffb785bea1832ae077746"
+  },
+  "/researcher/home": {
+    "rootBytes": 8731,
+    "portalBytes": 8912,
+    "rootSignature": "8547 87ecdb62ec75ce39abcd27d41e09d80b03bc6679756e09f343da39b7ba8d36fe"
+  },
+  "/user/login": {
+    "rootBytes": 7337,
+    "portalBytes": 7504,
+    "rootSignature": "7153 12f199233e49fc1738d0d44acf4075b787a9ac2c420d7dec3135536a6737629e"
+  },
+  "/user/profile": {
+    "rootBytes": 6781,
+    "portalBytes": 6962,
+    "rootSignature": "6597 9beca37aae4a38ade40cf7b8af607668037b40e9c8202b3594cf889a0e2e5794"
+  }
+}

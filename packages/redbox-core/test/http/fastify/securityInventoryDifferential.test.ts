@@ -7,6 +7,7 @@ import path from 'node:path';
 import { assertGolden, golden, goldenControls } from './goldenContracts.js';
 import { inventory, inventoryRegistration } from './inventory-fixture.js';
 import { observation } from './securityFixture.js';
+import { assertPage, expectedResponse, pages } from './inventoryExpectations.js';
 import { stableInventoryBody } from './securityInventoryWire.js';
 import { referenceProductionFixture } from './referenceProductionFixture.js';
 import { withoutSideEffects } from './noSideEffects.js';
@@ -131,6 +132,23 @@ async function observe(
   return value;
 }
 
+type InventoryWire = Awaited<ReturnType<typeof observe>>;
+type Credential = (typeof tokens)[number];
+
+function assertInventoryWire(route: string, credential: Credential, actual: InventoryWire, expected: InventoryWire) {
+  const { text, ...metadata } = actual;
+  const { text: body, ...contract } = expected;
+  assert.deepEqual(metadata, contract, route);
+  if (body && contract.headers['content-type'] === 'text/html' && Object.hasOwn(pages, route))
+    assertPage(route, credential, text, contract.status);
+  else
+    assert.equal(
+      text,
+      body,
+      new assert.AssertionError({ message: 'Complete response body: ' + route + ' ' + (credential ?? 'anonymous') })
+    );
+}
+
 const businessCollections = [
   'record',
   'deletedrecord',
@@ -219,7 +237,7 @@ describe('FM-016 FM-002 inventory differential against production PortalHttp com
     ['configuredActions', 'callService', {}],
   ] as const)
     it(`retains ${family}/${action} object or configured authorization with open path rules`, async () => {
-      const row = inventory.routes.find(row => familyOf(row) === family && row.action === action);
+      const row = inventory.routes.find(candidate => familyOf(candidate) === family && candidate.action === action);
       assert(row, family + '/' + action);
       const csrf = await credentials(open);
       const before = await domainState(open);
@@ -248,7 +266,14 @@ describe('FM-016 FM-002 inventory differential against production PortalHttp com
         [403, 403]
       );
       assert.deepEqual(await domainState(open), before);
-      assertGolden('securityInventory', 'action ' + family + '/' + action, wire);
+      const key = 'action ' + family + '/' + action;
+      if (family === 'pages') {
+        const archived = golden('securityInventory', key) as InventoryWire[];
+        assert.equal(archived.length, wire.length);
+        assert.deepEqual(wire[0], archived[0]);
+        // Both denied page actions show the same reader 403 document as the edit route.
+        assertInventoryWire('/record/:recordType/edit', 'reader-token', wire[1], archived[1]);
+      } else assertGolden('securityInventory', key, wire);
     });
 
   const documents = {
@@ -267,7 +292,7 @@ describe('FM-016 FM-002 inventory differential against production PortalHttp com
         assert.deepEqual(registration.effectivePolicies, order.policies);
         const csrf = openPaths ? await credentials(fixture) : {};
         const wire = [];
-        const archived = golden('securityInventory', key) as Array<{ wire: { status: number } }>;
+        const archived = golden('securityInventory', key) as Array<{ credential: string; wire: InventoryWire }>;
         assert.equal(archived.length, tokens.length);
         for (const [index, token] of tokens.entries()) {
           const checkAction =
@@ -301,7 +326,17 @@ describe('FM-016 FM-002 inventory differential against production PortalHttp com
             entry.wire.status === 200 ? { ...entry, wire: { ...entry.wire, text } } : entry
           );
           assert.deepEqual(wire, expected, new assert.AssertionError({ message: 'Complete API document: ' + key }));
-        } else assertGolden('securityInventory', key, wire);
+        } else {
+          const route = row.path.replace(/^\/:branding\/:portal/, '');
+          assert.deepEqual(
+            wire.map(entry => entry.credential),
+            archived.map(entry => entry.credential)
+          );
+          for (const [index, entry] of wire.entries()) {
+            const expected = expectedResponse(row.method, route, archived[index].wire);
+            assertInventoryWire(route, tokens[index], entry.wire, expected);
+          }
+        }
       });
     }
   for (const mutation of ['mount', 'policy'] as const)

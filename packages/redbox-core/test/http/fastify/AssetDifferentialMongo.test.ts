@@ -583,7 +583,8 @@ export async function assetArtifacts(directory: string, providerDirectory: strin
     'default/rdmp/js/specific.js': 'core-brand-specific',
     'js/.secret': 'PRIVATE',
     'js/.private/file.js': 'PRIVATE',
-    'images/logo.png': 'default-logo',
+    'images/logo.png': 'legacy-logo',
+    'images/logo.svg': 'default-logo',
     'favicon-32x32.png': 'default-favicon',
   };
   for (const [name, value] of Object.entries(files)) {
@@ -851,6 +852,10 @@ describe(assetSuiteTitle, function () {
           }
           const expected = golden('asset-' + profile.name, c.name) as Wire;
           const headers = { ...expected.headers };
+          // The default logo is now SVG. Keep the legacy PNG fixture distinct
+          // so a fallback to its bytes fails the full response assertion.
+          if (c.target.endsWith('/images/logo') && headers['content-type'] === 'image/png')
+            headers['content-type'] = 'image/svg+xml';
           // Existing wire snapshots predate static revalidation. Preserve all other
           // response fields, including explicit policies from the branding handlers.
           const staticPath =
