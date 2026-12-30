@@ -204,6 +204,83 @@ describe('Startup configuration', () => {
     assert.equal(config.agendaQueue.jobs.new.fnName, 'new');
     assert.equal(values.agendaQueue.jobs[0].name, 'old');
   });
+  it('replaces literal siblings at hook priority without changing shared declarations', () => {
+    const shared = { _dontMerge: ['queries'], queries: { high: true } };
+    const config = { vocab: shared, other: shared };
+    const extensions = resolveExtensionData(
+      [
+        { name: 'high', root: '.', declaration: { config } },
+        { name: 'low', root: '.', declaration: { config: { vocab: { queries: { low: true } } } } },
+      ],
+      ['high']
+    );
+    const options = {
+      schema: z.looseObject({}),
+      core: {
+        source: 'core',
+        values: { vocab: { queries: { core: true }, keep: true }, other: { queries: { core: true } } },
+      },
+      extensions,
+      application: { source: 'app', values: { vocab: { queries: { app: true } } } },
+    };
+    for (let i = 0; i < 2; i++) {
+      const result = resolveStartupConfiguration(options);
+      assert.deepEqual(result, {
+        vocab: { keep: true, queries: { high: true, app: true } },
+        other: { queries: { high: true } },
+      });
+    }
+    assert.deepEqual(shared, { _dontMerge: ['queries'], queries: { high: true } });
+    assert(!Object.isFrozen(shared.queries));
+  });
+  it('consumes only literal sibling names and leaves absent and undefined values alone', () => {
+    const result = resolveStartupConfiguration({
+      schema: z.looseObject({}),
+      core: {
+        source: 'core',
+        values: { 'a.b': { old: true }, a: { b: true }, missing: 1, keep: 2, nested: { old: true }, entries: [1, 2] },
+      },
+      application: {
+        source: 'app',
+        values: {
+          _dontMerge: ['a.b', 'missing', 'keep', 321],
+          'a.b': {},
+          keep: undefined,
+          nested: { _dontMerge: 'old', next: true },
+          entries: [{ _dontMerge: ['options'], options: { _dontMerge: [], value: null } }],
+        },
+      },
+    });
+    assert.deepEqual(result, {
+      'a.b': {},
+      a: { b: true },
+      missing: 1,
+      keep: 2,
+      nested: { old: true, next: true },
+      entries: [{ options: { value: null } }],
+    });
+  });
+  it('replaces Agenda jobs, one named job or its options without changing array rules', () => {
+    const resolve = (agendaQueue: Record<string, unknown>) =>
+      resolveStartupConfiguration({
+        schema,
+        core,
+        executablePaths,
+        application: { source: 'app', values: { agendaQueue } },
+      }).agendaQueue.jobs;
+    assert.deepEqual(resolve({ _dontMerge: ['jobs'], jobs: [{ name: 'new', fnName: 'next' }] }), {
+      new: { fnName: 'next' },
+    });
+    assert.deepEqual(resolve({ jobs: { _dontMerge: ['old'], old: { fnName: 'next' } } }), { old: { fnName: 'next' } });
+    assert.deepEqual(resolve({ jobs: [{ name: 'old', _dontMerge: ['options'], options: { lockLimit: 2 } }] }), {
+      old: { fnName: 'old', options: { lockLimit: 2 } },
+    });
+    assert.throws(
+      () => resolve({ jobs: { _dontMerge: ['old'], old: {} } }),
+      error =>
+        error instanceof ConfigurationError && error.source === 'app' && error.path === 'agendaQueue.jobs.old.fnName'
+    );
+  });
   it('rejects unknown keys, unsafe values and unapproved functions with source/path and no values', () => {
     for (const values of [
       { server: { port: 'credential-value' } },

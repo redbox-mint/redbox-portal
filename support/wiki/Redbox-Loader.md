@@ -31,6 +31,28 @@ before acquisition. Views/assets search highest precedence first. Only selected
 factories construct instances. The application owns migrations, activation,
 quiesce, drain and close.
 
+## Replacing configuration fields
+
+In an API2 extension's `config`, use `_dontMerge` to replace selected sibling
+fields from lower-priority layers. For example, the following contribution
+clears an inherited query map and leaves other vocabulary settings in place.
+
+```ts
+config: {
+  vocab: { _dontMerge: ['queries'], queries: {} }
+}
+```
+
+Names are literal keys, including any dots. A missing or undefined sibling
+keeps its previous value. Only arrays of names have an effect, and non-string
+entries are ignored. The resolver removes the marker before validation. Later
+layers can merge into the replacement normally. Each layer must still satisfy
+the startup schema.
+
+Ordinary arrays replace as a whole. Agenda jobs merge by name. Put
+`_dontMerge: ['jobs']` on `agendaQueue` to replace all jobs, or
+`_dontMerge: ['options']` on a job to replace its options.
+
 To retire shims in an upgraded checkout, run the offline tool with a trusted manifest from the original generated output.
 
 ```sh

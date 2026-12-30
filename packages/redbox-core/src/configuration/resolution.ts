@@ -109,6 +109,14 @@ function copy(
   ancestors.delete(value);
   return result;
 }
+// Ordinary arrays replace wholesale, so their entries never pass through merge().
+// Remove nested directives from the owned copy before validating it.
+function stripReplacementMarkers(value: unknown): void {
+  if (!Array.isArray(value) && !isConfigurationObject(value)) return;
+  if (isConfigurationObject(value)) delete value._dontMerge;
+  for (const entry of Object.values(value)) stripReplacementMarkers(entry);
+}
+
 function freeze<T>(value: T): T {
   if (value && typeof value === 'object') {
     Object.values(value).forEach(freeze);
@@ -121,7 +129,8 @@ function freeze<T>(value: T): T {
 export function resolveStartupConfiguration<T extends Record<string, unknown>>(
   options: StartupConfigurationOptions<T>
 ): Readonly<T> {
-  const sources = new Map<string, string>();
+  // Track provenance by container. Replacing an object also drops its old field sources.
+  const sources = new WeakMap<object, Map<string, string>>();
   const result: Record<string, unknown> = {};
   const merge = (
     target: Record<string, unknown>,
@@ -129,11 +138,15 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
     source: string,
     path: string[] = []
   ) => {
+    const replacements = Array.isArray(values._dontMerge) ? values._dontMerge : [];
+    const fields = sources.get(target) ?? new Map<string, string>();
+    sources.set(target, fields);
     for (const [key, raw] of Object.entries(values)) {
+      if (key === '_dontMerge') continue;
       if (raw === undefined) continue; // undefined contributes no override; null remains an explicit value.
       const location = [...path, key];
-      const value = location.join('.') === 'agendaQueue.jobs' ? jobs(raw, source) : raw;
-      sources.set(location.join('.'), source);
+      const value = path.length === 1 && path[0] === 'agendaQueue' && key === 'jobs' ? jobs(raw, source) : raw;
+      fields.set(key, source);
       if (isConfigurationObject(value)) {
         const existing = target[key];
         const changesDiskDriver =
@@ -144,9 +157,12 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
           isConfigurationObject(existing) &&
           value.driver !== existing.driver;
         // Disk configs belong to their driver; filesystem roots cannot leak into GridFS or S3.
-        if (!isConfigurationObject(existing) || changesDiskDriver) target[key] = {};
+        if (!isConfigurationObject(existing) || changesDiskDriver || replacements.includes(key)) target[key] = {};
         merge(target[key] as Record<string, unknown>, value, source, location);
-      } else target[key] = value; // All ordinary arrays replace, including branding defaults.
+      } else {
+        if (Array.isArray(value)) stripReplacementMarkers(value);
+        target[key] = value;
+      }
     }
   };
   const layers = [
@@ -210,7 +226,12 @@ export function resolveStartupConfiguration<T extends Record<string, unknown>>(
       const location = issue.path.map(String);
       if (issue.code === 'unrecognized_keys') location.push(issue.keys[0]);
       let source: string | undefined;
-      for (let end = location.length; end > 0 && !source; end--) source = sources.get(location.slice(0, end).join('.'));
+      let container: unknown = result;
+      for (const key of location) {
+        if (!isConfigurationObject(container)) break;
+        source = sources.get(container)?.get(key) ?? source;
+        container = container[key];
+      }
       throw new ConfigurationError(
         source ?? options.core.source,
         location.join('.') || 'root',
