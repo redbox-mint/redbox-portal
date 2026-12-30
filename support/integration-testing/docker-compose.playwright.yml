@@ -43,6 +43,8 @@ x-rbportal-env: &rbportal-env
   - RBPORTAL_TEST_PROFILE=general
   - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/portal-integration.config.cjs
   - REDBOX_MCP_ENABLED=true
+  # Public fixture key for the disposable browser stack only.
+  - PLAYWRIGHT_GENERATION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
   - RBPORTAL_PLAYWRIGHT_MODE=${RBPORTAL_PLAYWRIGHT_MODE:-image}
   # Scenario registrations are opt-in. The lifecycle wrapper sets this to true

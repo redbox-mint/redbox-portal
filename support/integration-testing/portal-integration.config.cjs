@@ -6,8 +6,24 @@ const profile = process.env.RBPORTAL_TEST_PROFILE || 'general';
 if (!['general', 'oidc', 's3', 'mocha'].includes(profile)) throw new Error('Unknown integration profile: ' + profile);
 const s3 = profile === 's3';
 const bruno = profile === 'general' && process.env.RBPORTAL_BRUNO_GENERAL === 'true';
+const playwrightScenarios =
+  profile === 'general' &&
+  process.env.NODE_ENV === 'integrationtest' &&
+  ['mount', 'image'].includes(process.env.RBPORTAL_PLAYWRIGHT_MODE) &&
+  process.env.RBPORTAL_PLAYWRIGHT_SCENARIOS === 'true';
 const lookups = bruno ? require('../../test/resources/config/named-query-lookups.json') : {};
 module.exports = {
+  // Exercise the AI editors without seeding credentials or using real providers.
+  ...(playwrightScenarios && !bruno
+    ? {
+        generation: {
+          enabled: true,
+          adapters: ['fake'],
+          bootstrap: { enabled: false },
+          artifacts: { encryptionKeyRef: 'env:PLAYWRIGHT_GENERATION_KEY', diagnosticRetentionDays: 0 },
+        },
+      }
+    : {}),
   ...(bruno
     ? {
         recordGraphql: lookups.recordGraphql,

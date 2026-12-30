@@ -60,3 +60,44 @@ console.log(JSON.stringify({scenarios:Object.keys(registration.recordtype).filte
     assert.deepEqual(JSON.parse(output), { scenarios: expected, demo: true });
   }
 });
+
+test('only opted-in browser scenarios enable the fake AI provider without bootstrapping deployments', () => {
+  const config = path.resolve('support/integration-testing/portal-integration.config.cjs');
+  const read = overrides =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        ['-e', `console.log(JSON.stringify(require(${JSON.stringify(config)}).generation ?? null))`],
+        {
+          env: {
+            NODE_ENV: 'integrationtest',
+            RBPORTAL_TEST_PROFILE: 'general',
+            RBPORTAL_PLAYWRIGHT_MODE: 'image',
+            RBPORTAL_PLAYWRIGHT_SCENARIOS: 'true',
+            ...overrides,
+          },
+          encoding: 'utf8',
+        }
+      )
+    );
+  for (const mode of ['mount', 'image']) {
+    assert.deepEqual(read({ RBPORTAL_PLAYWRIGHT_MODE: mode }), {
+      enabled: true,
+      adapters: ['fake'],
+      bootstrap: { enabled: false },
+      artifacts: { encryptionKeyRef: 'env:PLAYWRIGHT_GENERATION_KEY', diagnosticRetentionDays: 0 },
+    });
+  }
+  for (const overrides of [
+    { RBPORTAL_PLAYWRIGHT_SCENARIOS: 'false' },
+    { RBPORTAL_PLAYWRIGHT_MODE: '' },
+    { RBPORTAL_TEST_PROFILE: 'mocha' },
+    { NODE_ENV: 'production' },
+  ])
+    assert.equal(read(overrides), null);
+  assert.deepEqual(read({ RBPORTAL_BRUNO_GENERAL: 'true' }), {
+    enabled: true,
+    adapters: ['fake'],
+    artifacts: { encryptionKeyRef: 'env:BRUNO_GENERATION_KEY', diagnosticRetentionDays: 0 },
+  });
+});
