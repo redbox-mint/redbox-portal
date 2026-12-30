@@ -263,8 +263,25 @@ describe('Explicit configuration and extension resolution', () => {
         true
       );
     });
-    it('rejects the removed _dontMerge directive with its source path', () => {
-      expect(() => resolve({ feature: { enabled: true, _dontMerge: true } })).to.throw(/application.*feature/);
+    it('uses _dontMerge to replace only the named sibling and consumes the directive', () => {
+      const defaults = {
+        source: 'core',
+        values: { ...core.values, feature: { enabled: false, nested: { inherited: true } } },
+      };
+      const nested = { override: true };
+      expect(resolve({ feature: { nested } }, { core: defaults }).feature).to.deep.equal({
+        enabled: false,
+        nested: { inherited: true, override: true },
+      });
+      const feature = { _dontMerge: ['nested'], nested };
+      expect(resolve({ feature }, { core: defaults }).feature).to.deep.equal({ enabled: false, nested });
+      expect(feature._dontMerge).to.deep.equal(['nested']);
+    });
+    it('ignores a non-array _dontMerge marker and attributes invalid settings to the application', () => {
+      expect(resolve({ feature: { _dontMerge: true, enabled: true } }).feature).to.deep.equal({ enabled: true });
+      expect(() => resolve({ feature: { _dontMerge: true, enabled: 'invalid' } })).to.throw(
+        /application.*feature.*enabled/
+      );
     });
     it('rejects the removed _delete directive instead of deleting keys implicitly', () => {
       expect(() => resolve({ feature: { _delete: ['enabled'] } })).to.throw(/application.*feature/);

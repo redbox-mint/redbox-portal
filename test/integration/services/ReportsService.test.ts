@@ -1,5 +1,8 @@
 const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
 import { fixtureRemove, fixtureRow, fixtureCreate } from '../../helpers/persistenceFixtures';
+import supertest from 'supertest';
+import { csrf } from '../../helpers/csrf';
+
 describe('ReportsService report configuration integration', function () {
   const mutableReportName = 'report-config-integration';
   const solrReportName = 'report-config-integration-solr';
@@ -121,18 +124,27 @@ describe('ReportsService report configuration integration', function () {
   });
 
   it('previews a draft database report through the named-query execution path', async function () {
-    const req = {
-      param(name: string) {
-        const values: Record<string, string> = {
-          modified_fromDate: '2000-01-01T00:00:00.000Z',
-          modified_toDate: '2999-12-31T23:59:59.999Z',
-          title: '',
-        };
-        return values[name];
-      },
-    };
+    const agent = supertest.agent(fixture.server);
+    const loginCsrf = await csrf(agent);
+    await agent
+      .post('/user/login_local')
+      .set('X-CSRF-Token', loginCsrf)
+      .set('X-Source', 'jsclient')
+      .send({ username: 'admin', password: 'rbadmin', branding: 'default', portal: 'rdmp' })
+      .expect(200);
 
-    const result = await fixture.services.ReportsService.previewConfig(brand, createConfig(), req);
+    const previewCsrf = await csrf(agent);
+    const { body: result } = await agent
+      .post('/default/rdmp/admin/report-config/preview')
+      .set('X-Source', 'jsclient')
+      .set('X-CSRF-Token', previewCsrf)
+      .query({
+        modified_fromDate: '2000-01-01T00:00:00.000Z',
+        modified_toDate: '2999-12-31T23:59:59.999Z',
+        title: '',
+      })
+      .send(createConfig())
+      .expect(200);
 
     expect(result).to.include({ success: true });
     expect(result.total).to.be.a('number');

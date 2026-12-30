@@ -2,7 +2,11 @@ const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
 import { fixtureRemove, fixturePatchOne } from '../../helpers/persistenceFixtures';
 import { firstValueFrom } from 'rxjs';
 import sinon from 'sinon';
-import { createRecordSaveContext, hasFullRecordStorageConcurrencyCapability } from '@researchdatabox/redbox-core';
+import {
+  createCoreRecordContractContributors,
+  createRecordSaveContext,
+  hasFullRecordStorageConcurrencyCapability,
+} from '@researchdatabox/redbox-core';
 
 describe('The RecordsService', function () {
   this.timeout(60_000);
@@ -367,7 +371,9 @@ describe('The RecordsService', function () {
   it('wires loader-discovered contributors into the lifted RecordSchemaService export', async function () {
     fixture.config.recordSchema = { ...fixture.config.recordSchema, enabled: true };
     const contributorState = fixture.config.recordContractContributorState;
-    expect(contributorState?.registrations).to.have.length(36);
+    const registeredKeys = contributorState?.registrations.map(registration => registration.contributor.key);
+    expect(registeredKeys).to.have.members(createCoreRecordContractContributors().map(contributor => contributor.key));
+    expect(registeredKeys).to.include('core.checkbox-with-details');
     expect(
       contributorState?.registrations.every(registration => typeof registration.contributor.compile === 'function')
     ).to.equal(true);

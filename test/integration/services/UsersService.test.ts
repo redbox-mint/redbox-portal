@@ -1,24 +1,33 @@
 const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
-describe('The UsersService', function () {
-  before(function (done) {
-    done();
-  });
+import { randomUUID } from 'node:crypto';
+import { firstValueFrom } from 'rxjs';
+import { fixtureRemove } from '../../helpers/persistenceFixtures';
 
-  it('should retrieve user using ID, with valid roles, can update roles', function (done) {
-    var brand = fixture.services.BrandingService.getDefault();
-    fixture.services.RolesService.getRolesWithBrand(brand).subscribe(function (roles) {
-      var adminRole = fixture.services.RolesService.getAdminFromRoles(roles);
-      var adminUser = adminRole.users[0];
-      fixture.services.UsersService.getUserWithId(adminUser.id).subscribe(function (retrievedUser) {
-        expect(retrievedUser).to.have.property('id', adminUser.id);
-        expect(fixture.services.UsersService.hasRole(retrievedUser, adminRole)).to.have.property('id', adminRole.id);
-        var newRolesIds = _.filter(roles, role => role.name !== 'Admin').map(role => role.id);
-        fixture.services.UsersService.updateUserRoles(adminUser.id, newRolesIds).subscribe(function (updatedUser) {
-          expect(fixture.services.RolesService.getRoleWithName(updatedUser.roles, 'Admin')).to.be.undefined;
-          done();
-        });
-      });
-    });
+describe('The UsersService', function () {
+  it('should retrieve user using ID, with valid roles, can update roles', async function () {
+    const { BrandingService, RolesService, UsersService } = fixture.services;
+    const brand = BrandingService.getDefault();
+    const roles = await firstValueFrom<any[]>(RolesService.getRolesWithBrand(brand));
+    const adminRole = RolesService.getAdminFromRoles(roles);
+    const researcherRole = RolesService.getRoleWithName(roles, 'Researcher');
+    // Keep the seeded administrator intact when exercising role removal.
+    const name = `role-update-${randomUUID()}`;
+    const user = await firstValueFrom<{ id: string }>(
+      UsersService.addLocalUser(name, 'Role update test', `${name}@example.edu.au`, 'RBTest123!')
+    );
+    try {
+      await firstValueFrom(UsersService.updateUserRoles(user.id, [adminRole.id]));
+      const retrievedUser = await firstValueFrom(UsersService.getUserWithId(user.id));
+      expect(retrievedUser).to.have.property('id', user.id);
+      expect(UsersService.hasRole(retrievedUser, adminRole)).to.have.property('id', adminRole.id);
+
+      await firstValueFrom(UsersService.updateUserRoles(user.id, [researcherRole.id]));
+      const updatedUser = await firstValueFrom<{ roles: unknown[] }>(UsersService.getUserWithId(user.id));
+      expect(RolesService.getRoleWithName(updatedUser.roles, 'Admin')).to.be.undefined;
+      expect(RolesService.getRoleWithName(updatedUser.roles, 'Researcher')).to.have.property('id', researcherRole.id);
+    } finally {
+      await fixtureRemove('User', { id: user.id });
+    }
   });
 
   describe('login restrictions using authorised email config', function () {
