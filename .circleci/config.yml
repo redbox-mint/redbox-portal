@@ -673,6 +673,7 @@ jobs:
       image: ubuntu-2404:current
     resource_class: large
     environment:
+      REDBOX_CORE_TEST_GROUP: core
       FIGSHARE_TEST_MONGO_URI: mongodb://127.0.0.1:27028
       REDBOX_REPORTING_MONGO_URL: mongodb://127.0.0.1:27028
       HARVEST_MONGO_TEST_URL: mongodb://127.0.0.1:27028
@@ -709,7 +710,7 @@ jobs:
             timeout 90s bash -c 'until curl -fsS http://127.0.0.1:28983/solr/redbox/admin/ping; do sleep 1; done'
       - run:
           <<: *installCodecov
-      - run:
+      - run: &installCoreTestDependencies
           name: Install required ReDBox dependencies
           command: |
             nvm install
@@ -747,32 +748,36 @@ jobs:
           command: |
             nvm use
             REDBOX_REQUIRED_SUITES=mcp npm --workspace packages/redbox-mcp test -- --require ../../support/build/required-suites.cjs
-      - run:
+      - run: &runCoreMocha
           name: Run Mocha tests with coverage
-          no_output_timeout: 30m
+          no_output_timeout: 45m
           command: |
             cd ./packages/redbox-core
             mkdir -p support/junit .tmp
             export FM043_AUTHORIZATION_REPORT="$PWD/.tmp/authorization-passes.json"
             nvm install && npm run test:compile
-            export REDBOX_REQUIRED_SUITES=core
+            required=()
+            if [[ "$REDBOX_CORE_TEST_GROUP" == core ]]; then
+              export REDBOX_REQUIRED_SUITES=core
+              required=(--require ../../support/build/required-suites.cjs)
+            fi
             timeout 5400s npx c8 --all --src dist-test/redbox-core/src --include 'dist-test/redbox-core/src/**/*.js' \
               --report-dir ./coverage/redbox-core --reporter=lcov --merge-async --exclude-after-remap=false \
               --temp-directory ./coverage/.v8-redbox-core \
-              npx mocha --config .mocharc.cjs --reporter ../../support/tooling/fastify-retirement/authorization-reporter.cjs \
-                --require ../../support/build/required-suites.cjs --exit
+              npx mocha --config .mocharc.ci.cjs --reporter ../../support/tooling/fastify-retirement/authorization-reporter.cjs \
+                "${required[@]}" --exit
       - run:
           name: Show test MongoDB state on failure
           when: on_fail
           command: |
             docker ps -a --filter name=figshare-test-mongo
             docker logs --tail 200 figshare-test-mongo 2>&1 | grep -E '"s":"(F|E|W)"' | tail -40 || true
-      - run:
+      - run: &saveCoreAuthorization
           name: Hand the core authorization report to the coverage audit
           command: |
             # check-authorization-coverage combines this report with the witness jobs' reports.
             mkdir -p /tmp/authorization-reports
-            cp packages/redbox-core/.tmp/authorization-passes.json /tmp/authorization-reports/core.json
+            cp packages/redbox-core/.tmp/authorization-passes.json "/tmp/authorization-reports/$REDBOX_CORE_TEST_GROUP.json"
       - persist_to_workspace:
           root: /tmp
           paths:
@@ -799,7 +804,7 @@ jobs:
           name: Verify background jobs and reporting on isolated PostgreSQL
           no_output_timeout: 10m
           command: nvm use && bash packages/redbox-core/test/persistence/postgresql-jobs.sh
-      - run:
+      - run: &uploadCoreCoverage
           name: Upload redbox-core code coverage
           command: |
             cd ./packages/redbox-core
@@ -828,6 +833,28 @@ jobs:
                       --file dist-test/redbox-core/test/http/fastify/authenticationDifferential.test.js \
                       --file dist-test/redbox-core/test/http/fastify/G2Mongo.test.js \
                       --file dist-test/redbox-core/test/http/fastify/rawBoundaryReconciliation.test.js
+  # Run compiler scans and route matrices separately so the core job has time
+  # for its MongoDB and PostgreSQL checks before the one-hour job deadline.
+  test-redbox-core-http-contracts:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    environment:
+      REDBOX_CORE_TEST_GROUP: http-contracts
+    steps:
+      - checkout
+      - run: *selectPatchedNode
+      - run: *installCodecov
+      - run: *installCoreTestDependencies
+      - run: *runCoreMocha
+      - run: *saveCoreAuthorization
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - authorization-reports/http-contracts.json
+      - run: *uploadCoreCoverage
+      - store_test_results:
+          path: packages/redbox-core/support/junit
   explore-figshare:
     docker:
       - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
@@ -935,9 +962,10 @@ jobs:
           name: Check production HTTP authorization decision coverage
           command: |
             audit=support/tooling/fastify-retirement/authorization-coverage.cjs
-            core_report=/tmp/authorization-reports/core.json
-            # Every witness file the core run misses must have come from a witness group.
-            missing_files="$(timeout 300s node "$audit" --missing-test-files --mocha-report="$core_report")"
+            # Both core reports must be present before looking for supplemental witnesses.
+            missing_files="$(timeout 300s node "$audit" --missing-test-files \
+              --mocha-report=/tmp/authorization-reports/core.json \
+              --mocha-report=/tmp/authorization-reports/http-contracts.json)"
             missing=0
             while read -r file; do
               [[ -z "$file" ]] && continue
@@ -1652,6 +1680,9 @@ workflows:
       - test-redbox-core:
           requires:
             - build
+      - test-redbox-core-http-contracts:
+          requires:
+            - build
       - test-redbox-core-authorization-witnesses:
           matrix:
             parameters:
@@ -1661,6 +1692,7 @@ workflows:
       - check-authorization-coverage:
           requires:
             - test-redbox-core
+            - test-redbox-core-http-contracts
             - test-redbox-core-authorization-witnesses
       - test-agenda-sqs-backend:
           requires:
@@ -1839,6 +1871,9 @@ workflows:
       - test-redbox-core:
           requires:
             - build
+      - test-redbox-core-http-contracts:
+          requires:
+            - build
       - test-redbox-core-authorization-witnesses:
           matrix:
             parameters:
@@ -1848,6 +1883,7 @@ workflows:
       - check-authorization-coverage:
           requires:
             - test-redbox-core
+            - test-redbox-core-http-contracts
             - test-redbox-core-authorization-witnesses
       - test-agenda-sqs-backend:
           requires:
@@ -2010,6 +2046,14 @@ workflows:
               only: /^v.*/
             branches:
               ignore: /.*/
+      - test-redbox-core-http-contracts:
+          requires:
+            - build
+          filters:
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
       - test-redbox-core-authorization-witnesses:
           matrix:
             parameters:
@@ -2024,6 +2068,7 @@ workflows:
       - check-authorization-coverage:
           requires:
             - test-redbox-core
+            - test-redbox-core-http-contracts
             - test-redbox-core-authorization-witnesses
           filters:
             tags:

@@ -30,7 +30,14 @@ function runControl(name: string, maxBuffer = 4 * 1024 * 1024): string {
       path.join(sourceDirectory(import.meta.dirname), 'rawBoundaryControl.cjs'),
       name,
     ],
-    { encoding: 'utf8', timeout: 130000, maxBuffer }
+    {
+      // This child scans source with TypeScript. Profiling the compiler adds
+      // nearly a minute per scan without executing any application code.
+      env: { ...process.env, NODE_V8_COVERAGE: undefined },
+      encoding: 'utf8',
+      timeout: 130000,
+      maxBuffer,
+    }
   );
   assert.equal(result.error, undefined, String(result.error));
   assert.equal(result.status, 0, `${name}: ${result.signal ?? ''}\n${result.stdout}\n${result.stderr}`);

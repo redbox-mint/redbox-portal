@@ -11,6 +11,8 @@ const packagePath = path.resolve(sourceDirectory(import.meta.dirname), '../../..
 function compile(config: string) {
   const result = spawnSync(process.execPath, [require.resolve('typescript/bin/tsc'), '--noEmit', '-p', config], {
     cwd: packagePath,
+    // The no-emit compiler only checks types. Keep coverage on the runtime tests.
+    env: { ...process.env, NODE_V8_COVERAGE: undefined },
     timeout: 120_000,
     encoding: 'utf8',
   });

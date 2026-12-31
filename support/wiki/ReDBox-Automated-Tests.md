@@ -132,6 +132,13 @@ reports still come from running the tests on the candidate commit.
 ## Continuous Integration
 Tests are automatically run in CircleCI on every push. API route validation and OpenAPI generation now run in a dedicated `generate-api-docs` job that builds redbox-core first, while the main build job stays focused on linting and runtime image packaging. See `.circleci/config.yml` for the full pipeline definition.
 
+CircleCI splits the core Mocha suite between two jobs. `test-redbox-core-http-contracts`
+runs the compiler, routing and server lifecycle tests listed in
+[`.mocharc.ci.cjs`](../../packages/redbox-core/.mocharc.ci.cjs). `test-redbox-core`
+runs the remaining tests and the database checks. Both jobs upload coverage and
+send separate results to `check-authorization-coverage`. Local `npm test` uses
+the original selection in [`.mocharc.cjs`](../../packages/redbox-core/.mocharc.cjs).
+
 The owned multipart parser waits for all fields and staged writes before
 finalization. Optimistic-concurrency text fields such as `expectedDraftRevision`
 may appear before or after the file part. The real-HTTP
