@@ -1,4 +1,5 @@
 import { sourceDirectory } from '../../support/source-paths.js';
+import { availablePort } from './authenticationFixture.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -22,10 +23,9 @@ describe('FM-027 existing Bruno integration profiles on Fastify', function () {
         provider = await integrationProviderFixture();
       let f: Awaited<ReturnType<typeof referenceProductionFixture>> | undefined;
       try {
-        const tailscale = JSON.parse((await execute('tailscale', ['status', '--json'], { timeout: 10000 })).stdout);
-        const dns = String(tailscale.Self.DNSName).replace(/\.$/, '');
-        assert(dns);
-        const publicUrl = 'http://' + dns + ':35027';
+        const hostname = '127.0.0.1';
+        const port = await availablePort();
+        const publicUrl = `http://${hostname}:${port}`;
         if (profile === 'REST-search') {
           const schema = 'http://127.0.0.1:' + process.env.HTTP_READ_SOLR_PORT + '/solr/redbox/schema';
           const field = await fetch(schema + '/fields/date_object_modified');
@@ -81,8 +81,8 @@ describe('FM-027 existing Bruno integration profiles on Fastify', function () {
             },
             server: {
               rootContext: '/portal',
-              hostname: '0.0.0.0',
-              port: 35027,
+              hostname,
+              port,
               trustProxy: true,
               stopDeadlineMs: 30000,
               publicUrl,
@@ -138,7 +138,14 @@ describe('FM-027 existing Bruno integration profiles on Fastify', function () {
             cwd: collection,
             timeout: 180000,
             maxBuffer: 4 * 1024 * 1024,
-            env: { ...process.env, NO_PROXY: dns, no_proxy: dns, REDBOX_PORTAL_APP_URL: publicUrl },
+            env: {
+              ...process.env,
+              NO_PROXY: hostname,
+              no_proxy: hostname,
+              REDBOX_PORTAL_APP_URL: publicUrl,
+              // Opt in to the Bruno lookup against the loopback DataCite provider configured above.
+              ...(profile === 'REST-search' ? { RUN_LIVE_INTEGRATION_TESTS: 'true' } : {}),
+            },
           }
         ).catch(async (error: unknown) => {
           const failure = error as Error & { stdout?: string; stderr?: string };

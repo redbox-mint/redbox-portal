@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { sourceDirectory } from '../../support/source-paths.js';
+import { availablePort } from './authenticationFixture.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -16,6 +17,8 @@ import { getBrandingRepository } from '../../../src/persistence/branding/runtime
 import { HttpIdentity } from '../../../src/authentication/HttpIdentity.js';
 import { requestContext } from '../../../src/http/context.js';
 import { persistenceStatus } from '../../../src/persistence/runtime.js';
+import { listHarvestRunChunksRoute } from '../../../src/api-routes/groups/harvest-runs.js';
+import { editorReadRoutes } from '../../../src/http/readRoutes.js';
 import type { ApiRouteSource } from '../../../src/http/fastify/routes.js';
 
 const require = createRequire(import.meta.url);
@@ -47,10 +50,9 @@ describe('FM-028 existing complete P3 Bruno API profiles on Fastify', function (
         0,
         'Disposable empty database required'
       );
-      const tailscale = JSON.parse((await execute('tailscale', ['status', '--json'], { timeout: 10000 })).stdout);
-      const dns = String(tailscale.Self.DNSName).replace(/\.$/, '');
-      assert(dns);
-      const publicUrl = 'http://' + dns + ':35028';
+      const hostname = '127.0.0.1';
+      const port = await availablePort();
+      const publicUrl = `http://${hostname}:${port}`;
       const providers = ['@researchdatabox/sails-hook-redbox-storage-mongo', 'redbox-hook-dev'];
       await writeFile(
         path.join(directory, 'package.json'),
@@ -88,13 +90,14 @@ describe('FM-028 existing complete P3 Bruno API profiles on Fastify', function (
       }
       for (const name of ['views', 'assets']) await symlink(path.join(root, name), path.join(directory, name));
       const config = path.join(directory, 'config.cjs');
+      const lookups = require(path.join(root, 'test/resources/config/named-query-lookups.json'));
       await writeFile(
         config,
         'module.exports=' +
           JSON.stringify({
             server: {
-              hostname: '0.0.0.0',
-              port: 35028,
+              hostname,
+              port,
               rootContext: '',
               publicUrl,
               trustProxy: false,
@@ -124,7 +127,7 @@ describe('FM-028 existing complete P3 Bruno API profiles on Fastify', function (
                 local: {
                   default: {
                     adminUser: 'admin',
-                    adminPw: 'fm028-password',
+                    adminPw: 'rbadmin',
                     email: 'admin@redboxresearchdata.com.au',
                     token: 'fm028-api-token',
                   },
@@ -132,7 +135,8 @@ describe('FM-028 existing complete P3 Bruno API profiles on Fastify', function (
               },
             },
             bootstrap: { bootstrapDataPath: path.join(root, 'bootstrap-data') },
-            vocab: { bootstrapRvaImports: false, bootstrapFigshareImports: false },
+            recordGraphql: lookups.recordGraphql,
+            vocab: { ...lookups.vocab, bootstrapRvaImports: false, bootstrapFigshareImports: false },
             companion: { enabled: false },
             i18n: { next: { init: { debug: false } } },
             recordSchema: { enabled: true, unknownProperties: 'allow' },
@@ -159,7 +163,11 @@ describe('FM-028 existing complete P3 Bruno API profiles on Fastify', function (
         env: {},
         argv: [],
         localesDirectory: path.join(root, 'language-defaults'),
-        http: { declarations: migratedDeclarations, portals: ['rdmp'] },
+        // These current Bruno requests extend the frozen FM-028 migration inventory.
+        http: {
+          declarations: [...migratedDeclarations, ...editorReadRoutes, listHarvestRunChunksRoute],
+          portals: ['rdmp'],
+        },
       });
       stop = () => portal.application.stop();
       await prepareSelectedPersistenceIndexes(portal.owner, 'ensure', {
@@ -233,7 +241,8 @@ describe('FM-028 existing complete P3 Bruno API profiles on Fastify', function (
           if (!name.endsWith('.bru')) continue;
           const contents = await readFile(path.join(collection, prefix, name), 'utf8');
           if (/url:.*\/api\/records\/datastreams\//.test(contents)) continue; // Three explicit P5 requests.
-          const sequence = Number(/\bseq:\s*(\d+)/.exec(contents)?.[1]);
+          // Named-query reviews and revision checks use fractional sequence numbers.
+          const sequence = Number(/^\s*seq:\s*(\d+(?:\.\d+)?)\s*$/m.exec(contents)?.[1]);
           assert(Number.isFinite(sequence), 'Request sequence required: ' + name);
           requests.push({ name, sequence });
         }
@@ -261,7 +270,7 @@ describe('FM-028 existing complete P3 Bruno API profiles on Fastify', function (
           cwd: collection,
           timeout: 600000,
           maxBuffer: 8 * 1024 * 1024,
-          env: { ...process.env, NO_PROXY: dns, no_proxy: dns, REDBOX_PORTAL_APP_URL: publicUrl },
+          env: { ...process.env, NO_PROXY: hostname, no_proxy: hostname, REDBOX_PORTAL_APP_URL: publicUrl },
         }
       ).catch(error => ({ stdout: String(error.stdout), stderr: String(error.stderr), failure: error }));
       const raw = await readFile(reportPath, 'utf8');

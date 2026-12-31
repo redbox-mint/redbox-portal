@@ -150,8 +150,17 @@ export function productionCompositionInputCases() {
         inputs<ResolvedPortalInstallation>(resolved, {
           routePlugins: callable,
           brandingUploadInput: value => {
-            assert(value && typeof value === 'object');
-            for (const key of ['branding', 'logos', 'staging', 'multipart', 'log', 'audit']) assert(key in value);
+            // The multipart getter is lazy when this installation has no upload routes.
+            assert(value && typeof value === 'object' && 'faceMaxBytes' in value);
+            assert.deepEqual(Object.keys(value).toSorted(), [
+              'audit',
+              'branding',
+              'faceMaxBytes',
+              'log',
+              'multipart',
+              'staging',
+            ]);
+            assert.equal(value.faceMaxBytes, configuration.branding.typefaceFaceMaxBytes);
           },
           downloadInput: value => {
             assert(value && typeof value === 'object');

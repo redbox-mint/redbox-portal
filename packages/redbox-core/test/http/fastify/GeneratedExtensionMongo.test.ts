@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { sourceDirectory } from '../../support/source-paths.js';
+import { availablePort } from './authenticationFixture.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, symlink, cp, rm } from 'node:fs/promises';
@@ -8,6 +9,9 @@ import path from 'node:path';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import type { ApplicationModule } from '../../../src/application/index.js';
 import { bindExtensionFactory, type ExtensionFactory, type RedboxExtensionV2 } from '../../../src/extensions/index.js';
+import { createPortalFastifyHost } from '../../../src/application/portal/host.js';
+import { getBrandingRepository } from '../../../src/persistence/branding/runtime.js';
+import { getIdentityRepositories } from '../../../src/persistence/identity/runtime.js';
 import { portalHttpPolicies } from '../../../src/application/portal/httpPolicies.js';
 import { portalPageRenderingInput } from '../../../src/application/portal/pageHttpPlan.js';
 import {
@@ -207,10 +211,8 @@ describe('FM-037 generated API2 extension on production Fastify', function () {
         assert.equal(declaration.controllers?.length, 7);
         assert.equal(new Set(declaration.controllers!.map(c => c.name)).size, 7);
         assert.equal(declaration.routes?.length, extended ? 16 : 12);
-        const dns = run('tailscale', ['status', '--json']);
-        const hostname: string = JSON.parse(dns).Self.DNSName.replace(/\.$/, '');
-        assert(hostname && hostname !== 'localhost');
-        const port = Number(process.env.FM037_HOST_PORT ?? '47991');
+        const hostname = '127.0.0.1';
+        const port = process.env.FM037_HOST_PORT ? Number(process.env.FM037_HOST_PORT) : await availablePort();
         const origin = `http://${hostname}:${port}`;
         const nativeCsrf = createNativeCsrf({ origins: [origin] });
         let example: Example | undefined;
@@ -273,11 +275,22 @@ describe('FM-037 generated API2 extension on production Fastify', function () {
         fixture = await referenceProductionFixture(true, { ...portalHttpPolicies(), ...hook.apiPolicies }, undefined, {
           declarations: referenceReadDeclarations,
           pages: {},
+          hostFactory: async (portal, options) => {
+            // The preseeded Admin stops role bootstrap. Seed the remaining roles used by core rules.
+            const brand = await getBrandingRepository(portal.owner).getBrand({ name: 'default' });
+            assert(brand);
+            const identities = getIdentityRepositories(portal.owner);
+            for (const { name } of portal.config.auth.roles) {
+              if (!(await identities.one('role', { name, branding: brand.id })))
+                await identities.create('role', { name, branding: brand.id });
+            }
+            return createPortalFastifyHost(portal, options);
+          },
           configuration: {
-            // Leave role rules to the generated extension's config contribution.
-            auth: { roles: [{ name: 'Admin' }, { name: 'Researcher' }, { name: 'Guest' }] },
+            // Replace the fixture's catch-all rule with core defaults and the generated extension's rules.
+            auth: {},
             server: {
-              hostname: '0.0.0.0',
+              hostname,
               port,
               rootContext: '/portal',
               trustProxy: false,

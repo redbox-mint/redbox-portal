@@ -1,9 +1,11 @@
 import { createRequire } from 'node:module';
 import { sourceDirectory } from '../../support/source-paths.js';
-import { assertGoldenNext, goldenControls } from './goldenContracts.js';
+import { golden, goldenControls, goldenKey } from './goldenContracts.js';
+import { recordTypeListExpectation } from './productionContracts.js';
 import assert from 'node:assert/strict';
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isRecord } from '../../../src/api-routes/helpers.js';
 import { referenceReadDeclarations } from '../../../src/http/referenceRoutes.js';
 import { referenceProductionFixture } from './referenceProductionFixture.js';
 import { wire } from './mutationDifferentialSupport.js';
@@ -90,7 +92,13 @@ describe('FM-038 bundled hooks on the production composition', function () {
         await fixture.close();
       }
     }
-    assertGoldenNext('bundled-hooks-mongo', observations[0]);
+    const kind = 'bundled-hooks-mongo';
+    const expected = golden(kind, goldenKey(kind));
+    assert(isRecord(expected) && isRecord(expected.allowed) && typeof expected.allowed.names === 'string');
+    assert.deepEqual(observations[0], {
+      ...expected,
+      allowed: { ...expected.allowed, names: recordTypeListExpectation(expected.allowed.names) },
+    });
   });
 });
 
