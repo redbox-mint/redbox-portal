@@ -26,9 +26,18 @@ function fixture(t) {
       `it('${name}', () => console.log('executed ${name}'));\n`
     );
   }
+  const run = (env, args) =>
+    spawnSync(process.execPath, [runner, ...args], { cwd, env, encoding: 'utf8', timeout: 20_000 });
+  const local = { ...process.env };
+  delete local.CIRCLE_NODE_INDEX;
+  delete local.CIRCLE_NODE_TOTAL;
+  delete local.HTTP_CONTROLLER_JUNIT_DIR;
   return {
     cwd,
-    run: (...args) => spawnSync(process.execPath, [runner, ...args], { cwd, encoding: 'utf8', timeout: 20_000 }),
+    run: (...args) => run(local, args),
+    report: dir => run({ ...local, HTTP_CONTROLLER_JUNIT_DIR: dir }, []),
+    worker: (index, total, ...args) =>
+      run({ ...local, CIRCLE_NODE_INDEX: String(index), CIRCLE_NODE_TOTAL: String(total) }, args),
   };
 }
 
@@ -60,4 +69,44 @@ void test('controller runner deduplicates real paths and excludes stale output f
 void test('controller runner executes an extensionless priority spec once and first', t => {
   const { run } = fixture(t);
   assertRunsOnce(run('--file', `${emitted}/spec-10.test`));
+});
+
+void test('CircleCI workers divide complete batches after resolving priority files', t => {
+  const { worker } = fixture(t);
+  const results = [0, 1].map(index => worker(index, 2, '--file', `${emitted}/spec-10.test.js`));
+  for (const result of results) assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(results[0].stdout, /8 specs in 1 group/);
+  assert.match(results[1].stdout, /2 specs in 1 group/);
+  const executed = results.flatMap(result =>
+    Array.from(result.stdout.matchAll(/^executed (spec-\d+)$/gm), match => match[1])
+  );
+  assert.deepEqual(executed, ['spec-10', ...names.slice(0, -1)]);
+});
+
+void test('invalid or empty CircleCI workers fail before running any tests', t => {
+  const { worker } = fixture(t);
+  for (const [index, total] of [
+    [2, 2],
+    [0, 0],
+    [2, 3],
+    ['invalid', 2],
+  ]) {
+    const result = worker(index, total);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Invalid HTTP controller worker/);
+    assert.doesNotMatch(result.stdout, /^executed /m);
+  }
+});
+
+void test('controller reports preserve a failed batch and the following successful batch', t => {
+  const { cwd, report } = fixture(t);
+  fs.writeFileSync(
+    path.join(cwd, emitted, 'spec-01.test.js'),
+    "it('first batch', () => { throw new Error('fixture failure'); });"
+  );
+  const dir = path.join(cwd, 'junit');
+  const result = report(dir);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(fs.readFileSync(path.join(dir, 'controllers-1.xml'), 'utf8'), /fixture failure/);
+  assert.match(fs.readFileSync(path.join(dir, 'controllers-2.xml'), 'utf8'), /spec-10/);
 });

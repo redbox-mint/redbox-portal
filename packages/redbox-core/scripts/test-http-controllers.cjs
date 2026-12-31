@@ -57,17 +57,42 @@ if (options.grep || options.fgrep || options['dry-run']) {
   // process. Release them between groups and keep real-service fixtures serial.
   const groupSize = 8;
   const total = Math.ceil(unique.length / groupSize);
+  // Partition complete batches after resolving --file and removing duplicates.
+  // Each CircleCI worker has its own MongoDB and Solr. Local runs use one worker.
+  const workers = Number(process.env.CIRCLE_NODE_TOTAL ?? 1);
+  const index = Number(process.env.CIRCLE_NODE_INDEX ?? (workers === 1 ? 0 : NaN));
+  if (
+    !Number.isInteger(workers) ||
+    workers < 1 ||
+    workers > total ||
+    !Number.isInteger(index) ||
+    index < 0 ||
+    index >= workers
+  ) {
+    throw new Error(`Invalid HTTP controller worker index ${index} of ${workers} for ${total} groups`);
+  }
+  const junit = process.env.HTTP_CONTROLLER_JUNIT_DIR;
+  let executed = 0;
   let failed = 0;
-  for (let start = 0; start < unique.length; start += groupSize) {
+  for (let start = index * groupSize; start < unique.length; start += workers * groupSize) {
     const batch = unique.slice(start, start + groupSize);
+    executed += batch.length;
     const group = start / groupSize + 1;
     console.log(`HTTP controllers group ${group}/${total}: ${batch.map(item => path.basename(item)).join(', ')}`);
-    const status = run([...flags, '--fail-zero', ...batch]);
+    // CircleCI truncates long logs. Give every Mocha process a distinct report
+    // so failures from the first batch are still visible after the last one.
+    const report = junit
+      ? ['--reporter', 'xunit', '--reporter-option', `output=${path.join(junit, 'controllers-' + group + '.xml')}`]
+      : [];
+    const status = run([...flags, ...report, '--fail-zero', ...batch]);
     if (status !== 0) {
       console.error(`HTTP controllers group ${group} exited ${status}`);
       process.exitCode ||= status;
       failed++;
     }
   }
-  console.log(`HTTP controllers: ${unique.length} specs in ${total} groups, ${failed} groups failed.`);
+  const groups = Math.ceil(executed / groupSize);
+  console.log(
+    `HTTP controllers: ${executed} specs in ${groups} group${groups === 1 ? '' : 's'}, ${failed} groups failed.`
+  );
 }

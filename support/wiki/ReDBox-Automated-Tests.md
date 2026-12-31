@@ -139,6 +139,19 @@ runs the remaining tests and the database checks. Both jobs upload coverage and
 send separate results to `check-authorization-coverage`. Local `npm test` uses
 the original selection in [`.mocharc.cjs`](../../packages/redbox-core/.mocharc.cjs).
 
+The separate `test-redbox-core-http-controllers` job runs the full Fastify
+controller suite on four workers. Each worker starts its own MongoDB and Solr
+and runs every fourth batch of eight files. The runner resolves priority files
+and removes duplicates before distributing batches. Outside CircleCI,
+`npm --workspace packages/redbox-core run test:http-controllers` runs all batches
+serially. It requires disposable MongoDB and Solr services configured via
+`HTTP_PILOT_TEST_MONGO_URL` and `HTTP_READ_SOLR_PORT`, plus the Bruno dependencies
+installed with `npm --prefix test/bruno ci --ignore-scripts`.
+To include the shutdown and session tests, set `FM012_TEST_MONGO_URL` and
+`FM014_TEST_MONGO_URL` to disposable databases named `fm012_close` and
+`fm014_sessions` respectively. The session fault tests require a test-only
+MongoDB instance started with `--setParameter enableTestCommands=1`.
+
 The owned multipart parser waits for all fields and staged writes before
 finalization. Optimistic-concurrency text fields such as `expectedDraftRevision`
 may appear before or after the file part. The real-HTTP

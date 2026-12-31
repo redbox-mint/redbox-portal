@@ -43,7 +43,7 @@ jobs:
           command: npm run lint -- --quiet
       - run:
           name: Test backend workspace lock and clean build
-          command: timeout 300s node --test test/tooling/local-lockfile-contract.test.cjs test/tooling/workspace-build.test.cjs
+          command: timeout 300s node --test test/tooling/local-lockfile-contract.test.cjs test/tooling/workspace-build.test.cjs test/tooling/http-controller-runner.test.cjs
       - run:
           name: Test npm publish version handling
           command: bash support/build/npm-publish-backend-packages.test.sh
@@ -687,7 +687,7 @@ jobs:
           <<: *selectPatchedNode
       - attach_workspace:
           at: /tmp
-      - run:
+      - run: &startCoreMongo
           name: Start MongoDB for core integration tests
           command: |
             # The core suite creates many disposable databases; WiredTiger aborts
@@ -702,7 +702,7 @@ jobs:
               sleep 2
             done
             exit 1
-      - run:
+      - run: &startCoreSolr
           name: Start Solr for the production Fastify contract suites
           command: |
             docker run -d --name core-test-solr -p 127.0.0.1:28983:8983 -e SOLR_HEAP=512m \
@@ -817,22 +817,44 @@ jobs:
           when: always
       - store_test_results:
           path: packages/redbox-core/support/junit
+  # The full controller gate needs its own one-hour budget. Distribute the
+  # runner's batches across workers, each with fresh MongoDB and Solr services.
+  test-redbox-core-http-controllers:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    parallelism: 4
+    environment:
+      HTTP_PILOT_TEST_MONGO_URL: mongodb://127.0.0.1:27028/sr_p4_http
+      HTTP_READ_SOLR_PORT: '28983'
+      FM012_TEST_MONGO_URL: mongodb://127.0.0.1:27028/fm012_close
+      FM014_TEST_MONGO_URL: mongodb://127.0.0.1:27028/fm014_sessions
+      HTTP_CONTROLLER_JUNIT_DIR: support/junit
+    steps:
+      - checkout
       - when:
           condition: << pipeline.parameters.full_http_controller_gate >>
           steps:
+            - run: *selectPatchedNode
+            - run: *startCoreMongo
+            - run: *startCoreSolr
+            - run: *installCoreTestDependencies
             - run:
                 name: Run the full HTTP controller gate
-                no_output_timeout: 30m
+                # xUnit writes to a file and can be quiet for an entire batch.
+                no_output_timeout: 50m
                 command: |
                   nvm use
                   timeout --kill-after=30s 300s npm --prefix test/bruno ci --ignore-scripts --no-audit
-                  curl -fsS --max-time 15 -H 'Content-Type: application/json' \
-                    --data '{"delete":{"query":"*:*"}}' "http://127.0.0.1:$HTTP_READ_SOLR_PORT/solr/redbox/update?commit=true"
+                  cd packages/redbox-core
+                  npm run test:compile
                   env -u SIEM_TEST_MONGO_URL -u FIGSHARE_TEST_MONGO_URI NODE_OPTIONS=--max-old-space-size=2048 \
-                    timeout --kill-after=30s 9000s npm --workspace packages/redbox-core run test:http-controllers -- \
+                    timeout --kill-after=30s 3000s node scripts/test-http-controllers.cjs \
                       --file dist-test/redbox-core/test/http/fastify/authenticationDifferential.test.js \
                       --file dist-test/redbox-core/test/http/fastify/G2Mongo.test.js \
                       --file dist-test/redbox-core/test/http/fastify/rawBoundaryReconciliation.test.js
+            - store_test_results:
+                path: packages/redbox-core/support/junit
   # Run compiler scans and route matrices separately so the core job has time
   # for its MongoDB and PostgreSQL checks before the one-hour job deadline.
   test-redbox-core-http-contracts:
@@ -1683,6 +1705,9 @@ workflows:
       - test-redbox-core-http-contracts:
           requires:
             - build
+      - test-redbox-core-http-controllers:
+          requires:
+            - build
       - test-redbox-core-authorization-witnesses:
           matrix:
             parameters:
@@ -1693,6 +1718,7 @@ workflows:
           requires:
             - test-redbox-core
             - test-redbox-core-http-contracts
+            - test-redbox-core-http-controllers
             - test-redbox-core-authorization-witnesses
       - test-agenda-sqs-backend:
           requires:
@@ -1874,6 +1900,9 @@ workflows:
       - test-redbox-core-http-contracts:
           requires:
             - build
+      - test-redbox-core-http-controllers:
+          requires:
+            - build
       - test-redbox-core-authorization-witnesses:
           matrix:
             parameters:
@@ -1884,6 +1913,7 @@ workflows:
           requires:
             - test-redbox-core
             - test-redbox-core-http-contracts
+            - test-redbox-core-http-controllers
             - test-redbox-core-authorization-witnesses
       - test-agenda-sqs-backend:
           requires:
@@ -2054,6 +2084,14 @@ workflows:
               only: /^v.*/
             branches:
               ignore: /.*/
+      - test-redbox-core-http-controllers:
+          requires:
+            - build
+          filters:
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
       - test-redbox-core-authorization-witnesses:
           matrix:
             parameters:
@@ -2069,6 +2107,7 @@ workflows:
           requires:
             - test-redbox-core
             - test-redbox-core-http-contracts
+            - test-redbox-core-http-controllers
             - test-redbox-core-authorization-witnesses
           filters:
             tags:
