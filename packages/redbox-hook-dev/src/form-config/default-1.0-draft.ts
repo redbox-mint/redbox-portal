@@ -703,17 +703,18 @@ const formConfig: FormConfigFrame = {
                       layout: {
                         class: 'DefaultLayout',
                         config: {
-                          label: 'TextField with default wrapper defined',
+                          label: 'Text field starting with prefix',
                           helpText: 'This is a help text',
                         },
                       },
                       model: {
                         class: 'SimpleInputModel',
                         config: {
-                          defaultValue: 'hello world 2!',
+                          defaultValue: 'prefix hello world 2!',
                           validators: [
                             {
                               class: 'pattern',
+                              message: 'Start the value with "prefix", for example "prefix project".',
                               config: {
                                 pattern: 'prefix.*',
                                 description: 'must start with prefix',
@@ -1012,7 +1013,7 @@ const formConfig: FormConfigFrame = {
                       model: {
                         class: 'RepeatableModel',
                         config: {
-                          defaultValue: ['hello world from repeatable, default!'],
+                          defaultValue: ['prefix hello world from repeatable, default!'],
                         },
                       },
                       component: {
@@ -1023,10 +1024,11 @@ const formConfig: FormConfigFrame = {
                             model: {
                               class: 'SimpleInputModel',
                               config: {
-                                newEntryValue: 'hello world from elementTemplate!',
+                                newEntryValue: 'prefix hello world from elementTemplate!',
                                 validators: [
                                   {
                                     class: 'pattern',
+                                    message: 'Start the value with "prefix", for example "prefix project".',
                                     config: {
                                       pattern: 'prefix.*',
                                       description: 'must start with prefix',
@@ -1177,6 +1179,7 @@ const formConfig: FormConfigFrame = {
         config: {
           label: 'Save',
           labelSaving: 'Saving...',
+          disableWhenInvalid: false,
         },
       },
     },
@@ -1211,7 +1214,7 @@ const formConfig: FormConfigFrame = {
     },
     {
       name: 'validation_summary_1',
-      component: { class: 'ValidationSummaryComponent' },
+      component: { class: 'ValidationSummaryComponent', config: { includeTabLabel: true } },
     },
     {
       name: 'suggested_validation_summary_1',
