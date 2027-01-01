@@ -172,11 +172,15 @@ export function pageSignature(
   return documentSignature(text);
 }
 
-export function documentSignature(text: string) {
+export function normalizeFooterYear(text: string) {
   // Check the real footer year before comparing against the 2026 captures.
   const copyright = '&copy; ' + new Date().getFullYear() + ' Queensland Cyber Infrastructure Foundation';
-  assert(text.includes(copyright));
-  const normalized = text.replace(copyright, '&copy; 2026 Queensland Cyber Infrastructure Foundation');
+  assert(text.includes(copyright), 'Expected current footer: ' + copyright);
+  return text.replace(copyright, '&copy; 2026 Queensland Cyber Infrastructure Foundation');
+}
+
+export function documentSignature(text: string) {
+  const normalized = normalizeFooterYear(text);
   return Buffer.byteLength(text) + ' ' + createHash('sha256').update(normalized).digest('hex');
 }
 

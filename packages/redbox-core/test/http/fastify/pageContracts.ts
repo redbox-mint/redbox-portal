@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { sourcePath } from '../../support/source-paths.js';
 import { golden } from './goldenContracts.js';
+import { normalizeFooterYear } from './inventoryExpectations.js';
 import { assertProductionContract } from './productionContracts.js';
 
 type PageWire = { status: number; headers: Record<string, unknown>; text: string };
@@ -69,5 +70,8 @@ export function assertPageContract(kind: 'page' | 'browser', profile: string, sc
   }
   assert.deepEqual(actual.headers, headers, key);
   assert.equal(actual.status, expected.status, key);
-  assert.equal(actual.text ? createHash('sha256').update(actual.text).digest('hex') : '', digest, key);
+  // The API reference and form preview omit the portal footer. Their full
+  // markup, like a missing footer on any other page, is still checked below.
+  const text = actual.text.includes('&copy;') ? normalizeFooterYear(actual.text) : actual.text;
+  assert.equal(text ? createHash('sha256').update(text).digest('hex') : '', digest, key);
 }
