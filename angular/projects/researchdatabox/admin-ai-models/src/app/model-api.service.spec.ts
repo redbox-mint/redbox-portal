@@ -1,9 +1,9 @@
 import { APP_BASE_HREF } from '@angular/common';
-import { HTTP_INTERCEPTORS, HttpContext } from '@angular/common/http';
+import { HTTP_INTERCEPTORS } from '@angular/common/http';
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { ConfigService } from '@researchdatabox/portal-ng-common';
-import { CsrfInterceptor, RB_HTTP_INTERCEPTOR_AUTH_CSRF } from '@researchdatabox/portal-ng-common';
+import { CsrfInterceptor } from '@researchdatabox/portal-ng-common';
 import { getStubConfigService } from '@researchdatabox/portal-ng-common';
 import { LoggerService } from '@researchdatabox/portal-ng-common';
 import { UtilityService } from '@researchdatabox/portal-ng-common';
@@ -15,8 +15,11 @@ describe('ModelApiService', () => {
   let api: ModelApiService;
   let http: HttpTestingController;
   const base = '/brand/portal/app/ai-models';
-  beforeEach(() => {
-    const config = { ...getStubConfigService(), csrfToken: 'fresh-csrf' };
+  beforeEach(async () => {
+    const config = {
+      ...getStubConfigService({ baseUrl: '', branding: 'brand', portal: 'portal', csrfToken: 'old-csrf' }),
+      csrfToken: 'fresh-csrf',
+    };
     TestBed.configureTestingModule({
       imports: [HttpClientTestingModule],
       providers: [
@@ -30,9 +33,8 @@ describe('ModelApiService', () => {
     });
     api = TestBed.inject(ModelApiService);
     http = TestBed.inject(HttpTestingController);
+    await api.waitForInit();
     spyOn(api, 'waitForInit').and.resolveTo(api);
-    api.brandingAndPortalUrl = '/brand/portal';
-    (api as any).httpContext = new HttpContext().set(RB_HTTP_INTERCEPTOR_AUTH_CSRF, 'old-csrf');
   });
   afterEach(() => http.verify());
   it('reads the raw overview once without unwrapping', async () => {
@@ -78,6 +80,13 @@ describe('ModelApiService', () => {
       path: '/connections/id%2Fone',
       body: connectionDraft(openrouter),
       call: (a: ModelApiService) => a.saveConnection(connectionDraft(openrouter), 'id/one'),
+    },
+    {
+      name: 'tests a new connection without a stored ID',
+      method: 'POST',
+      path: '/connections/test',
+      body: { connection: connectionDraft(openrouter) },
+      call: (a: ModelApiService) => a.testConnection(connectionDraft(openrouter)),
     },
     {
       name: 'tests unsaved connection',
@@ -155,6 +164,20 @@ describe('ModelApiService', () => {
         { error: { messageKey: 'ai-models-provider-error-generation-target-conflict' } },
         { status: 409, statusText: 'Conflict' }
       );
+    await assertion;
+  });
+  it('ignores unexpected translation keys in provider errors', async () => {
+    const assertion = expectAsync(api.overview()).toBeRejectedWith(
+      jasmine.objectContaining({ status: 502, messageKey: 'ai-models-provider-error-generation-provider-unavailable' })
+    );
+    await Promise.resolve();
+    http.expectOne(base + '/overview').flush(
+      { error: { messageKey: 'ai-models-saved' } },
+      {
+        status: 502,
+        statusText: 'Bad Gateway',
+      }
+    );
     await assertion;
   });
   it('normalizes middleware errors without displaying private server bodies', async () => {

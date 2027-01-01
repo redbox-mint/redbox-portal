@@ -241,6 +241,240 @@ describe('Drafting profile editor', () => {
     expect(component.targetChoices.some(f => f.pointer === actual.pointer)).toBeFalse();
     expect(component.problems.some(p => p.messageKey === 'ai-profiles-problem-field-uneditable')).toBeTrue();
   });
+  it('retries a failed overview load and restores the requested draft', async () => {
+    fixture.destroy();
+    history.replaceState(null, '', component.href('profile'));
+    api.overview.and.rejectWith(new Error('offline'));
+    fixture = TestBed.createComponent(AdminAiProfilesComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+    await component.waitForInit();
+    fixture.detectChanges();
+    expect(component.error).toBe('ai-profiles-error-generation-provider-unavailable');
+    api.overview.and.resolveTo(clone(overview));
+    query('[role="alert"] button').click();
+    await fixture.whenStable();
+    expect(component.error).toBe('');
+    expect(component.selected?.id).toBe('v1');
+    expect(component.loading).toBeFalse();
+  });
+  it('keeps a compatible prefill when switching between single and multiple choice', () => {
+    open();
+    const source = clone(staticTypeaheadCatalogue);
+    component.sourceForm!.fields.push(source);
+    component.toggleSource(source.pointer, true);
+    component.editQuestion();
+    component.question!.type = 'enum';
+    component.pickQuestionPrefill(source.pointer);
+    component.question!.type = 'multiEnum';
+    component.questionTypeChanged();
+    expect(component.question!.sourceDefaultExpression).toBe(source.pointer);
+    expect(component.question!.options).toEqual(source.options);
+  });
+  it('leaves the editor open when discarding the draft fails', async () => {
+    open();
+    component.askDiscard();
+    api.discard.and.rejectWith(new ProfileApiError(403, 'ai-profiles-error-generation-source-forbidden'));
+    await component.confirmAction();
+    expect(component.selected?.id).toBe('v1');
+    expect(component.modal?.kind).toBe('discard');
+    expect(component.error).toBe('ai-profiles-error-generation-source-forbidden');
+    expect(component.busy).toBeFalse();
+  });
+  it('formats test results without exposing nested object data', () => {
+    open();
+    component.results = [
+      {
+        name: 'Typed values',
+        passed: true,
+        ranAt: '2026-11-18T00:00:00Z',
+        fields: [true, false, ['One', 'Two'], null, 0, { private: 'details' }].map((value, i) => ({
+          label: 'Field ' + i,
+          value,
+          evidence: [],
+          passed: true,
+        })),
+      },
+    ];
+    fixture.detectChanges();
+    const values = query('.profile-test-result').querySelectorAll('.profile-item strong + p');
+    expect(Array.from(values, el => el.textContent)).toEqual(['Yes', 'No', 'One, Two', '', '0', '[object Object]']);
+  });
+  it('keeps creation inputs after failure and opens the newly created draft on retry', async () => {
+    component.askCreate();
+    component.formName = 'plan-form';
+    component.modal!.name = '  New plan  ';
+    api.create.and.rejectWith(new Error('private details'));
+    await component.submitModal();
+    expect(component.error).toBe('ai-profiles-error-generation-provider-unavailable');
+    expect(component.busy).toBeFalse();
+    expect(component.modal!.name).toBe('  New plan  ');
+
+    const created = { ...clone(overview.profiles[0]), key: 'new', name: 'New plan' };
+    api.create.and.resolveTo(created);
+    api.overview.and.resolveTo({ ...overview, profiles: [created] });
+    await component.submitModal();
+    expect(api.create).toHaveBeenCalledWith({
+      name: 'New plan',
+      sourceRecordType: 'activity',
+      targetFormName: 'plan-form',
+    });
+    expect(component.profile?.key).toBe('new');
+    expect(component.modal).toBeUndefined();
+    expect(component.dirty).toBeFalse();
+    expect(component.error).toBe('');
+  });
+  it('duplicates the chosen profile under the suggested name and opens the copy', async () => {
+    const copy = { ...clone(overview.profiles[0]), key: 'copy', name: 'Research plan (copy)' };
+    api.duplicate.and.resolveTo(copy);
+    api.overview.and.resolveTo({ ...overview, profiles: [...overview.profiles, copy] });
+    const menu = query('details.profile-more') as HTMLDetailsElement;
+    menu.open = true;
+    menu.querySelector('button')!.click();
+    expect(menu.open).toBeFalse();
+    await component.submitModal();
+    expect(api.duplicate).toHaveBeenCalledOnceWith('profile', copy.name);
+    expect(component.profile?.key).toBe('copy');
+    expect(component.name).toBe(copy.name);
+  });
+  it('preserves local edits on section changes and restores the URL when leaving is cancelled', () => {
+    open();
+    component.name = 'Unsaved';
+    const confirm = spyOn(window, 'confirm').and.returnValues(false, true);
+    const section = component.href('profile', undefined, 'model');
+    history.replaceState(null, '', section);
+    component.hashChange();
+    expect(component.activeSection).toBe('model');
+    expect(confirm).not.toHaveBeenCalled();
+    history.replaceState(null, '', component.href());
+    component.hashChange();
+    expect(location.hash).toBe('#profile=profile&section=model');
+    expect(component.name).toBe('Unsaved');
+    history.replaceState(null, '', component.href());
+    component.hashChange();
+    expect(component.profile).toBeUndefined();
+    expect(component.dirty).toBeFalse();
+  });
+  it('tracks the last section above the scroll threshold', async () => {
+    open();
+    for (const [index, section] of component.sections.entries()) {
+      spyOn(query('#profile-' + section), 'getBoundingClientRect').and.returnValue(new DOMRect(0, index * 100));
+    }
+    component.scroll();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    expect(component.activeSection).toBe('model');
+  });
+  it('flags a changed target and missing guidance, then discards both changes and the edited name', () => {
+    open();
+    component.name = 'Local';
+    component.changeTarget('activity-form');
+    component.toggleGuidance('missing', true);
+    expect(component.hasProblem('summary')).toBeTrue();
+    expect(component.problems.some(p => p.section === 'guidance')).toBeTrue();
+    component.toggleGuidance('missing', false);
+    expect(component.problems.some(p => p.section === 'guidance')).toBeFalse();
+    spyOn(window, 'confirm').and.returnValue(true);
+    component.discardChanges();
+    expect(component.name).toBe('Research plan');
+    expect(component.draft).toEqual(version.definition);
+    expect(component.dirty).toBeFalse();
+  });
+  it('requires at least one format for uploads and respects the portal file limit', () => {
+    open();
+    const limits = component.overview!.limits.documents;
+    limits.maxFiles = 2;
+    component.toggleDocuments(true);
+    expect(component.draft!.documentSources?.maxFiles).toBe(2);
+    for (const format of limits.formats) component.toggleFormat(format, false);
+    expect(component.problems.map(p => p.messageKey)).toEqual(['ai-profiles-problem-document-settings']);
+    component.toggleFormat('txt', true);
+    expect(component.canPublish).toBeTrue();
+    component.draft!.documentSources!.maxFiles = 3;
+    expect(component.canPublish).toBeFalse();
+    component.toggleDocuments(false);
+    expect(component.canPublish).toBeTrue();
+    expect(component.draft!.documentSources).toBeUndefined();
+  });
+  it('opens a new editable version and retains the published version if creation fails', async () => {
+    const profile = component.overview!.profiles[0];
+    profile.versions[0].status = 'published';
+    profile.publishedVersionId = 'v1';
+    profile.hasPublished = true;
+    open();
+    const next = { ...clone(version), id: 'v2', version: 2 };
+    api.version.and.rejectWith(new ProfileApiError(403, 'ai-profiles-error-generation-source-forbidden'));
+    await component.newVersion();
+    expect(component.readOnly).toBeTrue();
+    expect(component.error).toBe('ai-profiles-error-generation-source-forbidden');
+    api.version.and.resolveTo(next);
+    api.overview.and.resolveTo({ ...overview, profiles: [{ ...profile, versions: [next, ...profile.versions] }] });
+    await component.newVersion();
+    expect(api.version).toHaveBeenCalledWith('v1');
+    expect(location.hash).toContain('version=2');
+    expect(component.selected?.id).toBe('v2');
+    expect(component.readOnly).toBeFalse();
+  });
+  it('refreshes publication problems after a failed publish and accepts a concurrently published version', async () => {
+    open();
+    const remote = clone(overview);
+    const updated = remote.profiles[0].versions[0];
+    updated.problems = [{ section: 'model', messageKey: 'ai-profiles-problem-model' }];
+    api.overview.and.returnValues(Promise.resolve(clone(overview)), Promise.resolve(remote));
+    api.publish.and.rejectWith(new ProfileApiError(409, 'ai-profiles-error-generation-target-conflict'));
+    await component.publish();
+    expect(component.problems).toEqual(updated.problems);
+    expect(component.conflict).toBeTrue();
+    api.overview.and.rejectWith(new Error('offline'));
+    await component.reloadConflict();
+    expect(component.busy).toBeFalse();
+    expect(component.conflict).toBeTrue();
+    const published = clone(overview);
+    published.profiles[0].versions[0].status = 'published';
+    api.overview.and.resolveTo(published);
+    await component.reloadConflict();
+    component.resolveConflict(true);
+    expect(component.conflict).toBeTrue();
+    component.resolveConflict(false);
+    expect(component.conflict).toBeFalse();
+    expect(component.readOnly).toBeTrue();
+  });
+  it('refreshes the deletion dialog when a new run blocks deletion', async () => {
+    component.askDelete(component.overview!.profiles[0]);
+    api.remove.and.resolveTo({ deleted: false, uses: [], hasPublished: false, runCount: 1 });
+    const current = clone(overview);
+    current.profiles[0].runCount = 1;
+    api.overview.and.resolveTo(current);
+    await component.confirmAction();
+    expect(component.deleteBlocked).toBeTrue();
+    expect(component.deletionProfile?.runCount).toBe(1);
+    expect(component.busy).toBeFalse();
+  });
+  it('keeps an added test case separate from subsequent edits until submission', async () => {
+    open();
+    component.editCase();
+    await component.submitModal();
+    expect(component.tests.length).toBe(1);
+    component.testCase!.name = 'Second';
+    component.testCase!.answers['question'] = 'Example';
+    await component.submitModal();
+    component.editCase(1);
+    component.testCase!.answers['question'] = 'Updated';
+    expect(component.tests[1].answers['question']).toBe('Example');
+    await component.submitModal();
+    expect(component.tests[1].answers['question']).toBe('Updated');
+  });
+  it('keeps failed test feedback visible during cooldown and prevents a second request', async () => {
+    component.overview!.profiles[0].versions[0].status = 'published';
+    open();
+    api.tests.and.rejectWith(new ProfileApiError(403, 'ai-profiles-error-generation-source-forbidden'));
+    await component.runTests();
+    await component.runTests();
+    expect(api.save).not.toHaveBeenCalled();
+    expect(api.tests).toHaveBeenCalledTimes(1);
+    expect(component.testError).toBe('ai-profiles-error-generation-source-forbidden');
+    expect(component.running).toBeFalse();
+    expect(component.activeSection).toBe('tests');
+  });
   it('uses hash state and one header without an Angular router', () => {
     open();
     expect(location.hash).toContain('profile=profile');
@@ -504,12 +738,19 @@ describe('Drafting profile editor', () => {
     expect(component.canPublish).toBeTrue();
   });
 
-  it('reorders questions with buttons and removes stale answer references', () => {
+  it('keeps answer references when moving questions and removes them when deleting a question', () => {
     open();
     spyOn(window, 'confirm').and.returnValue(true);
-    component.draft!.targetFields[0].reviewedAnswerIds = ['question'];
-    component.remove(component.draft!.questions, 0);
-    expect(component.draft!.targetFields[0].reviewedAnswerIds).toEqual([]);
+    const { questions, targetFields } = component.draft!;
+    questions.push({ ...questions[0], id: 'second' });
+    targetFields[0].reviewedAnswerIds = ['question', 'second'];
+    component.move(questions, 0, 1);
+    component.move(questions, 1, 1);
+    expect(questions.map(q => q.id)).toEqual(['second', 'question']);
+    expect(component.tests[0].answers['question']).toBe('Synthetic data');
+    component.remove(questions, 1);
+    expect(targetFields[0].reviewedAnswerIds).toEqual(['second']);
+    expect(component.tests[0].answers['question']).toBeUndefined();
   });
   it('derives field output and always marks a fallback for review', () => {
     open();

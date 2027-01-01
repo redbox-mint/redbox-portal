@@ -1,9 +1,9 @@
 import { APP_BASE_HREF } from '@angular/common';
-import { HTTP_INTERCEPTORS, HttpContext } from '@angular/common/http';
+import { HTTP_INTERCEPTORS } from '@angular/common/http';
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { ConfigService } from '@researchdatabox/portal-ng-common';
-import { CsrfInterceptor, RB_HTTP_INTERCEPTOR_AUTH_CSRF } from '@researchdatabox/portal-ng-common';
+import { CsrfInterceptor } from '@researchdatabox/portal-ng-common';
 import { getStubConfigService } from '@researchdatabox/portal-ng-common';
 import { LoggerService } from '@researchdatabox/portal-ng-common';
 import { UtilityService } from '@researchdatabox/portal-ng-common';
@@ -15,8 +15,11 @@ describe('ProfileApiService', () => {
   let api: ProfileApiService;
   let http: HttpTestingController;
   const base = '/brand/portal/app/ai-profiles';
-  beforeEach(() => {
-    const config = { ...getStubConfigService(), csrfToken: 'fresh-csrf' };
+  beforeEach(async () => {
+    const config = {
+      ...getStubConfigService({ branding: 'brand', portal: 'portal', baseUrl: '', csrfToken: 'old-csrf' }),
+      csrfToken: 'fresh-csrf',
+    };
     TestBed.configureTestingModule({
       imports: [HttpClientTestingModule],
       providers: [
@@ -30,9 +33,8 @@ describe('ProfileApiService', () => {
     });
     api = TestBed.inject(ProfileApiService);
     http = TestBed.inject(HttpTestingController);
+    await api.waitForInit();
     spyOn(api, 'waitForInit').and.resolveTo(api);
-    api.brandingAndPortalUrl = '/brand/portal';
-    (api as any).httpContext = new HttpContext().set(RB_HTTP_INTERCEPTOR_AUTH_CSRF, 'old-csrf');
   });
   afterEach(() => http.verify());
   it('reads the raw overview once without unwrapping', async () => {
@@ -43,7 +45,36 @@ describe('ProfileApiService', () => {
     req.flush(overview);
     await expectAsync(pending).toBeResolvedTo(overview);
   });
+  const createBody = { name: 'Plan', sourceRecordType: 'activity', targetFormName: 'plan-form' };
   const cases = [
+    {
+      name: 'create profile',
+      method: 'POST',
+      path: '/profiles',
+      body: createBody,
+      call: (a: ProfileApiService) => a.create(createBody),
+    },
+    {
+      name: 'duplicate profile',
+      method: 'POST',
+      path: '/profiles/a%2Fb/duplicate',
+      body: { name: 'Copy' },
+      call: (a: ProfileApiService) => a.duplicate('a/b', 'Copy'),
+    },
+    {
+      name: 'start draft from version',
+      method: 'POST',
+      path: '/versions/id%231/versions',
+      body: undefined,
+      call: (a: ProfileApiService) => a.version('id#1'),
+    },
+    {
+      name: 'retire version',
+      method: 'POST',
+      path: '/versions/id%231/retire',
+      body: undefined,
+      call: (a: ProfileApiService) => a.retire('id#1'),
+    },
     {
       name: 'discard draft',
       method: 'DELETE',
@@ -100,6 +131,19 @@ describe('ProfileApiService', () => {
       .flush(
         { error: { messageKey: 'ai-profiles-error-generation-target-conflict' } },
         { status: 409, statusText: 'Conflict' }
+      );
+    await assertion;
+  });
+  it('rejects unexpected message keys without exposing provider details', async () => {
+    const assertion = expectAsync(api.overview()).toBeRejectedWith(
+      jasmine.objectContaining({ status: 502, messageKey: 'ai-profiles-error-generation-provider-unavailable' })
+    );
+    await Promise.resolve();
+    http
+      .expectOne(base + '/overview')
+      .flush(
+        { error: { messageKey: 'ai-profiles-error-private details' } },
+        { status: 502, statusText: 'Bad Gateway' }
       );
     await assertion;
   });
