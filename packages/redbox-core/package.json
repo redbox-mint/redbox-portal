@@ -94,7 +94,7 @@
   "license": "ISC",
   "dependencies": {
     "graphql": "16.14.2",
-    "graphql-yoga": "6.1.1",
+    "graphql-yoga": "6.2.1",
     "@ai-sdk/amazon-bedrock": "5.0.151",
     "@ai-sdk/openai-compatible": "3.0.103",
     "ai": "7.1.10",
@@ -107,7 +107,7 @@
     "@aws-sdk/client-secrets-manager": "3.1192.0",
     "@aws-sdk/credential-provider-node": "3.973.0",
     "@aws-sdk/s3-request-presigner": "3.1172.0",
-    "@fastify/busboy": "3.2.4",
+    "@fastify/busboy": "3.2.7",
     "@fastify/compress": "9.3.0",
     "@fastify/cookie": "11.1.5",
     "@fastify/formbody": "9.0.1",
