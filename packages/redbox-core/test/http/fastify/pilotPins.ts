@@ -12,7 +12,7 @@ export const pilotPins = {
   '@fastify/session': '11.1.6',
   '@fastify/proxy-addr': '5.1.2',
   qs: '6.17.1',
-  '@fastify/busboy': '3.2.4',
+  '@fastify/busboy': '3.2.7',
   'socket.io': '4.8.4',
   'engine.io': '6.6.13',
   '@uppy/companion': '7.3.0',

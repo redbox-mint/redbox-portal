@@ -971,7 +971,10 @@ jobs:
           paths:
             # This job only writes its own group, including AdminDeletedRecordsAjax.
             - authorization-reports/*.json
-      - run: *uploadCoreCoverage
+      - run:
+          <<: *uploadCoreCoverage
+          # The group only produces LCOV after every witness suite completes.
+          when: on_success
       - store_test_results:
           path: packages/redbox-core/support/junit
   check-authorization-coverage:

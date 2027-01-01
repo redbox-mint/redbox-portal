@@ -82,7 +82,7 @@ the root/core lock SHA-256 identities.
 | @fastify/session              | 11.1.6 | Qualified native Session and borrowed store          |
 | @fastify/proxy-addr           | 5.1.2  | Express-compatible explicit proxy trust              |
 | qs                            | 6.17.1 | Qualified bounded nested query/form parsing          |
-| @fastify/busboy               | 3.2.4  | Owned multipart parser                               |
+| @fastify/busboy               | 3.2.7  | Owned multipart parser                               |
 | socket.io                     | 4.8.4  | Owned progress grants/polling/upgrades               |
 | engine.io (locked transitive) | 6.6.13 | Every-request origin gate                            |
 | @uppy/companion               | 7.3.0  | Isolated provider app/socket/emitter integration     |
