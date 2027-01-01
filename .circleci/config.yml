@@ -911,6 +911,7 @@ jobs:
       - checkout
       - run:
           <<: *selectPatchedNode
+      - run: *installCodecov
       - run:
           name: Start MongoDB and Solr for the witness suites
           command: |
@@ -947,11 +948,14 @@ jobs:
             mkdir -p /tmp/authorization-reports packages/redbox-core/support/junit
             cd packages/redbox-core
             npm run test:compile
+            # Collect V8 data from each isolated process, then merge once per group.
+            mkdir -p coverage/.v8-witnesses
             for name in "${files[@]}"; do
               # Each suite starts with an empty disposable Solr index; the search
               # contract asserts the exact records in its own fixture.
               curl -fsS --max-time 15 -H 'Content-Type: application/json' \
                 --data '{"delete":{"query":"*:*"}}' 'http://127.0.0.1:28983/solr/redbox/update?commit=true'
+              NODE_V8_COVERAGE="$PWD/coverage/.v8-witnesses" \
               FM043_AUTHORIZATION_REPORT="/tmp/authorization-reports/$name.json" \
                 timeout 2700s node --enable-source-maps ../../node_modules/mocha/bin/mocha.js \
                   --no-config --fail-zero --require chai --require dist-test/redbox-core/test/setup.js \
@@ -959,11 +963,15 @@ jobs:
                   --reporter-option "output=support/junit/authorization-$name.xml" --exit --timeout 120000 \
                   "dist-test/redbox-core/test/http/fastify/$name.test.js"
             done
+            npx c8 report --src dist-test/redbox-core/src --include 'dist-test/redbox-core/src/**/*.js' \
+              --report-dir ./coverage/redbox-core --reporter=lcovonly --merge-async --exclude-after-remap=false \
+              --temp-directory ./coverage/.v8-witnesses
       - persist_to_workspace:
           root: /tmp
           paths:
             # This job only writes its own group, including AdminDeletedRecordsAjax.
             - authorization-reports/*.json
+      - run: *uploadCoreCoverage
       - store_test_results:
           path: packages/redbox-core/support/junit
   check-authorization-coverage:
