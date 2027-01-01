@@ -2,7 +2,7 @@ import type {
   CheckboxDetailFieldFrame,
   CheckboxWithDetailsFieldComponentConfigFrame,
   CheckboxWithDetailsRow,
-} from './checkbox-with-details.outline';
+} from './checkbox-with-details.outline.js';
 
 type DetailFields<T> = {
   detailFields?: readonly T[];
@@ -35,9 +35,7 @@ export function checkCheckboxWithDetailsOptions(config: CheckboxWithDetailsField
 }
 
 /** Inspect authored templates separately from the submitted array. */
-export function checkCheckboxWithDetailsConfig(
-  config: CheckboxWithDetailsFieldComponentConfigFrame
-): string[] {
+export function checkCheckboxWithDetailsConfig(config: CheckboxWithDetailsFieldComponentConfigFrame): string[] {
   const unmatched = checkCheckboxWithDetailsOptions(config);
 
   function checkFields(fields: readonly CheckboxDetailFieldFrame[] | undefined, names: Set<string>): void {

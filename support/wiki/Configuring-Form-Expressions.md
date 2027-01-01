@@ -66,6 +66,7 @@ Expressions are configured within a form component's definition using the `expre
 | `config.operation` | string | Yes* | The name of a predefined operation to execute. *Required unless `template` is specified |
 | `config.target` | string | No | Where to store the expression result. See [Target Properties](#target-properties) |
 | `config.runOnFormReady` | boolean | No | Whether to run this expression when the form initially loads. Defaults to `true` |
+| `config.runInView` | boolean | No | Set to `false` to omit the expression from View. The editor uses this for visibility rules applied in Edit only. |
 
 ## Condition Types
 
@@ -270,6 +271,10 @@ Existing expression configuration needs no new options. Listeners now receive
 changed expression-populated values as well as user edits; earlier versions
 wrote expression results silently.
 
+When a behaviour runs in View, including View in the form editor's Preview,
+its field settings can still apply. Behaviour actions that assign answer
+values run in Edit and leave the loaded answers intact in View.
+
 Behaviour actions have distinct notification and edit-state contracts:
 
 | Value assignment | Notifies dependent fields? | Edit state |
@@ -412,3 +417,30 @@ React to changes in repeatable element count:
 1. Reduce the use of recursive JSONata Query conditions (`**`)
 2. Add specific conditions to prevent unnecessary expression executions
 3. Consider using `runOnFormReady: false` where appropriate
+
+## Conditional Required
+
+A field-level `required` validator can include a `requiredWhen` condition. Its validation groups still decide when ReDBox checks the validator. Within an active group, a bound source that has no answer or does not match the condition skips that validator.
+
+```json
+{
+  "class": "required",
+  "groups": { "include": ["submission"] },
+  "requiredWhen": {
+    "sourcePath": ["uon:physicalMaterialSources"],
+    "operator": "includes",
+    "valueKind": "code-list",
+    "value": "other"
+  }
+}
+```
+
+- **Is** compares a stored string, finite number or boolean to a value of the same type. Use the string kind for a stored calendar date or single choice code.
+- **Includes** compares a stored code in a `code-list` or a selected notation in a `tree-list`.
+- Use `{ "all": [ ... ] }` for one to three predicates that must all match.
+- Use an array of stored path segments. A grouped field can use `["materials", "source.code"]`. The period is part of the second stored key.
+- Choose one unambiguous stored source that everyone who can edit the target can read. The server keeps Required active if a binding is unavailable or an answer has an invalid type.
+
+In the editor, open the Required validator and choose **Required only when…**. For a field with a supported Show when rule, choose **Use the same condition as Show when**, review the condition and select **Apply condition**. A single **Hide when** rule using **Is not** can also supply its inverse, **Is**. Later edits to either rule are independent. **Remove condition** restores unconditional Required in that validator’s groups. Each Required validator on the field applies independently.
+
+The form updates the Required marker and input semantics when the answer changes. The server evaluates the stored source during blocking and advisory validation. Browser visibility cannot suppress a server Required check. The simulator reports which conditional validators applied, skipped or belonged to an inactive validation group. Existing validators without the property retain their previous behavior.

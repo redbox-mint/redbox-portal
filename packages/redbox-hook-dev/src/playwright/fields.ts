@@ -4,7 +4,7 @@ import type {
   SimpleInputFormComponentDefinitionFrame,
   SaveButtonFormComponentDefinitionFrame,
 } from '@researchdatabox/sails-ng-common';
-import type { ScenarioNames } from './types';
+import type { ScenarioNames } from './types.js';
 
 export function textField(
   name: string,
@@ -34,6 +34,10 @@ export function scenarioForm(names: ScenarioNames, fields: FormConfigFrame['comp
     name: names.formName,
     type: names.recordType,
     domElementType: 'form',
-    componentDefinitions: [...fields, saveButton(), { name: 'saveStatus', component: { class: 'SaveStatusComponent' } }],
+    componentDefinitions: [
+      ...fields,
+      saveButton(),
+      { name: 'saveStatus', component: { class: 'SaveStatusComponent' } },
+    ],
   };
 }

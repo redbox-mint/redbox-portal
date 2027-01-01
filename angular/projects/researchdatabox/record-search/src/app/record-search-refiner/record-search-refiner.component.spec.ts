@@ -12,9 +12,9 @@ describe('RecordSearchRefinerComponent', () => {
       providers: [
         {
           provide: TranslationService,
-          useValue: getStubTranslationService()
-        }
-      ]
+          useValue: getStubTranslationService(),
+        },
+      ],
     }).compileComponents();
   });
 

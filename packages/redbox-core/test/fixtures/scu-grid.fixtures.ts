@@ -1,13 +1,12 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import type { ContractNode, RecordContract } from '../../src/record-contract';
+import shapes from './scu-grid-shapes.json' with { type: 'json' };
+import type { ContractNode, RecordContract } from '../../src/record-contract/index.js';
 
 /** Reduced after reproducing the complete deployed forms with SCU hook definitions.
  * All declared paths, nesting/list shapes and workflow variants are retained.
  * Scalar contents, presentation text and runtime diagnostic messages are omitted.
  */
 export function scuGridContracts(): RecordContract[] {
-  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, 'scu-grid-shapes.json'), 'utf8')) as {
+  const fixture = shapes as {
     nodes: Array<
       Record<string, unknown> & {
         properties?: Record<string, number>;

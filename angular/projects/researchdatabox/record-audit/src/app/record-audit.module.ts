@@ -3,7 +3,12 @@ import { BrowserModule } from '@angular/platform-browser';
 import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
 import { CommonModule, APP_BASE_HREF, PlatformLocation } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { RedboxPortalCoreServicesModule, RedboxPortalRecordsModule, trimLastSlashFromUrl, RecordAuditModule as LibRecordAuditModule } from '@researchdatabox/portal-ng-common';
+import {
+  RedboxPortalCoreServicesModule,
+  RedboxPortalRecordsModule,
+  trimLastSlashFromUrl,
+  RecordAuditModule as LibRecordAuditModule,
+} from '@researchdatabox/portal-ng-common';
 import { RecordAuditComponent } from '@researchdatabox/portal-ng-common';
 
 @NgModule({

@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { brandRoleNames } from '../../src/BrandRoleAuthorization';
+import { brandRoleNames } from '../../src/BrandRoleAuthorization.js';
 
 describe('brandRoleNames', function () {
   const brand = { id: 'brand-1' };

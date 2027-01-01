@@ -1,12 +1,12 @@
-import { FieldLayoutConfig, FieldLayoutDefinition } from '../field-layout.model';
-import { FormConfigVisitorOutline } from '../visitor/base.outline';
+import { FieldLayoutConfig, FieldLayoutDefinition } from '../field-layout.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
   ActionRowAlignmentOptionsType,
   ActionRowFieldLayoutConfigOutline,
   ActionRowFieldLayoutDefinitionOutline,
   ActionRowLayoutName,
-} from './action-row-layout.outline';
-import { FieldLayoutConfigKind, FieldLayoutDefinitionKind } from '../shared.outline';
+} from './action-row-layout.outline.js';
+import { FieldLayoutConfigKind, FieldLayoutDefinitionKind } from '../shared.outline.js';
 
 export class ActionRowFieldLayoutConfig extends FieldLayoutConfig implements ActionRowFieldLayoutConfigOutline {
   hostCssClasses = 'rb-form-action-row-layout';
@@ -21,7 +21,10 @@ export class ActionRowFieldLayoutConfig extends FieldLayoutConfig implements Act
   }
 }
 
-export class ActionRowFieldLayoutDefinition extends FieldLayoutDefinition implements ActionRowFieldLayoutDefinitionOutline {
+export class ActionRowFieldLayoutDefinition
+  extends FieldLayoutDefinition
+  implements ActionRowFieldLayoutDefinitionOutline
+{
   class = ActionRowLayoutName;
   config?: ActionRowFieldLayoutConfigOutline;
 

@@ -1,21 +1,21 @@
 let expect: Chai.ExpectStatic;
-import('chai').then(mod => expect = mod.expect);
+import('chai').then(mod => (expect = mod.expect));
 import { strict as assert } from 'node:assert';
-import { RBValidationError } from '../../../src/model/RBValidationError';
-import { OniPublishing } from '../../../src/configmodels/OniPublishing';
+import { RBValidationError } from '../../../src/model/RBValidationError.js';
+import { OniPublishing } from '../../../src/configmodels/OniPublishing.js';
 import { Readable } from 'node:stream';
 import * as sinon from 'sinon';
-import type { OniPublishingSiteConfig } from '../../../src/configmodels/OniPublishing';
-import type { DatastreamService } from '../../../src/DatastreamService';
-import type { Services as StorageManagerServices } from '../../../src/services/StorageManagerService';
-import { createRootCollectionCrate } from '../../../src/services/oni-v2/crate';
-import { createOniRepository } from '../../../src/services/oni-v2/repository';
+import type { OniPublishingSiteConfig } from '../../../src/configmodels/OniPublishing.js';
+import type { DatastreamService } from '../../../src/DatastreamService.js';
+import type { Services as StorageManagerServices } from '../../../src/services/StorageManagerService.js';
+import { createRootCollectionCrate } from '../../../src/services/oni-v2/crate.js';
+import { createOniRepository } from '../../../src/integrations/oni/repository.js';
 import type {
   OcflModuleAdapter,
   OniCrateBuildResult,
   OniPublishInput,
   ResolvedOniPublishingConfigData,
-} from '../../../src/services/oni-v2/types';
+} from '../../../src/services/oni-v2/types.js';
 
 describe('Oni v2 OCFL repository', () => {
   const config = new OniPublishing();
@@ -37,16 +37,20 @@ describe('Oni v2 OCFL repository', () => {
       inventory: undefined as { files(): { logicalPath: string }[] } | undefined,
       getFile: sinon.stub(),
       load: sinon.stub().rejects(Object.assign(new Error('not found'), { code: 'ENOENT' })),
-      update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
+      update: sinon
+        .stub()
+        .callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
     };
     const datasetObject = {
       load: sinon.stub().resolves(),
-      update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
+      update: sinon
+        .stub()
+        .callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
     };
     const storage = {
       load: sinon.stub().resolves(),
       create: sinon.stub().resolves(),
-      object: sinon.stub().callsFake((id: string) => id === 'root-collection' ? rootObject : datasetObject),
+      object: sinon.stub().callsFake((id: string) => (id === 'root-collection' ? rootObject : datasetObject)),
     };
     class FakeOcfl {
       storage = sinon.stub().returns(storage);
@@ -71,7 +75,13 @@ describe('Oni v2 OCFL repository', () => {
       getDatastream: sinon.stub(),
     } as unknown as DatastreamService;
     const loadOcflModule = sinon.stub().resolves(ocflModule);
-    const repository = createOniRepository(publishing, site, datastreamService, storageManager, loadOcflModule);
+    const repository = createOniRepository(
+      { storageManager, log: { verbose() {} } },
+      publishing,
+      site,
+      datastreamService,
+      loadOcflModule
+    );
     return {
       repository,
       storage,
@@ -85,30 +95,21 @@ describe('Oni v2 OCFL repository', () => {
     };
   }
 
-  beforeEach(() => {
-    (global as unknown as { sails: unknown }).sails = {
-      log: { verbose: sinon.stub() },
-      config: {},
-      services: {},
-    };
-  });
-
-  afterEach(() => {
-    sinon.restore();
-    delete (global as unknown as { sails?: unknown }).sails;
-  });
+  afterEach(() => sinon.restore());
 
   it('rejects unsupported storage drivers before constructing a repository', () => {
     const invalidSite = {
       storage: { ...site.storage, driver: 'filesystem' },
     } as unknown as OniPublishingSiteConfig;
 
-    expect(() => createOniRepository(
-      config,
-      invalidSite,
-      {} as DatastreamService,
-      {} as StorageManagerServices.StorageManager
-    )).to.throw("storage driver 'filesystem' is not supported");
+    expect(() =>
+      createOniRepository(
+        { storageManager: {} as StorageManagerServices.StorageManager, log: { verbose() {} } },
+        config,
+        invalidSite,
+        {} as DatastreamService
+      )
+    ).to.throw("storage driver 'filesystem' is not supported");
   });
 
   it('bootstraps the disk and creates an invalid OCFL storage root', async () => {
@@ -170,7 +171,9 @@ describe('Oni v2 OCFL repository', () => {
 
   it('treats the S3 NoSuchKey response as a missing root collection', async () => {
     const harness = makeHarness();
-    harness.rootObject.load.rejects(Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey' }));
+    harness.rootObject.load.rejects(
+      Object.assign(new Error('The specified key does not exist.'), { name: 'NoSuchKey' })
+    );
 
     await harness.repository.ensureRootCollection(config, site);
 
@@ -205,8 +208,11 @@ describe('Oni v2 OCFL repository', () => {
     other.rootCollection.rootCollectionId = 'another-collection';
     const valid = JSON.stringify(createRootCollectionCrate(config));
     for (const [path, contents] of [
-      [canonical, 'not JSON'], [canonical, '{}'], [canonical, JSON.stringify(createRootCollectionCrate(other))],
-      [legacy, valid], [legacy, JSON.stringify({ '@graph': [] })],
+      [canonical, 'not JSON'],
+      [canonical, '{}'],
+      [canonical, JSON.stringify(createRootCollectionCrate(other))],
+      [legacy, valid],
+      [legacy, JSON.stringify({ '@graph': [] })],
       ['preview.html', '<main>Unrelated page</main>'],
       ['preview.html', '<main data-oni-preview="another-collection"></main>'],
     ]) {
@@ -217,9 +223,10 @@ describe('Oni v2 OCFL repository', () => {
       const { repository, rootObject } = makeHarness(false, publishing);
       rootObject.load.resolves();
       rootObject.inventory = { files: () => [...new Set([canonical, path])].map(logicalPath => ({ logicalPath })) };
-      rootObject.getFile.callsFake((name: string) => ({ text: async () => name === path ? contents : valid }));
-      await assert.rejects(repository.ensureRootCollection(publishing), error =>
-        error instanceof RBValidationError && error.displayErrors[0].code === 'oni-root-artifact-conflict'
+      rootObject.getFile.callsFake((name: string) => ({ text: async () => (name === path ? contents : valid) }));
+      await assert.rejects(
+        repository.ensureRootCollection(publishing),
+        error => error instanceof RBValidationError && error.displayErrors[0].code === 'oni-root-artifact-conflict'
       );
       expect(rootObject.update.called).to.be.false;
     }
@@ -253,7 +260,11 @@ describe('Oni v2 OCFL repository', () => {
 
   it('rejects invalid or conflicting outputs before opening any dataset transaction', async () => {
     const crate = {
-      rootId: 'dataset', dataRecordOid: 'data', rootCollectionId: 'root-collection', datasetUrl: '', crateJson: {},
+      rootId: 'dataset',
+      dataRecordOid: 'data',
+      rootCollectionId: 'root-collection',
+      datasetUrl: '',
+      crateJson: {},
       attachments: [{ fileId: 'id', name: 'file', logicalPath: 'files/file', source: {} }],
     };
     const input = { oid: 'record', record: { metadata: {} }, user: {}, creator: {}, options: {} };
@@ -261,16 +272,26 @@ describe('Oni v2 OCFL repository', () => {
       { htmlPreviewFilename: 'ro-crate-metadata.json' },
       { writeLegacyJsonld: true, datapubFilename: 'ro-crate-metadata.jsonld' },
       { htmlPreviewFilename: 'preview', datapubFilename: 'preview' },
-      { jsonldFilename: 'files/file' }, { datapubFilename: 'files' }, { htmlPreviewFilename: 'files/file/index.html' },
-      { jsonldFilename: '' }, { htmlPreviewFilename: '/outside' }, { datapubFilename: '../outside' },
-      { jsonldFilename: 'a#b' }, { datapubFilename: 'a\\b' }, { htmlPreviewFilename: 123 },
-      { jsonldFilename: 'a//b' }, { datapubFilename: 'a/./b' }, { htmlPreviewFilename: 'a/../b' },
+      { jsonldFilename: 'files/file' },
+      { datapubFilename: 'files' },
+      { htmlPreviewFilename: 'files/file/index.html' },
+      { jsonldFilename: '' },
+      { htmlPreviewFilename: '/outside' },
+      { datapubFilename: '../outside' },
+      { jsonldFilename: 'a#b' },
+      { datapubFilename: 'a\\b' },
+      { htmlPreviewFilename: 123 },
+      { jsonldFilename: 'a//b' },
+      { datapubFilename: 'a/./b' },
+      { htmlPreviewFilename: 'a/../b' },
     ]) {
       const publishing = new OniPublishing();
       Object.assign(publishing.metadata, metadata);
       const { repository, datasetObject, loadOcflModule } = makeHarness(false, publishing);
-      await assert.rejects(repository.writeDatasetObject(crate, input), error =>
-        error instanceof RBValidationError && error.displayErrors[0].code?.startsWith('oni-output-path-') === true
+      await assert.rejects(
+        repository.writeDatasetObject(crate, input),
+        error =>
+          error instanceof RBValidationError && error.displayErrors[0].code?.startsWith('oni-output-path-') === true
       );
       expect(datasetObject.update.called).to.be.false;
       expect(loadOcflModule.called).to.be.false;
@@ -281,8 +302,10 @@ describe('Oni v2 OCFL repository', () => {
     const harness = makeHarness();
     const stream = Readable.from(['streamed']);
     (harness.datastreamService.getDatastream as sinon.SinonStub)
-      .onFirstCall().resolves({ readstream: stream, size: 8 })
-      .onSecondCall().resolves({ body: 'buffered' });
+      .onFirstCall()
+      .resolves({ readstream: stream, size: 8 })
+      .onSecondCall()
+      .resolves({ body: 'buffered' });
     const crate = {
       rootId: 'dataset-1',
       dataRecordOid: 'record-1',
@@ -298,15 +321,13 @@ describe('Oni v2 OCFL repository', () => {
     expect(harness.datasetObject.update.calledOnce).to.be.true;
     expect(harness.datasetObject.update.firstCall.args[1]).to.equal('REPLACE');
     expect(harness.transaction.write.getCall(0).args[0]).to.equal('ro-crate-metadata.json');
-    const streamedWrite = harness.transaction.write.getCall(1).args;
-    expect(streamedWrite[0]).to.equal('files/one.txt');
-    expect(streamedWrite[1]).to.be.instanceOf(ReadableStream);
-    expect(streamedWrite[2]).to.deep.equal({ contentLength: 8 });
-    let content = '';
-    for await (const chunk of streamedWrite[1]) {
-      content += Buffer.from(chunk).toString();
-    }
-    expect(content).to.equal('streamed');
+    const [logicalPath, webStream] = harness.transaction.write.getCall(1).args;
+    expect(logicalPath).to.equal('files/one.txt');
+    expect(webStream).to.be.instanceOf(ReadableStream);
+    expect(harness.transaction.write.getCall(1).args[2]).to.deep.equal({ contentLength: 8 });
+    const chunks = [];
+    for await (const chunk of webStream) chunks.push(chunk);
+    expect(chunks.join('')).to.equal('streamed');
     expect(harness.transaction.write.getCall(2).args).to.deep.equal(['files/two.txt', 'buffered']);
   });
 
@@ -316,8 +337,10 @@ describe('Oni v2 OCFL repository', () => {
   ] as const) {
     it(`writes a streamed attachment ${description} using undefined write options`, async () => {
       const harness = makeHarness();
-      (harness.datastreamService.getDatastream as sinon.SinonStub)
-        .resolves({ readstream: Readable.from(['streamed']), ...metadata });
+      (harness.datastreamService.getDatastream as sinon.SinonStub).resolves({
+        readstream: Readable.from(['streamed']),
+        ...metadata,
+      });
       const crate = {
         rootId: 'dataset-1',
         dataRecordOid: 'record-1',
@@ -348,7 +371,11 @@ describe('Oni v2 OCFL repository', () => {
         targetRepoColId: 'uts_root_collection',
         targetRepoColName: 'UTS Research Data Portal',
         targetRepoColDescription: 'Portal description',
-        defaultLicense: { '@id': 'http://creativecommons.org/licenses/by/4.0', '@type': 'OrganizationReuseLicense', name: 'CC BY 4.0' },
+        defaultLicense: {
+          '@id': 'http://creativecommons.org/licenses/by/4.0',
+          '@type': 'OrganizationReuseLicense',
+          name: 'CC BY 4.0',
+        },
       },
       metadata: {
         jsonldFilename: 'ro-crate-metadata.json',
@@ -364,18 +391,22 @@ describe('Oni v2 OCFL repository', () => {
     const transaction = { write: sinon.stub().resolves() };
     const rootObject = {
       load: sinon.stub().rejects(Object.assign(new Error('not found'), { code: 'ENOENT' })),
-      update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
+      update: sinon
+        .stub()
+        .callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
     };
     const datasetObject = {
       load: sinon.stub().resolves(),
-      update: sinon.stub().callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
+      update: sinon
+        .stub()
+        .callsFake(async (updater: (tx: typeof transaction) => Promise<void>) => updater(transaction)),
     };
     const storage = {
       load: sinon.stub().resolves(),
       create: sinon.stub().resolves(),
-      object: sinon.stub().callsFake((id: string) =>
-        id === richConfig.rootCollection.rootCollectionId ? rootObject : datasetObject
-      ),
+      object: sinon
+        .stub()
+        .callsFake((id: string) => (id === richConfig.rootCollection.rootCollectionId ? rootObject : datasetObject)),
     };
     class FakeOcfl {
       storage = sinon.stub().returns(storage);
@@ -390,10 +421,10 @@ describe('Oni v2 OCFL repository', () => {
       getDatastream: sinon.stub().resolves({ body: 'hello' }),
     } as unknown as DatastreamService;
     const repository = createOniRepository(
+      { storageManager, log: { verbose() {} } },
       richConfig,
       site,
       datastreamService,
-      storageManager,
       sinon.stub().resolves(ocflModule)
     );
 

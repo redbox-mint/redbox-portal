@@ -1,243 +1,249 @@
-const { expect } = require('chai');
-const path = require('path');
-const fs = require('fs');
-const os = require('os');
-const loadTs = require('../support/load-ts.cjs');
-const controllerGeneratorModule = loadTs(module, '../../src/generators/controller');
-const pathsModule = loadTs(module, '../../src/utils/paths');
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { compileFunction } from 'node:vm';
+import ts from 'typescript';
+import { ControllerGenerator } from '../../src/generators/controller.js';
+import { parseRoutes } from '../../src/cli-parsers.js';
+import { resolvePaths } from '../../src/utils/paths.js';
 
-describe('ControllerGenerator', () => {
-  let tempRoot: string;
-  let coreTypesRoot: string;
-
+describe('ControllerGenerator API2', () => {
+  let root: string;
+  let paths: ReturnType<typeof resolvePaths>;
+  const routes = () => {
+    const source = fs.readFileSync(path.join(paths.coreTypes, 'src/config/extensionRoutes.ts'), 'utf8');
+    const output = { exports: {} as { routes?: import('@researchdatabox/redbox-core/http').HttpRouteDeclaration[] } };
+    compileFunction(ts.transpile(source, { module: ts.ModuleKind.CommonJS }), ['exports'])(output.exports);
+    return output.exports.routes!;
+  };
   beforeEach(() => {
-
-    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'redbox-test-'));
-    coreTypesRoot = path.join(tempRoot, 'packages', 'redbox-core');
-
-    fs.mkdirSync(path.join(coreTypesRoot, 'src', 'controllers'), { recursive: true });
-    fs.mkdirSync(path.join(coreTypesRoot, 'src', 'config'), { recursive: true });
-
-    // Create mock index.ts
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'fm037-controller-'));
+    fs.mkdirSync(path.join(root, 'src/config'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ redbox: { extension: '.' } }));
     fs.writeFileSync(
-      path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'),
-      `
-import * as ActionControllerModule from './ActionController';
-
-const controllerCache: Record<string, any> = {};
-function getOrCreate(name: string, factory: () => any): any {
-    if (!controllerCache[name]) controllerCache[name] = factory();
-    return controllerCache[name];
-}
-
-export const ControllerExports: Record<string, any> = {
-    get ActionController() { return getOrCreate('ActionController', () => new ActionControllerModule.Controllers.Action().exports()); },
-};
-
-export const ControllerNames = [
-    'ActionController',
-];
-`
+      path.join(root, 'src/config/auth.config.ts'),
+      `export const auth = { rules: [{ path: '/', role: 'Guest', can_read: true }] };`
     );
+    paths = resolvePaths({ root });
+  });
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-    // Create mock routes.config.ts
-    fs.writeFileSync(
-      path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'),
-      `
-export const routes: any = {
-    '/': 'RenderViewController.render',
-};
-`
-    );
-
-    // Create mock auth.config.ts
-    fs.writeFileSync(
-      path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'),
-      `
-export const auth: any = {
-    rules: [
-        { path: '/', role: 'Guest', can_read: true },
-    ],
-};
-`
-    );
-
-    // Create a mock package.json so resolvePaths is happy
-    fs.writeFileSync(path.join(coreTypesRoot, 'package.json'), '{}');
+  it('generates native signatures, concrete inputs, factories and explicit bindings in an extension root', async () => {
+    assert.equal(paths.coreTypes, root);
+    await new ControllerGenerator({ root, paths, name: 'Test', actions: ['index', 'save'] }).generate();
+    const source = fs.readFileSync(path.join(root, 'src/controllers/TestController.ts'), 'utf8');
+    for (const fragment of [
+      "from 'fastify'",
+      'interface TestInput',
+      'index(request: FastifyRequest): Promise<unknown>',
+      'this.input.index(request)',
+      'JSON.stringify(result)',
+      'defineController',
+      'actions: ["index","save"]',
+    ])
+      assert(source.includes(fragment), fragment);
+    assert(!/express|sails|_exportedMethods/.test(source));
+    const bindings = fs.readFileSync(path.join(root, 'src/config/extensionControllers.ts'), 'utf8');
+    assert(bindings.includes('bindControllerFactory(BrowserTestController, inputs["TestController"])'));
+    assert(bindings.includes('TestInput as BrowserTestControllerInput'));
   });
 
-  afterEach(() => {
-    fs.rmSync(tempRoot, { recursive: true, force: true });
-  });
+  for (const order of [
+    [false, true],
+    [true, false],
+  ]) {
+    it(`strictly compiles same-named browser/API controllers and multiple browser factories (${order})`, async () => {
+      for (const webservice of order)
+        await new ControllerGenerator({
+          root,
+          paths,
+          name: 'Test',
+          actions: ['index', 'delete'],
+          webservice,
+        }).generate();
+      await new ControllerGenerator({ root, paths, name: 'Other', actions: ['read'] }).generate();
+      fs.symlinkSync(
+        path.resolve(import.meta.dirname, '../../../../../node_modules'),
+        path.join(root, 'node_modules'),
+        'dir'
+      );
+      const config = ts.parseJsonConfigFileContent(
+        {
+          compilerOptions: {
+            strict: true,
+            skipLibCheck: true,
+            noEmit: true,
+            target: 'ES2022',
+            module: 'NodeNext',
+            moduleResolution: 'NodeNext',
+            types: ['node'],
+          },
+          include: ['src/**/*.ts'],
+        },
+        ts.sys,
+        root
+      );
+      const diagnostics = ts.getPreEmitDiagnostics(ts.createProgram(config.fileNames, config.options));
+      assert.equal(
+        diagnostics.length,
+        0,
+        ts.formatDiagnostics(diagnostics, {
+          getCurrentDirectory: () => root,
+          getCanonicalFileName: f => f,
+          getNewLine: () => '\n',
+        })
+      );
+    }).timeout(30_000);
+  }
 
-  it('should generate a controller and update index', async () => {
-    const paths = pathsModule.resolvePaths({ root: tempRoot });
-    const generator = new controllerGeneratorModule.ControllerGenerator({
-      name: 'Test',
-      actions: ['index', 'save'],
-      root: tempRoot,
+  it('defaults to the production ordered protected chain and updates role rules', async () => {
+    await new ControllerGenerator({
+      root,
       paths,
-    });
-
-    await generator.generate();
-
-    const controllerPath = path.join(coreTypesRoot, 'src', 'controllers', 'TestController.ts');
-    expect(fs.existsSync(controllerPath)).to.be.true;
-
-    const content = fs.readFileSync(controllerPath, 'utf-8');
-    expect(content).to.contain('class Test extends controllers.Core.Controller');
-    expect(content).to.contain('public async index');
-    expect(content).to.contain('public async save');
-    expect(content).to.contain("'index'");
-    expect(content).to.contain("'save'");
-
-    const indexContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'), 'utf-8');
-    // console.log('INDEX CONTENT:', indexContent);
-    expect(indexContent).to.contain("import * as TestControllerModule from './TestController'");
-    expect(indexContent).to.contain('TestController');
-    expect(indexContent).to.contain("getOrCreate('TestController'");
-    expect(indexContent).to.contain("'TestController'");
-  });
-
-  it('should update routes and auth', async () => {
-    const paths = pathsModule.resolvePaths({ root: tempRoot });
-    const generator = new controllerGeneratorModule.ControllerGenerator({
       name: 'Test',
-      actions: ['index'],
-      routes: [{ action: 'index', verb: 'get', path: '/test-route' }],
+      routes: [{ action: 'index', path: '/:branding/:portal/test' }],
       auth: ['Admin', 'Researcher'],
-      root: tempRoot,
-      paths,
+    }).generate();
+    assert.deepEqual(routes()[0], {
+      name: routes()[0].name,
+      method: 'get',
+      path: '/:branding/:portal/test',
+      controller: 'TestController',
+      action: 'index',
+      access: {
+        kind: 'policies',
+        names: ['nocache', 'brandingandportal', 'iswebserviceauthenticated', 'brandactor', 'checkauth'],
+      },
+      csrf: false,
     });
-
-    await generator.generate();
-
-    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'), 'utf-8');
-    expect(routesContent).to.contain("'get /test-route': 'TestController.index'");
-
-    const authContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'), 'utf-8');
-    expect(authContent).to.contain("{ path: '/test-route', role: 'Admin', can_read: true }");
-    expect(authContent).to.contain("{ path: '/test-route', role: 'Researcher', can_read: true }");
+    const auth = fs.readFileSync(path.join(root, 'src/config/auth.config.ts'), 'utf8');
+    assert(auth.includes("role: 'Admin', can_read: true"));
+    assert(auth.includes("role: 'Researcher', can_read: true"));
   });
 
-  it('should handle webservice controllers', async () => {
-    fs.mkdirSync(path.join(coreTypesRoot, 'src', 'controllers', 'webservice'), { recursive: true });
-    // Add WebserviceControllerExports to index.ts
-    fs.appendFileSync(
-      path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'),
-      `
-export const WebserviceControllerExports: Record<string, any> = {};
-export const WebserviceControllerNames: string[] = [];
-`
+  it('retains method/path aliases and stable unique names while deduplicating exact routes', async () => {
+    const mappings = [
+      { action: 'read', path: '/:branding/:portal/shared', verb: 'get' },
+      { action: 'read', path: '/:branding/:portal/shared', verb: 'post' },
+      { action: 'read', path: '/:branding/:portal/alias', verb: 'get' },
+      { action: 'read', path: '/:branding/:portal/item/:"item-id"', verb: 'get' },
+    ];
+    await new ControllerGenerator({ root, paths, name: 'Test', routes: [...mappings, ...mappings] }).generate();
+    assert.equal(routes().length, 4);
+    assert.equal(new Set(routes().map(r => r.name)).size, 4);
+    assert.deepEqual(
+      routes().map(r => r.csrf),
+      [false, true, false, false]
     );
+    assert(routes().every(r => r.controller === 'TestController' && r.action === 'read'));
+  });
 
-    const paths = pathsModule.resolvePaths({ root: tempRoot });
-    const generator = new controllerGeneratorModule.ControllerGenerator({
+  it('generates distinct API identities, explicit public and per-route named/deny access', async () => {
+    await new ControllerGenerator({
+      root,
+      paths,
       name: 'Test',
-      actions: ['index'],
-      webservice: true,
-      routes: [{ action: 'index', verb: 'post', path: '/api/test' }],
-      auth: ['Admin'],
-      root: tempRoot,
-      paths,
-    });
-
-    await generator.generate();
-
-    const controllerPath = path.join(coreTypesRoot, 'src', 'controllers', 'webservice', 'TestController.ts');
-    expect(fs.existsSync(controllerPath)).to.be.true;
-
-    const indexContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'), 'utf-8');
-    expect(indexContent).to.contain("import * as WSTestControllerModule from './webservice/TestController'");
-    expect(indexContent).to.contain('TestController');
-    expect(indexContent).to.contain("getOrCreate('WS_TestController'");
-
-    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'), 'utf-8');
-    expect(routesContent).to.contain(
-      "'post /api/test': { controller: 'webservice/TestController', action: 'index', csrf: false }"
-    );
-
-    const authContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'), 'utf-8');
-    expect(authContent).to.contain("{ path: '/api/test', role: 'Admin', can_update: true }");
-  });
-
-  it('should support multiple action-to-route mappings', async () => {
-    fs.mkdirSync(path.join(coreTypesRoot, 'src', 'controllers', 'webservice'), { recursive: true });
-    fs.appendFileSync(
-      path.join(coreTypesRoot, 'src', 'controllers', 'index.ts'),
-      `
-export const WebserviceControllerExports: Record<string, any> = {};
-export const WebserviceControllerNames: string[] = [];
-`
-    );
-
-    const paths = pathsModule.resolvePaths({ root: tempRoot });
-    const generator = new controllerGeneratorModule.ControllerGenerator({
-      name: 'Dashboard',
-      actions: ['listDashboards', 'getDashboard', 'createDashboard', 'updateDashboard', 'deleteDashboard'],
       webservice: true,
       routes: [
+        { action: 'publicRead', path: '/public', access: { kind: 'public' } },
+        { action: 'deny', path: '/deny', access: { kind: 'deny' } },
         {
-          action: 'listDashboards',
-          verb: 'get',
-          path: '/:branding/:portal/api/dashboards',
-          auth: ['Admin', 'Researcher'],
+          action: 'write',
+          verb: 'post',
+          path: '/:branding/:portal/write',
+          access: { kind: 'policies', names: ['nocache'] },
         },
-        {
-          action: 'getDashboard',
-          verb: 'get',
-          path: '/:branding/:portal/api/dashboards/:id',
-          auth: ['Admin', 'Researcher'],
-        },
-        { action: 'createDashboard', verb: 'post', path: '/:branding/:portal/api/dashboards', auth: ['Admin'] },
-        { action: 'updateDashboard', verb: 'put', path: '/:branding/:portal/api/dashboards/:id', auth: ['Admin'] },
-        { action: 'deleteDashboard', verb: 'delete', path: '/:branding/:portal/api/dashboards/:id', auth: ['Admin'] },
       ],
-      root: tempRoot,
-      paths,
+    }).generate();
+    assert(routes().every(r => r.controller === 'webservice/TestController'));
+    assert.deepEqual(
+      routes().map(r => r.access.kind),
+      ['policies', 'deny', 'policies']
+    );
+    assert.equal(routes()[2].csrf, true);
+    assert.deepEqual(routes()[0].access, { kind: 'policies', names: ['nocache'] });
+    assert.deepEqual(routes()[0].api?.policy, ['nocache']);
+    const policies = fs.readFileSync(path.join(root, 'src/config/extensionApiPolicies.ts'), 'utf8');
+    assert(policies.includes('publicRead: true'));
+    assert(!policies.includes('write: true'));
+    assert(!policies.includes('deny: true'));
+  });
+
+  it('supports explicit public generation and rejects contradictory role rules', async () => {
+    await new ControllerGenerator({ root, paths, name: 'Public', route: '/public', public: true }).generate();
+    assert.deepEqual(routes()[0].access, { kind: 'public' });
+    assert.throws(
+      () => new ControllerGenerator({ root, paths, name: 'Bad', public: true, auth: ['Admin'] }),
+      /public access/
+    );
+    assert.throws(
+      () =>
+        new ControllerGenerator({
+          root,
+          paths,
+          name: 'Bad',
+          public: true,
+          routes: [{ action: 'read', path: '/public', auth: ['Admin'] }],
+        }),
+      /public access/
+    );
+    assert.throws(
+      () =>
+        new ControllerGenerator({
+          root,
+          paths,
+          name: 'Bad',
+          auth: ['Admin'],
+          routes: [{ action: 'read', path: '/public', access: { kind: 'public' } }],
+        }),
+      /public access/
+    );
+  });
+
+  for (const action of ['constructor', '__proto__', 'prototype', 'input'])
+    it(`rejects forbidden action ${action}`, () => {
+      assert.throws(
+        () => new ControllerGenerator({ root, paths, name: 'Bad', actions: [action] }),
+        /Invalid generated identifier/
+      );
     });
 
-    await generator.generate();
+  it('uses the shared identifier spelling for names, classes and actions', async () => {
+    await new ControllerGenerator({
+      root,
+      paths,
+      name: 'custom-probe',
+      className: 'custom-class',
+      routes: [{ action: 'read-item', path: '/item' }],
+    }).generate();
+    assert.equal(routes()[0].controller, 'customProbeController');
+    assert.equal(routes()[0].action, 'readItem');
+    const content = fs.readFileSync(path.join(root, 'src/controllers/customProbeController.ts'), 'utf8');
+    assert(content.includes('class customClass'));
+    for (const name of ['123', '...', 'a/b', 'class', 'toString'])
+      assert.throws(
+        () => new ControllerGenerator({ root, paths, name, actions: ['read'] }),
+        /Invalid generated identifier/
+      );
+  });
 
-    const controllerPath = path.join(coreTypesRoot, 'src', 'controllers', 'webservice', 'DashboardController.ts');
-    expect(fs.existsSync(controllerPath)).to.be.true;
+  it('preserves branded route parameters when parsing CLI role suffixes', () => {
+    assert.deepEqual(parseRoutes('read:get:/:branding/:portal/items/:id:Admin:Researcher'), [
+      { action: 'read', verb: 'get', path: '/:branding/:portal/items/:id', auth: ['Admin', 'Researcher'] },
+    ]);
+    assert.deepEqual(parseRoutes('read:/items'), [{ action: 'read', verb: 'get', path: '/items' }]);
+  });
 
-    const content = fs.readFileSync(controllerPath, 'utf-8');
-    expect(content).to.contain('public async listDashboards');
-    expect(content).to.contain('public async getDashboard');
-    expect(content).to.contain('public async createDashboard');
-    expect(content).to.contain('public async updateDashboard');
-    expect(content).to.contain('public async deleteDashboard');
-
-    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'), 'utf-8');
-    expect(routesContent).to.contain(
-      "'get /:branding/:portal/api/dashboards': { controller: 'webservice/DashboardController', action: 'listDashboards', csrf: false }"
-    );
-    expect(routesContent).to.contain(
-      "'get /:branding/:portal/api/dashboards/:id': { controller: 'webservice/DashboardController', action: 'getDashboard', csrf: false }"
-    );
-    expect(routesContent).to.contain(
-      "'post /:branding/:portal/api/dashboards': { controller: 'webservice/DashboardController', action: 'createDashboard', csrf: false }"
-    );
-    expect(routesContent).to.contain(
-      "'put /:branding/:portal/api/dashboards/:id': { controller: 'webservice/DashboardController', action: 'updateDashboard', csrf: false }"
-    );
-    expect(routesContent).to.contain(
-      "'delete /:branding/:portal/api/dashboards/:id': { controller: 'webservice/DashboardController', action: 'deleteDashboard', csrf: false }"
-    );
-
-    const authContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'), 'utf-8');
-    // GET routes should have can_read for both Admin and Researcher
-    expect(authContent).to.contain("{ path: '/:branding/:portal/api/dashboards', role: 'Admin', can_read: true }");
-    expect(authContent).to.contain("{ path: '/:branding/:portal/api/dashboards', role: 'Researcher', can_read: true }");
-    // POST/PUT/DELETE routes should only have Admin with can_update
-    expect(authContent).to.contain("{ path: '/:branding/:portal/api/dashboards', role: 'Admin', can_update: true }");
-    expect(authContent).to.contain(
-      "{ path: '/:branding/:portal/api/dashboards/:id', role: 'Admin', can_update: true }"
-    );
-    // Researcher should NOT have update access
-    expect(authContent).to.not.contain(
-      "{ path: '/:branding/:portal/api/dashboards', role: 'Researcher', can_update: true }"
-    );
+  it('leaves the filesystem unchanged for dry runs', async () => {
+    await new ControllerGenerator({
+      root,
+      paths,
+      name: 'Dry',
+      actions: ['read'],
+      routes: [{ action: 'read', path: '/dry' }],
+      dryRun: true,
+    }).generate();
+    assert(!fs.existsSync(path.join(root, 'src/controllers')));
   });
 });

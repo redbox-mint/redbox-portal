@@ -1,8 +1,5 @@
 import { Injectable, signal } from '@angular/core';
-import {
-  GenerationCandidatePatch,
-  GenerationFieldProvenanceView,
-} from '@researchdatabox/sails-ng-common';
+import { GenerationCandidatePatch, GenerationFieldProvenanceView } from '@researchdatabox/sails-ng-common';
 import { GenerationApiService } from './generation-api.service';
 
 @Injectable({ providedIn: 'root' })
@@ -21,19 +18,26 @@ export class GenerationProvenanceStoreService {
   public setPending(candidate: GenerationCandidatePatch): void {
     this.revision++;
     const now = new Date().toISOString();
-    this.byPointerState.set(Object.fromEntries(candidate.items.map((item) => [item.metadataPointer, {
-      id: `pending:${candidate.runId}:${item.fieldId}`,
-      runId: candidate.runId,
-      profileFieldId: item.fieldId,
-      metadataPointer: item.metadataPointer,
-      displayState: 'generated',
-      groundingState: item.groundingState,
-      reviewRequired: item.reviewRequired,
-      reviewReasonCode: item.reviewReasonCode,
-      rationale: item.rationale,
-      evidence: item.evidence,
-      generatedAt: now,
-    } satisfies GenerationFieldProvenanceView])));
+    this.byPointerState.set(
+      Object.fromEntries(
+        candidate.items.map(item => [
+          item.metadataPointer,
+          {
+            id: `pending:${candidate.runId}:${item.fieldId}`,
+            runId: candidate.runId,
+            profileFieldId: item.fieldId,
+            metadataPointer: item.metadataPointer,
+            displayState: 'generated',
+            groundingState: item.groundingState,
+            reviewRequired: item.reviewRequired,
+            reviewReasonCode: item.reviewReasonCode,
+            rationale: item.rationale,
+            evidence: item.evidence,
+            generatedAt: now,
+          } satisfies GenerationFieldProvenanceView,
+        ])
+      )
+    );
   }
 
   public async load(oid: string): Promise<void> {
@@ -44,10 +48,14 @@ export class GenerationProvenanceStoreService {
     const revision = ++this.revision;
     const response = await this.api.provenance(oid);
     if (revision !== this.revision) return;
-    this.byPointerState.set(Object.fromEntries(response.fields.map((field) => [
-      field.metadataPointer,
-      field.displayState === 'edited' ? { ...field, reviewRequired: false } : field,
-    ])));
+    this.byPointerState.set(
+      Object.fromEntries(
+        response.fields.map(field => [
+          field.metadataPointer,
+          field.displayState === 'edited' ? { ...field, reviewRequired: false } : field,
+        ])
+      )
+    );
   }
 
   public async markReviewed(pointer: string): Promise<void> {
@@ -58,7 +66,7 @@ export class GenerationProvenanceStoreService {
       await this.api.review(field.id);
     }
     if (revision !== this.revision || this.byPointerState()[pointer] !== field) return;
-    this.byPointerState.update((current) => ({
+    this.byPointerState.update(current => ({
       ...current,
       [pointer]: { ...field, reviewRequired: false, reviewedAt: new Date().toISOString() },
     }));
@@ -67,7 +75,7 @@ export class GenerationProvenanceStoreService {
   public markEdited(pointer: string, value: unknown): void {
     if (!this.byPointerState()[pointer]) return;
     this.revision++;
-    this.byPointerState.update((current) => {
+    this.byPointerState.update(current => {
       const next = { ...current };
       if (value === undefined || value === null || value === '') {
         delete next[pointer];

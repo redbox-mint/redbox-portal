@@ -1,7 +1,7 @@
 meta {
   name: AI Generation 6 - Read result
   type: http
-  seq: 65
+  seq: 67
 }
 
 get {
@@ -17,9 +17,20 @@ headers {
 }
 
 script:pre-request {
-  await new Promise((resolve) => setTimeout(resolve, 8000));
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
+  // The worker runs asynchronously. Stop polling on completion or failure,
+  // leaving the actual request below to assert the final response.
+  const deadline = Date.now() + 30000;
+  while (Date.now() < deadline) {
+    const response = await bru.sendRequest({
+      method: "GET",
+      url: bru.interpolate(req.getUrl()),
+      headers: { Cookie: req.getHeader("Cookie"), "X-ReDBox-Api-Version": "2.0" }
+    });
+    if (!["queued", "running", "validating"].includes(response.data?.data?.status)) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
 }
 
 tests {

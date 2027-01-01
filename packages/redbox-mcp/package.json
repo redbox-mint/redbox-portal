@@ -9,21 +9,15 @@
     "README.md"
   ],
   "license": "GPL-3.0",
-  "sails": {
-    "isHook": true,
-    "hasControllers": true,
-    "hasConfig": true
-  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "TS_NODE_PROJECT=tsconfig.test.json mocha --no-config --exit --node-option no-experimental-strip-types --require ts-node/register --timeout 10000 test/**/*.test.ts",
+    "test": "tsc -p tsconfig.test.json && mocha --no-config --fail-zero --timeout 10000 \"dist-test/test/**/*.test.js\"",
     "typecheck:test": "tsc --noEmit -p tsconfig.test.json",
-    "example:client": "TS_NODE_PROJECT=tsconfig.test.json node --no-experimental-strip-types -r ts-node/register examples/client.ts"
+    "example:client": "tsc -p tsconfig.test.json && node dist-test/examples/client.js"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.3.0",
-    "@modelcontextprotocol/node": "2.1.1",
-    "@researchdatabox/redbox-core": "file:../redbox-core",
+    "@researchdatabox/redbox-core": "0.0.1-beta.9022",
     "jose": "6.2.12",
     "zod": "4.6.7"
   },
@@ -32,8 +26,9 @@
     "@types/mocha": "10.0.10",
     "@types/node": "24.12.4",
     "mocha": "11.7.6",
-    "ts-node": "10.9.2",
     "typescript": "5.9.3",
-    "mongodb": "7.10.1"
-  }
+    "mongodb": "7.10.1",
+    "@researchdatabox/sails-ng-common": "0.2.1"
+  },
+  "type": "module"
 }

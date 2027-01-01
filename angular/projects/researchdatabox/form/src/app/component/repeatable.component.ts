@@ -1,4 +1,14 @@
-import { Component, ComponentRef, DestroyRef, inject, ViewChild, ViewContainerRef, TemplateRef, ChangeDetectionStrategy, signal } from '@angular/core';
+import {
+  Component,
+  ComponentRef,
+  DestroyRef,
+  inject,
+  ViewChild,
+  ViewContainerRef,
+  TemplateRef,
+  ChangeDetectionStrategy,
+  signal,
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormArray, FormGroup, AbstractControl } from '@angular/forms';
 import {
@@ -49,7 +59,10 @@ class RepeatableFormArray extends FormArray<AbstractControl<unknown>> implements
   /** onlySelf for the update run by an in-progress collection change, which Angular does not forward. */
   private collectionOnlySelf = false;
 
-  override push(control: AbstractControl<unknown> | AbstractControl<unknown>[], options: RepeatableSetValueOptions = {}): void {
+  override push(
+    control: AbstractControl<unknown> | AbstractControl<unknown>[],
+    options: RepeatableSetValueOptions = {}
+  ): void {
     this.changeCollection(options, () => super.push(control, options));
   }
 
@@ -112,11 +125,19 @@ class RepeatableFormArray extends FormArray<AbstractControl<unknown>> implements
       >
         <ng-container #repeatableContainer></ng-container>
       </div>
-      @if (isStatusReady() && isVisible && (getFormComponent.editMode() || !componentDefinition?.config?.readonly) && addButtonShow && !readOnlyRows && canChangeRows && (!hideWhenZeroRows || compDefMapEntries.length > 0)) {
+      @if (
+        isStatusReady() &&
+        isVisible &&
+        (getFormComponent.editMode() || !componentDefinition?.config?.readonly) &&
+        addButtonShow &&
+        !readOnlyRows &&
+        canChangeRows &&
+        (!hideWhenZeroRows || compDefMapEntries.length > 0)
+      ) {
         <button
           type="button"
           class="rb-form-repeatable__add btn btn-success"
-          (click)="appendNewElement()"
+          (click)="addItem()"
           [attr.aria-label]="'add-button-label' | i18next"
           [disabled]="rowsDisabled || isReadonly"
         >
@@ -179,8 +200,11 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
   private get rowControlsAligned(): boolean {
     this.rowStructureVersion();
     const controls = this.model?.formControl?.controls;
-    return !!controls && controls.length === this.compDefMapEntries.length &&
-      this.compDefMapEntries.every((entry, index) => entry.defEntry.model?.formControl === controls[index]);
+    return (
+      !!controls &&
+      controls.length === this.compDefMapEntries.length &&
+      this.compDefMapEntries.every((entry, index) => entry.defEntry.model?.formControl === controls[index])
+    );
   }
 
   protected get canChangeRows(): boolean {
@@ -307,8 +331,7 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
     return syncSources.some(
       source =>
         this.matchesSyncSourcePath(fieldId, source.fieldName) ||
-        (!!source.visibilityConditionField &&
-          this.matchesSyncSourcePath(fieldId, source.visibilityConditionField))
+        (!!source.visibilityConditionField && this.matchesSyncSourcePath(fieldId, source.visibilityConditionField))
     );
   }
 
@@ -367,17 +390,13 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
       return rawFormValue[fieldName];
     }
     const pointerSource = this.getFormComponent.getQuerySource()?.jsonPointerSource as
-      | Record<string, unknown>
-      | undefined;
+      Record<string, unknown> | undefined;
     return pointerSource?.[fieldName];
   }
 
   private upsertSyncedSource(existing: unknown[], sourceValue: unknown, syncSource: SyncSourceEntry): unknown[] {
     const sourceValues = Array.isArray(sourceValue) ? sourceValue : [sourceValue];
-    return sourceValues.reduce(
-      (items, value) => this.upsertSyncedSourceItem(items, value, syncSource),
-      existing
-    );
+    return sourceValues.reduce((items, value) => this.upsertSyncedSourceItem(items, value, syncSource), existing);
   }
 
   private upsertSyncedSourceItem(existing: unknown[], sourceValue: unknown, syncSource: SyncSourceEntry): unknown[] {
@@ -563,9 +582,17 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
     return elementTemplateModelConfig?.newEntryValue ?? elementTemplateModelConfig?.value;
   }
 
+  protected addItem(): void {
+    if (!this.hasReadonlyLock) void this.appendNewElement();
+  }
+
   public async appendNewElement(
-    value?: any, markFormDirty = true, options?: RepeatableSetValueOptions, initialIndex?: number,
-    stagedRows?: RepeatableElementEntry[], applyModelChange: ModelChange = change => change()
+    value?: any,
+    markFormDirty = true,
+    options?: RepeatableSetValueOptions,
+    initialIndex?: number,
+    stagedRows?: RepeatableElementEntry[],
+    applyModelChange: ModelChange = change => change()
   ) {
     if (options?.isCurrent?.() === false || (markFormDirty && (this.isReadonly || this.rowsDisabled))) return;
     if (!this.elemInitFieldEntry) {
@@ -599,9 +626,9 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
 
   public replaceAllElements(values?: unknown[], options?: RepeatableSetValueOptions): Promise<void> {
     // Finish staging or cleaning up the previous replacement before the next one reads the rows.
-    const replacement = this.rowReplacement.then(() => options?.replaceImportedRows
-      ? this.replaceRows(values, options)
-      : this.replaceRegularRows(values, options));
+    const replacement = this.rowReplacement.then(() =>
+      options?.replaceImportedRows ? this.replaceRows(values, options) : this.replaceRegularRows(values, options)
+    );
     this.rowReplacement = replacement.catch(() => undefined);
     return replacement;
   }
@@ -616,13 +643,19 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
       throw new Error('The linked record rows could not be prepared.');
     }
 
-    const remove = this.compDefMapEntries.filter(entry => {
-      if (options?.onlyImportedRows && !this.importedEntries.has(entry)) return false;
-      const row = entry.defEntry.model?.formControl;
-      // Keep omitted rows and their source proofs when replacing the editable rows.
-      return !(array && row && this.getFormComponent.isLoadedRow(array, row) &&
-        (this.model?.isRowDisabled(row) || !this.formService.shouldIncludeInFormControlMap(entry.defEntry, true)));
-    }).reverse();
+    const remove = this.compDefMapEntries
+      .filter(entry => {
+        if (options?.onlyImportedRows && !this.importedEntries.has(entry)) return false;
+        const row = entry.defEntry.model?.formControl;
+        // Keep omitted rows and their source proofs when replacing the editable rows.
+        return !(
+          array &&
+          row &&
+          this.getFormComponent.isLoadedRow(array, row) &&
+          (this.model?.isRowDisabled(row) || !this.formService.shouldIncludeInFormControlMap(entry.defEntry, true))
+        );
+      })
+      .reverse();
     if (options?.onlyImportedRows && !remove.length) return;
     const needsBlankRow = this.compDefMapEntries.length === remove.length && !nextValues.length && !this.allowZeroRows;
     const stagedRows: RepeatableElementEntry[] = [];
@@ -678,9 +711,12 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
     // Keep the rendered rows when only their values change. Rebuilding them
     // during an expression update destroys the control that raised the event,
     // and overlapping evaluations can then try to remove that control again.
-    if (control instanceof FormArray && this.compDefMapEntries.length === nextValues.length &&
-      control.length === nextValues.length && nextValues.every((value, index) =>
-        this.hasSameValueShape(control.at(index).getRawValue(), value))) {
+    if (
+      control instanceof FormArray &&
+      this.compDefMapEntries.length === nextValues.length &&
+      control.length === nextValues.length &&
+      nextValues.every((value, index) => this.hasSameValueShape(control.at(index).getRawValue(), value))
+    ) {
       control.setValue(nextValues, options);
       return;
     }
@@ -717,7 +753,14 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
       for (const [index, value] of appendValues.entries()) {
         if (options?.isCurrent?.() === false) return;
         const isFinal = index === appendValues.length - 1;
-        await this.appendNewElement(value, false, isFinal ? options : rowOptions, undefined, undefined, isFinal ? applyFinalChange : undefined);
+        await this.appendNewElement(
+          value,
+          false,
+          isFinal ? options : rowOptions,
+          undefined,
+          undefined,
+          isFinal ? applyFinalChange : undefined
+        );
       }
     } finally {
       if (!finalChangeApplied && options?.isCurrent?.() !== false) {
@@ -730,21 +773,35 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
 
   private hasSameValueShape(current: unknown, next: unknown): boolean {
     if (Array.isArray(current) || Array.isArray(next)) {
-      return Array.isArray(current) && Array.isArray(next) && current.length === next.length &&
-        current.every((value, index) => this.hasSameValueShape(value, next[index]));
+      return (
+        Array.isArray(current) &&
+        Array.isArray(next) &&
+        current.length === next.length &&
+        current.every((value, index) => this.hasSameValueShape(value, next[index]))
+      );
     }
     if (current !== null && next !== null && typeof current === 'object' && typeof next === 'object') {
       const currentFields = Object.keys(current);
       const nextFields = Object.keys(next);
-      return currentFields.length === nextFields.length && currentFields.every(field =>
-        Object.prototype.hasOwnProperty.call(next, field) &&
-        this.hasSameValueShape((current as Record<string, unknown>)[field], (next as Record<string, unknown>)[field]));
+      return (
+        currentFields.length === nextFields.length &&
+        currentFields.every(
+          field =>
+            Object.prototype.hasOwnProperty.call(next, field) &&
+            this.hasSameValueShape(
+              (current as Record<string, unknown>)[field],
+              (next as Record<string, unknown>)[field]
+            )
+        )
+      );
     }
     return (current === null && next === null) || (typeof current !== 'object' && typeof next !== 'object');
   }
 
   protected rebuildLineagePaths(options?: RepeatableSetValueOptions) {
     this.rowStructureVersion.update(version => version + 1);
+    const label = this.formFieldCompMapEntry?.compConfigJson.layout?.config?.label || this.label;
+    const translatedLabel = label && this.formService.translate(label);
     for (let index = 0; index < this.compDefMapEntries.length; index++) {
       const indexStr = index.toString();
       const lineagePath = this.formService.buildLineagePaths(this.formFieldCompMapEntry?.lineagePaths, {
@@ -754,6 +811,8 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
         formConfig: ['component', 'config', 'elementTemplate'],
       });
       this.rebuildElementLineagePaths(this.compDefMapEntries[index].defEntry, lineagePath);
+      if (translatedLabel)
+        this.compDefMapEntries[index].defEntry.repeatableItemLabel = translatedLabel + ' ' + (index + 1);
     }
     this.publishDefinitionChange(options);
   }
@@ -793,12 +852,15 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
     options?: RepeatableSetValueOptions
   ): RepeatableElementEntry {
     const localUniqueId = RepeatableFieldComponentConfig.getLocalUID();
+    const compConfigJson = _cloneDeep(templateEntry.compConfigJson);
 
     const elemEntry: FormFieldCompMapEntry = {
       modelClass: templateEntry.modelClass,
       layoutClass: templateEntry.layoutClass,
       componentClass: templateEntry.componentClass,
-      compConfigJson: _cloneDeep(templateEntry.compConfigJson),
+      compConfigJson,
+      expressions: compConfigJson?.expressions,
+      viewMode: templateEntry.viewMode,
     };
 
     // The component and layout names are set from the repeatable component name or a default name,
@@ -851,6 +913,7 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
     applyModelChange: ModelChange = change => change()
   ) {
     const elemFieldEntry = elemEntry.defEntry;
+    this.inheritReadonly([elemFieldEntry]);
     // Pushing early so rebuilding the lineage paths will be accurate
     this.compDefMapEntries.push(elemEntry);
     this.updateCanRemoveFlags();
@@ -884,9 +947,9 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
     layoutInstance.removeFn = this.removeElementFn(elemEntry);
     layoutInstance.moveUpFn = this.moveElementFn(elemEntry, -1);
     layoutInstance.moveDownFn = this.moveElementFn(elemEntry, 1);
-    layoutInstance.canRemove = !this.componentDefinition?.config?.readonly && (this.shouldKeepAtLeastOneRow()
-      ? this.compDefMapEntries.length > 1
-      : this.compDefMapEntries.length > 0);
+    layoutInstance.canRemove =
+      !this.componentDefinition?.config?.readonly &&
+      (this.shouldKeepAtLeastOneRow() ? this.compDefMapEntries.length > 1 : this.compDefMapEntries.length > 0);
     elemEntry.layoutInstance = layoutInstance;
     this.updateCanSortFlags();
     // Imported rows stay outside the form until the replacement commits.
@@ -1001,9 +1064,9 @@ export class RepeatableComponent extends FormFieldBaseComponent<Array<unknown>> 
   }
 
   protected updateCanRemoveFlags() {
-    const canRemove = !this.componentDefinition?.config?.readonly && (this.shouldKeepAtLeastOneRow()
-      ? this.compDefMapEntries.length > 1
-      : this.compDefMapEntries.length > 0);
+    const canRemove =
+      !this.componentDefinition?.config?.readonly &&
+      (this.shouldKeepAtLeastOneRow() ? this.compDefMapEntries.length > 1 : this.compDefMapEntries.length > 0);
     for (const entry of this.compDefMapEntries) {
       if (entry.layoutInstance) {
         entry.layoutInstance.canRemove = canRemove;
@@ -1044,8 +1107,10 @@ export class RepeatableComponentModel extends FormFieldModel<Array<unknown>> {
   }
 
   private remainsDisabled(control: AbstractControl): boolean {
-    return this.rowModels.get(control)?.fieldConfig.config?.disabled === true ||
-      (control.disabled && this.disabledBeforeParent.has(control));
+    return (
+      this.rowModels.get(control)?.fieldConfig.config?.disabled === true ||
+      (control.disabled && this.disabledBeforeParent.has(control))
+    );
   }
 
   public isRowDisabled(row: AbstractControl): boolean {
@@ -1053,7 +1118,7 @@ export class RepeatableComponentModel extends FormFieldModel<Array<unknown>> {
   }
 
   public override setDisabled(disabled: boolean, opts?: ModifyOptions): void {
-    const config = this.fieldConfig.config ??= {};
+    const config = (this.fieldConfig.config ??= {});
     const array = this.formControl;
     // A layout can disable the control without changing the model configuration.
     if (disabled === (config.disabled === true) && disabled === (array?.disabled ?? false)) return;
@@ -1212,6 +1277,7 @@ export interface RepeatableElementEntry {
         <redbox-field-error-summary
           [errors]="visibleValidationErrors ?? []"
           [fieldName]="componentName"
+          [errorId]="layoutErrorId"
         ></redbox-field-error-summary>
       }
     </ng-template>
@@ -1227,17 +1293,33 @@ export class RepeatableElementLayoutComponent<ValueType> extends DefaultLayoutCo
   public moveUpFn?: () => void;
   public moveDownFn?: () => void;
   private readonly canRemoveState = signal(false);
-  public get canRemove(): boolean { return this.canRemoveState(); }
-  public set canRemove(value: boolean) { this.canRemoveState.set(value); }
+  public get canRemove(): boolean {
+    return this.canRemoveState();
+  }
+  public set canRemove(value: boolean) {
+    this.canRemoveState.set(value);
+  }
   private readonly canSortState = signal(false);
-  public get canSort(): boolean { return this.canSortState(); }
-  public set canSort(value: boolean) { this.canSortState.set(value); }
+  public get canSort(): boolean {
+    return this.canSortState();
+  }
+  public set canSort(value: boolean) {
+    this.canSortState.set(value);
+  }
   private readonly canMoveUpState = signal(false);
-  public get canMoveUp(): boolean { return this.canMoveUpState(); }
-  public set canMoveUp(value: boolean) { this.canMoveUpState.set(value); }
+  public get canMoveUp(): boolean {
+    return this.canMoveUpState();
+  }
+  public set canMoveUp(value: boolean) {
+    this.canMoveUpState.set(value);
+  }
   private readonly canMoveDownState = signal(false);
-  public get canMoveDown(): boolean { return this.canMoveDownState(); }
-  public set canMoveDown(value: boolean) { this.canMoveDownState.set(value); }
+  public get canMoveDown(): boolean {
+    return this.canMoveDownState();
+  }
+  public set canMoveDown(value: boolean) {
+    this.canMoveDownState.set(value);
+  }
 
   protected get actionsDisabled(): boolean {
     return this.isDisabled || this.parentDisabled();

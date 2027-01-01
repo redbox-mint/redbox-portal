@@ -16,8 +16,7 @@
     ],
     "include": [
       "typescript/**/*.ts",
-      "typescript/**/*.d.ts",
-      "test/integration/.mocharc.ts"
+      "typescript/**/*.d.ts"
     ],
     "compileOnSave": true,
     "buildOnSave": false,

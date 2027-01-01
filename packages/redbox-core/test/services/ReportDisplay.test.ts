@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict';
 import { reportDisplayValue, choiceValue } from '@researchdatabox/sails-ng-common';
-import { Services } from '../../src/services/ReportsService';
-import { reportStructure } from '../../src/utilities/ReportConfigAssistance';
+import { Services } from '../../src/queries/Reports.js';
+import * as sinon from 'sinon';
+import { createSinonStubLogger } from '../logger.test.js';
+import { reportStructure } from '../../src/utilities/ReportConfigAssistance.js';
 
 describe('Report screen formatting across sources', () => {
-  const reports = new Services.Reports();
+  const reports = new Services.Reports({
+    reports: {
+      findByKey: sinon.stub(),
+      listForBrand: sinon.stub(),
+      createDefinition: sinon.stub(),
+      reviseDefinition: sinon.stub(),
+      removeByKey: sinon.stub(),
+    },
+    namedQueries: { getNamedQueryConfig: sinon.stub(), performNamedQueryFromConfig: sinon.stub() },
+    config: {},
+    search: { searchAdvanced: sinon.stub() },
+    portalUrl: () => '/default/rdmp',
+    log: createSinonStubLogger(sinon),
+  });
   it('uses fixed English short month names for every screen date', () => {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     months.forEach((month, index) => {

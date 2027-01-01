@@ -20,8 +20,9 @@ function measureBundles(stats, entryNames = ['main', 'polyfills', 'styles', 'scr
     const globalName = globalEntry?.[1] === 'script' ? globalEntry[2].replace(/\.js$/, '') : globalEntry?.[2];
     const name = globalName
       ? entryNames.find(name => name === globalName)
-      : [...entryNames].sort((a, b) => b.length - a.length).find(name =>
-        stem === name || (stem.startsWith(`${name}-`) && /^[\w-]+$/.test(stem.slice(name.length + 1))));
+      : [...entryNames]
+          .sort((a, b) => b.length - a.length)
+          .find(name => stem === name || (stem.startsWith(`${name}-`) && /^[\w-]+$/.test(stem.slice(name.length + 1))));
     if (name === 'main' && !file.endsWith('.js')) return false;
     if (name) foundEntries.add(name);
     return !!name;
@@ -53,17 +54,21 @@ function measureBundles(stats, entryNames = ['main', 'polyfills', 'styles', 'scr
     .sort((a, b) => a.file.localeCompare(b.file));
   return {
     initialBytes: files.filter(file => file.initial).reduce((total, file) => total + file.bytes, 0),
-    initialJsBytes: files.filter(file => file.initial && file.file.endsWith('.js')).reduce((total, file) => total + file.bytes, 0),
-    initialCssBytes: files.filter(file => file.initial && file.file.endsWith('.css')).reduce((total, file) => total + file.bytes, 0),
+    initialJsBytes: files
+      .filter(file => file.initial && file.file.endsWith('.js'))
+      .reduce((total, file) => total + file.bytes, 0),
+    initialCssBytes: files
+      .filter(file => file.initial && file.file.endsWith('.css'))
+      .reduce((total, file) => total + file.bytes, 0),
     lazyBytes: files.filter(file => !file.initial).reduce((total, file) => total + file.bytes, 0),
-    files
+    files,
   };
 }
 
 function budgetBytes(value) {
   const match = /^(\d+(?:\.\d+)?)\s*(b|kb|mb|gb)?$/i.exec(value.trim());
   if (!match) throw new Error(`Unsupported absolute bundle budget: ${value}`);
-  return Number(match[1]) * ({ b: 1, kb: 1000, mb: 1000000, gb: 1000000000 }[match[2]?.toLowerCase() ?? 'b']);
+  return Number(match[1]) * { b: 1, kb: 1000, mb: 1000000, gb: 1000000000 }[match[2]?.toLowerCase() ?? 'b'];
 }
 
 function checkProject(root, app) {
@@ -77,8 +82,14 @@ function checkProject(root, app) {
   // Match Architect: object options merge one layer deep; arrays and scalars
   // replace the base option. A shallow spread can hide disabled base scripts.
   for (const key of Object.keys(overrides)) {
-    if (overrides[key] && typeof overrides[key] === 'object' && !Array.isArray(overrides[key]) &&
-        build.options[key] && typeof build.options[key] === 'object' && !Array.isArray(build.options[key])) {
+    if (
+      overrides[key] &&
+      typeof overrides[key] === 'object' &&
+      !Array.isArray(overrides[key]) &&
+      build.options[key] &&
+      typeof build.options[key] === 'object' &&
+      !Array.isArray(build.options[key])
+    ) {
       production[key] = { ...build.options[key], ...overrides[key] };
     }
   }
@@ -87,9 +98,11 @@ function checkProject(root, app) {
   }
   const output = production.outputPath;
   const base = path.resolve(root, 'angular', typeof output === 'string' ? output : output.base);
-  const browser = path.join(base, typeof output === 'object' ? output.browser ?? 'browser' : 'browser');
+  const browser = path.join(base, typeof output === 'object' ? (output.browser ?? 'browser') : 'browser');
   // Angular 22 emits browser-stats.json; earlier application builders used stats.json.
-  const statsPaths = ['browser-stats.json', 'stats.json'].map(file => path.join(base, file)).filter(file => fs.existsSync(file));
+  const statsPaths = ['browser-stats.json', 'stats.json']
+    .map(file => path.join(base, file))
+    .filter(file => fs.existsSync(file));
   if (!statsPaths.length) throw new Error(`${app}: missing production stats; build with --stats-json first`);
   if (statsPaths.length !== 1) throw new Error(`${app}: ambiguous production stats; clean the output and rebuild`);
   const entryNames = new Set(['main']);
@@ -111,8 +124,10 @@ function checkProject(root, app) {
   let warning = false;
   for (const budget of budgets) {
     if (!budget.maximumWarning || !budget.maximumError) throw new Error(`${app}: missing initial bundle budgets`);
-    if (budget.baseline !== undefined) throw new Error(`${app}: initial budgets must use absolute limits without a baseline`);
-    if (budgetBytes(budget.maximumWarning) > budgetBytes(budget.maximumError)) throw new Error(`${app}: warning budget exceeds error budget`);
+    if (budget.baseline !== undefined)
+      throw new Error(`${app}: initial budgets must use absolute limits without a baseline`);
+    if (budgetBytes(budget.maximumWarning) > budgetBytes(budget.maximumError))
+      throw new Error(`${app}: warning budget exceeds error budget`);
     if (report.initialBytes > budgetBytes(budget.maximumError)) {
       throw new Error(`${app}: initial ${report.initialBytes} bytes exceeds ${budget.maximumError}`);
     }
@@ -126,7 +141,13 @@ if (require.main === module) {
     const root = path.resolve(__dirname, '../..');
     const apps = process.argv.slice(2);
     if (!apps.length) throw new Error('Usage: node support/build/angular-bundle-stats.cjs <app> [app ...]');
-    console.log(JSON.stringify(apps.map(app => checkProject(root, app)), null, 2));
+    console.log(
+      JSON.stringify(
+        apps.map(app => checkProject(root, app)),
+        null,
+        2
+      )
+    );
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

@@ -1,8 +1,6 @@
 import _ from 'lodash';
-import { AppConfig } from './AppConfig.interface';
+import { AppConfig } from './AppConfig.interface.js';
 
-
-/** Bindings may read record.relatedMetadata when operation options opt in to related resolution. */
 export interface PathBinding {
   kind: 'path';
   path: string;
@@ -246,18 +244,18 @@ export function createDefaultBinding(path: string, defaultValue?: unknown): Valu
   return {
     kind: 'path',
     path,
-    defaultValue
+    ...(defaultValue === undefined ? {} : { defaultValue }),
   };
 }
 
 export function resolveDoiConnectionPassword(
   password: string,
-  options: { allowEmpty?: boolean; fallbackEnvVarNames?: string[] } = {}
+  options: { allowEmpty?: boolean; fallbackEnvVarNames?: string[]; env?: Readonly<NodeJS.ProcessEnv> } = {}
 ): string {
   const value = typeof password === 'string' ? password.trim() : '';
   if (value.startsWith('$')) {
     const envVarName = value.slice(1);
-    const resolved = process.env[envVarName]?.trim() ?? '';
+    const resolved = (options.env ?? process.env)[envVarName]?.trim() ?? '';
     if (!resolved && !options.allowEmpty) {
       throw new Error(`DOI connection password environment variable '${envVarName}' is not set or is empty`);
     }
@@ -265,7 +263,7 @@ export function resolveDoiConnectionPassword(
   }
   if (!value) {
     for (const envVarName of options.fallbackEnvVarNames ?? []) {
-      const resolved = process.env[envVarName]?.trim() ?? '';
+      const resolved = (options.env ?? process.env)[envVarName]?.trim() ?? '';
       if (resolved) {
         return resolved;
       }
@@ -287,10 +285,10 @@ function normaliseProfileName(name: unknown, fallback: string): string {
 }
 
 function cloneProfileAsFormEntry(name: string, profile: unknown): DoiProfileFormEntry {
-  const entry = isRecord(profile) ? _.cloneDeep(profile) as Record<string, unknown> : {};
+  const entry = isRecord(profile) ? (_.cloneDeep(profile) as Record<string, unknown>) : {};
   return {
     ...(entry as Record<string, unknown>),
-    name
+    name,
   } as unknown as DoiProfileFormEntry;
 }
 
@@ -353,9 +351,9 @@ export function fromDoiPublishingFormModel(model: unknown): DoiPublishingConfigD
 const VALUE_BINDING_EDITOR_WIDGET = {
   widget: {
     formlyConfig: {
-      type: 'value-binding-editor'
-    }
-  }
+      type: 'value-binding-editor',
+    },
+  },
 };
 
 const VALUE_BINDING_SCHEMA = {
@@ -366,26 +364,26 @@ const VALUE_BINDING_SCHEMA = {
       type: 'string',
       title: 'admin-config-label-binding-type',
       enum: ['path', 'handlebars', 'jsonata'],
-      default: 'path'
+      default: 'path',
     },
     path: {
       type: 'string',
-      title: 'admin-config-label-record-path'
+      title: 'admin-config-label-record-path',
     },
     template: {
       type: 'string',
-      title: 'admin-config-label-handlebars-template'
+      title: 'admin-config-label-handlebars-template',
     },
     expression: {
       type: 'string',
-      title: 'admin-config-label-jsonata-expression'
+      title: 'admin-config-label-jsonata-expression',
     },
     defaultValue: {
-      title: 'admin-config-label-default-value'
-    }
+      title: 'admin-config-label-default-value',
+    },
   },
   required: ['kind'],
-  ...VALUE_BINDING_EDITOR_WIDGET
+  ...VALUE_BINDING_EDITOR_WIDGET,
 };
 
 const NAME_IDENTIFIER_SCHEMA = {
@@ -394,8 +392,8 @@ const NAME_IDENTIFIER_SCHEMA = {
   properties: {
     nameIdentifier: VALUE_BINDING_SCHEMA,
     nameIdentifierScheme: VALUE_BINDING_SCHEMA,
-    schemeUri: VALUE_BINDING_SCHEMA
-  }
+    schemeUri: VALUE_BINDING_SCHEMA,
+  },
 };
 
 const AFFILIATION_SCHEMA = {
@@ -405,8 +403,8 @@ const AFFILIATION_SCHEMA = {
     name: VALUE_BINDING_SCHEMA,
     affiliationIdentifier: VALUE_BINDING_SCHEMA,
     affiliationIdentifierScheme: VALUE_BINDING_SCHEMA,
-    schemeUri: VALUE_BINDING_SCHEMA
-  }
+    schemeUri: VALUE_BINDING_SCHEMA,
+  },
 };
 
 const CREATOR_SCHEMA = {
@@ -418,7 +416,7 @@ const CREATOR_SCHEMA = {
       type: 'string',
       title: 'admin-config-label-item-mode',
       enum: ['array'],
-      default: 'array'
+      default: 'array',
     },
     name: VALUE_BINDING_SCHEMA,
     nameType: VALUE_BINDING_SCHEMA,
@@ -428,16 +426,16 @@ const CREATOR_SCHEMA = {
       type: 'array',
       title: 'admin-config-label-affiliations',
       items: AFFILIATION_SCHEMA,
-      default: []
+      default: [],
     },
     nameIdentifiers: {
       type: 'array',
       title: 'admin-config-label-name-identifiers',
       items: NAME_IDENTIFIER_SCHEMA,
-      default: []
-    }
+      default: [],
+    },
   },
-  required: ['sourcePath', 'itemMode', 'name']
+  required: ['sourcePath', 'itemMode', 'name'],
 };
 
 const CONTRIBUTOR_SCHEMA = {
@@ -449,7 +447,7 @@ const CONTRIBUTOR_SCHEMA = {
       type: 'string',
       title: 'admin-config-label-item-mode',
       enum: ['array'],
-      default: 'array'
+      default: 'array',
     },
     name: VALUE_BINDING_SCHEMA,
     nameType: VALUE_BINDING_SCHEMA,
@@ -459,21 +457,21 @@ const CONTRIBUTOR_SCHEMA = {
       type: 'array',
       title: 'admin-config-label-affiliations',
       items: AFFILIATION_SCHEMA,
-      default: []
+      default: [],
     },
     nameIdentifiers: {
       type: 'array',
       title: 'admin-config-label-name-identifiers',
       items: NAME_IDENTIFIER_SCHEMA,
-      default: []
+      default: [],
     },
-    contributorType: VALUE_BINDING_SCHEMA
+    contributorType: VALUE_BINDING_SCHEMA,
   },
-  required: ['sourcePath', 'itemMode', 'name', 'contributorType']
+  required: ['sourcePath', 'itemMode', 'name', 'contributorType'],
 };
 
 const OPTIONAL_ARRAY_SOURCE_PROPERTIES = {
-  sourcePath: { type: 'string', title: 'admin-config-label-source-path' }
+  sourcePath: { type: 'string', title: 'admin-config-label-source-path' },
 };
 
 const TITLE_SCHEMA = {
@@ -483,9 +481,9 @@ const TITLE_SCHEMA = {
     ...OPTIONAL_ARRAY_SOURCE_PROPERTIES,
     title: VALUE_BINDING_SCHEMA,
     titleType: VALUE_BINDING_SCHEMA,
-    lang: VALUE_BINDING_SCHEMA
+    lang: VALUE_BINDING_SCHEMA,
   },
-  required: ['title']
+  required: ['title'],
 };
 
 const SUBJECT_SCHEMA = {
@@ -498,9 +496,9 @@ const SUBJECT_SCHEMA = {
     schemeUri: VALUE_BINDING_SCHEMA,
     valueUri: VALUE_BINDING_SCHEMA,
     classificationCode: VALUE_BINDING_SCHEMA,
-    lang: VALUE_BINDING_SCHEMA
+    lang: VALUE_BINDING_SCHEMA,
   },
-  required: ['subject']
+  required: ['subject'],
 };
 
 const DATE_SCHEMA = {
@@ -510,9 +508,9 @@ const DATE_SCHEMA = {
     ...OPTIONAL_ARRAY_SOURCE_PROPERTIES,
     date: VALUE_BINDING_SCHEMA,
     dateType: VALUE_BINDING_SCHEMA,
-    dateInformation: VALUE_BINDING_SCHEMA
+    dateInformation: VALUE_BINDING_SCHEMA,
   },
-  required: ['date', 'dateType']
+  required: ['date', 'dateType'],
 };
 
 const IDENTIFIER_SCHEMA = {
@@ -521,9 +519,9 @@ const IDENTIFIER_SCHEMA = {
   properties: {
     ...OPTIONAL_ARRAY_SOURCE_PROPERTIES,
     identifier: VALUE_BINDING_SCHEMA,
-    identifierType: VALUE_BINDING_SCHEMA
+    identifierType: VALUE_BINDING_SCHEMA,
   },
-  required: ['identifier', 'identifierType']
+  required: ['identifier', 'identifierType'],
 };
 
 const RELATED_IDENTIFIER_SCHEMA = {
@@ -537,9 +535,9 @@ const RELATED_IDENTIFIER_SCHEMA = {
     relatedMetadataScheme: VALUE_BINDING_SCHEMA,
     schemeUri: VALUE_BINDING_SCHEMA,
     schemeType: VALUE_BINDING_SCHEMA,
-    resourceTypeGeneral: VALUE_BINDING_SCHEMA
+    resourceTypeGeneral: VALUE_BINDING_SCHEMA,
   },
-  required: ['relatedIdentifier', 'relatedIdentifierType', 'relationType']
+  required: ['relatedIdentifier', 'relatedIdentifierType', 'relationType'],
 };
 
 const RIGHTS_SCHEMA = {
@@ -552,8 +550,8 @@ const RIGHTS_SCHEMA = {
     rightsIdentifier: VALUE_BINDING_SCHEMA,
     rightsIdentifierScheme: VALUE_BINDING_SCHEMA,
     schemeUri: VALUE_BINDING_SCHEMA,
-    lang: VALUE_BINDING_SCHEMA
-  }
+    lang: VALUE_BINDING_SCHEMA,
+  },
 };
 
 const DESCRIPTION_SCHEMA = {
@@ -563,9 +561,9 @@ const DESCRIPTION_SCHEMA = {
     ...OPTIONAL_ARRAY_SOURCE_PROPERTIES,
     description: VALUE_BINDING_SCHEMA,
     descriptionType: VALUE_BINDING_SCHEMA,
-    lang: VALUE_BINDING_SCHEMA
+    lang: VALUE_BINDING_SCHEMA,
   },
-  required: ['description', 'descriptionType']
+  required: ['description', 'descriptionType'],
 };
 
 const GEOLOCATION_POINT_SCHEMA = {
@@ -573,9 +571,9 @@ const GEOLOCATION_POINT_SCHEMA = {
   title: 'admin-config-label-geo-location-point',
   properties: {
     pointLongitude: VALUE_BINDING_SCHEMA,
-    pointLatitude: VALUE_BINDING_SCHEMA
+    pointLatitude: VALUE_BINDING_SCHEMA,
   },
-  required: ['pointLongitude', 'pointLatitude']
+  required: ['pointLongitude', 'pointLatitude'],
 };
 
 const GEOLOCATION_BOX_SCHEMA = {
@@ -585,18 +583,18 @@ const GEOLOCATION_BOX_SCHEMA = {
     westBoundLongitude: VALUE_BINDING_SCHEMA,
     eastBoundLongitude: VALUE_BINDING_SCHEMA,
     southBoundLatitude: VALUE_BINDING_SCHEMA,
-    northBoundLatitude: VALUE_BINDING_SCHEMA
+    northBoundLatitude: VALUE_BINDING_SCHEMA,
   },
-  required: ['westBoundLongitude', 'eastBoundLongitude', 'southBoundLatitude', 'northBoundLatitude']
+  required: ['westBoundLongitude', 'eastBoundLongitude', 'southBoundLatitude', 'northBoundLatitude'],
 };
 
 const GEOLOCATION_PLACE_SCHEMA = {
   type: 'object',
   title: 'admin-config-label-geo-location-place',
   properties: {
-    geoLocationPlace: VALUE_BINDING_SCHEMA
+    geoLocationPlace: VALUE_BINDING_SCHEMA,
   },
-  required: ['geoLocationPlace']
+  required: ['geoLocationPlace'],
 };
 
 const GEOLOCATION_SCHEMA = {
@@ -605,8 +603,8 @@ const GEOLOCATION_SCHEMA = {
   properties: {
     geoLocationPoint: GEOLOCATION_POINT_SCHEMA,
     geoLocationBox: GEOLOCATION_BOX_SCHEMA,
-    geoLocationPlace: GEOLOCATION_PLACE_SCHEMA
-  }
+    geoLocationPlace: GEOLOCATION_PLACE_SCHEMA,
+  },
 };
 
 const FUNDING_REFERENCE_SCHEMA = {
@@ -619,9 +617,9 @@ const FUNDING_REFERENCE_SCHEMA = {
     funderIdentifierType: VALUE_BINDING_SCHEMA,
     awardNumber: VALUE_BINDING_SCHEMA,
     awardUri: VALUE_BINDING_SCHEMA,
-    awardTitle: VALUE_BINDING_SCHEMA
+    awardTitle: VALUE_BINDING_SCHEMA,
   },
-  required: ['funderName']
+  required: ['funderName'],
 };
 
 const RELATED_ITEM_SCHEMA = {
@@ -634,13 +632,13 @@ const RELATED_ITEM_SCHEMA = {
       type: 'array',
       title: 'admin-config-label-titles',
       items: TITLE_SCHEMA,
-      default: []
+      default: [],
     },
     creators: {
       type: 'array',
       title: 'admin-config-label-creators',
       items: CREATOR_SCHEMA,
-      default: []
+      default: [],
     },
     publicationYear: VALUE_BINDING_SCHEMA,
     volume: VALUE_BINDING_SCHEMA,
@@ -654,10 +652,10 @@ const RELATED_ITEM_SCHEMA = {
       type: 'array',
       title: 'admin-config-label-contributors',
       items: CONTRIBUTOR_SCHEMA,
-      default: []
-    }
+      default: [],
+    },
   },
-  required: ['relationType', 'relatedItemType']
+  required: ['relationType', 'relatedItemType'],
 };
 
 const TYPE_SCHEMA = {
@@ -669,9 +667,9 @@ const TYPE_SCHEMA = {
     ris: VALUE_BINDING_SCHEMA,
     bibtex: VALUE_BINDING_SCHEMA,
     citeproc: VALUE_BINDING_SCHEMA,
-    schemaOrg: VALUE_BINDING_SCHEMA
+    schemaOrg: VALUE_BINDING_SCHEMA,
   },
-  required: ['resourceTypeGeneral']
+  required: ['resourceTypeGeneral'],
 };
 
 const WRITE_BACK_SCHEMA = {
@@ -689,13 +687,13 @@ const WRITE_BACK_SCHEMA = {
         type: 'object',
         properties: {
           sourcePath: { type: 'string', title: 'admin-config-label-source-path' },
-          targetPath: { type: 'string', title: 'admin-config-label-target-path' }
+          targetPath: { type: 'string', title: 'admin-config-label-target-path' },
         },
-        required: ['sourcePath', 'targetPath']
+        required: ['sourcePath', 'targetPath'],
       },
-      default: []
-    }
-  }
+      default: [],
+    },
+  },
 };
 
 const VALIDATION_SCHEMA = {
@@ -703,16 +701,16 @@ const VALIDATION_SCHEMA = {
   title: 'admin-config-label-validation',
   widget: {
     formlyConfig: {
-      hide: true
-    }
+      hide: true,
+    },
   },
   properties: {
     requireUrl: { type: 'boolean', title: 'admin-config-label-require-url', default: true },
     requirePublisher: { type: 'boolean', title: 'admin-config-label-require-publisher', default: true },
     requirePublicationYear: { type: 'boolean', title: 'admin-config-label-require-publication-year', default: true },
     requireCreators: { type: 'boolean', title: 'admin-config-label-require-creators', default: true },
-    requireTitles: { type: 'boolean', title: 'admin-config-label-require-titles', default: true }
-  }
+    requireTitles: { type: 'boolean', title: 'admin-config-label-require-titles', default: true },
+  },
 };
 
 const PROFILE_SCHEMA = {
@@ -740,89 +738,89 @@ const PROFILE_SCHEMA = {
           type: 'array',
           title: 'admin-config-label-creators',
           items: CREATOR_SCHEMA,
-          default: []
+          default: [],
         },
         titles: {
           type: 'array',
           title: 'admin-config-label-titles',
           items: TITLE_SCHEMA,
-          default: []
+          default: [],
         },
         subjects: {
           type: 'array',
           title: 'admin-config-label-subjects',
           items: SUBJECT_SCHEMA,
-          default: []
+          default: [],
         },
         contributors: {
           type: 'array',
           title: 'admin-config-label-contributors',
           items: CONTRIBUTOR_SCHEMA,
-          default: []
+          default: [],
         },
         dates: {
           type: 'array',
           title: 'admin-config-label-dates',
           items: DATE_SCHEMA,
-          default: []
+          default: [],
         },
         alternateIdentifiers: {
           type: 'array',
           title: 'admin-config-label-alternate-identifiers',
           items: IDENTIFIER_SCHEMA,
-          default: []
+          default: [],
         },
         relatedIdentifiers: {
           type: 'array',
           title: 'admin-config-label-related-identifiers',
           items: RELATED_IDENTIFIER_SCHEMA,
-          default: []
+          default: [],
         },
         rightsList: {
           type: 'array',
           title: 'admin-config-label-rights-list',
           items: RIGHTS_SCHEMA,
-          default: []
+          default: [],
         },
         descriptions: {
           type: 'array',
           title: 'admin-config-label-descriptions',
           items: DESCRIPTION_SCHEMA,
-          default: []
+          default: [],
         },
         geoLocations: {
           type: 'array',
           title: 'admin-config-label-geo-locations',
           items: GEOLOCATION_SCHEMA,
-          default: []
+          default: [],
         },
         fundingReferences: {
           type: 'array',
           title: 'admin-config-label-funding-references',
           items: FUNDING_REFERENCE_SCHEMA,
-          default: []
+          default: [],
         },
         relatedItems: {
           type: 'array',
           title: 'admin-config-label-related-items',
           items: RELATED_ITEM_SCHEMA,
-          default: []
+          default: [],
         },
-        types: TYPE_SCHEMA
+        types: TYPE_SCHEMA,
       },
-      required: ['url', 'publicationYear', 'publisher', 'creators', 'titles', 'types']
+      required: ['url', 'publicationYear', 'publisher', 'creators', 'titles', 'types'],
     },
     writeBack: WRITE_BACK_SCHEMA,
-    validation: VALIDATION_SCHEMA
+    validation: VALIDATION_SCHEMA,
   },
-  required: ['name', 'enabled', 'label', 'metadata', 'writeBack', 'validation']
+  required: ['name', 'enabled', 'label', 'metadata', 'writeBack', 'validation'],
 };
 
 const PROFILES_SCHEMA = {
   type: 'array',
   title: 'admin-config-label-profiles',
   items: PROFILE_SCHEMA,
-  default: []
+  default: [],
 };
 
 const CONNECTION_RETRY_SCHEMA = {
@@ -836,15 +834,15 @@ const CONNECTION_RETRY_SCHEMA = {
       type: 'array',
       title: 'admin-config-label-retry-on-status-codes',
       items: { type: 'integer' },
-      default: [408, 429, 500, 502, 503, 504]
+      default: [408, 429, 500, 502, 503, 504],
     },
     retryOnMethods: {
       type: 'array',
       title: 'admin-config-label-retry-on-methods',
       items: { type: 'string' },
-      default: ['get', 'put', 'patch', 'delete']
-    }
-  }
+      default: ['get', 'put', 'patch', 'delete'],
+    },
+  },
 };
 
 const OPERATIONS_SCHEMA = {
@@ -855,25 +853,25 @@ const OPERATIONS_SCHEMA = {
       type: 'string',
       title: 'admin-config-label-create-event',
       enum: ['draft', 'register', 'publish'],
-      default: 'publish'
+      default: 'publish',
     },
     updateEvent: {
       type: 'string',
       title: 'admin-config-label-update-event',
       enum: ['draft', 'register', 'publish', 'hide'],
-      default: 'publish'
+      default: 'publish',
     },
     allowDeleteDraft: {
       type: 'boolean',
       title: 'admin-config-label-allow-delete-draft',
-      default: true
+      default: true,
     },
     allowStateChange: {
       type: 'boolean',
       title: 'admin-config-label-allow-state-change',
-      default: true
-    }
-  }
+      default: true,
+    },
+  },
 };
 
 export class DoiPublishing extends AppConfig implements DoiPublishingConfigData {
@@ -890,15 +888,15 @@ export class DoiPublishing extends AppConfig implements DoiPublishingConfigData 
       baseDelayMs: 500,
       maxDelayMs: 4000,
       retryOnStatusCodes: [408, 429, 500, 502, 503, 504],
-      retryOnMethods: ['get', 'put', 'patch', 'delete']
-    }
+      retryOnMethods: ['get', 'put', 'patch', 'delete'],
+    },
   };
 
   operations = {
     createEvent: 'publish' as const,
     updateEvent: 'publish' as const,
     allowDeleteDraft: true,
-    allowStateChange: true
+    allowStateChange: true,
   };
 
   profiles: Record<string, DoiProfile> = {};
@@ -921,10 +919,10 @@ export const DOI_PUBLISHING_SCHEMA = {
         username: { type: 'string', title: 'admin-config-label-username' },
         password: { type: 'string', title: 'admin-config-label-password' },
         timeoutMs: { type: 'number', title: 'admin-config-label-timeout-ms' },
-        retry: CONNECTION_RETRY_SCHEMA
-      }
+        retry: CONNECTION_RETRY_SCHEMA,
+      },
     },
     operations: OPERATIONS_SCHEMA,
-    profiles: PROFILES_SCHEMA
-  }
+    profiles: PROFILES_SCHEMA,
+  },
 };

@@ -1,9 +1,11 @@
-import { RBValidationError } from '../../model/RBValidationError';
-import { isHttpUrl, previewFileHref } from './links';
-import { ONI_PREVIEW_TEMPLATE } from './previewTemplate';
-import domPurify = require('dompurify');
-import { CANONICAL_JSONLD_FILENAME, type OniOutputPlan } from './outputPaths';
-import type { AnyRecord, OniCrateBuildResult, OniPublishInput } from './types';
+import { RBValidationError } from '../../model/RBValidationError.js';
+import { isHttpUrl, previewFileHref } from './links.js';
+import { ONI_PREVIEW_TEMPLATE } from './previewTemplate.js';
+import domPurify from 'dompurify';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+import { CANONICAL_JSONLD_FILENAME, type OniOutputPlan } from './outputPaths.js';
+import type { AnyRecord, OniCrateBuildResult, OniPublishInput } from './types.js';
 
 type PreviewRenderer = {
   ROCrate: new (data: AnyRecord, options?: AnyRecord) => unknown;
@@ -39,12 +41,14 @@ function artifactConflict(path: string, expected: string): never {
   const message = `Expected ${expected} at '${path}'. Choose another path or migrate the existing root file.`;
   throw new RBValidationError({
     message,
-    displayErrors: [{
-      code: 'oni-root-artifact-conflict',
-      title: 'Conflicting Oni root artifact',
-      detail: message,
-      meta: { path },
-    }],
+    displayErrors: [
+      {
+        code: 'oni-root-artifact-conflict',
+        title: 'Conflicting Oni root artifact',
+        detail: message,
+        meta: { path },
+      },
+    ],
   });
 }
 
@@ -172,7 +176,9 @@ export function buildDatapubSnapshot(
     title: dataset.name,
     datasetUrl: crate.datasetUrl,
     citation_doi:
-      typeof citationDoi === 'string' && doiPlaceholder ? citationDoi.replace(doiPlaceholder, crate.datasetUrl) : citationDoi,
+      typeof citationDoi === 'string' && doiPlaceholder
+        ? citationDoi.replace(doiPlaceholder, crate.datasetUrl)
+        : citationDoi,
     citation_publication_date: metadata.citation_publication_date,
     accessRights_text: metadata.accessRights_text,
     accessRights_url: metadata.accessRights_url,
@@ -199,7 +205,7 @@ export async function writeCrateMetadataArtifacts(
   const previewTarget = plan.descriptors.has(CANONICAL_JSONLD_FILENAME)
     ? CANONICAL_JSONLD_FILENAME
     : [...plan.descriptors][0];
-  const descriptor = (name: string) => aliases.size > 1 ? rewriteDescriptorReferences(crate, aliases, name) : crate;
+  const descriptor = (name: string) => (aliases.size > 1 ? rewriteDescriptorReferences(crate, aliases, name) : crate);
   for (const name of plan.descriptors) {
     if (!existing.has(name)) await write(name, JSON.stringify(descriptor(name), null, 2));
   }

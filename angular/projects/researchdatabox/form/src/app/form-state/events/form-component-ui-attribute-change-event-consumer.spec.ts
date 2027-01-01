@@ -1,20 +1,13 @@
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';
 import { FormControl } from '@angular/forms';
-import {
-  FormFieldBaseComponent,
-  FormFieldCompMapEntry,
-  LoggerService,
-} from '@researchdatabox/portal-ng-common';
+import { FormFieldBaseComponent, FormFieldCompMapEntry, LoggerService } from '@researchdatabox/portal-ng-common';
 import { FormComponentEventBus } from './form-component-event-bus.service';
 import { FormComponentUIAttributeChangeEventConsumer } from './form-component-ui-attribute-change-event-consumer';
-import {
-  FormComponentEventType,
-  FieldUIAttributeChangedEvent
-} from './form-component-event.types';
+import { FormComponentEventType, FieldUIAttributeChangedEvent } from './form-component-event.types';
 import { ExpressionsConditionKind, FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import { Subject } from 'rxjs';
 import { CustomSetValueControl } from '../custom-set-value.control';
-import {createSetup} from "./spec-helper";
+import { createSetup } from './spec-helper';
 
 describe('FormComponentUIAttributeChangeEventConsumer', () => {
   let eventBus: jasmine.SpyObj<FormComponentEventBus>;
@@ -26,9 +19,7 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
     loggerService = jasmine.createSpyObj<LoggerService>('LoggerService', ['debug', 'warn', 'error']);
 
     TestBed.configureTestingModule({
-      providers: [
-        { provide: LoggerService, useValue: loggerService }
-      ]
+      providers: [{ provide: LoggerService, useValue: loggerService }],
     });
 
     eventStream$ = new Subject();
@@ -49,7 +40,7 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
       sourceId: 'sourceField',
       meta: { visible: false, readonly: false, disabled: false },
       timestamp: Date.now(),
-      ...overrides
+      ...overrides,
     };
   }
 
@@ -60,8 +51,8 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
         target: 'model.value',
         condition: 'sourceField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
-        template: ''
-      }
+        template: '',
+      },
     };
     const { definition, component } = createSetup([expr]);
 
@@ -77,16 +68,14 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
         target: 'model.value',
         condition: 'sourceField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
-        template: ''
-      }
+        template: '',
+      },
     };
     const { control, definition, component } = createSetup([expr]);
     const changed = jasmine.createSpy('value changed');
     control.valueChanges.subscribe(changed);
 
-    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(
-      Promise.resolve([expr])
-    );
+    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(Promise.resolve([expr]));
 
     consumer.bind({ component, definition });
 
@@ -107,8 +96,8 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
         target: 'model.value',
         condition: 'sourceField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
-        template: ''
-      }
+        template: '',
+      },
     };
     const control = new FormControl('existing') as FormControl & CustomSetValueControl<unknown>;
     const customSetter = jasmine.createSpy('customSetter').and.resolveTo(undefined);
@@ -119,12 +108,12 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
       expressions: [expr],
       lineagePaths: { formConfig: ['root'] },
       layout: { componentDefinition: { config: {} } },
-      component: { componentDefinition: { config: {} } }
+      component: { componentDefinition: { config: {} } },
     } as unknown as FormFieldCompMapEntry;
 
     const component = {
       formFieldConfigName: () => 'test-field',
-      model: { formControl: control }
+      model: { formControl: control },
     } as unknown as FormFieldBaseComponent<unknown>;
 
     spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(Promise.resolve([expr]));
@@ -146,16 +135,14 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
         target: 'model.value',
         condition: 'sourceField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
-        template: ''
-      }
+        template: '',
+      },
     };
     const meta = { visible: true };
     const { control, definition, component } = createSetup([expr]);
     control.setValue(meta);
 
-    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(
-      Promise.resolve([expr])
-    );
+    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(Promise.resolve([expr]));
     const setValueSpy = spyOn(control, 'setValue').and.callThrough();
 
     consumer.bind({ component, definition });
@@ -173,14 +160,12 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
       config: {
         target: 'layout.someProp',
         condition: 'sourceField',
-        template: ''
-      }
+        template: '',
+      },
     };
     const { definition, component } = createSetup([expr]);
 
-    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(
-      Promise.resolve([expr])
-    );
+    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(Promise.resolve([expr]));
     const layoutSetPropertySpy = spyOn<any>(definition?.layout, 'setProperty');
     const componentSetPropertySpy = spyOn<any>(definition?.component, 'setProperty');
     const modelSetDisabledSpy = spyOn<any>(component?.model, 'setDisabled');
@@ -202,14 +187,12 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
       config: {
         target: 'component.someSetting',
         condition: 'sourceField',
-        template: ''
-      }
+        template: '',
+      },
     };
     const { definition, component } = createSetup([expr]);
 
-    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(
-      Promise.resolve([expr])
-    );
+    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(Promise.resolve([expr]));
     const layoutSetPropertySpy = spyOn<any>(definition?.layout, 'setProperty');
     const componentSetPropertySpy = spyOn<any>(definition?.component, 'setProperty');
     const modelSetDisabledSpy = spyOn<any>(component?.model, 'setDisabled');
@@ -219,7 +202,6 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
     const meta = { disabled: true };
     eventStream$.next(createUIEvent({ meta }));
     tick();
-
 
     expect(layoutSetPropertySpy).toHaveBeenCalledTimes(0);
     expect(componentSetPropertySpy).toHaveBeenCalledOnceWith('someSetting', meta);
@@ -233,17 +215,13 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
         target: 'model.value',
         hasTemplate: true,
         condition: 'sourceField',
-        template: ''
-      }
+        template: '',
+      },
     };
     const { control, definition, component } = createSetup([expr]);
 
-    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(
-      Promise.resolve([expr])
-    );
-    spyOn<any>(consumer, 'evaluateExpressionJSONata').and.returnValue(
-      Promise.resolve('templatedValue')
-    );
+    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(Promise.resolve([expr]));
+    spyOn<any>(consumer, 'evaluateExpressionJSONata').and.returnValue(Promise.resolve('templatedValue'));
 
     consumer.bind({ component, definition });
 
@@ -262,8 +240,8 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
         target: 'model.value',
         hasTemplate: true,
         condition: 'sourceField',
-        template: ''
-      }
+        template: '',
+      },
     };
     const { definition, component } = createSetup([expr]);
     const evaluateSpy = jasmine.createSpy('evaluate').and.resolveTo('templatedValue');
@@ -273,12 +251,12 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
     (consumer as any).formComp = {
       form: {
         value: {
-          sourceField: 'current'
-        }
+          sourceField: 'current',
+        },
       },
       requestParams: () => ({
-        workspace: 'active'
-      })
+        workspace: 'active',
+      }),
     };
     spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({ evaluate: evaluateSpy });
 
@@ -296,38 +274,41 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
         target: 'model.value',
         condition: '$exists(runtimeContext.requestParams.workspace) and querySource[0].name = "parent"',
         conditionKind: ExpressionsConditionKind.JSONataQuery,
-        template: ''
-      }
+        template: '',
+      },
     };
     const evaluateExpressionSpy = spyOn<any>(consumer, 'evaluateExpressionJSONata').and.resolveTo(true);
     const event = createUIEvent({ sourceId: '*' });
 
-    const matched = await (consumer as any).hasMatchedJSONataQueryCondition({
-      condition: expr.config.condition || '',
-      conditionKind: ExpressionsConditionKind.JSONataQuery,
-      expression: expr,
-      event,
-      querySource: {
-        queryOrigSource: [],
-        querySource: [{ name: 'parent' }],
-        jsonPointerSource: {},
-        runtimeContext: {
-          requestParams: {
-            workspace: 'active'
-          }
+    const matched = await (consumer as any).hasMatchedJSONataQueryCondition(
+      {
+        condition: expr.config.condition || '',
+        conditionKind: ExpressionsConditionKind.JSONataQuery,
+        expression: expr,
+        event,
+        querySource: {
+          queryOrigSource: [],
+          querySource: [{ name: 'parent' }],
+          jsonPointerSource: {},
+          runtimeContext: {
+            requestParams: {
+              workspace: 'active',
+            },
+          },
+          event,
         },
-        event
-      }
-    }, expr);
+      },
+      expr
+    );
 
     expect(matched).toBeTrue();
     expect(evaluateExpressionSpy).toHaveBeenCalledWith(expr, event, 'condition', {
       querySource: [{ name: 'parent' }],
       runtimeContext: {
         requestParams: {
-          workspace: 'active'
-        }
-      }
+          workspace: 'active',
+        },
+      },
     });
   });
 
@@ -337,14 +318,12 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
       config: {
         target: 'unknown.target',
         condition: 'sourceField',
-        template: ''
-      }
+        template: '',
+      },
     } as unknown as FormExpressionsConfigFrame;
     const { definition, component } = createSetup([expr]);
 
-    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(
-      Promise.resolve([expr])
-    );
+    spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(Promise.resolve([expr]));
 
     consumer.bind({ component, definition });
 
@@ -367,16 +346,16 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
       config: {
         target: 'model.value',
         condition: undefined,
-        template: ''
-      }
+        template: '',
+      },
     };
     const exprNull: FormExpressionsConfigFrame = {
       name: 'null-condition',
       config: {
         target: 'model.value',
         condition: null as any,
-        template: ''
-      }
+        template: '',
+      },
     };
     const event = createUIEvent();
 
@@ -394,8 +373,8 @@ describe('FormComponentUIAttributeChangeEventConsumer', () => {
       config: {
         target: 'model.value',
         condition: 'sourceField',
-        template: ''
-      }
+        template: '',
+      },
     };
     const { definition, component } = createSetup([expr]);
 

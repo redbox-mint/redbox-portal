@@ -134,7 +134,7 @@ export async function createFormAndWaitForReady(
   const props: FormComponentProps = {
     oid: `oid-generated-${Date.now()}`,
     recordType: 'rdmp',
-    editMode: false,
+    editMode: true,
     formName: 'default-1.0-draft',
     downloadAndCreateOnInit: false,
     ...formComponentProps,
@@ -188,6 +188,7 @@ export async function createFormAndWaitForReady(
       formComponent.debugState.isDebugEnabled.set(expectedDebugEnabled);
     }
     fixture.detectChanges();
+    await fixture.whenStable();
   }
 
   logFormTestHelper('createFormAndWaitForReady - finished', {
@@ -229,7 +230,7 @@ async function createTestBedModuleConfig(defaults: Record<string, any>, custom: 
 }
 
 export async function createTestbedModule(testConfig: CreateTestbedModuleArgs) {
-  const configService = getStubConfigService();
+  const configService = { ...getStubConfigService(), rootContext: '' };
   const translationService = getStubTranslationService();
   await TestBed.configureTestingModule({
     declarations: await createTestBedModuleConfig(

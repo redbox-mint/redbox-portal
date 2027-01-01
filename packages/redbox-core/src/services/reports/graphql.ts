@@ -7,20 +7,28 @@ import type {
   ContextSchemaField,
 } from '@researchdatabox/sails-ng-common';
 import { reportDisplayTemplateFields, reportCsvTemplateFields } from '@researchdatabox/sails-ng-common';
-import type { BrandingModel } from '../../model/storage/BrandingModel';
-import type { ReportConfig } from '../../model/config/ReportConfig';
-import type { ReadCaller } from '../../record-graphql/read-record';
-import type { FormRecordAccessContext } from '../FormsService';
-import { recordGraphql } from '../../config/recordGraphql.config';
-import { GRID_LIMITS } from '../../record-graphql/grid-types';
-import { QUERY_LIMITS } from '../../record-graphql/schema';
+import type { BrandingModel } from '../../model/storage/BrandingModel.js';
+import type { ReportConfig } from '../../model/config/ReportConfig.js';
+import type { ReportsInput } from '../../queries/Reports.js';
+import type { ReadCaller } from '../../record-graphql/read-record.js';
+import type { FormRecordAccessContext } from '../../forms/Forms.js';
+import { recordGraphql } from '../../config/recordGraphql.config.js';
+import { GRID_LIMITS } from '../../record-graphql/grid-types.js';
+import { QUERY_LIMITS } from '../../record-graphql/schema.js';
 import {
   NamedQueryExecutionBudget,
   boundedJsonBytes,
   NamedQueryAssistanceError,
-} from '../../utilities/NamedQueryPreview';
-import { completeGraphqlCaller, executeGraphqlNamedQuery } from '../named-query/graphql-execution';
-import { inspectGraphqlNamedQuery } from '../named-query/graphql-validation';
+} from '../../utilities/NamedQueryPreview.js';
+import {
+  completeGraphqlCaller,
+  executeGraphqlNamedQuery,
+  GRAPHQL_NAMED_QUERY_ROWS,
+} from '../named-query/graphql-execution.js';
+import { inspectGraphqlNamedQuery } from '../named-query/graphql-validation.js';
+
+type ReportGraphqlInput = Pick<ReportsInput, 'recordGraphql' | 'config' | 'namedQueries'>;
+type ReportGraphqlConfig = ReportsInput['config']['recordGraphql'];
 
 export class GraphqlReportError extends Error {
   constructor(
@@ -81,22 +89,22 @@ export function assertReportQueryVersion(
   if (query.source !== 'graphql' || !graphqlQueryVersionMatches(query, report.databaseQuery?.queryVersion))
     throw new GraphqlReportError('REPORT_QUERY_CHANGED', 409);
 }
-export function graphqlReportLimits() {
-  const limits = sails.config.recordGraphql?.reportExport ?? recordGraphql.reportExport!;
+export function graphqlReportLimits(config: ReportGraphqlConfig) {
+  const limits = config?.reportExport ?? recordGraphql.reportExport!;
   const ceilings = { maxRows: 100000, maxPages: 4000, timeoutMs: 120000, maxBytes: 67108864 };
   for (const key of Object.keys(ceilings) as Array<keyof typeof ceilings>)
     if (!Number.isSafeInteger(limits[key]) || limits[key] < 1 || limits[key] > ceilings[key])
       throw new GraphqlReportError('REPORT_LIMIT_CONFIG_INVALID', 503);
   return limits;
 }
-function key(): Buffer {
-  const secret = sails.config.recordGraphql?.cursorSecret;
+function key(config: ReportGraphqlConfig): Buffer {
+  const secret = config?.cursorSecret;
   if (typeof secret !== 'string' || secret.length < 32) throw new GraphqlReportError('REPORT_CURSOR_UNAVAILABLE', 503);
   return createHash('sha256').update(DOMAIN).update('\0').update(secret).digest();
 }
-function encode(after: string, start: number, scope: string): string {
+function encode(config: ReportGraphqlConfig, after: string, start: number, scope: string): string {
   const iv = randomBytes(12),
-    cipher = createCipheriv('aes-256-gcm', key(), iv);
+    cipher = createCipheriv('aes-256-gcm', key(config), iv);
   cipher.setAAD(Buffer.from(DOMAIN));
   const bytes = Buffer.concat([
     cipher.update(JSON.stringify({ after, start, scope, expires: Date.now() + GRID_LIMITS.cursorAgeMs })),
@@ -106,9 +114,9 @@ function encode(after: string, start: number, scope: string): string {
   if (token.length > CURSOR_BYTES) throw new GraphqlReportError('REPORT_CURSOR_INVALID', 400);
   return token;
 }
-function decode(value: unknown, scope: string): { after: string | null; start: number } {
+function decode(config: ReportGraphqlConfig, value: unknown, scope: string): { after: string | null; start: number } {
   if (value === undefined || value === null || value === '') return { after: null, start: 0 };
-  const cursorKey = key();
+  const cursorKey = key(config);
   try {
     if (typeof value !== 'string' || value.length > CURSOR_BYTES || !/^[A-Za-z0-9_-]+$/.test(value)) throw Error();
     const bytes = Buffer.from(value, 'base64url');
@@ -199,6 +207,7 @@ export function reportExecutionQuery(query: GraphqlNamedQueryDefinition): Graphq
 }
 
 export async function graphqlReportPage(
+  input: ReportGraphqlInput,
   brand: BrandingModel,
   report: Pick<ReportConfig, 'databaseQuery'> & { name?: string },
   query: GraphqlNamedQueryDefinition,
@@ -211,7 +220,7 @@ export async function graphqlReportPage(
   callerRequired(brand, caller);
   assertReportQueryVersion(report, query);
   if (!Number.isSafeInteger(rows) || rows < 1) throw new GraphqlReportError('REPORT_PAGE_INVALID', 400);
-  const first = Math.min(rows, 25);
+  const first = Math.min(rows, GRAPHQL_NAMED_QUERY_ROWS);
   // No raw query/parameters/record data enter a token's visible representation.
   const scope = digest({
     report,
@@ -225,10 +234,11 @@ export async function graphqlReportPage(
     roles: caller.roles.map(role => canonical(role)).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
     brandRoles: brand.roles,
   });
-  const position = decode(token, scope);
+  const position = decode(input.config.recordGraphql, token, scope);
   let endCursor: string | null = null;
   const result = await executeGraphqlNamedQuery(
-    query.source === 'graphql' ? reportExecutionQuery(query) : query,
+    input.recordGraphql,
+    reportExecutionQuery(query),
     parameters,
     brand,
     0,
@@ -255,13 +265,16 @@ export async function graphqlReportPage(
       mode: 'cursor' as const,
       start: position.start,
       hasNextPage: result.pagination.hasNextPage,
-      nextCursor: endCursor ? encode(endCursor, position.start + result.records.length, scope) : null,
+      nextCursor: endCursor
+        ? encode(input.config.recordGraphql, endCursor, position.start + result.records.length, scope)
+        : null,
     },
   };
 }
 
 /** No attachment is returned until traversal and final version/deadline checks succeed. */
 export async function graphqlReportCsv(
+  input: ReportGraphqlInput,
   brand: BrandingModel,
   report: ReportConfig,
   query: GraphqlNamedQueryDefinition,
@@ -271,14 +284,14 @@ export async function graphqlReportCsv(
 ): Promise<string> {
   callerRequired(brand, caller);
   assertReportQueryVersion(report, query);
-  const limits = graphqlReportLimits(),
+  const limits = graphqlReportLimits(input.config.recordGraphql),
     budget = new NamedQueryExecutionBudget(limits.timeoutMs);
   const records: Array<Record<string, unknown>> = [];
   const seenCursors = new Set<string>();
   let bytes = 0,
     after: string | null = null;
   const currentVersion = async () => {
-    const current = await budget.wait(NamedQueryService.getNamedQueryConfig(brand, report.databaseQuery!.queryName));
+    const current = await budget.wait(input.namedQueries.getNamedQueryConfig(brand, report.databaseQuery!.queryName));
     if (!current || current.source !== 'graphql' || graphqlQueryVersion(current) !== graphqlQueryVersion(query))
       throw new GraphqlReportError('REPORT_QUERY_CHANGED', 409);
   };
@@ -288,11 +301,12 @@ export async function graphqlReportCsv(
       await currentVersion();
       let next: string | null = null;
       const result = await executeGraphqlNamedQuery(
-        query.source === 'graphql' ? reportExecutionQuery(query) : query,
+        input.recordGraphql,
+        reportExecutionQuery(query),
         parameters,
         brand,
         0,
-        25,
+        GRAPHQL_NAMED_QUERY_ROWS,
         caller,
         budget,
         false,
@@ -334,6 +348,7 @@ export async function graphqlReportCsv(
 }
 
 export async function describeGraphqlReport(
+  input: ReportGraphqlInput,
   brand: BrandingModel,
   portal: string,
   caller: FormRecordAccessContext,
@@ -344,28 +359,27 @@ export async function describeGraphqlReport(
   const context: ReadCaller = { brand, portal, user: caller.user, roles: caller.user.roles };
   callerRequired(brand, context);
   const adapted = reportExecutionQuery(query);
-  const inspected = await inspectGraphqlNamedQuery(adapted, context, String(brand.id));
+  const inspected = await inspectGraphqlNamedQuery(adapted, context, String(brand.id), input.recordGraphql);
   const fields: ContextSchemaField[] = [];
   const ast = parse(query.graphql.document, { maxTokens: QUERY_LIMITS.tokens });
   const fragments = new Map(
     ast.definitions.flatMap(node => (node.kind === Kind.FRAGMENT_DEFINITION ? [[node.name.value, node] as const] : []))
   );
   let work = 0;
-  function walk(set: SelectionSetNode, path: string[], names: string[], seen: Set<string>): void {
+  function walk(set: SelectionSetNode, path: string[], seen: Set<string>): void {
     if (++work > 2000 || path.length > QUERY_LIMITS.depth) return;
     for (const node of set.selections) {
       if (node.kind === Kind.INLINE_FRAGMENT) {
-        walk(node.selectionSet, path, names, seen);
+        walk(node.selectionSet, path, seen);
         continue;
       }
       if (node.kind === Kind.FRAGMENT_SPREAD) {
         if (!seen.has(node.name.value) && fragments.has(node.name.value))
-          walk(fragments.get(node.name.value)!.selectionSet, path, names, new Set([...seen, node.name.value]));
+          walk(fragments.get(node.name.value)!.selectionSet, path, new Set([...seen, node.name.value]));
         continue;
       }
       if (node.name.value === '__typename') continue;
-      const next = [...path, node.alias?.value ?? node.name.value],
-        nextNames = [...names, node.name.value];
+      const next = [...path, node.alias?.value ?? node.name.value];
       const relative = next.slice(query.graphql.resultPath.length);
       if (query.graphql.resultPath.every((part, i) => next[i] === part) && relative.length) {
         const mappings = query.graphql.mappings ?? {};
@@ -393,11 +407,11 @@ export async function describeGraphqlReport(
           });
         }
       }
-      if (node.selectionSet) walk(node.selectionSet, next, nextNames, seen);
+      if (node.selectionSet) walk(node.selectionSet, next, seen);
     }
   }
   const operation = getOperationAST(ast, query.graphql.operationName);
-  if (operation) walk(operation.selectionSet, [], [], new Set());
+  if (operation) walk(operation.selectionSet, [], new Set());
   const result = {
     recordType: '',
     stage: '',

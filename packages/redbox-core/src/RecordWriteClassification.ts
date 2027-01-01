@@ -1,13 +1,9 @@
-import { isEqual } from 'lodash';
+import lodash from 'lodash';
 
 type AnyRecord = Record<string, unknown>;
 
 export type RecordWriteClassification =
-  | 'record-metadata'
-  | 'form-relevant-object-metadata'
-  | 'authorization-only'
-  | 'non-form-system-metadata'
-  | 'no-change';
+  'record-metadata' | 'form-relevant-object-metadata' | 'authorization-only' | 'non-form-system-metadata' | 'no-change';
 
 const AUTHORIZATION_KEYS = [
   'authorization',
@@ -53,7 +49,14 @@ function authorizationContext(record: Readonly<AnyRecord>): AnyRecord {
 
 function nonFormObjectMetadata(record: Readonly<AnyRecord>): AnyRecord {
   return {
-    ...omit(record, ['metadata', 'metaMetadata', ...AUTHORIZATION_KEYS, 'workflow', 'previousWorkflow', 'relatedMetadata']),
+    ...omit(record, [
+      'metadata',
+      'metaMetadata',
+      ...AUTHORIZATION_KEYS,
+      'workflow',
+      'previousWorkflow',
+      'relatedMetadata',
+    ]),
     metaMetadata: omit(recordProperty(record, 'metaMetadata'), FORM_RELEVANT_META_METADATA_KEYS),
   };
 }
@@ -68,11 +71,11 @@ export function classifyRecordWrite(
   before: Readonly<AnyRecord>,
   after: Readonly<AnyRecord>
 ): RecordWriteClassification {
-  if (!isEqual(before.metadata, after.metadata)) return 'record-metadata';
-  if (!isEqual(formContext(before), formContext(after))) return 'form-relevant-object-metadata';
+  if (!lodash.isEqual(before.metadata, after.metadata)) return 'record-metadata';
+  if (!lodash.isEqual(formContext(before), formContext(after))) return 'form-relevant-object-metadata';
 
-  const authorizationChanged = !isEqual(authorizationContext(before), authorizationContext(after));
-  const systemMetadataChanged = !isEqual(nonFormObjectMetadata(before), nonFormObjectMetadata(after));
+  const authorizationChanged = !lodash.isEqual(authorizationContext(before), authorizationContext(after));
+  const systemMetadataChanged = !lodash.isEqual(nonFormObjectMetadata(before), nonFormObjectMetadata(after));
   if (systemMetadataChanged) return 'non-form-system-metadata';
   if (authorizationChanged) return 'authorization-only';
   return 'no-change';

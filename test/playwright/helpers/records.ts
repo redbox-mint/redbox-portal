@@ -47,7 +47,12 @@ export async function createRecord(
 }
 
 /** Register API- or browser-created records as soon as the server issues the ID. */
-export function trackRecord(request: APIRequestContext, csrfToken: string, resources: ResourceLedger, oid: string): void {
+export function trackRecord(
+  request: APIRequestContext,
+  csrfToken: string,
+  resources: ResourceLedger,
+  oid: string
+): void {
   resources.track({
     kind: 'record',
     id: oid,
@@ -76,12 +81,15 @@ export function trackRecord(request: APIRequestContext, csrfToken: string, resou
   });
 }
 
-export async function readRecord(api: PortalApi, oid: string): Promise<{ body: Record<string, unknown>; etag: string }> {
+export async function readRecord(
+  api: PortalApi,
+  oid: string
+): Promise<{ body: Record<string, unknown>; etag: string }> {
   const response = await api.get(`/default/rdmp/api/records/metadata/${encodeURIComponent(oid)}`);
   if (!response.ok()) throw new Error(`Could not read record ${oid} (${response.status()}).`);
   const etag = response.headers()['etag'];
   if (!etag) throw new Error(`Record ${oid} response did not include an ETag.`);
-  return { body: await response.json() as Record<string, unknown>, etag };
+  return { body: (await response.json()) as Record<string, unknown>, etag };
 }
 
 export async function updateRecord(

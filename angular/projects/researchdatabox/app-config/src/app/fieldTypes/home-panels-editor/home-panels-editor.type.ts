@@ -18,7 +18,7 @@ import { HomePanel, HomePanelItem } from './home-panel.interface';
   templateUrl: './home-panels-editor.type.html',
   styleUrls: ['./home-panels-editor.type.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> implements OnInit {
   readonly previewInitiallyOpen = typeof window !== 'undefined' && window.matchMedia('(min-width: 1200px)').matches;
@@ -42,7 +42,7 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
     'fa fa-users fa-3x',
     'fa fa-cog fa-3x',
     'fa fa-search fa-3x',
-    'fa fa-database fa-3x'
+    'fa fa-database fa-3x',
   ];
 
   /** Item editor modal state */
@@ -57,10 +57,13 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
     mode: 'add',
     panelIndex: -1,
     itemIndex: -1,
-    item: {}
+    item: {},
   };
 
-  constructor(private cdr: ChangeDetectorRef, private translationService: TranslationService) {
+  constructor(
+    private cdr: ChangeDetectorRef,
+    private translationService: TranslationService
+  ) {
     super();
   }
 
@@ -75,7 +78,9 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
     return this.formControl.value || [];
   }
 
-  togglePanel(index: number): void { this.selectParent(index); }
+  togglePanel(index: number): void {
+    this.selectParent(index);
+  }
 
   isPanelExpanded(index: number): boolean {
     return this.expandedPanels.has(index);
@@ -87,7 +92,7 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
       titleKey: 'new-panel',
       iconClass: 'fa fa-folder fa-3x',
       columnClass: 'col-md-3 homepanel',
-      items: []
+      items: [],
     };
     const panels = [...this.panels, newPanel];
     this.formControl.setValue(panels);
@@ -105,7 +110,9 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
       if (i < index) newExpanded.add(i);
       else if (i > index) newExpanded.add(i - 1);
     });
-    this.expandedPanels = newExpanded.size ? newExpanded : new Set(panels.length ? [Math.min(index, panels.length - 1)] : []);
+    this.expandedPanels = newExpanded.size
+      ? newExpanded
+      : new Set(panels.length ? [Math.min(index, panels.length - 1)] : []);
     this.formControl.markAsDirty();
   }
 
@@ -114,7 +121,7 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
     panel.id = `${panel.id}-copy-${Date.now()}`;
     panel.items = panel.items.map((item: HomePanelItem) => ({
       ...item,
-      id: item.id ? `${item.id}-copy` : undefined
+      id: item.id ? `${item.id}-copy` : undefined,
     }));
     const panels = [...this.panels];
     panels.splice(index + 1, 0, panel);
@@ -159,14 +166,15 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
       mode: isEdit ? 'edit' : 'add',
       panelIndex,
       itemIndex,
-      item: isEdit && panel.items
-        ? { ...panel.items[itemIndex] }
-        : {
-            id: `${panel.id}-item-${Date.now()}`,
-            labelKey: '',
-            href: '',
-            requiresAuth: true
-          }
+      item:
+        isEdit && panel.items
+          ? { ...panel.items[itemIndex] }
+          : {
+              id: `${panel.id}-item-${Date.now()}`,
+              labelKey: '',
+              href: '',
+              requiresAuth: true,
+            },
     };
     this.cdr.detectChanges();
   }
@@ -242,32 +250,28 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
     return String(this.translationService.t(labelKey));
   }
 
-  getAuthenticatedPanels(): { panel: HomePanel, originalIndex: number }[] {
+  getAuthenticatedPanels(): { panel: HomePanel; originalIndex: number }[] {
     return this.panels
       .map((panel, index) => ({ panel, originalIndex: index }))
       .map(({ panel, originalIndex }) => ({
         panel: {
           ...panel,
-          items: panel.items.filter(item =>
-            item.requiresAuth !== false && !item.hideWhenAuth
-          )
+          items: panel.items.filter(item => item.requiresAuth !== false && !item.hideWhenAuth),
         },
-        originalIndex
+        originalIndex,
       }))
       .filter(({ panel }) => panel.items.length > 0);
   }
 
-  getAnonymousPanels(): { panel: HomePanel, originalIndex: number }[] {
+  getAnonymousPanels(): { panel: HomePanel; originalIndex: number }[] {
     return this.panels
       .map((panel, index) => ({ panel, originalIndex: index }))
       .map(({ panel, originalIndex }) => ({
         panel: {
           ...panel,
-          items: panel.items.filter(item =>
-            item.requiresAuth === false
-          )
+          items: panel.items.filter(item => item.requiresAuth === false),
         },
-        originalIndex
+        originalIndex,
       }))
       .filter(({ panel }) => panel.items.length > 0);
   }
@@ -287,7 +291,9 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
 
   previewSignedIn = true;
 
-  selectParent(index: number): void { this.expandedPanels = new Set([index]); }
+  selectParent(index: number): void {
+    this.expandedPanels = new Set([index]);
+  }
 
   jumpTo(index: number): void {
     this.selectParent(index);
@@ -299,7 +305,10 @@ export class HomePanelsEditorTypeComponent extends FieldType<FieldTypeConfig> im
     if (action === 'up' || action === 'down') this.movePanel(index, action);
     else if (action === 'duplicate') this.duplicatePanel(index);
     else if (action === 'remove') this.removePanel(index);
-    else if (action === 'add') { this.selectParent(index); this.openItemEditor(index); }
+    else if (action === 'add') {
+      this.selectParent(index);
+      this.openItemEditor(index);
+    }
   }
 
   childAction(parentIndex: number, childIndex: number, action: string): void {

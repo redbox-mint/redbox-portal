@@ -1,8 +1,8 @@
-import {cloneDeep as _cloneDeep} from 'lodash-es';
-import {AbstractControl, FormControl} from '@angular/forms';
-import type { FieldModelDefinitionFrame, FormValidatorConfig } from "@researchdatabox/sails-ng-common";
-import { guessType } from "@researchdatabox/sails-ng-common/runtime";
-
+import { signal } from '@angular/core';
+import { cloneDeep as _cloneDeep } from 'lodash-es';
+import { AbstractControl, FormControl } from '@angular/forms';
+import type { FieldModelDefinitionFrame, FormValidatorConfig } from '@researchdatabox/sails-ng-common';
+import { guessType } from '@researchdatabox/sails-ng-common/runtime';
 
 /**
  * Common angular modify options.
@@ -15,19 +15,19 @@ export type ModifyOptions = {
    *
    * Default true.
    */
-  emitEvent?: boolean,
+  emitEvent?: boolean;
   /**
    * When true, mark only this control.
    * When false or not supplied, marks all direct ancestors. Default is false.
    */
-  onlySelf?: boolean
+  onlySelf?: boolean;
 };
 
 /**
  * Core model for form elements.
  */
 export abstract class FormModel<ValueType, DefinitionType extends FieldModelDefinitionFrame<ValueType>> {
-  protected logName = "FormModel";
+  protected logName = 'FormModel';
   /**
    * The configuration when the field is created
    */
@@ -54,7 +54,7 @@ export abstract class FormModel<ValueType, DefinitionType extends FieldModelDefi
  *
  */
 export class FormFieldModel<ValueType> extends FormModel<ValueType, FieldModelDefinitionFrame<ValueType>> {
-  protected override logName = "FormFieldModel";
+  protected override logName = 'FormFieldModel';
   /**
    * The value when the field is created
    */
@@ -63,6 +63,7 @@ export class FormFieldModel<ValueType> extends FormModel<ValueType, FieldModelDe
    * The angular form control this class wraps.
    */
   public formControl?: AbstractControl<ValueType>;
+  public readonly blockingValidators = signal<readonly FormValidatorConfig[] | undefined>(undefined);
 
   constructor(initConfig: FieldModelDefinitionFrame<ValueType>) {
     super(initConfig);
@@ -73,9 +74,11 @@ export class FormFieldModel<ValueType> extends FormModel<ValueType, FieldModelDe
     this.formControl = this.postCreateGetFormControl();
     // If the config specifies, disable the form control.
     if (this.fieldConfig.config?.disabled) {
-      this.formControl.disable({emitEvent: false, onlySelf: true});
+      this.formControl.disable({ emitEvent: false, onlySelf: true });
     }
-    console.debug(`${this.logName}: created form control with model class '${this.fieldConfig?.class}' and initial value: ${JSON.stringify(this.initValue)}.`);
+    console.debug(
+      `${this.logName}: created form control with model class '${this.fieldConfig?.class}' and initial value: ${JSON.stringify(this.initValue)}.`
+    );
   }
 
   protected postCreateGetInitValue(): ValueType | undefined {
@@ -113,15 +116,17 @@ export class FormFieldModel<ValueType> extends FormModel<ValueType, FieldModelDe
     if (this.formControl && 'controls' in this.formControl) {
       const controls = this.formControl.controls;
       const guessedTypeControls = guessType(controls);
-      if (guessedTypeControls === "array" && (controls as any[]).length === 0) {
+      if (guessedTypeControls === 'array' && (controls as any[]).length === 0) {
         console.warn(`${this.logName}: FormArray has no controls so not setting value`, {
-          formControl: this.formControl, value
+          formControl: this.formControl,
+          value,
         });
         return;
       }
-      if (guessedTypeControls === "object" && Object.keys(controls as object).length === 0) {
+      if (guessedTypeControls === 'object' && Object.keys(controls as object).length === 0) {
         console.warn(`${this.logName}: FormGroup has no controls so not setting value`, {
-          formControl: this.formControl, value
+          formControl: this.formControl,
+          value,
         });
         return;
       }
@@ -179,7 +184,9 @@ export class FormFieldModel<ValueType> extends FormModel<ValueType, FieldModelDe
     const configState = this.fieldConfig.config?.disabled ?? false;
     const formControlState = this.formControl?.disabled ?? false;
     if (configState !== formControlState) {
-      console.warn(`${this.logName}: config disabled value '${configState}' does not match form control disabled value '${formControlState}'.`);
+      console.warn(
+        `${this.logName}: config disabled value '${configState}' does not match form control disabled value '${formControlState}'.`
+      );
     }
 
     // If a form control event is emitted, as part of handling the event the config disabled state might be checked.
@@ -195,6 +202,3 @@ export class FormFieldModel<ValueType> extends FormModel<ValueType, FieldModelDe
     }
   }
 }
-
-
-

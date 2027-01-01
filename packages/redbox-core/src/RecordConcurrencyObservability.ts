@@ -9,7 +9,7 @@ import {
   type RecordSaveOutcome,
   type RecordSavePhase,
 } from '@researchdatabox/sails-ng-common';
-import type { RecordSaveOperation, RecordSaveRouteFamily } from './RecordSaveResponse';
+import type { RecordSaveOperation, RecordSaveRouteFamily } from './RecordSaveResponse.js';
 
 export type RecordConcurrencyEventKind = 'save-outcome' | 'internal-retry' | 'lifecycle-recovery';
 export type RecordConcurrencyPreconditionResult = 'not-applicable' | 'missing' | 'matching' | 'stale';
@@ -131,7 +131,7 @@ export function recordConcurrencyMetricLabels(event: RecordConcurrencyEvent): At
  */
 export function emitRecordConcurrencyEvent(
   event: RecordConcurrencyEvent,
-  logger: Pick<Console, 'info' | 'warn'> = sails.log
+  logger: Pick<Console, 'info' | 'warn'> = console
 ): Readonly<SafeRecordConcurrencyEvent> {
   const expectedRevision = boundedRevision(event.expectedRevision);
   const currentRevision = boundedRevision(event.currentRevision);

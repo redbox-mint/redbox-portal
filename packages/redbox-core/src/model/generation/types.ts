@@ -170,7 +170,7 @@ export interface GenerationProviderAdapter {
   getCapabilities(deployment: GenerationDeploymentConfig): Promise<GenerationProviderCapabilities>;
   healthCheck(
     connection: GenerationProviderConnectionContext,
-    deployment?: GenerationDeploymentConfig,
+    deployment?: GenerationDeploymentConfig
   ): Promise<GenerationProviderHealth>;
   invoke(input: GenerationProviderRequest, signal: AbortSignal): Promise<GenerationProviderResponse>;
 }

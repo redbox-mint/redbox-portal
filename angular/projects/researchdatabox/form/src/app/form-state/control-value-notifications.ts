@@ -53,7 +53,8 @@ export async function withExpressionValueNotifications(
 ): Promise<void> {
   // A fresh object identifies this write's changes after the setter awaits.
   const options: ControlSetValueOptions = {
-    emitEvent: true, onlySelf: true,
+    emitEvent: true,
+    onlySelf: true,
     ...(cause.isCurrent ? { isCurrent: cause.isCurrent } : {}),
   };
   const pending = expressionWrites.get(control) ?? { writers: 0, refreshed: false };

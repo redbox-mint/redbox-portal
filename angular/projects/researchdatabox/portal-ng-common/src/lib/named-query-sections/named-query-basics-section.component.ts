@@ -14,8 +14,15 @@ import { I18NextPipe } from '../i18next.pipe';
     </header>
     <div class="rb-admin-form-section-body rb-admin-form-grid">
       <div class="rb-admin-field">
-        <rb-named-query-name id="nq-graphql-name-field" [id]="'nq-graphql-name'" [name]="name" [isNew]="isNew" [disabled]="disabled" [attempted]="attempted"
-          (nameChange)="nameChange.emit($event)"></rb-named-query-name>
+        <rb-named-query-name
+          id="nq-graphql-name-field"
+          [id]="'nq-graphql-name'"
+          [name]="name"
+          [isNew]="isNew"
+          [disabled]="disabled"
+          [attempted]="attempted"
+          (nameChange)="nameChange.emit($event)"
+        ></rb-named-query-name>
       </div>
       <label class="rb-admin-field"
         >{{ 'nq-section-used-for' | i18next }}

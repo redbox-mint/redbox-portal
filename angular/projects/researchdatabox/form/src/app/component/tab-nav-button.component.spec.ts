@@ -112,8 +112,12 @@ describe('TabNavButtonComponent', () => {
     fixture.detectChanges();
 
     expect(mainTab.selectedTabId).toBe('tab1');
-    const tab1Wrapper = mainTab.wrapperRefs.find((ref) => ref.instance.formFieldCompMapEntry?.compConfigJson?.name === 'tab1');
-    const tab2Wrapper = mainTab.wrapperRefs.find((ref) => ref.instance.formFieldCompMapEntry?.compConfigJson?.name === 'tab2');
+    const tab1Wrapper = mainTab.wrapperRefs.find(
+      ref => ref.instance.formFieldCompMapEntry?.compConfigJson?.name === 'tab1'
+    );
+    const tab2Wrapper = mainTab.wrapperRefs.find(
+      ref => ref.instance.formFieldCompMapEntry?.compConfigJson?.name === 'tab2'
+    );
     expect(`${tab1Wrapper?.instance.hostBindingCssClasses || ''}`).toContain('active');
     expect(`${tab2Wrapper?.instance.hostBindingCssClasses || ''}`).not.toContain('active');
   });

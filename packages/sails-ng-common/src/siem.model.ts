@@ -1,12 +1,7 @@
 export type SiemAdapterType = 'splunk-hec-json' | 'otel-otlp-logs' | 'syslog-rfc5424-json' | 'cef' | 'leef';
 
 export type SiemEventCategory =
-  | 'authentication'
-  | 'authorization'
-  | 'userManagement'
-  | 'recordLifecycle'
-  | 'integrationAudit'
-  | 'attachmentAccess';
+  'authentication' | 'authorization' | 'userManagement' | 'recordLifecycle' | 'integrationAudit' | 'attachmentAccess';
 
 export type SiemSeverity = 'info' | 'warning' | 'error' | 'critical';
 

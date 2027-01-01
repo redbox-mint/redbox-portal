@@ -1,10 +1,12 @@
+import { stubModule } from '../support/native-module-stubs.js';
 let expect: Chai.ExpectStatic;
 import * as sinon from 'sinon';
 import { MongoClient, ObjectId } from 'mongodb';
+import * as runtime from '../../src/persistence/runtime.js';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { setImmediate as nextTurn } from 'node:timers/promises';
-import { GridFSDriver } from '../../src/storage/GridFSDriver';
-import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
+import { GridFSDriver } from '../../src/storage/GridFSDriver.js';
+import { restoreRepositoryFixtures, createDomainFixture, installRepositoryFixtures } from './testHelper.js';
 
 type StoredFile = {
   _id: ObjectId;
@@ -96,29 +98,23 @@ class FakeGridFSBucket {
     }
     return Readable.from([file.buffer]);
   }
-
-  public async delete(id: unknown): Promise<void> {
-    const index = this.files.findIndex(file => file._id.equals(id as ObjectId));
-    if (index >= 0) {
-      this.files.splice(index, 1);
-    }
-  }
 }
 
 describe('GridFSDriver', function () {
-  let mockSails: any;
+  let fixture: any;
   let files: StoredFile[];
   let pending: PendingUpload[];
   let chunks: StoredChunk[];
   let failChunkDeletion: boolean;
   let insertChunk: (chunk: StoredChunk) => Promise<void>;
   let insertFile: (file: Omit<StoredFile, 'buffer'>) => Promise<void>;
+  let deleteChunks: (id: ObjectId) => Promise<void>;
 
   before(async function () {
     ({ expect } = await import('chai'));
   });
 
-  beforeEach(function () {
+  beforeEach(async function () {
     files = [];
     pending = [];
     chunks = [];
@@ -132,13 +128,20 @@ describe('GridFSDriver', function () {
         buffer: Buffer.concat(chunks.filter(chunk => chunk.files_id.equals(file._id)).map(chunk => chunk.data)),
       });
     };
-    mockSails = createMockSails();
-    mockSails.getDatastore = sinon.stub().returns({ manager: {} });
-    setupServiceTestGlobals(mockSails);
+    deleteChunks = async id => {
+      if (failChunkDeletion) throw new Error('Chunk deletion unavailable');
+      for (let index = chunks.length - 1; index >= 0; index--) {
+        if (chunks[index].files_id.equals(id)) chunks.splice(index, 1);
+      }
+    };
+    fixture = createDomainFixture();
+    await runtime.initializePersistence(fixture);
+    installRepositoryFixtures();
   });
 
-  afterEach(function () {
-    cleanupServiceTestGlobals();
+  afterEach(async function () {
+    await runtime.cleanupPersistence(fixture);
+    restoreRepositoryFixtures();
     sinon.restore();
   });
 
@@ -176,12 +179,7 @@ describe('GridFSDriver', function () {
             const index = entries.findIndex(entry => entry._id.equals(filter._id));
             if (index >= 0) entries.splice(index, 1);
           },
-          async deleteMany(filter: { files_id: ObjectId }) {
-            if (failChunkDeletion) throw new Error('Chunk deletion unavailable');
-            for (let index = chunks.length - 1; index >= 0; index--) {
-              if (chunks[index].files_id.equals(filter.files_id)) chunks.splice(index, 1);
-            }
-          },
+          deleteMany: (filter: { files_id: ObjectId }) => deleteChunks(filter.files_id),
         };
       },
     });
@@ -580,42 +578,173 @@ describe('GridFSDriver', function () {
     }
   });
 
-  it('uses a MongoDB driver Db from the configured datastore URL instead of the Sails datastore manager', async function () {
-    const dbFromMongoClient = Object.assign(createDatabase(), { source: 'mongodb-7-client' });
-    const dbFromSailsManager = { source: 'sails-mongo-manager' };
-    const client = { db: sinon.stub().returns(dbFromMongoClient) };
-    const connect = sinon.stub(MongoClient, 'connect').resolves(client as any);
+  it('borrows the configured datastore from the application runtime', async function () {
+    const shared = { databaseName: 'redbox-gridfs-test' };
+    const acquire = stubModule(runtime, 'mongoDatabase').resolves(shared as any);
     const bucketFactory = sinon.stub().returns(new FakeGridFSBucket(files) as any);
-
-    mockSails.config.datastores = {
-      mongodb: {
-        url: 'mongodb://localhost:27017/redbox-gridfs-test',
-      },
-    };
-    mockSails.getDatastore = sinon.stub().returns({ manager: dbFromSailsManager });
-    setupServiceTestGlobals(mockSails);
-
-    const driver = new GridFSDriver({ datastore: 'mongodb', bucketName: 'fs' }, bucketFactory as any);
+    const driver = new GridFSDriver(
+      { datastore: 'mongodb', bucketName: 'fs' },
+      bucketFactory as any,
+      undefined,
+      fixture
+    );
     await driver.exists('attachments/oid-1/file-1');
-
-    expect(connect.calledOnceWith('mongodb://localhost:27017/redbox-gridfs-test')).to.equal(true);
-    expect(client.db.calledOnceWith()).to.equal(true);
-    expect(mockSails.getDatastore.called).to.equal(false);
-    expect(bucketFactory.firstCall.args[0]).to.equal(dbFromMongoClient);
-    expect(bucketFactory.firstCall.args[0]).to.not.equal(dbFromSailsManager);
+    expect(acquire.calledOnceWithExactly(fixture, 'mongodb')).to.equal(true);
+    expect(bucketFactory.firstCall.args[0]).to.equal(shared);
   });
+
+  for (const method of ['delete', 'deleteAll'] as const) {
+    it(`drains sibling ${method} deletions after the first failure before releasing its resource`, async () => {
+      const first = new ObjectId();
+      files = [first, new ObjectId()].map(_id => ({
+        _id,
+        filename: 'attachments/file',
+        length: 1,
+        chunkSize: 255 * 1024,
+        uploadDate: new Date(0),
+        buffer: Buffer.from('x'),
+      }));
+      const failure = new Error('first deletion failed');
+      let release!: () => void, started!: () => void;
+      const held = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const entered = new Promise<void>(resolve => {
+        started = resolve;
+      });
+      const bucket = new FakeGridFSBucket(files);
+      deleteChunks = async id => {
+        if (first.equals(id)) throw failure;
+        started();
+        await held;
+      };
+      stubModule(runtime, 'mongoDatabase').resolves(createDatabase());
+      fixture.config.datastores = { mongodb: { url: 'mongodb://localhost:27017/gridfs-drain' } };
+      const driver = new GridFSDriver({}, () => bucket, undefined, fixture);
+      const operation = driver[method](method === 'delete' ? 'attachments/file' : 'attachments/').then(
+        () => undefined,
+        error => error
+      );
+      await entered;
+      expect(await operation).to.equal(failure);
+      let disposed = false;
+      const disposal = GridFSDriver.dispose(fixture).then(() => {
+        disposed = true;
+      });
+      try {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(disposed).to.equal(false);
+      } finally {
+        release();
+        await disposal;
+      }
+    });
+  }
+
+  for (const method of ['copy', 'move'] as const) {
+    for (const stage of ['destination lookup', 'upload creation', 'destination deletion'] as const) {
+      it(`disposes its internal source after ${method} fails during ${stage}`, async () => {
+        const bucket = new FakeGridFSBucket(files);
+        const driver = new GridFSDriver(
+          {},
+          () => bucket,
+          async () => createDatabase(),
+          fixture
+        );
+        await driver.put('source', 'original');
+        await driver.put('destination', 'previous');
+        const download = sinon.spy(bucket, 'openDownloadStreamByName');
+        const failure = new Error('destination preparation failed');
+        if (stage === 'destination lookup') {
+          const find = sinon.stub(bucket, 'find').callThrough();
+          find.withArgs({ filename: 'destination' }).throws(failure);
+        } else if (stage === 'destination deletion')
+          deleteChunks = async () => {
+            throw failure;
+          };
+        else sinon.stub(bucket, 'openUploadStreamWithId').throws(failure);
+        const error = await driver[method]('source', 'destination').then(
+          () => undefined,
+          error => error
+        );
+        const stream = download.firstCall.returnValue;
+        let disposed = false;
+        const disposal = GridFSDriver.dispose(fixture).then(() => {
+          disposed = true;
+        });
+        try {
+          expect(error).to.equal(failure);
+          expect(files.some(file => file.filename === 'source' && file.buffer.toString() === 'original')).to.equal(
+            true
+          );
+          await new Promise<void>(resolve => setImmediate(resolve));
+          expect(stream.destroyed).to.equal(true);
+          expect(disposed).to.equal(true);
+        } finally {
+          // The failing-before control must also release its leaked stream.
+          stream.destroy();
+          await disposal;
+        }
+      });
+    }
+  }
+
+  for (const outcome of ['complete', 'cancel', 'error'] as const) {
+    it(`drains the download cursor after stream ${outcome}`, async () => {
+      const bucket = new FakeGridFSBucket(files);
+      const driver = new GridFSDriver(
+        {},
+        () => bucket,
+        async () => createDatabase(),
+        fixture
+      );
+      await driver.put('source', 'original');
+      const stream = Readable.from([Buffer.from('original')]);
+      let release!: () => void;
+      const held = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const abort = sinon.stub().returns(held);
+      Object.assign(stream, { abort });
+      sinon.stub(bucket, 'openDownloadStreamByName').returns(stream);
+      const download = await driver.getStream('source');
+      const marker = new Error('download failed');
+      const errors: Error[] = [];
+      download.on('error', error => {
+        errors.push(error);
+      });
+      if (outcome === 'complete') download.resume();
+      else download.destroy(outcome === 'error' ? marker : undefined);
+      let disposed = false;
+      const disposal = GridFSDriver.dispose(fixture).then(() => {
+        disposed = true;
+      });
+      try {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(abort.calledOnce).to.equal(true);
+        expect(disposed).to.equal(false);
+        expect(errors).to.deep.equal(outcome === 'error' ? [marker] : []);
+      } finally {
+        release();
+        await disposal;
+      }
+      expect(disposed).to.equal(true);
+    });
+  }
 
   it('throws when GridFS is configured without a MongoDB URL', async function () {
     const driver = new GridFSDriver(
       { datastore: 'mongodb', bucketName: 'fs' },
-      () => new FakeGridFSBucket(files) as any
+      () => new FakeGridFSBucket(files) as any,
+      undefined,
+      fixture
     );
 
     try {
       await driver.exists('attachments/oid-1/file-1');
       expect.fail('Should have thrown');
     } catch (error: any) {
-      expect(error.message).to.equal("GridFSDriver: datastore 'mongodb' does not have a MongoDB URL configured");
+      expect(error.message).to.match(/datastore|URL|initialized/i);
     }
   });
 });

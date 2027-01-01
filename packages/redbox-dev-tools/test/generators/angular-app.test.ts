@@ -1,10 +1,12 @@
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
 const { expect } = require('chai');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const loadTs = require('../support/load-ts.cjs');
-const angularAppGeneratorModule = loadTs(module, '../../src/generators/angular-app');
-const pathsModule = loadTs(module, '../../src/utils/paths');
+const angularAppGeneratorModule = require('../../src/generators/angular-app');
+const pathsModule = require('../../src/utils/paths');
 
 describe('AngularAppGenerator', () => {
   let tempRoot: string;
@@ -27,16 +29,6 @@ describe('AngularAppGenerator', () => {
         version: 1,
         projects: {},
       })
-    );
-
-    // Create mock routes.config.ts
-    fs.writeFileSync(
-      path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'),
-      `
-export const routes: any = {
-    '/': 'RenderViewController.render',
-};
-`
     );
 
     // Create mock auth.config.ts
@@ -74,8 +66,12 @@ export const auth: any = {
     expect(fs.existsSync(path.join(projectPath, 'src', 'main.ts'))).to.be.true;
     expect(fs.existsSync(path.join(projectPath, 'src', 'app', 'test-app.module.ts'))).to.be.true;
     expect(fs.existsSync(path.join(projectPath, 'src', 'app', 'test-app.component.ts'))).to.be.true;
-    expect(fs.readFileSync(path.join(projectPath, 'src', 'app', 'test-app.component.ts'), 'utf-8')).to.contain('changeDetection: ChangeDetectionStrategy.OnPush');
-    expect(fs.readFileSync(path.join(projectPath, 'src', 'main.ts'), 'utf-8')).to.contain('platformBrowser().bootstrapModule');
+    expect(fs.readFileSync(path.join(projectPath, 'src', 'app', 'test-app.component.ts'), 'utf-8')).to.contain(
+      'changeDetection: ChangeDetectionStrategy.OnPush'
+    );
+    expect(fs.readFileSync(path.join(projectPath, 'src', 'main.ts'), 'utf-8')).to.contain(
+      'platformBrowser().bootstrapModule'
+    );
 
     // Check angular.json
     const angularJson = JSON.parse(fs.readFileSync(path.join(angularRoot, 'angular.json'), 'utf-8'));
@@ -93,11 +89,20 @@ export const auth: any = {
     expect(viewContent).to.contain('<test-app');
     expect(viewContent).not.to.contain('/browser/polyfills');
     expect(viewContent).to.contain('/browser/main');
+    expect(viewContent).to.contain('page.bundleHash');
+    expect(viewContent).to.contain('page.t');
+    expect(viewContent).not.to.match(/BrandingService|TranslationService|CacheService/);
 
     // Check routes
-    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'routes.config.ts'), 'utf-8');
-    expect(routesContent).to.contain("'/:branding/:portal/admin/test-app'");
-    expect(routesContent).to.contain("'view': 'admin/testView'");
+    const routesContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'extensionRoutes.ts'), 'utf-8');
+    expect(routesContent).to.contain('path: "/:branding/:portal/admin/test-app"');
+    expect(routesContent).to.contain('controller: "TestAppPageController"');
+
+    expect(routesContent).to.contain('action: "adminTestView"');
+    const controller = fs.readFileSync(path.join(coreTypesRoot, 'src/controllers/TestAppPageController.ts'), 'utf8');
+    expect(controller).to.contain('this.input.render(request, reply,');
+    expect(controller).to.contain('"admin/testView"');
+    expect(controller).not.to.contain('admin-testView');
 
     // Check auth
     const authContent = fs.readFileSync(path.join(coreTypesRoot, 'src', 'config', 'auth.config.ts'), 'utf-8');

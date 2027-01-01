@@ -9,7 +9,7 @@ import {
   type NamedQueryDescription,
   type ReportConfigDto,
 } from '@researchdatabox/sails-ng-common';
-import * as _ from 'lodash';
+import _ from 'lodash';
 
 export const reportDiagnostic = (
   code: string,
@@ -54,8 +54,13 @@ export function reportStructure(config: unknown): EditorDiagnostic[] {
         if (format != null && !['text', 'date', 'datetime'].includes(format))
           error(`${key}.${i}.format`, 'report-ux-invalid-format');
         const labels: unknown = _.get(item, 'valueLabels');
-        if (labels != null && (!Array.isArray(labels) || labels.some(choice =>
-          !_.isPlainObject(choice) || typeof choice.value !== 'string' || typeof choice.label !== 'string')))
+        if (
+          labels != null &&
+          (!Array.isArray(labels) ||
+            labels.some(
+              choice => !_.isPlainObject(choice) || typeof choice.value !== 'string' || typeof choice.label !== 'string'
+            ))
+        )
           error(`${key}.${i}.valueLabels`, 'report-ux-invalid-labels');
         for (const name of ['label', 'property'])
           if (typeof _.get(item, name) !== 'string' || !_.get(item, name))
@@ -91,7 +96,8 @@ function missing(path: string[], fields: ContextSchemaField[], complete: boolean
   }
   path = indexed;
   if (candidates.some(candidate => equal(candidate.path, path))) return false;
-  for (let length = path.length - 1; length > 0; length--) {
+  const longest = candidates.reduce((length, candidate) => Math.max(length, candidate.path.length), 0);
+  for (let length = Math.min(path.length - 1, longest); length > 0; length--) {
     const parent = candidates.find(candidate => equal(candidate.path, path.slice(0, length)));
     if (!parent) continue;
     if (parent.field.type.includes('unknown')) return false;
@@ -224,34 +230,34 @@ export function reportBindingAdvice(
   mapped: boolean
 ): EditorDiagnostic[] {
   const diagnostics: EditorDiagnostic[] = [];
+  const binding = (key: string, field: string, date: boolean) => {
+    const parameter = description.parameters.find(candidate => candidate.key === key);
+    if (!parameter)
+      diagnostics.push(
+        reportDiagnostic(
+          'UNKNOWN_QUERY_PARAMETER',
+          field,
+          'Select a query parameter key, not its record path. This key is absent from the selected saved query.'
+        )
+      );
+    else if (date && !['date', 'string', 'unknown'].includes(parameter.type))
+      diagnostics.push(
+        reportDiagnostic(
+          'INCOMPATIBLE_DATE_PARAMETER',
+          field,
+          'Date filters supply ISO timestamp strings; this query parameter expects another value type.'
+        )
+      );
+    else if (date && parameter.type === 'date' && parameter.format === 'days' && parameter.queryType)
+      diagnostics.push(
+        reportDiagnostic(
+          'INCOMPATIBLE_DATE_PARAMETER',
+          field,
+          'This query parameter expects a number of days; the report date filter supplies an ISO timestamp.'
+        )
+      );
+  };
   config.filter.forEach((filter, i) => {
-    const binding = (key: string, field: string, date: boolean) => {
-      const parameter = description.parameters.find(parameter => parameter.key === key);
-      if (!parameter)
-        diagnostics.push(
-          reportDiagnostic(
-            'UNKNOWN_QUERY_PARAMETER',
-            field,
-            'Select a query parameter key, not its record path. This key is absent from the selected saved query.'
-          )
-        );
-      else if (date && !['date', 'string', 'unknown'].includes(parameter.type))
-        diagnostics.push(
-          reportDiagnostic(
-            'INCOMPATIBLE_DATE_PARAMETER',
-            field,
-            'Date filters supply ISO timestamp strings; this query parameter expects another value type.'
-          )
-        );
-      else if (date && parameter.type === 'date' && parameter.format === 'days' && parameter.queryType)
-        diagnostics.push(
-          reportDiagnostic(
-            'INCOMPATIBLE_DATE_PARAMETER',
-            field,
-            'This query parameter expects a number of days; the report date filter supplies an ISO timestamp.'
-          )
-        );
-    };
     if (filter.type === 'text') binding(filter.paramName, `filter.${i}.paramName`, false);
     if (filter.type === 'date-range')
       for (const key of ['fromProperty', 'toProperty'] as const)
@@ -295,22 +301,25 @@ export function reportBindingAdvice(
     for (const [key, adapter] of [
       ['template', reportDisplayTemplateFields],
       ['exportTemplate', reportCsvTemplateFields],
-    ] as const)
+    ] as const) {
+      const source = column[key];
+      if (!source) continue;
       diagnostics.push(
         ...reportTemplateAdvice(
-          column[key] ?? '',
-          adapter(fields, column.property, !!column.multivalue),
+          source,
+          adapter(fields, column.property, !!column.multivalue && (key === 'template' || !column.format)),
           `columns.${i}.${key}`,
           completeness === 'complete',
           mapped
         )
       );
+    }
     // The display template is also the CSV fallback, with a different val contract.
     if (!column.exportTemplate && column.template)
       diagnostics.push(
         ...reportTemplateAdvice(
           column.template,
-          reportCsvTemplateFields(fields, column.property, !!column.multivalue),
+          reportCsvTemplateFields(fields, column.property, !!column.multivalue && !column.format),
           `columns.${i}.template`,
           completeness === 'complete',
           mapped

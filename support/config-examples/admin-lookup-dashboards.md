@@ -7,11 +7,10 @@ Other users keep the ordinary dashboard and existing access rules.
 
 Record-type `dashboard.showAdd` and `dashboard.showImport` are independent boolean
 options. Omit either option to retain its default. Party defaults to both actions
-on; Activity and Funding have neither action because no Add or Import action is configured for them. Setting either option to true does not create an action or grant access. The existing Party CSV import and record routes retain
+on. Activity and Funding have neither action because no Add or Import action is configured for them. Setting either option to true does not create an action or grant access. The existing Party CSV import and record routes retain
 their authorization. With Import off, `?import=csv` displays the record list.
 
-An institutional hook can merge the following into its existing record-type configuration,
-using its normal `registerRedboxConfig()` registration:
+Merge this example into the existing Party record type in the v6 record type configuration.
 
 ```typescript
 // Inside the hook's existing recordtype config:
@@ -26,16 +25,16 @@ party: {
 ```
 
 Preserve the hook's other Party settings when merging this fragment. Brand-specific
-record-type overrides can use the same dashboard options; rendering reads the
+record-type overrides can use the same dashboard options. Rendering reads the
 persisted record type for the request's brand. Apply hook config changes through
 the normal record-type bootstrap/migration process on existing installations.
 No EJS override is needed. Setting
-only `showAdd: false` retains Import; setting only `showImport: false` retains Add.
+only `showAdd: false` retains Import. Setting only `showImport: false` retains Add.
 
 ## Configuring another record type
 
 The shared dashboard does not branch on record-type names. Core defaults live in
-`sails.config.adminDashboard`, keyed by record type; persisted record-type
+`adminDashboard`, keyed by record type. Persisted record-type
 `dashboard` settings override those defaults for the active brand. Hooks may
 register defaults through the normal config registration mechanism.
 
@@ -50,7 +49,7 @@ noun, an icon, a `recordLinkColumn`, text filters (`name`, `path`, optional `mod
 and a default sort (`variable`, `direction`). Omitted filters and sort settings use
 the existing dashboard configuration. Filter arrays replace inherited defaults. `textFilters: []` disables interactive
 text search while preserving configured base record filters. Admin text-filter
-overrides accept `name`, `path` and optional `mode`; they use the entered text
+overrides accept `name`, `path` and optional `mode`. they use the entered text
 literally and do not inherit workflow search templates. To use workflow filter
 templates, omit `presentation.textFilters` and configure the filters through the
 existing dashboard settings/template pipeline.
@@ -58,7 +57,7 @@ existing dashboard settings/template pipeline.
 An `importAction` selects a registered import component and supplies its label,
 path, back label and back path. The existing `party-csv-import` component retains
 its own Party CSV API handling. Implemented import components are registered
-with their supported record types; incompatible or unknown components are removed
+with their supported record types. Incompatible or unknown components are removed
 from effective dashboard options before rendering. Hooks cannot relabel a Party
 import as an import for another record type.
 

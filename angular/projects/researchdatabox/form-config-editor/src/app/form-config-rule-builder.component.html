@@ -1,0 +1,174 @@
+<div class="rules rule-fields" role="group" [attr.aria-labelledby]="idPrefix + 'heading'">
+  <h3 [id]="idPrefix + 'heading'" tabindex="-1">{{ title }} · {{ editor.arrangementLabel(node) }}</h3>
+  @if (!review && kind !== 'calculate') { <p>{{ sentence }}</p> }
+  @if (!review) {
+    @if (!lockOnly) {
+      <fieldset class="rule-condition-list">
+        <legend [class.fc-sr-only]="conditions.length === 1">{{ conditions.length > 1 ? 'All of these conditions' : kind === 'calculate' ? 'Calculation source' : 'Condition' }}</legend>
+        @for (condition of conditions; track condition; let i = $index) {
+          @let id = idPrefix + 'source-' + i;
+          <div class="rule-condition" [attr.role]="conditions.length > 1 ? 'group' : null"
+            [attr.aria-label]="conditions.length > 1 ? 'Condition ' + (i + 1) : null">
+            @let reason = condition.source ? unavailable(condition.source) : '';
+            <form-config-field-combobox [controlId]="id" label="Source field" [search]="sourceOptions"
+              [caption]="condition.source ? editor.arrangementLabel(condition.source) : ''"
+              [selected]="condition.source?.pointer ?? ''" [describedBy]="condition.missing || reason ? id + '-unavailable' : null"
+              (selectionChange)="selectSource(condition, $event)" />
+            @if (condition.missing) {
+              <p class="fc-muted" [id]="id + '-unavailable'">Source field missing: {{ condition.missing }}. Choose a source field.</p>
+            } @else if (reason) {
+              <p class="fc-muted" [id]="id + '-unavailable'">{{ reason }}</p>
+            }
+            @if (kind !== 'calculate') {
+              <div class="rule-grid">
+                <label [for]="idPrefix + 'comparison-' + i">Comparison
+                  <select [id]="idPrefix + 'comparison-' + i" [ngModel]="condition.comparison" (ngModelChange)="selectComparison(condition, $event)"
+                    [disabled]="!condition.source">
+                    @if (!condition.source) { <option value="is">Choose a source first</option> }
+                    @for (comparison of availableComparisons(condition); track comparison) {
+                      <option [value]="comparison">{{ comparisonLabels[comparison] }}</option>
+                    }
+                  </select>
+                </label>
+                @let status = choiceStatus(condition);
+                @let choices = answerChoices(condition);
+                @if (status !== 'loading' && condition.source && hasAnswer(condition)) {
+                  <label [for]="idPrefix + 'answer-' + i">Answer
+                    @if (choices.length && status !== 'literal') {
+                      <select [id]="idPrefix + 'answer-' + i" [ngModel]="condition.answer ?? null" (ngModelChange)="changeAnswer(condition, $event)">
+                        <option [ngValue]="null">Choose an answer</option>
+                        @for (choice of choices; track choice.code) {
+                          <option [ngValue]="choice.code" [disabled]="choice.disabled && choice.code !== condition.answer">{{ choice.label }}</option>
+                        }
+                      </select>
+                    } @else {
+                      <input [id]="idPrefix + 'answer-' + i" [type]="answerType(condition)"
+                        [value]="condition.answer ?? ''" (input)="changeAnswer(condition, $any($event.target).value)"
+                        [attr.aria-describedby]="status === 'literal' ? idPrefix + 'code-help-' + i : null">
+                    }
+                  </label>
+                } @else {
+                  <label [for]="idPrefix + 'answer-' + i">Answer
+                    <input [id]="idPrefix + 'answer-' + i" disabled
+                      [value]="status === 'loading' ? 'Loading choices' : condition.source ? 'No answer needed' : 'Choose a source first'">
+                  </label>
+                }
+              </div>
+              @if (usesTreeCodes(condition) && hasAnswer(condition)) {
+                <p class="fc-muted">This comparison matches the stored notation. Use Advanced for historical answers saved with a different key or code.</p>
+              }
+              @if (status === 'literal' && hasAnswer(condition)) {
+                <p [id]="idPrefix + 'code-help-' + i" class="fc-muted">Enter the stored code. ReDBox cannot verify the list of choices.</p>
+              }
+              @if (condition.comparison === 'is-not') {
+                <p class="fc-muted">This also matches a blank answer.</p>
+              }
+              @if (conditions.length > 1) {
+                <button type="button" [attr.aria-label]="'Remove condition ' + (i + 1)" (click)="removeCondition(i)">Remove condition</button>
+              }
+            }
+          </div>
+        }
+      </fieldset>
+    }
+    @if (kind === 'calculate') {
+      @if (!lockOnly) {
+        <label for="fc-builder-starter">Calculation
+          <select id="fc-builder-starter" [(ngModel)]="starter" (ngModelChange)="useStarter()" [disabled]="!conditions[0].source">
+            <option value="reference">Reference</option>
+            <option value="trim" [disabled]="!canTrim">Trim text</option>
+            <option value="custom">Custom formula</option>
+          </select>
+        </label>
+        @if (starter === 'custom') {
+          <label for="fc-builder-template">Calculation formula
+            <textarea #calculation id="fc-builder-template" rows="4" spellcheck="false" [ngModel]="template"
+              (ngModelChange)="editTemplate($event)" [attr.aria-invalid]="!!error || null"
+              [attr.aria-describedby]="error ? idPrefix + 'error' : null"></textarea>
+          </label>
+          <button type="button" (click)="insert(calculation)" [disabled]="!conditions[0].source || !!unavailable(conditions[0].source!)">Insert field token</button>
+        } @else if (conditions[0].source; as source) {
+          <p>Calculated from {{ editor.arrangementLabel(source) }}{{ starter === 'trim' ? ' (removes surrounding whitespace and collapses repeated internal spaces)' : '' }}.</p>
+        }
+      }
+      @if (mayDisable) {
+        <label class="rule-checkbox" for="fc-builder-disabled">
+          <input id="fc-builder-disabled" type="checkbox" [(ngModel)]="disabled" aria-describedby="fc-builder-disabled-help">
+          Disabled
+        </label>
+        <p id="fc-builder-disabled-help">Disable this calculated field. ReDBox fills it from other answers. Disabled values are left out when the record is saved.</p>
+      } @else if (template && !checking && !error) {
+        <p>ReDBox will make this field read-only. The calculation can replace an existing answer when the form opens or another answer changes.</p>
+        <label class="rule-checkbox" for="fc-builder-overwrite">
+          <input id="fc-builder-overwrite" type="checkbox" [(ngModel)]="overwriteReviewed"> I reviewed the calculated overwrite.
+        </label>
+      }
+      @if (checking) { <p role="status">Checking calculation…</p> }
+    } @else {
+      @if (conditions.length < 3) { <button type="button" (click)="addCondition()">Add condition</button> }
+      @if (advanced) {
+        <p class="fc-muted">All conditions must match. To match any of them, <a href="#fc-add-rule" (click)="$event.preventDefault(); useAdvanced()">use an Advanced rule</a>.</p>
+      }
+      @if (checkingProjection) { <p role="status">Checking rule availability…</p> }
+      @if (projectionReason) { <p class="fc-muted">{{ projectionReason }}</p> }
+      @if (!required && kind === 'read-only-when') {
+        <p class="fc-muted">This rule only applies in Edit. Answers are already read-only in View.</p>
+      } @else if (!required && sharedVersion && editOnly && valid) {
+        <p class="fc-muted">The rule uses an answer or display that is unavailable in View. In View this field keeps its usual visibility.</p>
+      }
+      @else if (!required && canApplyBoth) {
+        @if (!sharedVersion) {
+          <p>Apply in {{ mode === 'edit' ? 'Edit' : 'View' }} only updates {{ pairedWriteLocations[0] }}. Apply in Edit and View also updates {{ pairedWriteLocations[1] }}.</p>
+        } @else {
+          <p>Apply in Edit and View updates both modes of this field.</p>
+        }
+      }
+    }
+    <div class="rule-actions">
+      <button type="button" (click)="close(false)">Cancel</button>
+      @if (required || !sharedVersion || editOnly && valid) {
+        <button [id]="idPrefix + 'apply'" type="button" (click)="startApply(false)" [disabled]="!valid || checking || applying">{{ required ? 'Apply condition' : editOnly || canApplyBoth ? (mode === 'edit' ? 'Apply in Edit only' : 'Apply in View only') : 'Apply rule' }}</button>
+      }
+      @if (!required && canApplyBoth) {
+        <button id="fc-builder-apply-both" type="button" (click)="startApply(true)" [disabled]="!valid">Apply in Edit and View</button>
+      }
+      @if (!required && !valid && plans(false)[0].remove.length) {
+        <button id="fc-builder-inspect-writers" type="button" (click)="openReview(plans(false), false)">Review existing rules</button>
+      }
+    </div>
+  } @else {
+    <h3 id="fc-builder-review" tabindex="-1">Review existing rules</h3>
+    <p>{{ conflictingCount }} {{ conflictingCount === 1 ? 'existing rule already controls' : 'existing rules already control' }} {{ conflictAction }}.
+      Choose whether your new rule replaces {{ conflictingCount === 1 ? 'it' : 'them' }}.</p>
+    @for (group of review.groups; track group.node.pointer) {
+      @if (group.rows.length) {
+        <p><strong>{{ editor.visibilityLocation(group.node) }}</strong> ·
+          {{ review.both && review.groups.length === 1 ? 'Edit and View'
+            : (group.node === node ? mode : mode === 'edit' ? 'view' : 'edit') === 'edit' ? 'Edit' : 'View' }}</p>
+        <ol class="rule-list">
+          @for (row of group.rows; track row.index) {
+            @let summary = writerSummary(group.node, row);
+            <li [value]="row.index + 1">
+              <p>{{ summary.lead }}@if (summary.source) {<strong>{{ summary.source }}</strong>{{ summary.end }}}</p>
+              @for (name of row.names; track $index) { <p class="fc-muted rule-name">{{ name }}</p> }
+              <p class="rule-replacement-status">{{ row.remove ? 'Will be removed' : 'Will be updated' }}</p>
+            </li>
+          }
+        </ol>
+      }
+    }
+    @if (droppedConditions.length) {
+      <p class="fc-guidance">The replacement will no longer check {{ droppedConditions.join(' and ') }}.</p>
+    }
+    @let reason = reviewReason;
+    <div>
+      <div class="rule-actions">
+        <button type="button" (click)="cancelReview()">Leave rules as they are</button>
+        <button type="button" class="fc-destructive" (click)="confirmReview()" [disabled]="!!reason"
+          [attr.aria-describedby]="reason ? 'fc-builder-replace-reason' : null">Replace reviewed rules</button>
+      </div>
+      @if (reason) { <p id="fc-builder-replace-reason" class="fc-muted" role="status">{{ reason }}</p> }
+    </div>
+  }
+  @if (error) { <p [id]="idPrefix + 'error'" class="fc-error" role="alert">{{ error }}</p> }
+</div>

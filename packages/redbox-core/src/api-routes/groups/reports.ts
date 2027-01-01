@@ -1,5 +1,5 @@
-import { namedQueryExecutionResultSchema } from '../schemas/named-query';
-import { apiRoute } from '../route-factory';
+import { namedQueryExecutionResultSchema } from '../schemas/named-query.js';
+import { apiRoute } from '../route-factory.js';
 import {
   anyField,
   booleanField,
@@ -9,7 +9,7 @@ import {
   objectField,
   responseField,
   stringField,
-} from '../schemas/common';
+} from '../schemas/common.js';
 
 const badRequestResponse = responseField(apiErrorResponseSchema, 'Bad request');
 const internalServerErrorResponse = responseField(apiErrorResponseSchema, 'Internal server error');
@@ -52,7 +52,10 @@ export const executeNamedQueryRoute = apiRoute(
     description:
       'Supply additional query parameters using the names configured in the named query queryParams or GraphQL consumer bindings. Each filter value must be a scalar string, including empty strings. Objects and arrays are rejected. GraphQL requires authenticated caller context and a lookup-compatible first-page adapter: start must be zero, rows are capped at 25, exact total is null and pagination.hasNextPage is authoritative. Partial data, GraphQL errors and scan/time/size failures are errors. This endpoint remains a first-page interface; GraphQL reports and complete CSV use the dedicated report routes.',
     responses: {
-      200: responseField(namedQueryExecutionResultSchema, 'Source-specific named query results; GraphQL exact totals are unknown'),
+      200: responseField(
+        namedQueryExecutionResultSchema,
+        'Source-specific named query results; GraphQL exact totals are unknown'
+      ),
       400: badRequestResponse,
       401: responseField(apiErrorResponseSchema, 'Authenticated GraphQL execution context required'),
       413: responseField(apiErrorResponseSchema, 'GraphQL byte bound exceeded'),
@@ -229,7 +232,12 @@ const resultResponse = objectField(
   {
     records: arrayField(anyField()),
     total: numberField().nullable(),
-    pagination: objectField({ mode: stringField(), hasNextPage: booleanField(), nextCursor: stringField().nullable(), start: numberField() }),
+    pagination: objectField({
+      mode: stringField(),
+      hasNextPage: booleanField(),
+      nextCursor: stringField().nullable(),
+      start: numberField(),
+    }),
     pageNum: numberField(),
     recordsPerPage: numberField(),
     success: booleanField(),

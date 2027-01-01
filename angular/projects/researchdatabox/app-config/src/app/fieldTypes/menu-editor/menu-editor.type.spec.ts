@@ -6,11 +6,14 @@ import { MenuItem } from './menu-item.interface';
 
 describe('MenuEditorTypeComponent', () => {
   const translationService = {
-    t: (key: string) => ({
-      'menu-admin': 'Administration',
-      'menu-rolemgmt': 'Role management',
-      'menu-create-rdmp': 'Create a new RDMP'
-    } as Record<string, string>)[key] ?? key
+    t: (key: string) =>
+      (
+        ({
+          'menu-admin': 'Administration',
+          'menu-rolemgmt': 'Role management',
+          'menu-create-rdmp': 'Create a new RDMP',
+        }) as Record<string, string>
+      )[key] ?? key,
   } as unknown as TranslationService;
 
   const setup = (items: MenuItem[] = []) => {
@@ -22,7 +25,7 @@ describe('MenuEditorTypeComponent', () => {
     const itemsControl = new FormControl(items);
     const formGroup = new FormGroup({
       items: itemsControl,
-      showSearch: new FormControl(true)
+      showSearch: new FormControl(true),
     });
 
     Object.defineProperty(component, 'formControl', { value: itemsControl });
@@ -83,10 +86,8 @@ describe('MenuEditorTypeComponent', () => {
         labelKey: 'menu-home',
         href: '/',
         requiresAuth: true,
-        children: [
-          { id: 'child-1', labelKey: 'child', href: '/child' }
-        ]
-      }
+        children: [{ id: 'child-1', labelKey: 'child', href: '/child' }],
+      },
     ]);
 
     component.duplicateItem(0);
@@ -99,7 +100,7 @@ describe('MenuEditorTypeComponent', () => {
   it('moves items and updates expanded state', () => {
     const { component } = setup([
       { id: 'first', labelKey: 'first', href: '/' },
-      { id: 'second', labelKey: 'second', href: '/second' }
+      { id: 'second', labelKey: 'second', href: '/second' },
     ]);
 
     component.expandedItems = new Set([0]);
@@ -110,9 +111,7 @@ describe('MenuEditorTypeComponent', () => {
   });
 
   it('manages roles and child items', () => {
-    const { component } = setup([
-      { id: 'parent', labelKey: 'parent', href: '/', requiresAuth: true, children: [] }
-    ]);
+    const { component } = setup([{ id: 'parent', labelKey: 'parent', href: '/', requiresAuth: true, children: [] }]);
 
     component.toggleRole(0, 'Admin');
     expect(component.hasRole(0, 'Admin')).toBeTrue();
@@ -131,7 +130,7 @@ describe('MenuEditorTypeComponent', () => {
   it('filters authenticated and anonymous items for preview', () => {
     const { component } = setup([
       { id: 'auth', labelKey: 'auth', href: '/', requiresAuth: true },
-      { id: 'anon', labelKey: 'anon', href: '/home', requiresAuth: false, hideWhenAuth: true }
+      { id: 'anon', labelKey: 'anon', href: '/home', requiresAuth: false, hideWhenAuth: true },
     ]);
 
     const authItems = component.getAuthenticatedItems();
@@ -145,7 +144,7 @@ describe('MenuEditorTypeComponent', () => {
 
   it('enforces mutual exclusivity between requiresAuth and hideWhenAuth', () => {
     const { component } = setup([
-      { id: 'item-1', labelKey: 'test', href: '/', requiresAuth: true, hideWhenAuth: false }
+      { id: 'item-1', labelKey: 'test', href: '/', requiresAuth: true, hideWhenAuth: false },
     ]);
 
     // Set hideWhenAuth to true, requiresAuth should become false

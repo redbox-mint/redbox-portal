@@ -11,11 +11,22 @@ import {
 } from '@researchdatabox/sails-ng-common';
 import { FormFieldCompMapEntry, LoggerService } from '@researchdatabox/portal-ng-common';
 import { FormComponentEventBus } from '../events/form-component-event-bus.service';
-import { createFieldValueChangedEvent, FieldValueChangedEvent, FormComponentEvent, recordImportApplications } from '../events/form-component-event.types';
+import {
+  createFieldValueChangedEvent,
+  FieldValueChangedEvent,
+  FormComponentEvent,
+  recordImportApplications,
+} from '../events/form-component-event.types';
 import { applyExpressionTarget, ApplyExpressionTargetContext, ExpressionTargetHost } from '../apply-expression-target';
 import { BehaviourCompiledTemplateEvaluator } from './behaviour-compiled-template-evaluator';
 import { BehaviourPipelineContext } from './behaviour-processors';
-import { BehaviourFieldResolverContext, ResolvedField, resolveFieldByIdentity, resolveComponentByPointer, resolveFieldByPointer } from './behaviour-field-resolver';
+import {
+  BehaviourFieldResolverContext,
+  ResolvedField,
+  resolveFieldByIdentity,
+  resolveComponentByPointer,
+  resolveFieldByPointer,
+} from './behaviour-field-resolver';
 
 /**
  * Dependencies shared by action execution.
@@ -30,6 +41,8 @@ import { BehaviourFieldResolverContext, ResolvedField, resolveFieldByIdentity, r
  * per-action context object would be lost.
  */
 export interface BehaviourActionExecutionContext {
+  /** View keeps the loaded answers while still applying presentation settings. */
+  preserveAnswers?: boolean;
   behaviourIndex: number;
   behaviourChain: readonly number[];
   /** Expressions that caused the triggering event, carried into this behaviour's writes. */
@@ -72,9 +85,11 @@ export async function executeBehaviourAction(
   if (ctx.isActive?.() === false) return;
   switch (action.type) {
     case FormBehaviourActionType.SetValue:
+      if (ctx.preserveAnswers) return;
       await executeSetValueEntry(action.config, ACTION_CONFIG_KEY_PATH, undefined, pipelineContext, ctx);
       return;
     case FormBehaviourActionType.SetValues:
+      if (ctx.preserveAnswers) return;
       await executeSetValuesAction(action, pipelineContext, ctx);
       return;
     case FormBehaviourActionType.EmitEvent:
@@ -183,13 +198,15 @@ async function executeEmitEventAction(
       ...((pipelineContext.event as FormComponentEvent | undefined)?.isCurrent ? { isCurrent: ctx.isActive } : {}),
       ...(ctx.expressionChain ? { expressionChain: ctx.expressionChain } : {}),
       ...(recordImport ? { recordImport } : {}),
-      ...(fetchedMetadata ? {
-        [recordImportApplications]: {
-          changedSelection: ctx.recordImport === 'changed-selection',
-          pending: applications,
-          isCurrent: ctx.isActive,
-        },
-      } : {}),
+      ...(fetchedMetadata
+        ? {
+            [recordImportApplications]: {
+              changedSelection: ctx.recordImport === 'changed-selection',
+              pending: applications,
+              isCurrent: ctx.isActive,
+            },
+          }
+        : {}),
     })
   );
   // The event bus delivers synchronously, and expression consumers register before awaiting anything.
@@ -256,7 +273,11 @@ async function applyRunTemplateInstructions(
   pipelineContext: BehaviourPipelineContext,
   ctx: BehaviourActionExecutionContext
 ): Promise<void> {
-  const instructions = Array.isArray(result) ? result : typeof result === 'object' && result !== null ? [result] : undefined;
+  const instructions = Array.isArray(result)
+    ? result
+    : typeof result === 'object' && result !== null
+      ? [result]
+      : undefined;
   if (!instructions) {
     ctx.logger.warn('Behaviour action runTemplate: applyResults expected an instruction object or array.', {
       behaviourIndex: ctx.behaviourIndex,
@@ -270,9 +291,9 @@ async function applyRunTemplateInstructions(
   for (const [instructionIndex, candidate] of instructions.entries()) {
     if (ctx.isActive?.() === false) return;
     const instruction = (typeof candidate === 'object' && candidate !== null ? candidate : undefined) as
-      | FormBehaviourFieldAssignmentInstruction
-      | undefined;
+      FormBehaviourFieldAssignmentInstruction | undefined;
     const target = instruction?.target ?? FormExpressionsTargetModelValue;
+    if (ctx.preserveAnswers && target === FormExpressionsTargetModelValue) continue;
     const warnContext = {
       behaviourIndex: ctx.behaviourIndex,
       actionIndex: ctx.actionIndex,
@@ -306,7 +327,8 @@ async function applyRunTemplateInstructions(
     if (ctx.isActive?.() === false) return;
     if (target === FormExpressionsTargetModelValue) {
       const control = host.model?.formControl;
-      if (control && !ctx.fieldResolverContext.formComponent.isActiveRelatedDisplayControl?.(control)) control.markAsDirty();
+      if (control && !ctx.fieldResolverContext.formComponent.isActiveRelatedDisplayControl?.(control))
+        control.markAsDirty();
     }
   }
 }
@@ -376,19 +398,29 @@ async function applySingleUIProperty(
   pipelineContext: BehaviourPipelineContext,
   ctx: BehaviourActionExecutionContext
 ): Promise<void> {
+  if (ctx.preserveAnswers && entry.target === FormExpressionsTargetModelValue) return;
   let host: ExpressionTargetHost = {};
   if (entry.target !== FormExpressionsTargetValidationGroups) {
     const fieldPathKind = fieldPathConfig.fieldPathKind ?? FieldPathKind.ComponentJsonPointer;
     // UI-only targets do not require a FormControl. In particular Save and
     // Delete buttons have no model but still need workflow/context guards.
     let fieldPath = fieldPathConfig.fieldPath;
-    if (fieldPathKind === FieldPathKind.JSONata && fieldPathConfig.hasFieldPathTemplate && ctx.compiledTemplateEvaluator) {
+    if (
+      fieldPathKind === FieldPathKind.JSONata &&
+      fieldPathConfig.hasFieldPathTemplate &&
+      ctx.compiledTemplateEvaluator
+    ) {
       const evaluated = await ctx.compiledTemplateEvaluator.evaluate(
-        ctx.behaviourIndex, [ctx.listName, ctx.actionIndex, ...fieldPathKeyPath, 'fieldPath'], pipelineContext);
+        ctx.behaviourIndex,
+        [ctx.listName, ctx.actionIndex, ...fieldPathKeyPath, 'fieldPath'],
+        pipelineContext
+      );
       fieldPath = typeof evaluated === 'string' ? evaluated : undefined;
     }
-    const lockedEntry = fieldPathKind === FieldPathKind.Logical
-      ? ctx.getLogicalFieldEntry(ctx.listName, ctx.actionIndex, logicalEntryIndex) : undefined;
+    const lockedEntry =
+      fieldPathKind === FieldPathKind.Logical
+        ? ctx.getLogicalFieldEntry(ctx.listName, ctx.actionIndex, logicalEntryIndex)
+        : undefined;
     if (fieldPathKind === FieldPathKind.Logical) fieldPath = lockedEntry?.lineagePaths?.angularComponentsJsonPointer;
     const componentEntry = fieldPath ? resolveComponentByPointer(fieldPath, ctx.fieldResolverContext) : undefined;
     if (ctx.isActive?.() === false) return;
@@ -469,12 +501,15 @@ async function resolveActionValue(
     return pipelineContext.value;
   }
   if (entryConfig.valueTemplate !== undefined) {
-    ctx.logger.warn('Behaviour action valueTemplate: ignored raw template because hasValueTemplate is false; falling back to pipeline value.', {
-      behaviourIndex: ctx.behaviourIndex,
-      actionIndex: ctx.actionIndex,
-      listName: ctx.listName,
-      configKeyPath,
-    });
+    ctx.logger.warn(
+      'Behaviour action valueTemplate: ignored raw template because hasValueTemplate is false; falling back to pipeline value.',
+      {
+        behaviourIndex: ctx.behaviourIndex,
+        actionIndex: ctx.actionIndex,
+        listName: ctx.listName,
+        configKeyPath,
+      }
+    );
     return pipelineContext.value;
   }
   if (options?.allowLiteralValue && 'value' in entryConfig) {

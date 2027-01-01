@@ -4,12 +4,12 @@
  */
 
 export interface ActionDefinition {
-    service: string;
-    method: string;
+  service: string;
+  method: string;
 }
 
 export interface ActionConfig {
-    [actionName: string]: ActionDefinition;
+  [actionName: string]: ActionDefinition;
 }
 
 export const action: ActionConfig = {};

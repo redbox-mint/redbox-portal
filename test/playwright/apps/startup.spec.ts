@@ -4,8 +4,7 @@ import { useHttpConfigurationFallback } from '../helpers/configuration-fallback'
 import { applicationManifest } from '../coverage/applications';
 import { routeForEntry } from './_routes';
 
-// The generated tests cover the complete manifest: A01 A02 A03 A04 A05 A06
-// A07 A08 A09 A10 A11 A12 A13 A14 A15 A16 A17 A18 A19 A20 A21.
+// Generate both startup checks for every registered application.
 
 const anonymousEntries = applicationManifest.filter(entry => entry.persona === 'anonymous');
 const adminEntries = applicationManifest.filter(entry => entry.persona === 'admin');
@@ -61,13 +60,20 @@ async function assertDelayedStartup(
     const navigation = page.goto(route, { waitUntil: 'domcontentloaded' });
     await gate.waitForCapture();
     await revealCollapsedLogin(page, id);
-    await expect(page.locator(selectors[selectors.length - 1]).first(), `${id} final content must wait for configuration`).not.toBeVisible();
+    await expect(
+      page.locator(selectors[selectors.length - 1]).first(),
+      `${id} final content must wait for configuration`
+    ).not.toBeVisible();
     await gate.release();
     await navigation;
     for (const selector of selectors) await expect(page.locator(`${selector}:visible`).first()).toBeVisible();
     await assertZonelessAngular(page);
   } finally {
-    try { await gate.dispose(); } finally { await restoreSnapshot(); }
+    try {
+      await gate.dispose();
+    } finally {
+      await restoreSnapshot();
+    }
   }
 }
 

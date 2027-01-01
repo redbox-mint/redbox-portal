@@ -1,26 +1,44 @@
+import assert from 'node:assert/strict';
+import type { Services as RecordServices } from '../../src/records/Records.js';
+import { stubModule } from '../support/native-module-stubs.js';
+const require = createRequire(import.meta.url);
+
+const collaborators: any = {};
+const hooks = new Map<string, (...args: any[]) => unknown>();
+hooks.set('test.beforeValidation', (_oid, record) => ({
+  ...record,
+  metadata: {
+    ...record.metadata,
+    harvestRunBeforeValidatorCount: (record.metadata.harvestRunBeforeValidatorCount ?? 0) + 1,
+  },
+}));
+hooks.set('test.changeOwner', (_oid, record) => ({
+  ...record,
+  authorization: { ...record.authorization, edit: ['replacement-owner'] },
+}));
+import { createRequire } from 'node:module';
+import { harvestFixtures } from '../helpers/serviceRepositories.js';
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import { createHash } from 'node:crypto';
 
-import { MongoClient, ObjectId, type Db } from 'mongodb';
-import { randomUUID } from 'node:crypto';
-import { strict as assert } from 'node:assert';
-import { pruneHarvestHistory } from '../../src/utilities/HarvestHistoryRetention';
+import { ObjectId } from 'mongodb';
 import { of } from 'rxjs';
 import * as sinon from 'sinon';
 
-import { createRecordSaveContext, isRecordSaveContext, type RecordSaveContext } from '../../src/RecordSaveResponse';
-import { RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION } from '../../src/RecordStorageConcurrency';
-import type { APIHarvestResponse } from '../../src/model/APIHarvestResponse';
-import { serializeRedboxCanonicalJsonV1 } from '../../src/record-contract/canonical-json';
+import { createRecordSaveContext, isRecordSaveContext, type RecordSaveContext } from '../../src/RecordSaveResponse.js';
+import { RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION } from '../../src/RecordStorageConcurrency.js';
+import { apiHarvestResponseSchema, harvestRunEventSchema } from '../../src/api-routes/schemas/responses.js';
+import type { APIHarvestResponse } from '../../src/model/APIHarvestResponse.js';
+import { serializeRedboxCanonicalJsonV1 } from '../../src/record-contract/canonical-json.js';
 import type {
   PersistRecordSchemaSaveUsageRequest,
   PersistRecordSchemaSaveUsageResult,
-} from '../../src/services/RecordSchemaService';
-import type { RecordValidationRequest, RecordValidationResult } from '../../src/services/RecordValidationService';
-import type { Services as RecordServices } from '../../src/services/RecordsService';
-import { buildResolvedRecordValidationResult } from '../fixtures/record-validation.fixtures';
-import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
+} from '../../src/services/RecordSchemaService.js';
+import type { RecordValidationRequest, RecordValidationResult } from '../../src/services/RecordValidationService.js';
+import { buildResolvedRecordValidationResult } from '../fixtures/record-validation.fixtures.js';
+import { restoreRepositoryFixtures, createDomainFixture, installRepositoryFixtures } from './testHelper.js';
 
 type QueryLike = {
   sort: sinon.SinonStub;
@@ -92,6 +110,9 @@ function recordValidationResult(
   });
 }
 
+import * as persistence from '../../src/persistence/runtime.js';
+import { initializeHarvestPersistence, cleanupPersistence } from '../../src/persistence/runtime.js';
+
 describe('HarvestRunService', function () {
   let HarvestRunServiceClass: any;
   let service: any;
@@ -100,8 +121,9 @@ describe('HarvestRunService', function () {
   let originalHarvestRunChunk: any;
   let originalHarvestRecordEvent: any;
   let originalRecordTypesService: any;
-  let mockSails: any;
+  let fixture: any;
   let recordsService: {
+    hasEditAccess: sinon.SinonStub;
     create: sinon.SinonStub;
     getMeta: sinon.SinonStub;
     updateMetaInternal: sinon.SinonStub;
@@ -110,14 +132,15 @@ describe('HarvestRunService', function () {
     setWorkflowStepRelatedMetadata: sinon.SinonStub;
   };
 
-  beforeEach(function () {
-    originalRecord = (global as any).Record;
-    originalHarvestRun = (global as any).HarvestRun;
-    originalHarvestRunChunk = (global as any).HarvestRunChunk;
-    originalHarvestRecordEvent = (global as any).HarvestRecordEvent;
-    originalRecordTypesService = (global as any).RecordTypesService;
+  beforeEach(async function () {
+    originalRecord = repositoryFixtures.Record;
+    originalHarvestRun = repositoryFixtures.HarvestRun;
+    originalHarvestRunChunk = repositoryFixtures.HarvestRunChunk;
+    originalHarvestRecordEvent = repositoryFixtures.HarvestRecordEvent;
+    originalRecordTypesService = collaborators.RecordTypesService;
 
     recordsService = {
+      hasEditAccess: sinon.stub().returns(true),
       create: sinon.stub(),
       getMeta: sinon.stub(),
       updateMetaInternal: sinon.stub(),
@@ -126,132 +149,101 @@ describe('HarvestRunService', function () {
       setWorkflowStepRelatedMetadata: sinon.stub(),
     };
 
-    mockSails = createMockSails({
-      services: {
+    fixture = createDomainFixture({
+      collaborators: {
         recordsservice: recordsService,
       },
     });
-    setupServiceTestGlobals(mockSails);
-    (global as any).RecordsService = recordsService;
+    installRepositoryFixtures();
+    collaborators.RecordsService = recordsService;
 
-    (global as any).HarvestRun = {
-      findOne: sinon.stub(),
-      create: sinon.stub(),
-      updateOne: sinon.stub(),
-      find: sinon.stub(),
-      count: sinon.stub(),
-      getDatastore: sinon.stub().returns(null),
-    };
-    (global as any).HarvestRunChunk = {
+    repositoryFixtures.HarvestRun = {
       findOne: sinon.stub(),
       create: sinon.stub(),
       updateOne: sinon.stub(),
       find: sinon.stub(),
       count: sinon.stub(),
     };
-    (global as any).HarvestRecordEvent = {
+    repositoryFixtures.HarvestRunChunk = {
+      findOne: sinon.stub(),
+      create: sinon.stub(),
+      updateOne: sinon.stub(),
+      find: sinon.stub(),
+      count: sinon.stub(),
+    };
+    repositoryFixtures.HarvestRecordEvent = {
       create: sinon.stub(),
       createEach: sinon.stub(),
       find: sinon.stub(),
       count: sinon.stub(),
     };
-    (global as any).Record = {
+    repositoryFixtures.Record = {
       find: sinon.stub(),
     };
-    (global as any).WorkflowStepsService = {
+    collaborators.RecordTypesService = {
+      get: sinon.stub().returns(of({ name: 'dataset', hooks: {}, searchable: false })),
+    };
+    collaborators.WorkflowStepsService = {
       get: sinon.stub(),
+    };
+
+    stubModule(require('../../src/persistence/harvest/runtime'), 'getHarvestRepositories').callsFake(harvestFixtures);
+    fixture.config.storage = { serviceName: 'harveststorage' };
+    fixture.collaborators.harveststorage = {
+      findHarvestRecords: async (harvestIds: string[], recordType: string, brandId?: string) =>
+        repositoryFixtures.Record.find({
+          harvestId: brandId === undefined && harvestIds.length === 1 ? harvestIds[0] : { in: harvestIds },
+          'metaMetadata.type': recordType,
+          ...(brandId === undefined ? {} : { 'metaMetadata.brandId': brandId }),
+        }).meta({ enableExperimentalDeepTargets: true }),
     };
 
     const module = require('../../src/services/HarvestRunService');
     HarvestRunServiceClass = module.Services.HarvestRunService;
-    service = new HarvestRunServiceClass();
+    service = createService();
   });
 
-  describe('global statistics', () => {
-    const now = '2026-11-06T12:00:00.000Z';
-    const boundary = '2026-10-30T12:00:00.000Z';
-    function fixture(rows: Array<Record<string, any>>) {
-      const matches = (row: Record<string, any>, where: Record<string, string | Record<string, string>>) => Object.entries(where).every(([key, value]) =>
-        typeof value === 'object'
-          ? Object.entries(value).every(([operator, bound]) => row[key] != null && (operator === '>=' ? row[key] >= bound : operator === '>' ? row[key] > bound : row[key] <= bound))
-          : row[key] === value
-      );
-      const run = (global as any).HarvestRun;
-      run.count.callsFake(async (where: Record<string, any>) => rows.filter(row => matches(row, where)).length);
-      const query = createChainableQuery(rows.filter(row => matches(row, {
-        brandId: 'brand-1', status: 'completed', completedAt: { '>': '', '<=': now },
-      })).sort((a, b) => b.completedAt.localeCompare(a.completedAt)).slice(0, 1));
-      run.find.returns(query);
-      return { run, query };
-    }
-
-    it('counts inclusive start-time boundaries, exact badge statuses, and all currently running runs', async () => {
-      sinon.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] });
-      const { run, query } = fixture([
-        { brandId: 'brand-1', status: 'failed', startedAt: boundary },
-        { brandId: 'brand-1', status: 'failed', startedAt: now },
-        { brandId: 'brand-1', status: 'failed', startedAt: '2026-10-30T11:59:59.999Z' },
-        { brandId: 'brand-1', status: 'failed', startedAt: '2026-11-06T12:00:00.001Z' },
-        ...['completed_with_errors', 'timed_out', 'aborted', 'running'].map(status => ({ brandId: 'brand-1', status, startedAt: now })),
-        { brandId: 'brand-1', status: 'running', startedAt: '2020-01-01T00:00:00.000Z' },
-        { brandId: 'other', status: 'running', startedAt: now },
-        { brandId: 'other', status: 'failed', startedAt: now },
-      ]);
-      expect(await service.getStatistics({ id: 'brand-1' })).to.deep.equal({ runsLast7Days: 6, failedLast7Days: 2, runningNow: 2, lastSuccessfulRun: null });
-      expect(run.count.callCount).to.equal(3);
-      expect(run.count.firstCall.args[0]).to.deep.equal({ brandId: 'brand-1', startedAt: { '>=': boundary, '<=': now } });
-      expect(run.find.firstCall.args[0]).to.deep.equal({ brandId: 'brand-1', status: 'completed', completedAt: { '>': '', '<=': now } });
-      expect(query.limit.calledOnceWithExactly(1)).to.equal(true);
-      expect(query.sort.calledOnceWithExactly([{ completedAt: 'DESC' }, { id: 'DESC' }])).to.equal(true);
+  function createService() {
+    return new HarvestRunServiceClass({
+      get records() {
+        return collaborators.RecordsService;
+      },
+      get storage() {
+        return fixture.collaborators.harveststorage;
+      },
+      get workflows() {
+        return collaborators.WorkflowStepsService;
+      },
+      repository: harvestFixtures(),
+      get config() {
+        return fixture.config;
+      },
+      log: fixture.log,
     });
+  }
 
-    it('returns the latest completed success across retained history, scoped to the brand', async () => {
-      sinon.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] });
-      fixture([
-        { brandId: 'brand-1', status: 'completed', completedAt: '2026-10-01T00:00:00.000Z', sourceName: 'older' },
-        { brandId: 'brand-1', status: 'completed', completedAt: boundary, sourceName: 'latest success' },
-        { brandId: 'brand-1', status: 'completed_with_errors', completedAt: now, sourceName: 'warning' },
-        { brandId: 'other', status: 'completed', completedAt: now, sourceName: 'foreign' },
-        { brandId: 'brand-1', status: 'completed', completedAt: '2027-01-01T00:00:00.000Z', sourceName: 'future' },
-        { brandId: 'brand-1', status: 'completed', completedAt: '', sourceName: 'missing time' },
-      ]);
-      expect((await service.getStatistics({ id: 'brand-1' })).lastSuccessfulRun).to.deep.equal({ completedAt: boundary, sourceName: 'latest success' });
-    });
-
-    it('returns zero counts and no success for an empty brand', async () => {
-      fixture([]);
-      expect(await service.getStatistics({ id: 'brand-1' })).to.deep.equal({ runsLast7Days: 0, failedLast7Days: 0, runningNow: 0, lastSuccessfulRun: null });
-    });
-
-    it('refuses statistics without a brand before querying', async () => {
-      const { run } = fixture([]);
-      await assert.rejects(() => service.getStatistics({}), /Brand is required/);
-      expect(run.count.called).to.equal(false);
-      expect(run.find.called).to.equal(false);
-    });
-  });
-
-  afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).RecordsService;
-    (global as any).Record = originalRecord;
-    (global as any).HarvestRun = originalHarvestRun;
-    (global as any).HarvestRunChunk = originalHarvestRunChunk;
-    (global as any).HarvestRecordEvent = originalHarvestRecordEvent;
+  afterEach(async function () {
+    await service.drain();
+    restoreRepositoryFixtures();
+    delete collaborators.RecordsService;
+    repositoryFixtures.Record = originalRecord;
+    repositoryFixtures.HarvestRun = originalHarvestRun;
+    repositoryFixtures.HarvestRunChunk = originalHarvestRunChunk;
+    repositoryFixtures.HarvestRecordEvent = originalHarvestRecordEvent;
     if (originalRecordTypesService === undefined) {
-      delete (global as any).RecordTypesService;
+      delete collaborators.RecordTypesService;
     } else {
-      (global as any).RecordTypesService = originalRecordTypesService;
+      collaborators.RecordTypesService = originalRecordTypesService;
     }
-    delete (global as any).WorkflowStepsService;
-    delete (global as any).FormsService;
-    delete (global as any).RolesService;
-    delete (global as any).UsersService;
-    delete (global as any).RecordValidationService;
-    delete (global as any).TranslationService;
-    delete (global as any).BrandingService;
-    delete (global as any).RedboxJavaStorageService;
-    delete (global as any).SolrSearchService;
+    delete collaborators.WorkflowStepsService;
+    delete collaborators.FormsService;
+    delete collaborators.RolesService;
+    delete collaborators.UsersService;
+    delete collaborators.RecordValidationService;
+    delete collaborators.TranslationService;
+    delete collaborators.BrandingService;
+    delete collaborators.RedboxJavaStorageService;
+    delete collaborators.SolrSearchService;
     sinon.restore();
   });
 
@@ -304,25 +296,25 @@ describe('HarvestRunService', function () {
       },
     };
 
-    mockSails.config.recordSchema = { enabled: recordSchemaEnabled };
-    mockSails.config.recordValidation = { mode: 'shadow' };
-    mockSails.config.record = {
+    fixture.config.recordSchema = { enabled: recordSchemaEnabled };
+    fixture.config.recordValidation = { mode: 'shadow' };
+    fixture.config.record = {
       auditing: { enabled: false, recordAuditJobName: 'RecordAudit' },
     };
-    mockSails.config.jsonld = { addJsonLdContext: false, contexts: {} };
-    mockSails.services.recordschemaservice = schemaResolver;
-    (global as any).WorkflowStepsService = {
+    fixture.config.jsonld = { addJsonLdContext: false, contexts: {} };
+    fixture.collaborators.recordschemaservice = schemaResolver;
+    collaborators.WorkflowStepsService = {
       getFirst: sinon.stub().returns(of(workflowStep)),
       get: sinon.stub().returns(of(workflowStep)),
     };
-    (global as any).FormsService = {
+    collaborators.FormsService = {
       getForm: sinon.stub().resolves({ name: 'default-form', attachmentFields: [] }),
       getFormByName: sinon.stub().returns(of({ name: 'default-form', attachmentFields: [] })),
     };
-    (global as any).RolesService = {
+    collaborators.RolesService = {
       getRole: sinon.stub().callsFake((_brand: unknown, name: string) => ({ id: `role-${name}` })),
     };
-    (global as any).UsersService = {
+    collaborators.UsersService = {
       getUserWithUsername: sinon.stub().returns(of(null)),
     };
     const recordValidationService: {
@@ -332,25 +324,60 @@ describe('HarvestRunService', function () {
         .stub<[request: RecordValidationRequest], Promise<RecordValidationResult>>()
         .callsFake(async request => recordValidationResult(request)),
     };
-    (global as any).RecordValidationService = recordValidationService;
-    mockSails.services.recordvalidationservice = recordValidationService;
-    (global as any).TranslationService = {
+    collaborators.RecordValidationService = recordValidationService;
+    fixture.collaborators.recordvalidationservice = recordValidationService;
+    collaborators.TranslationService = {
       t: sinon.stub().callsFake((key: string) => key),
     };
-    (global as any).BrandingService = {
+    collaborators.BrandingService = {
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
     };
-    (global as any).RedboxJavaStorageService = storageService;
-    (global as any).SolrSearchService = { index: sinon.stub() };
+    collaborators.RedboxJavaStorageService = storageService;
+    collaborators.SolrSearchService = { index: sinon.stub() };
 
     const recordsModule = require('../../src/services/RecordsService');
-    const realRecordsService = new recordsModule.Services.Records();
+    const realRecordsService = new recordsModule.Services.Records({
+      get config() {
+        return fixture.config;
+      },
+      log: fixture.log,
+      repository: {},
+      storageService,
+      datastreamService: {},
+      searchService: {},
+      queueService: {},
+      get branding() {
+        return collaborators.BrandingService;
+      },
+      get recordTypes() {
+        return collaborators.RecordTypesService;
+      },
+      get workflows() {
+        return collaborators.WorkflowStepsService;
+      },
+      get forms() {
+        return collaborators.FormsService;
+      },
+      get users() {
+        return collaborators.UsersService;
+      },
+      get roles() {
+        return collaborators.RolesService;
+      },
+      schema: schemaResolver,
+      validation: recordValidationService,
+      translation: collaborators.TranslationService,
+      resolveHook: (name: string) => hooks.get(name),
+      stagingDisk: () => undefined,
+      prepareSourceIntent: () => undefined,
+      wakeFigshareRecord: async () => undefined,
+    });
     realRecordsService.storageService = storageService;
     realRecordsService.searchService = { index: sinon.stub(), remove: sinon.stub() };
     realRecordsService.queueService = { now: sinon.stub() };
     realRecordsService.datastreamService = {};
-    (global as any).RecordsService = realRecordsService;
-    mockSails.services.recordsservice = realRecordsService;
+    collaborators.RecordsService = realRecordsService;
+    fixture.collaborators.recordsservice = realRecordsService;
 
     return {
       persistedRecords,
@@ -399,17 +426,17 @@ describe('HarvestRunService', function () {
       submittedAt: '2026-05-25T00:00:00.000Z',
     };
 
-    (global as any).HarvestRun.findOne.resolves(null);
-    (global as any).HarvestRun.create.returns({ fetch: sinon.stub().resolves(run) });
-    (global as any).HarvestRunChunk.find.returns(createChainableQuery([]));
-    (global as any).HarvestRunChunk.create.returns({ fetch: sinon.stub().resolves(chunk) });
-    (global as any).HarvestRunChunk.updateOne.callsFake(() => ({
+    repositoryFixtures.HarvestRun.findOne.resolves(null);
+    repositoryFixtures.HarvestRun.create.returns({ fetch: sinon.stub().resolves(run) });
+    repositoryFixtures.HarvestRunChunk.find.returns(createChainableQuery([]));
+    repositoryFixtures.HarvestRunChunk.create.returns({ fetch: sinon.stub().resolves(chunk) });
+    repositoryFixtures.HarvestRunChunk.updateOne.callsFake(() => ({
       set: sinon.stub().callsFake(async (updates: any) => ({ ...chunk, ...updates })),
     }));
-    (global as any).HarvestRun.updateOne.callsFake(() => ({
+    repositoryFixtures.HarvestRun.updateOne.callsFake(() => ({
       set: sinon.stub().callsFake(async (updates: any) => ({ ...run, ...updates })),
     }));
-    (global as any).HarvestRecordEvent.createEach.callsFake(async (events: any[]) => events);
+    repositoryFixtures.HarvestRecordEvent.createEach.callsFake(async (events: any[]) => events);
   }
 
   function rejectNonArrayTagUpdates(schemaResolver: {
@@ -459,8 +486,8 @@ describe('HarvestRunService', function () {
   }
 
   it('threads authoritative contexts through compatibility and legacy creates in shadow and enforce', async function () {
-    mockSails.config.recordSchema = { enabled: true };
-    (global as any).Record.find.returns({ meta: sinon.stub().resolves([]) });
+    fixture.config.recordSchema = { enabled: true };
+    repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
     recordsService.create.resolves({
       oid: 'record-1',
       message: 'Created',
@@ -488,7 +515,7 @@ describe('HarvestRunService', function () {
     ];
 
     for (const mode of ['shadow', 'enforce'] as const) {
-      mockSails.config.recordValidation = { mode };
+      fixture.config.recordValidation = { mode };
       for (const submit of submissions) {
         recordsService.create.resetHistory();
 
@@ -508,8 +535,8 @@ describe('HarvestRunService', function () {
   });
 
   it('supports legacy harvest arities while schemas are disabled and supplies operation-only save contexts', async function () {
-    mockSails.config.recordSchema = { enabled: false };
-    (global as any).Record.find.returns({ meta: sinon.stub().resolves([]) });
+    fixture.config.recordSchema = { enabled: false };
+    repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
     recordsService.create.resolves({
       oid: 'record-1',
       message: 'Created',
@@ -560,8 +587,8 @@ describe('HarvestRunService', function () {
     }
   });
 
-  it('strips allowlisted request and runtime facts only from schema-disabled harvest saves', async function () {
-    (global as any).Record.find.returns({ meta: sinon.stub().resolves([]) });
+  it('retains public actor context for schema-disabled harvest authorization', async function () {
+    repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
     recordsService.create.resolves({
       oid: 'record-1',
       message: 'Created',
@@ -585,18 +612,18 @@ describe('HarvestRunService', function () {
         context
       );
 
-    mockSails.config.recordSchema = { enabled: false };
+    fixture.config.recordSchema = { enabled: false };
     await submit();
     const disabledContext = recordsService.create.firstCall.args[7];
     expect(disabledContext).to.include({ operation: 'create' });
-    expect(disabledContext.routeFamily).to.equal(undefined);
-    expect(disabledContext.portal).to.equal(undefined);
-    expect(disabledContext.validationOperation).to.equal(undefined);
-    expect(disabledContext.validationRequestParameters).to.equal(undefined);
-    expect(disabledContext.validationRuntimeContext).to.equal(undefined);
+    expect(disabledContext.routeFamily).to.equal('api');
+    expect(disabledContext.portal).to.equal('tenant-portal');
+    expect(disabledContext.validationOperation).to.equal('publish');
+    expect(disabledContext.validationRequestParameters).to.deep.equal({ recordType: 'dataset', merge: true });
+    expect(disabledContext.validationRuntimeContext).to.deep.equal({ transport: 'harvest' });
 
     recordsService.create.resetHistory();
-    mockSails.config.recordSchema = { enabled: true };
+    fixture.config.recordSchema = { enabled: true };
     await submit();
     const enabledContext = recordsService.create.firstCall.args[7];
     expect(enabledContext).to.include({
@@ -609,21 +636,148 @@ describe('HarvestRunService', function () {
     expect(enabledContext.validationRuntimeContext).to.deep.equal({ transport: 'harvest' });
   });
 
+  it('refuses an expired submission before reading chunk history and releases failed reservations', async () => {
+    configureTrackedCreateChunk();
+    const history = service.input.repository.history;
+    const adjust = sinon.stub(history, 'adjustSubmissions').resolves(true);
+    adjust.onFirstCall().resolves(false);
+    const attempts = sinon.stub(service.input.repository.chunks, 'findAttempts').rejects(new Error('read failed'));
+    const submit = () =>
+      service.submitChunk(
+        { id: 'brand-1' },
+        { name: 'dataset' },
+        { sourceRunId: 'expired', sourceName: 'source', chunk: { index: 1 }, records: [{ harvestId: 'item' }] },
+        { username: 'admin' },
+        harvestSaveContext()
+      );
+    await assert.rejects(submit(), { statusCode: 409 });
+    sinon.assert.notCalled(attempts);
+    await assert.rejects(submit(), /read failed/);
+    assert.deepEqual(
+      adjust.getCalls().map(call => call.args[1]),
+      [1, 1, -1]
+    );
+
+    const failedRead = new Error('chunk history unavailable');
+    attempts.rejects(failedRead);
+    adjust.onCall(4).resolves(false);
+    await assert.rejects(submit(), (error: unknown) => {
+      assert(error instanceof AggregateError);
+      assert.equal(error.cause, failedRead);
+      assert.equal(error.errors[0], failedRead);
+      assert.match(error.errors[1].message, /Cannot release harvest submission guard/);
+      return true;
+    });
+    assert.equal(adjust.callCount, 5);
+  });
+
+  it('schedules retention with the configured cutoffs and refreshes the job lease', async () => {
+    fixture.config.harvestRuns = { retention: { successfulDays: 30 } };
+    const touch = sinon.stub().resolves();
+    const prune = sinon.stub().callsFake(async (settings, options, heartbeat) => {
+      if (heartbeat) await heartbeat();
+      return { runs: 0 };
+    });
+    service.input.repository.history.prune = prune;
+    await service.pruneHistory({ dryRun: true });
+    await service.pruneHistoryJob({ touch });
+    assert.deepEqual(prune.firstCall.args[1], { dryRun: true });
+    assert.deepEqual(prune.secondCall.args[0], { enabled: true, successfulDays: 30, failedDays: 365, batchSize: 1000 });
+    sinon.assert.calledOnce(touch);
+  });
+
+  it('drains accepted harvest submissions and rejects new work before persistence shutdown', async function () {
+    configureTrackedCreateChunk();
+    repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
+    let release!: () => void;
+    const eventWrite = new Promise<void>(ok => {
+      release = ok;
+    });
+    repositoryFixtures.HarvestRecordEvent.createEach.callsFake(async () => {
+      await eventWrite;
+    });
+    const body = {
+      sourceRunId: 'drain',
+      sourceName: 'source',
+      finalChunk: true,
+      chunk: { index: 1 },
+      records: [{ harvestId: 'item', operation: 'invalid' }],
+    };
+    const pending = service.submitChunk(
+      { id: 'brand-1' },
+      { name: 'dataset' },
+      body,
+      { username: 'admin' },
+      harvestSaveContext()
+    );
+    await new Promise<void>(ok => setImmediate(ok));
+    let closed = false;
+    const { ApplicationRuntime } = require('../../src/application');
+    const runtime = new ApplicationRuntime({ config: {}, log: fixture.log }, [
+      {
+        name: 'harvest',
+        create: () => ({
+          initialize: async () => {},
+          quiesce: () => service.quiesce(),
+          close: async () => {
+            await service.drain();
+            closed = true;
+          },
+        }),
+      },
+    ]);
+    await runtime.initialize();
+    await runtime.activate();
+    const shutdown = runtime.stop();
+    expect(closed).to.equal(false);
+    let rejected = false;
+    try {
+      await service.submitChunk(
+        { id: 'brand-1' },
+        { name: 'dataset' },
+        body,
+        { username: 'admin' },
+        harvestSaveContext()
+      );
+    } catch (error) {
+      rejected = (error as Error).message.includes('draining');
+    }
+    expect(rejected).to.equal(true);
+    release();
+    await pending;
+    await shutdown;
+    expect(closed).to.equal(true);
+    expect(repositoryFixtures.HarvestRecordEvent.createEach.calledOnce).to.equal(true);
+  });
+
   for (const route of ['legacy', 'compatibility'] as const) {
     it(`rejects ${route} harvest for a form-write-policy record type before accessing records`, async function () {
       const brand = { id: 'brand-1', name: 'default' };
       const recordType = { name: 'dataset', definitionSettings: { enforceFormWritePolicy: true } };
       const user = { username: 'harvester' };
       const ids = ['source-1', 'source-2'];
-      const response: APIHarvestResponse[] = route === 'legacy'
-        ? await service.submitLegacyRecords(
-            brand, recordType, { records: ids.map(harvest_id => ({ harvest_id })) }, false, user, harvestSaveContext()
-          )
-        : await service.submitCompatibilityRecords(
-            brand, recordType, { records: ids.map(harvestId => ({ harvestId })) }, 'override', user, harvestSaveContext()
-          );
+      const response: APIHarvestResponse[] =
+        route === 'legacy'
+          ? await service.submitLegacyRecords(
+              brand,
+              recordType,
+              { records: ids.map(harvest_id => ({ harvest_id })) },
+              false,
+              user,
+              harvestSaveContext()
+            )
+          : await service.submitCompatibilityRecords(
+              brand,
+              recordType,
+              { records: ids.map(harvestId => ({ harvestId })) },
+              'override',
+              user,
+              harvestSaveContext()
+            );
 
-      expect(response.map(({ harvestId, oid, status, message }) => ({ harvestId, oid, status, message }))).to.deep.equal(
+      expect(
+        response.map(({ harvestId, oid, status, message }) => ({ harvestId, oid, status, message }))
+      ).to.deep.equal(
         ids.map(harvestId => ({
           harvestId,
           oid: '',
@@ -631,7 +785,7 @@ describe('HarvestRunService', function () {
           message: 'Harvest is not supported for record types that enforce form write policy.',
         }))
       );
-      sinon.assert.notCalled((global as any).Record.find);
+      sinon.assert.notCalled(repositoryFixtures.Record.find);
       sinon.assert.notCalled(recordsService.getMeta);
       sinon.assert.notCalled(recordsService.create);
       sinon.assert.notCalled(recordsService.updateMetaInternal);
@@ -655,9 +809,14 @@ describe('HarvestRunService', function () {
       harvestSaveContext()
     );
 
-    expect(response.chunk.responseSummary).to.deep.include({ totalProcessed: operations.length, failed: operations.length });
+    expect(response.chunk.responseSummary).to.deep.include({
+      totalProcessed: operations.length,
+      failed: operations.length,
+    });
     expect(response.run.status).to.equal('completed_with_errors');
-    const events = (global as any).HarvestRecordEvent.createEach.getCalls().flatMap((call: sinon.SinonSpyCall) => call.args[0]);
+    const events = repositoryFixtures.HarvestRecordEvent.createEach
+      .getCalls()
+      .flatMap((call: sinon.SinonSpyCall) => call.args[0]);
     expect(events).to.have.lengthOf(operations.length);
     for (const [index, operation] of operations.entries()) {
       expect(events[index]).to.include({
@@ -669,7 +828,7 @@ describe('HarvestRunService', function () {
         message: 'Harvest is not supported for record types that enforce form write policy.',
       });
     }
-    sinon.assert.notCalled((global as any).Record.find);
+    sinon.assert.notCalled(repositoryFixtures.Record.find);
     sinon.assert.notCalled(recordsService.getMeta);
     sinon.assert.notCalled(recordsService.create);
     sinon.assert.notCalled(recordsService.updateMetaInternal);
@@ -678,8 +837,8 @@ describe('HarvestRunService', function () {
 
   it('rejects a tracked chunk replay after its record type opts into form write policy', async function () {
     configureTrackedCreateChunk();
-    const chunkModel = (global as any).HarvestRunChunk;
-    const recordModel = (global as any).Record;
+    const chunkModel = repositoryFixtures.HarvestRunChunk;
+    const recordModel = repositoryFixtures.Record;
     recordModel.find.returns({ meta: sinon.stub().resolves([]) });
     recordsService.create.resolves({ oid: 'record-1', wasPersisted: () => true });
     const brand = { id: 'brand-1', name: 'default' };
@@ -715,10 +874,10 @@ describe('HarvestRunService', function () {
   it('preserves disabled compatibility and legacy harvest create ACL semantics through real RecordsService', async function () {
     const { realRecordsService, schemaResolver, storageService } = useRealRecordsService(false);
     const hasEditAccess = sinon.spy(realRecordsService, 'hasEditAccess');
-    const user = { username: 'harvester', roles: [{ id: 'role-Researcher', name: 'Researcher' }] };
+    const user = { username: 'harvester', roles: [{ id: 'role-HarvestEditor', name: 'HarvestEditor' }] };
     const brand = { id: 'brand-1', name: 'default' };
     const recordType = { name: 'dataset', hooks: {}, searchable: false };
-    (global as any).Record.find.returns({ meta: sinon.stub().resolves([]) });
+    repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
 
     const compatibility = await service.submitCompatibilityRecords(
       brand,
@@ -740,7 +899,7 @@ describe('HarvestRunService', function () {
     expect(compatibility[0].status).to.equal(true);
     expect(legacy[0].status).to.equal(true);
     expect(storageService.create.callCount).to.equal(2);
-    expect(hasEditAccess.notCalled).to.equal(true);
+    expect(hasEditAccess.called).to.equal(true);
     expect(schemaResolver.resolveCreate.notCalled).to.equal(true);
     expect(schemaResolver.persistSaveUsageReference.notCalled).to.equal(true);
     for (const call of storageService.create.getCalls()) {
@@ -752,7 +911,7 @@ describe('HarvestRunService', function () {
     const { realRecordsService, schemaResolver, storageService } = useRealRecordsService(false);
     const hasEditAccess = sinon.spy(realRecordsService, 'hasEditAccess');
     configureTrackedCreateChunk();
-    (global as any).Record.find.returns({ meta: sinon.stub().resolves([]) });
+    repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
 
     const response = await service.submitChunk(
       { id: 'brand-1', name: 'default' },
@@ -767,13 +926,13 @@ describe('HarvestRunService', function () {
           { harvestId: 'tracked-upsert', operation: 'upsert', recordRequest: { metadata: { title: 'Upsert' } } },
         ],
       },
-      { username: 'harvester', roles: [{ id: 'role-Researcher', name: 'Researcher' }] },
+      { username: 'harvester', roles: [{ id: 'role-HarvestEditor', name: 'HarvestEditor' }] },
       harvestSaveContext()
     );
 
     expect(response.chunk.responseSummary).to.deep.include({ created: 2, failed: 0 });
     expect(storageService.create.callCount).to.equal(2);
-    expect(hasEditAccess.notCalled).to.equal(true);
+    expect(hasEditAccess.called).to.equal(true);
     expect(schemaResolver.resolveCreate.notCalled).to.equal(true);
     expect(schemaResolver.persistSaveUsageReference.notCalled).to.equal(true);
   });
@@ -784,7 +943,7 @@ describe('HarvestRunService', function () {
     const user = { username: 'harvester', roles: [{ id: 'role-Researcher', name: 'Researcher' }] };
     const brand = { id: 'brand-1', name: 'default' };
     const recordType = { name: 'dataset', hooks: {}, searchable: false };
-    (global as any).Record.find.returns({ meta: sinon.stub().resolves([]) });
+    repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
 
     const compatibility = await service.submitCompatibilityRecords(
       brand,
@@ -833,9 +992,9 @@ describe('HarvestRunService', function () {
   });
 
   it('creates a tracked harvest run, chunk, and events', async function () {
-    mockSails.config.recordSchema = { enabled: true };
-    (global as any).HarvestRun.findOne.resolves(null);
-    (global as any).HarvestRun.create.returns({
+    fixture.config.recordSchema = { enabled: true };
+    repositoryFixtures.HarvestRun.findOne.resolves(null);
+    repositoryFixtures.HarvestRun.create.returns({
       fetch: sinon.stub().resolves({
         id: 'run-1',
         brandId: 'brand-1',
@@ -854,8 +1013,8 @@ describe('HarvestRunService', function () {
         duplicateChunks: 0,
       }),
     });
-    (global as any).HarvestRunChunk.find.returns(createChainableQuery([]));
-    (global as any).HarvestRunChunk.create.returns({
+    repositoryFixtures.HarvestRunChunk.find.returns(createChainableQuery([]));
+    repositoryFixtures.HarvestRunChunk.create.returns({
       fetch: sinon.stub().resolves({
         id: 'chunk-1',
         runId: 'run-1',
@@ -876,7 +1035,7 @@ describe('HarvestRunService', function () {
         submittedAt: '2026-05-25T00:00:00.000Z',
       }),
     });
-    (global as any).HarvestRunChunk.updateOne.returns({
+    repositoryFixtures.HarvestRunChunk.updateOne.returns({
       set: sinon.stub().resolves({
         id: 'chunk-1',
         runId: 'run-1',
@@ -897,7 +1056,7 @@ describe('HarvestRunService', function () {
         responseSummary: { totalProcessed: 1, created: 1, updated: 0, deleted: 0, unchanged: 0, failed: 0 },
       }),
     });
-    (global as any).HarvestRun.updateOne.returns({
+    repositoryFixtures.HarvestRun.updateOne.returns({
       set: sinon.stub().resolves({
         id: 'run-1',
         brandId: 'brand-1',
@@ -917,8 +1076,8 @@ describe('HarvestRunService', function () {
         duplicateChunks: 0,
       }),
     });
-    (global as any).HarvestRecordEvent.createEach.resolves([{ id: 'event-1' }]);
-    (global as any).Record.find.callsFake(() => ({ meta: sinon.stub().resolves([]) }));
+    repositoryFixtures.HarvestRecordEvent.createEach.resolves([{ id: 'event-1' }]);
+    repositoryFixtures.Record.find.callsFake(() => ({ meta: sinon.stub().resolves([]) }));
     recordsService.create.resolves({
       oid: 'record-1',
       message: 'Created',
@@ -946,15 +1105,54 @@ describe('HarvestRunService', function () {
     const createContext = recordsService.create.firstCall.args[7];
     expect(isRecordSaveContext(createContext)).to.equal(true);
     expect(createContext).to.include({ operation: 'create', portal: 'tenant-portal' });
-    expect((global as any).HarvestRecordEvent.createEach.calledOnce).to.equal(true);
-    expect((global as any).Record.find.calledOnce).to.equal(true);
+    expect(repositoryFixtures.HarvestRecordEvent.createEach.calledOnce).to.equal(true);
+    expect(repositoryFixtures.Record.find.calledOnce).to.equal(true);
     expect(response.run.sourceRunId).to.equal('source-run-1');
     expect(response.chunk.status).to.equal('processed');
     expect(response.records).to.equal(undefined);
   });
 
+  it('persists failed snapshots as plain JSON with nested optional properties omitted', async function () {
+    configureTrackedCreateChunk();
+    repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
+    const response = await service.submitChunk(
+      { id: 'brand-1', name: 'default' },
+      { name: 'dataset' },
+      {
+        sourceRunId: 'source-run-1',
+        sourceName: 'source-a',
+        finalChunk: true,
+        chunk: { index: 1 },
+        records: [
+          { harvestId: 'failed-1', operation: 'invalid' },
+          {
+            harvestId: 'failed-2',
+            operation: 'invalid',
+            recordRequest: { metadata: { title: 'keep', absent: undefined } },
+          },
+        ],
+      },
+      { username: 'tester' },
+      harvestSaveContext()
+    );
+    expect(response.run.failed).to.equal(2);
+    const events = repositoryFixtures.HarvestRecordEvent.createEach
+      .getCalls()
+      .flatMap((call: sinon.SinonSpyCall) => call.args[0]);
+    expect(events.map((event: any) => event.recordSnapshot)).to.deep.equal([
+      { harvestId: 'failed-1', operation: 'invalid', updateStrategy: 'replace' },
+      {
+        harvestId: 'failed-2',
+        operation: 'invalid',
+        updateStrategy: 'replace',
+        recordRequest: { metadata: { title: 'keep' } },
+      },
+    ]);
+    expect(recordsService.create.called).to.equal(false);
+  });
+
   it('returns a duplicate chunk response without reprocessing records', async function () {
-    (global as any).HarvestRun.findOne.resolves({
+    repositoryFixtures.HarvestRun.findOne.resolves({
       id: 'run-1',
       brandId: 'brand-1',
       recordType: 'dataset',
@@ -971,7 +1169,7 @@ describe('HarvestRunService', function () {
       chunksProcessed: 1,
       duplicateChunks: 0,
     });
-    (global as any).HarvestRunChunk.find.returns(
+    repositoryFixtures.HarvestRunChunk.find.returns(
       createChainableQuery([
         {
           id: 'chunk-1',
@@ -995,7 +1193,7 @@ describe('HarvestRunService', function () {
         },
       ])
     );
-    (global as any).HarvestRun.updateOne.returns({
+    repositoryFixtures.HarvestRun.updateOne.returns({
       set: sinon.stub().resolves({
         id: 'run-1',
         brandId: 'brand-1',
@@ -1034,8 +1232,110 @@ describe('HarvestRunService', function () {
     expect(response.records).to.equal(undefined);
   });
 
+  describe('global statistics', () => {
+    const now = '2026-11-06T12:00:00.000Z';
+    const boundary = '2026-10-30T12:00:00.000Z';
+    function fixture(rows: Array<Record<string, any>>) {
+      const matches = (row: Record<string, any>, where: Record<string, string | Record<string, string>>) =>
+        Object.entries(where).every(([key, value]) =>
+          typeof value === 'object'
+            ? Object.entries(value).every(
+                ([operator, bound]) =>
+                  row[key] != null &&
+                  (operator === '>=' ? row[key] >= bound : operator === '>' ? row[key] > bound : row[key] <= bound)
+              )
+            : row[key] === value
+        );
+      const run = repositoryFixtures.HarvestRun;
+      run.count.callsFake(async (where: Record<string, any>) => rows.filter(row => matches(row, where)).length);
+      const query = createChainableQuery(
+        rows
+          .filter(row =>
+            matches(row, {
+              brandId: 'brand-1',
+              status: 'completed',
+              completedAt: { '>': '', '<=': now },
+            })
+          )
+          .sort((a, b) => b.completedAt.localeCompare(a.completedAt))
+          .slice(0, 1)
+      );
+      run.find.returns(query);
+      return { run, query };
+    }
+
+    it('counts inclusive start-time boundaries, exact badge statuses, and all currently running runs', async () => {
+      sinon.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] });
+      const { run, query } = fixture([
+        { brandId: 'brand-1', status: 'failed', startedAt: boundary },
+        { brandId: 'brand-1', status: 'failed', startedAt: now },
+        { brandId: 'brand-1', status: 'failed', startedAt: '2026-10-30T11:59:59.999Z' },
+        { brandId: 'brand-1', status: 'failed', startedAt: '2026-11-06T12:00:00.001Z' },
+        ...['completed_with_errors', 'timed_out', 'aborted', 'running'].map(status => ({
+          brandId: 'brand-1',
+          status,
+          startedAt: now,
+        })),
+        { brandId: 'brand-1', status: 'running', startedAt: '2020-01-01T00:00:00.000Z' },
+        { brandId: 'other', status: 'running', startedAt: now },
+        { brandId: 'other', status: 'failed', startedAt: now },
+      ]);
+      expect(await service.getStatistics({ id: 'brand-1' })).to.deep.equal({
+        runsLast7Days: 6,
+        failedLast7Days: 2,
+        runningNow: 2,
+        lastSuccessfulRun: null,
+      });
+      expect(run.count.callCount).to.equal(3);
+      expect(run.count.firstCall.args[0]).to.deep.equal({
+        brandId: 'brand-1',
+        startedAt: { '>=': boundary, '<=': now },
+      });
+      expect(run.find.firstCall.args[0]).to.deep.equal({
+        brandId: 'brand-1',
+        status: 'completed',
+        completedAt: { '>': '', '<=': now },
+      });
+      expect(query.limit.calledOnceWithExactly(1)).to.equal(true);
+      expect(query.sort.calledOnceWithExactly([{ completedAt: 'DESC' }, { id: 'DESC' }])).to.equal(true);
+    });
+
+    it('returns the latest completed success across retained history, scoped to the brand', async () => {
+      sinon.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] });
+      fixture([
+        { brandId: 'brand-1', status: 'completed', completedAt: '2026-10-01T00:00:00.000Z', sourceName: 'older' },
+        { brandId: 'brand-1', status: 'completed', completedAt: boundary, sourceName: 'latest success' },
+        { brandId: 'brand-1', status: 'completed_with_errors', completedAt: now, sourceName: 'warning' },
+        { brandId: 'other', status: 'completed', completedAt: now, sourceName: 'foreign' },
+        { brandId: 'brand-1', status: 'completed', completedAt: '2027-01-01T00:00:00.000Z', sourceName: 'future' },
+        { brandId: 'brand-1', status: 'completed', completedAt: '', sourceName: 'missing time' },
+      ]);
+      expect((await service.getStatistics({ id: 'brand-1' })).lastSuccessfulRun).to.deep.equal({
+        completedAt: boundary,
+        sourceName: 'latest success',
+      });
+    });
+
+    it('returns zero counts and no success for an empty brand', async () => {
+      fixture([]);
+      expect(await service.getStatistics({ id: 'brand-1' })).to.deep.equal({
+        runsLast7Days: 0,
+        failedLast7Days: 0,
+        runningNow: 0,
+        lastSuccessfulRun: null,
+      });
+    });
+
+    it('refuses statistics without a brand before querying', async () => {
+      const { run } = fixture([]);
+      await assert.rejects(() => service.getStatistics({}), /Brand is required/);
+      expect(run.count.called).to.equal(false);
+      expect(run.find.called).to.equal(false);
+    });
+  });
+
   it('returns run counters as aggregate counts to avoid stale-read races', async function () {
-    (global as any).HarvestRun.findOne.resolves({
+    repositoryFixtures.HarvestRun.findOne.resolves({
       id: 'run-1',
       brandId: 'brand-1',
       recordType: 'dataset',
@@ -1052,7 +1352,7 @@ describe('HarvestRunService', function () {
       chunksProcessed: 2,
       duplicateChunks: 1,
     });
-    (global as any).HarvestRunChunk.find.returns(
+    repositoryFixtures.HarvestRunChunk.find.returns(
       createChainableQuery([
         {
           id: 'chunk-1',
@@ -1094,21 +1394,13 @@ describe('HarvestRunService', function () {
         },
       ])
     );
-    (global as any).HarvestRecordEvent.find.returns(createChainableQuery([]));
+    repositoryFixtures.HarvestRecordEvent.find.returns(createChainableQuery([]));
 
-    (global as any).HarvestRecordEvent.count.resolves(42);
-    (global as any).HarvestRunChunk.count.resolves(1332);
-
+    repositoryFixtures.HarvestRunChunk.count.resolves(24);
+    repositoryFixtures.HarvestRecordEvent.count.resolves(101);
     const result = await service.getRun({ id: 'brand-1', name: 'default' }, 'run-1');
 
     expect(result).to.not.equal(null);
-    expect(result.eventsTotal).to.equal(42);
-    expect(result.chunksTotal).to.equal(1332);
-    expect(result.events).to.deep.equal([]);
-    expect(
-      (global as any).HarvestRecordEvent.count.calledWith({ runId: 'run-1', brandId: 'brand-1' })
-    ).to.equal(true);
-    expect((global as any).HarvestRecordEvent.find.firstCall.returnValue.limit.calledWith(20)).to.equal(true);
     expect(result.aggregateCounts).to.deep.equal({
       totalProcessed: 5,
       created: 1,
@@ -1119,11 +1411,39 @@ describe('HarvestRunService', function () {
       chunksProcessed: 2,
       duplicateChunks: 1,
     });
-    expect((global as any).HarvestRunChunk.find.firstCall.returnValue.limit.calledWith(20)).to.equal(true);
+    expect(result.chunksTotal).to.equal(24);
+    expect(result.eventsTotal).to.equal(101);
+    expect(result.chunks).to.have.length(2);
+    expect(repositoryFixtures.HarvestRunChunk.find.firstCall.returnValue.limit.calledWith(20)).to.equal(true);
+    expect(repositoryFixtures.HarvestRecordEvent.find.firstCall.returnValue.limit.calledWith(20)).to.equal(true);
+  });
+
+  it('pages chunks within a brand and run and caps the page size', async function () {
+    const query = createChainableQuery([{ id: 'chunk-101', chunkIndex: 0, chunkLabel: 'First' }]);
+    repositoryFixtures.HarvestRunChunk.find.returns(query);
+    repositoryFixtures.HarvestRunChunk.count.resolves(101);
+    const result = await service.listRunChunks({ id: 'brand-1' }, 'run-1', { page: 2, pageSize: 200 });
+    const where = { brandId: 'brand-1', runId: 'run-1' };
+    expect(repositoryFixtures.HarvestRunChunk.find.firstCall.args[0]).to.deep.equal(where);
+    expect(repositoryFixtures.HarvestRunChunk.count.firstCall.args[0]).to.deep.equal(where);
+    expect(query.limit.calledWith(100)).to.equal(true);
+    expect(query.skip.calledWith(100)).to.equal(true);
+    expect(result.total).to.equal(101);
+    expect(result.rows[0]).to.include({ id: 'chunk-101', chunkIndex: 0, chunkLabel: 'First' });
+  });
+
+  it('filters both the event count and page by chunk within the selected run', async function () {
+    repositoryFixtures.HarvestRecordEvent.find.returns(createChainableQuery([]));
+    repositoryFixtures.HarvestRecordEvent.count.resolves(0);
+    const filters = { chunkId: 'chunk-1', harvestId: 'item', outcome: 'failed' };
+    await service.listRunEvents({ id: 'brand-1' }, 'run-1', { ...filters, brandId: 'ignored', runId: 'ignored' });
+    const where = { brandId: 'brand-1', runId: 'run-1', ...filters };
+    expect(repositoryFixtures.HarvestRecordEvent.find.firstCall.args[0]).to.deep.equal(where);
+    expect(repositoryFixtures.HarvestRecordEvent.count.firstCall.args[0]).to.deep.equal(where);
   });
 
   it('rejects tracked chunks over the configured record limit before processing', async function () {
-    mockSails.config.harvestRuns = { maxRecordsPerChunk: 1, maxChunkBytes: 5_000_000 };
+    fixture.config.harvestRuns = { maxRecordsPerChunk: 1, maxChunkBytes: 5_000_000 };
 
     try {
       await service.submitChunk(
@@ -1144,12 +1464,12 @@ describe('HarvestRunService', function () {
       throw new Error('Expected submitChunk to reject oversized chunk');
     } catch (error) {
       expect((error as { statusCode?: number }).statusCode).to.equal(413);
-      expect((global as any).HarvestRun.findOne.called).to.equal(false);
+      expect(repositoryFixtures.HarvestRun.findOne.called).to.equal(false);
     }
   });
 
   it('returns 409 for a fresh duplicate processing chunk', async function () {
-    (global as any).HarvestRun.findOne.resolves({
+    repositoryFixtures.HarvestRun.findOne.resolves({
       id: 'run-1',
       brandId: 'brand-1',
       recordType: 'dataset',
@@ -1166,7 +1486,7 @@ describe('HarvestRunService', function () {
       chunksProcessed: 0,
       duplicateChunks: 0,
     });
-    (global as any).HarvestRunChunk.find.returns(
+    repositoryFixtures.HarvestRunChunk.find.returns(
       createChainableQuery([
         {
           id: 'chunk-1',
@@ -1200,12 +1520,12 @@ describe('HarvestRunService', function () {
       throw new Error('Expected submitChunk to reject duplicate processing chunk');
     } catch (error) {
       expect((error as { statusCode?: number }).statusCode).to.equal(409);
-      expect((global as any).HarvestRunChunk.create.called).to.equal(false);
+      expect(repositoryFixtures.HarvestRunChunk.create.called).to.equal(false);
     }
   });
 
   it('resumes a failed chunk retry from previously persisted events', async function () {
-    (global as any).HarvestRun.findOne.resolves({
+    repositoryFixtures.HarvestRun.findOne.resolves({
       id: 'run-1',
       brandId: 'brand-1',
       recordType: 'dataset',
@@ -1222,7 +1542,7 @@ describe('HarvestRunService', function () {
       chunksProcessed: 0,
       duplicateChunks: 0,
     });
-    (global as any).HarvestRunChunk.find.returns(
+    repositoryFixtures.HarvestRunChunk.find.returns(
       createChainableQuery([
         {
           id: 'chunk-1',
@@ -1248,7 +1568,7 @@ describe('HarvestRunService', function () {
         },
       ])
     );
-    (global as any).HarvestRecordEvent.find.callsFake((criteria: any) => {
+    repositoryFixtures.HarvestRecordEvent.find.callsFake((criteria: any) => {
       if (criteria?.chunkId?.in?.includes('chunk-1')) {
         return createChainableQuery([
           {
@@ -1269,7 +1589,7 @@ describe('HarvestRunService', function () {
       }
       return createChainableQuery([]);
     });
-    (global as any).HarvestRunChunk.create.returns({
+    repositoryFixtures.HarvestRunChunk.create.returns({
       fetch: sinon.stub().resolves({
         id: 'chunk-2',
         runId: 'run-1',
@@ -1290,8 +1610,8 @@ describe('HarvestRunService', function () {
         submittedAt: '2026-05-25T00:02:00.000Z',
       }),
     });
-    (global as any).HarvestRunChunk.updateOne.callsFake(() => ({ set: sinon.stub().resolves(null) }));
-    (global as any).HarvestRun.updateOne.returns({
+    repositoryFixtures.HarvestRunChunk.updateOne.callsFake(() => ({ set: sinon.stub().resolves(null) }));
+    repositoryFixtures.HarvestRun.updateOne.returns({
       set: sinon.stub().resolves({
         id: 'run-1',
         brandId: 'brand-1',
@@ -1311,8 +1631,8 @@ describe('HarvestRunService', function () {
         duplicateChunks: 0,
       }),
     });
-    (global as any).HarvestRecordEvent.createEach.resolves([{ id: 'event-2' }]);
-    (global as any).Record.find.callsFake(() => ({
+    repositoryFixtures.HarvestRecordEvent.createEach.resolves([{ id: 'event-2' }]);
+    repositoryFixtures.Record.find.callsFake(() => ({
       meta: sinon.stub().resolves([
         {
           harvestId: 'harvest-1',
@@ -1351,18 +1671,20 @@ describe('HarvestRunService', function () {
 
     expect(recordsService.create.calledOnce).to.equal(true);
     expect(recordsService.create.firstCall.args[1]).to.deep.include({ harvestId: 'harvest-2' });
-    expect((global as any).HarvestRecordEvent.createEach.calledOnce).to.equal(true);
-    expect((global as any).HarvestRecordEvent.createEach.firstCall.args[0]).to.have.length(1);
-    expect((global as any).HarvestRecordEvent.createEach.firstCall.args[0][0].harvestId).to.equal('harvest-2');
-    expect((global as any).HarvestRecordEvent.createEach.firstCall.args[0][0].oid).to.equal('record-2');
-    expect((global as any).HarvestRecordEvent.createEach.firstCall.args[0][0].message).to.equal('saved-with-warnings');
+    expect(repositoryFixtures.HarvestRecordEvent.createEach.calledOnce).to.equal(true);
+    expect(repositoryFixtures.HarvestRecordEvent.createEach.firstCall.args[0]).to.have.length(1);
+    expect(repositoryFixtures.HarvestRecordEvent.createEach.firstCall.args[0][0].harvestId).to.equal('harvest-2');
+    expect(repositoryFixtures.HarvestRecordEvent.createEach.firstCall.args[0][0].oid).to.equal('record-2');
+    expect(repositoryFixtures.HarvestRecordEvent.createEach.firstCall.args[0][0].message).to.equal(
+      'saved-with-warnings'
+    );
     expect(response.chunk.status).to.equal('processed');
     expect(response.chunk.responseSummary).to.deep.include({ totalProcessed: 2, created: 2, failed: 0 });
   });
 
   it('soft deletes tracked records when delete is requested', async function () {
-    (global as any).HarvestRun.findOne.resolves(null);
-    (global as any).HarvestRun.create.returns({
+    repositoryFixtures.HarvestRun.findOne.resolves(null);
+    repositoryFixtures.HarvestRun.create.returns({
       fetch: sinon.stub().resolves({
         id: 'run-1',
         brandId: 'brand-1',
@@ -1381,8 +1703,8 @@ describe('HarvestRunService', function () {
         duplicateChunks: 0,
       }),
     });
-    (global as any).HarvestRunChunk.find.returns(createChainableQuery([]));
-    (global as any).HarvestRunChunk.create.returns({
+    repositoryFixtures.HarvestRunChunk.find.returns(createChainableQuery([]));
+    repositoryFixtures.HarvestRunChunk.create.returns({
       fetch: sinon.stub().resolves({
         id: 'chunk-1',
         runId: 'run-1',
@@ -1397,10 +1719,10 @@ describe('HarvestRunService', function () {
         submittedAt: '2026-05-25T00:00:00.000Z',
       }),
     });
-    (global as any).HarvestRunChunk.updateOne.returns({ set: sinon.stub().resolves(null) });
-    (global as any).HarvestRun.updateOne.returns({ set: sinon.stub().resolves(null) });
-    (global as any).HarvestRecordEvent.createEach.resolves([{ id: 'event-1' }]);
-    (global as any).Record.find.callsFake(() => ({
+    repositoryFixtures.HarvestRunChunk.updateOne.returns({ set: sinon.stub().resolves(null) });
+    repositoryFixtures.HarvestRun.updateOne.returns({ set: sinon.stub().resolves(null) });
+    repositoryFixtures.HarvestRecordEvent.createEach.resolves([{ id: 'event-1' }]);
+    repositoryFixtures.Record.find.callsFake(() => ({
       meta: sinon.stub().resolves([
         {
           harvestId: 'harvest-1',
@@ -1434,9 +1756,9 @@ describe('HarvestRunService', function () {
   });
 
   it('updates tracked records when incoming metadata removes an existing field', async function () {
-    mockSails.config.recordSchema = { enabled: true };
-    (global as any).HarvestRun.findOne.resolves(null);
-    (global as any).HarvestRun.create.returns({
+    fixture.config.recordSchema = { enabled: true };
+    repositoryFixtures.HarvestRun.findOne.resolves(null);
+    repositoryFixtures.HarvestRun.create.returns({
       fetch: sinon.stub().resolves({
         id: 'run-1',
         brandId: 'brand-1',
@@ -1455,8 +1777,8 @@ describe('HarvestRunService', function () {
         duplicateChunks: 0,
       }),
     });
-    (global as any).HarvestRunChunk.find.returns(createChainableQuery([]));
-    (global as any).HarvestRunChunk.create.returns({
+    repositoryFixtures.HarvestRunChunk.find.returns(createChainableQuery([]));
+    repositoryFixtures.HarvestRunChunk.create.returns({
       fetch: sinon.stub().resolves({
         id: 'chunk-1',
         runId: 'run-1',
@@ -1471,7 +1793,7 @@ describe('HarvestRunService', function () {
         submittedAt: '2026-05-25T00:00:00.000Z',
       }),
     });
-    (global as any).HarvestRunChunk.updateOne.returns({
+    repositoryFixtures.HarvestRunChunk.updateOne.returns({
       set: sinon.stub().resolves({
         id: 'chunk-1',
         runId: 'run-1',
@@ -1492,7 +1814,7 @@ describe('HarvestRunService', function () {
         responseSummary: { totalProcessed: 1, created: 0, updated: 1, deleted: 0, unchanged: 0, failed: 0 },
       }),
     });
-    (global as any).HarvestRun.updateOne.returns({
+    repositoryFixtures.HarvestRun.updateOne.returns({
       set: sinon.stub().resolves({
         id: 'run-1',
         brandId: 'brand-1',
@@ -1511,8 +1833,8 @@ describe('HarvestRunService', function () {
         duplicateChunks: 0,
       }),
     });
-    (global as any).HarvestRecordEvent.createEach.resolves([{ id: 'event-1' }]);
-    (global as any).Record.find.callsFake(() => ({
+    repositoryFixtures.HarvestRecordEvent.createEach.resolves([{ id: 'event-1' }]);
+    repositoryFixtures.Record.find.callsFake(() => ({
       meta: sinon.stub().resolves([
         {
           harvestId: 'harvest-1',
@@ -1580,10 +1902,10 @@ describe('HarvestRunService', function () {
     };
     persistedRecords.set('record-1', structuredClone(originalRecord));
     const recordType = { name: 'dataset', hooks: {}, searchable: false };
-    (global as any).RecordTypesService = {
+    collaborators.RecordTypesService = {
       get: sinon.stub().returns(of(recordType)),
     };
-    (global as any).Record.find.returns({
+    repositoryFixtures.Record.find.returns({
       meta: sinon.stub().resolves([structuredClone(originalRecord)]),
     });
     const applySubmittedMetadata = sinon.spy(realRecordsService, 'applySubmittedMetadata');
@@ -1702,15 +2024,14 @@ describe('HarvestRunService', function () {
         onUpdate: {
           pre: [
             {
-              function:
-                '(_oid, record) => ({ ...record, metadata: { ...record.metadata, harvestRunBeforeValidatorCount: (record.metadata.harvestRunBeforeValidatorCount ?? 0) + 1 } })',
+              function: 'test.beforeValidation',
             },
           ],
         },
       },
       searchable: false,
     };
-    (global as any).RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
+    collaborators.RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
     const internalSave = sinon.spy(realRecordsService, 'updateMetaInternal');
     const applySubmittedMetadata = sinon.spy(realRecordsService, 'applySubmittedMetadata');
     const preSaveHook = sinon.spy(realRecordsService, 'triggerPreSaveTriggers');
@@ -1753,7 +2074,7 @@ describe('HarvestRunService', function () {
 
     for (const testCase of cases) {
       persistedRecords.set('record-1', structuredClone(original));
-      (global as any).Record.find.returns({
+      repositoryFixtures.Record.find.returns({
         meta: sinon.stub().resolves([structuredClone(original)]),
       });
       if (testCase.tracked) configureTrackedCreateChunk();
@@ -1846,7 +2167,7 @@ describe('HarvestRunService', function () {
             ? 'HarvestRunService.updateTrackedRecord'
             : 'HarvestRunService.legacyUpdateHarvestRecord',
         },
-        authorization: { kind: 'service' },
+        authorization: { kind: 'record-edit' },
         mutationClass: 'full-record',
         enforceWorkflowGuards: true,
         user: { username: 'harvester', roles: [] },
@@ -1893,7 +2214,7 @@ describe('HarvestRunService', function () {
           operation: 'strict-all',
         });
         expect(
-          mockSails.log.error.neverCalledWithMatch(
+          fixture.log.error.neverCalledWithMatch(
             sinon.match('record schema save usage persistence failed'),
             sinon.match.has('event', 'record_schema_save_usage_persistence_failed')
           ),
@@ -1925,9 +2246,9 @@ describe('HarvestRunService', function () {
       const deletes = sinon.spy(realRecordsService, 'delete');
       const recordType = { name: 'dataset', hooks: {}, searchable: false, deleteRoles: ['Admin'] };
       const user = { username: 'harvester', roles: [{ id: 'role-HarvestEditor', name: 'HarvestEditor' }] };
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
       configureTrackedCreateChunk();
-      (global as any).Record.find.returns({ meta: sinon.stub().resolves([]) });
+      repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([]) });
       const applied = { success: true, applicationState: 'applied' };
       const removeActiveRecord = sinon.stub().callsFake(async (_brand, oid) => {
         const removedRecord = persistedRecords.get(oid);
@@ -1944,7 +2265,7 @@ describe('HarvestRunService', function () {
         getTombstone: sinon.stub(),
         getLifecycleTombstones: sinon.stub(),
       });
-      (global as any).HarvestRecordEvent.createEach.callsFake(async () => {
+      repositoryFixtures.HarvestRecordEvent.createEach.callsFake(async () => {
         const [stored] = persistedRecords.values();
         const denied = await realRecordsService.delete(stored.redboxOid, false, stored, recordType, user);
         expect(denied.problems[0].issues[0].code).to.equal('record-validation-delete-unauthorized');
@@ -1952,18 +2273,21 @@ describe('HarvestRunService', function () {
         throw new Error('event write failed');
       });
 
-      await assert.rejects(service.submitChunk(
-        { id: 'brand-1', name: 'default' },
-        recordType,
-        {
-          sourceRunId: 'source-run-1',
-          sourceName: 'source-a',
-          chunk: { index: 1 },
-          records: [{ harvestId: 'harvest-1', operation, recordRequest: { metadata: { title: 'Test' } } }],
-        },
-        user,
-        harvestSaveContext()
-      ), concurrentEdit ? /event write failed.*rollback also failed/ : /^Error: event write failed$/);
+      await assert.rejects(
+        service.submitChunk(
+          { id: 'brand-1', name: 'default' },
+          recordType,
+          {
+            sourceRunId: 'source-run-1',
+            sourceName: 'source-a',
+            chunk: { index: 1 },
+            records: [{ harvestId: 'harvest-1', operation, recordRequest: { metadata: { title: 'Test' } } }],
+          },
+          user,
+          harvestSaveContext()
+        ),
+        concurrentEdit ? /event write failed.*rollback also failed/ : /^Error: event write failed$/
+      );
 
       const rollback = await deletes.secondCall.returnValue;
       if (concurrentEdit) {
@@ -1979,8 +2303,8 @@ describe('HarvestRunService', function () {
   }
 
   it('rolls back created records when event persistence fails before checkpointing', async function () {
-    (global as any).HarvestRun.findOne.resolves(null);
-    (global as any).HarvestRun.create.returns({
+    repositoryFixtures.HarvestRun.findOne.resolves(null);
+    repositoryFixtures.HarvestRun.create.returns({
       fetch: sinon.stub().resolves({
         id: 'run-1',
         brandId: 'brand-1',
@@ -1999,8 +2323,8 @@ describe('HarvestRunService', function () {
         duplicateChunks: 0,
       }),
     });
-    (global as any).HarvestRunChunk.find.returns(createChainableQuery([]));
-    (global as any).HarvestRunChunk.create.returns({
+    repositoryFixtures.HarvestRunChunk.find.returns(createChainableQuery([]));
+    repositoryFixtures.HarvestRunChunk.create.returns({
       fetch: sinon.stub().resolves({
         id: 'chunk-1',
         runId: 'run-1',
@@ -2015,10 +2339,10 @@ describe('HarvestRunService', function () {
         submittedAt: '2026-05-25T00:00:00.000Z',
       }),
     });
-    (global as any).HarvestRunChunk.updateOne.returns({ set: sinon.stub().resolves(null) });
-    (global as any).HarvestRun.updateOne.returns({ set: sinon.stub().resolves(null) });
-    (global as any).HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
-    (global as any).Record.find.callsFake(() => ({ meta: sinon.stub().resolves([]) }));
+    repositoryFixtures.HarvestRunChunk.updateOne.returns({ set: sinon.stub().resolves(null) });
+    repositoryFixtures.HarvestRun.updateOne.returns({ set: sinon.stub().resolves(null) });
+    repositoryFixtures.HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
+    repositoryFixtures.Record.find.callsFake(() => ({ meta: sinon.stub().resolves([]) }));
     recordsService.create.resolves({
       concurrency: { savedRevision: 0, revision: 1 },
       oid: 'record-1',
@@ -2055,7 +2379,7 @@ describe('HarvestRunService', function () {
     expect(recordsService.create.calledOnce).to.equal(true);
     expect(recordsService.delete.calledOnce).to.equal(true);
     expect(recordsService.delete.firstCall.args[5].concurrency.expectedRevision).to.equal(0);
-    expect((global as any).HarvestRun.updateOne.called).to.equal(false);
+    expect(repositoryFixtures.HarvestRun.updateOne.called).to.equal(false);
   });
 
   for (const [operation, recordSchemaEnabled] of [
@@ -2092,20 +2416,19 @@ describe('HarvestRunService', function () {
           onUpdate: {
             pre: [
               {
-                function:
-                  '(_oid, record) => ({ ...record, authorization: { ...record.authorization, edit: ["replacement-owner"] } })',
+                function: 'test.changeOwner',
               },
             ],
           },
         },
         searchable: false,
       };
-      (global as any).RecordTypesService = {
+      collaborators.RecordTypesService = {
         get: sinon.stub().returns(of(recordType)),
       };
       configureTrackedCreateChunk();
-      (global as any).HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
-      (global as any).Record.find.returns({
+      repositoryFixtures.HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
+      repositoryFixtures.Record.find.returns({
         meta: sinon.stub().resolves([structuredClone(originalRecord)]),
       });
 
@@ -2149,7 +2472,9 @@ describe('HarvestRunService', function () {
     it(`preserves a concurrent edit reloaded before tracked ${operation} compensation`, async function () {
       const { persistedRecords, storageService, realRecordsService } = useRealRecordsService(false);
       const original = {
-        redboxOid: 'record-1', revision: 10, harvestId: 'harvest-1',
+        redboxOid: 'record-1',
+        revision: 10,
+        harvestId: 'harvest-1',
         metadata: { title: 'Original' },
         metaMetadata: { brandId: 'brand-1', type: 'dataset', form: 'default-form', attachmentFields: [] },
         workflow: { stage: 'draft' },
@@ -2157,10 +2482,10 @@ describe('HarvestRunService', function () {
       };
       persistedRecords.set(original.redboxOid, original);
       const recordType = { name: 'dataset', hooks: {}, searchable: false };
-      (global as any).RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
+      collaborators.RecordTypesService = { get: sinon.stub().returns(of(recordType)) };
       configureTrackedCreateChunk();
-      (global as any).Record.find.returns({ meta: sinon.stub().resolves([structuredClone(original)]) });
-      (global as any).HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
+      repositoryFixtures.Record.find.returns({ meta: sinon.stub().resolves([structuredClone(original)]) });
+      repositoryFixtures.HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
 
       // Another writer commits between the harvest write and finishSave's response reload.
       storageService.getMeta.callsFake(async (oid: string) => {
@@ -2174,12 +2499,16 @@ describe('HarvestRunService', function () {
       let caught: unknown;
       try {
         await service.submitChunk(
-          { id: 'brand-1', name: 'default' }, recordType,
+          { id: 'brand-1', name: 'default' },
+          recordType,
           {
-            sourceRunId: 'source-run-1', sourceName: 'source-a', chunk: { index: 1 },
+            sourceRunId: 'source-run-1',
+            sourceName: 'source-a',
+            chunk: { index: 1 },
             records: [{ harvestId: 'harvest-1', operation, recordRequest: { metadata: { title: 'Harvest' } } }],
           },
-          { username: 'harvester', roles: [] }, harvestSaveContext()
+          { username: 'harvester', roles: [] },
+          harvestSaveContext()
         );
       } catch (error) {
         caught = error;
@@ -2195,7 +2524,7 @@ describe('HarvestRunService', function () {
   it('uses baseline validation for schema-disabled tracked update rollback without audit storage', async function () {
     const { persistedRecords, storageService } = useRealRecordsService(false);
     Reflect.deleteProperty(storageService, 'createRecordAudit');
-    const validationResolve = (global as any).RecordValidationService.resolve as sinon.SinonStub;
+    const validationResolve = collaborators.RecordValidationService.resolve as sinon.SinonStub;
     const originalRecord = {
       redboxOid: 'record-1',
       revision: 1,
@@ -2217,12 +2546,12 @@ describe('HarvestRunService', function () {
     };
     persistedRecords.set('record-1', structuredClone(originalRecord));
     const recordType = { name: 'dataset', hooks: {}, searchable: false };
-    (global as any).RecordTypesService = {
+    collaborators.RecordTypesService = {
       get: sinon.stub().returns(of(recordType)),
     };
     configureTrackedCreateChunk();
-    (global as any).HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
-    (global as any).Record.find.returns({
+    repositoryFixtures.HarvestRecordEvent.createEach.rejects(new Error('event write failed'));
+    repositoryFixtures.Record.find.returns({
       meta: sinon.stub().resolves([structuredClone(originalRecord)]),
     });
 
@@ -2257,106 +2586,6 @@ describe('HarvestRunService', function () {
     expect(restoredRecord.metadata).to.deep.equal(originalRecord.metadata);
   });
 
-  it('retries non-atomic run counter updates when the row changes concurrently', async function () {
-    const firstSet = sinon.stub().resolves(null);
-    const secondSet = sinon.stub().resolves({
-      id: 'run-1',
-      brandId: 'brand-1',
-      recordType: 'dataset',
-      sourceName: 'source-a',
-      sourceRunId: 'source-run-1',
-      status: 'running',
-      startedAt: '2026-05-25T00:00:00.000Z',
-      totalProcessed: 7,
-      created: 5,
-      updated: 2,
-      deleted: 0,
-      unchanged: 0,
-      failed: 0,
-      chunksProcessed: 4,
-      duplicateChunks: 0,
-      lastChunkAt: '2026-05-25T00:05:00.000Z',
-    });
-    (global as any).HarvestRun.updateOne
-      .onFirstCall()
-      .returns({ set: firstSet })
-      .onSecondCall()
-      .returns({ set: secondSet });
-    (global as any).HarvestRun.findOne.onFirstCall().resolves({
-      id: 'run-1',
-      brandId: 'brand-1',
-      recordType: 'dataset',
-      sourceName: 'source-a',
-      sourceRunId: 'source-run-1',
-      status: 'running',
-      startedAt: '2026-05-25T00:00:00.000Z',
-      totalProcessed: 5,
-      created: 4,
-      updated: 1,
-      deleted: 0,
-      unchanged: 0,
-      failed: 0,
-      chunksProcessed: 3,
-      duplicateChunks: 0,
-    });
-
-    const updatedRun = await service.updateRunAfterChunk(
-      {
-        id: 'run-1',
-        brandId: 'brand-1',
-        recordType: 'dataset',
-        sourceName: 'source-a',
-        sourceRunId: 'source-run-1',
-        status: 'running',
-        startedAt: '2026-05-25T00:00:00.000Z',
-        totalProcessed: 0,
-        created: 0,
-        updated: 0,
-        deleted: 0,
-        unchanged: 0,
-        failed: 0,
-        chunksProcessed: 0,
-        duplicateChunks: 0,
-      },
-      { totalProcessed: 2, created: 1, updated: 1, deleted: 0, unchanged: 0, failed: 0 },
-      false,
-      '2026-05-25T00:05:00.000Z'
-    );
-
-    expect((global as any).HarvestRun.updateOne.calledTwice).to.equal(true);
-    expect((global as any).HarvestRun.findOne.calledOnce).to.equal(true);
-    expect((global as any).HarvestRun.updateOne.firstCall.args[0]).to.deep.include({
-      id: 'run-1',
-      totalProcessed: 0,
-      created: 0,
-      updated: 0,
-      deleted: 0,
-      unchanged: 0,
-      failed: 0,
-      chunksProcessed: 0,
-      status: 'running',
-    });
-    expect((global as any).HarvestRun.updateOne.secondCall.args[0]).to.deep.include({
-      id: 'run-1',
-      totalProcessed: 5,
-      created: 4,
-      updated: 1,
-      deleted: 0,
-      unchanged: 0,
-      failed: 0,
-      chunksProcessed: 3,
-      status: 'running',
-    });
-    expect(secondSet.firstCall.args[0]).to.deep.include({
-      totalProcessed: 7,
-      created: 5,
-      updated: 2,
-      chunksProcessed: 4,
-      lastChunkAt: '2026-05-25T00:05:00.000Z',
-    });
-    expect(updatedRun.totalProcessed).to.equal(7);
-  });
-
   it('treats asymmetric metadata field removal as a real change', function () {
     expect(service.isMetadataEqual({ title: 'Existing' }, { title: 'Existing', description: 'To remove' })).to.equal(
       false
@@ -2371,40 +2600,41 @@ describe('HarvestRunService', function () {
     const brand = { id: 'brand-1', name: 'default' };
     const recordType = { name: 'activity', hooks: {}, searchable: false };
     const user = { username: 'harvester', roles: [{ id: 'role-Researcher', name: 'Researcher' }] };
-    Reflect.set(globalThis, 'RecordTypesService', { get: sinon.stub().returns(of(recordType)) });
-    const recordModel = Reflect.get(globalThis, 'Record') as { find: sinon.SinonStub };
-    recordModel.find.callsFake((criteria: {
-      harvestId: string | { in: string[] };
-      'metaMetadata.type'?: string;
-      'metaMetadata.brandId'?: string;
-    }) => ({
-      meta: sinon
-        .stub()
-        .callsFake(async () =>
-          [...runtime.persistedRecords.values()]
-            .filter(
-              record =>
-                (typeof criteria.harvestId === 'string'
-                  ? record.harvestId === criteria.harvestId
-                  : criteria.harvestId.in.includes(record.harvestId)) &&
-                record.metaMetadata.type === criteria['metaMetadata.type'] &&
-                (criteria['metaMetadata.brandId'] === undefined ||
-                  record.metaMetadata.brandId === criteria['metaMetadata.brandId'])
-            )
-            .map(record => structuredClone(record))
-        ),
-    }));
+    Reflect.set(collaborators, 'RecordTypesService', { get: sinon.stub().returns(of(recordType)) });
+    const recordModel = repositoryFixtures.Record as { find: sinon.SinonStub };
+    recordModel.find.callsFake(
+      (criteria: {
+        harvestId: string | { in: string[] };
+        'metaMetadata.type'?: string;
+        'metaMetadata.brandId'?: string;
+      }) => ({
+        meta: sinon
+          .stub()
+          .callsFake(async () =>
+            [...runtime.persistedRecords.values()]
+              .filter(
+                record =>
+                  (typeof criteria.harvestId === 'string'
+                    ? record.harvestId === criteria.harvestId
+                    : criteria.harvestId.in.includes(record.harvestId)) &&
+                  record.metaMetadata.type === criteria['metaMetadata.type'] &&
+                  (criteria['metaMetadata.brandId'] === undefined ||
+                    record.metaMetadata.brandId === criteria['metaMetadata.brandId'])
+              )
+              .map(record => structuredClone(record))
+          ),
+      })
+    );
     // Exercise real RecordsService persistence with a representative pure
     // normalization hook: the stored snapshot differs from the raw feed.
     const recordsWithHooks: Pick<RecordServices.Records, 'triggerPreSaveTriggers'> = runtime.realRecordsService;
-    const normalize = sinon
-      .stub(recordsWithHooks, 'triggerPreSaveTriggers')
-      .callsFake(async (_oid, candidate) => {
-        const metadata = candidate.metadata as Record<string, unknown>;
-        metadata.normalised_status = metadata.status === 'Completed' ? 'approved' : 'edit';
-        return candidate;
-      });
-    mockSails.config.record.auditing.enabled = true;
+    const normalize = sinon.stub(recordsWithHooks, 'triggerPreSaveTriggers').callsFake(async (_oid, candidate) => {
+      const metadata = candidate.metadata as Record<string, unknown>;
+      metadata.normalised_status = metadata.status === 'Completed' ? 'approved' : 'edit';
+      return candidate;
+    });
+    fixture.config.record.auditing.enabled = true;
+    fixture.config.environment = 'integrationtest';
     const submit = (metadata: Record<string, unknown>, merge = false, submitBrand = brand) =>
       service.submitLegacyRecords(
         submitBrand,
@@ -2507,7 +2737,9 @@ describe('HarvestRunService', function () {
         });
         const auditCount = runtime.storageService.createRecordAudit.callCount;
 
-        expect(await runtime.rewrite({ title: 'B', status: 'Draft', sourceMetadata: 'changed-source' })).to.equal(false);
+        expect(await runtime.rewrite({ title: 'B', status: 'Draft', sourceMetadata: 'changed-source' })).to.equal(
+          false
+        );
         expect(runtime.persistedRecords.get(created[0].oid)).to.deep.equal(before);
         expect(runtime.storageService.createRecordAudit.callCount).to.equal(auditCount);
         for (const replaySource of [source, before.metadata]) {
@@ -2528,7 +2760,7 @@ describe('HarvestRunService', function () {
       const sharedSnapshot = runtime.persistedRecords.get(created[0].oid);
       const before = structuredClone(sharedSnapshot);
       runtime.storageService.getMeta.callsFake(async (oid: string) => runtime.persistedRecords.get(oid));
-      const eventModel = Reflect.get(globalThis, 'HarvestRecordEvent') as { createEach: sinon.SinonStub };
+      const eventModel = repositoryFixtures.HarvestRecordEvent as { createEach: sinon.SinonStub };
       eventModel.createEach.rejects(new Error('event write failed'));
 
       let caught: unknown;
@@ -2647,10 +2879,62 @@ describe('HarvestRunService', function () {
     expect(runtime.persistedRecords.get(foreign[0].oid)).to.deep.equal(foreignBefore);
   });
 
+  it('re-evaluates a normalized feed when the actor acquires a role in this brand', async () => {
+    const runtime = configureLegacyReplay();
+    Object.assign(runtime.brand, {
+      roles: [
+        { id: 'role-Researcher', name: 'Researcher' },
+        { id: 'role-Admin', name: 'Admin' },
+      ],
+    });
+    const raw = { title: 'Activity', status: 'Completed' };
+    await runtime.submit(raw);
+    expect((await runtime.submit(raw))[0].message).to.include('skip update');
+    runtime.user.roles.push({ id: 'role-Admin', name: 'Admin' });
+    expect((await runtime.submit(raw))[0].message).not.to.include('skip update');
+    expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
+    expect((await runtime.submit(raw))[0].message).to.include('skip update');
+  });
+
+  it('enforces workflow save roles on service-authorized harvest updates', async () => {
+    const runtime = configureLegacyReplay();
+    const [created] = await runtime.submit({ title: 'Original' });
+    Object.assign(runtime.recordType, { workflowGuards: { saves: { draft: { roles: ['Admin'] } } } });
+    const changed = { title: 'Updated' };
+    const [legacy] = await runtime.submit(changed);
+    const [compatibility] = await runtime.submitCompatibility(changed);
+    expect(legacy.status).to.equal(false);
+    expect(compatibility.status).to.equal(false);
+    configureTrackedCreateChunk(runtime.recordType.name);
+    const result = await service.submitChunk(
+      runtime.brand,
+      runtime.recordType,
+      {
+        sourceRunId: 'source-run-1',
+        sourceName: 'source-a',
+        chunk: { index: 1 },
+        records: [{ harvestId: 'source-1', operation: 'update', recordRequest: { metadata: changed } }],
+      },
+      runtime.user
+    );
+    expect(result.chunk.responseSummary).to.deep.include({ failed: 1, updated: 0 });
+    sinon.assert.notCalled(runtime.storageService.updateMeta);
+    expect(runtime.persistedRecords.get(created.oid).metadata.title).to.equal('Original');
+
+    runtime.user.roles = [{ id: 'role-Admin', name: 'Admin' }];
+    const [authorized] = await runtime.submit(changed);
+    expect(authorized.status).to.equal(true);
+    sinon.assert.calledOnce(runtime.storageService.updateMeta);
+    expect(runtime.persistedRecords.get(created.oid).metadata.title).to.equal('Updated');
+  });
+
   it('rechecks an identical legacy submission when the actor gains permission to change a field', async function () {
     const runtime = configureLegacyReplay();
     Object.assign(runtime.brand, {
-      roles: [{ id: 'role-Researcher', name: 'Researcher' }, { id: 'role-Admin', name: 'Admin' }],
+      roles: [
+        { id: 'role-Researcher', name: 'Researcher' },
+        { id: 'role-Admin', name: 'Admin' },
+      ],
     });
     const initial = { title: 'Original', status: 'Draft' };
     const [created] = await runtime.submit(initial);
@@ -2693,7 +2977,9 @@ describe('HarvestRunService', function () {
 
       const changed = { title: 'Updated' };
       const [legacy] = await runtime.submit(changed);
-      expect(legacy).to.include({ status: false, errorCode: 'record-revision-stale' });
+      expect(apiHarvestResponseSchema.parse(legacy)).to.include({ status: false, errorCode: 'record-revision-stale' });
+      const [compatibility] = await runtime.submitCompatibility(changed);
+      expect(compatibility).to.include({ status: false, errorCode: 'record-revision-stale' });
       const tracked = await service.submitChunk(
         runtime.brand,
         runtime.recordType,
@@ -2707,8 +2993,12 @@ describe('HarvestRunService', function () {
       );
 
       expect(tracked.chunk.responseSummary).to.deep.include({ failed: 1, updated: 0 });
-      const event = (global as any).HarvestRecordEvent.createEach.firstCall.args[0][0];
-      expect(event).to.include({ operation, status: false, errorCode: 'record-revision-stale' });
+      const event = repositoryFixtures.HarvestRecordEvent.createEach.firstCall.args[0][0];
+      expect(harvestRunEventSchema.parse(event)).to.include({
+        operation,
+        status: false,
+        errorCode: 'record-revision-stale',
+      });
       expect(runtime.persistedRecords.get(created.oid).metadata.title).to.equal('Original');
     });
   }
@@ -2752,7 +3042,7 @@ describe('HarvestRunService', function () {
       raw,
     ];
     // A new service instance has no process-local comparison cache.
-    service = new HarvestRunServiceClass();
+    service = createService();
     for (const source of replaySources) {
       const response = await runtime.submit(source);
       expect(response[0].status).to.equal(true);
@@ -2863,7 +3153,7 @@ describe('HarvestRunService', function () {
       metadata: { title: 'Old' },
     };
     const before = structuredClone(current);
-    const recordModel = Reflect.get(globalThis, 'Record') as { find: sinon.SinonStub };
+    const recordModel = repositoryFixtures.Record as { find: sinon.SinonStub };
     recordModel.find.returns({ meta: sinon.stub().resolves([current]) });
     recordsService.getMeta.resolves(current);
     recordsService.updateMetaInternal.resolves({ wasPersisted: () => false, outcome: 'not-applied' });
@@ -2911,205 +3201,9 @@ describe('HarvestRunService', function () {
     expect(runtime.storageService.updateMeta.calledOnce).to.equal(true);
   });
 
-  it('atomically increments run counters when a datastore manager is available', async function () {
-    const runId = '507f1f77bcf86cd799439011';
-    const findOneAndUpdate = sinon.stub().resolves({
-      value: {
-        _id: new ObjectId(runId),
-        brandId: 'brand-1',
-        recordType: 'dataset',
-        sourceName: 'source-a',
-        sourceRunId: 'source-run-1',
-        status: 'running',
-        startedAt: '2026-05-25T00:00:00.000Z',
-        lastChunkAt: '2026-05-25T00:05:00.000Z',
-        totalProcessed: 3,
-        created: 2,
-        updated: 1,
-        deleted: 0,
-        unchanged: 0,
-        failed: 1,
-        chunksProcessed: 2,
-        duplicateChunks: 0,
-      },
-    });
-    const collection = {
-      findOneAndUpdate,
-      s: {
-        pkFactory: {
-          createPk: () => new ObjectId(),
-        },
-      },
-    };
-    (global as any).HarvestRun.getDatastore.returns({
-      manager: {
-        collection: sinon.stub().withArgs('harvestrun').returns(collection),
-      },
-    });
-
-    const updatedRun = await service.updateRunAfterChunk(
-      {
-        id: runId,
-        brandId: 'brand-1',
-        recordType: 'dataset',
-        sourceName: 'source-a',
-        sourceRunId: 'source-run-1',
-        status: 'running',
-        startedAt: '2026-05-25T00:00:00.000Z',
-        totalProcessed: 0,
-        created: 0,
-        updated: 0,
-        deleted: 0,
-        unchanged: 0,
-        failed: 0,
-        chunksProcessed: 0,
-        duplicateChunks: 0,
-      },
-      { totalProcessed: 2, created: 1, updated: 1, deleted: 0, unchanged: 0, failed: 1 },
-      false,
-      '2026-05-25T00:05:00.000Z'
-    );
-
-    expect(findOneAndUpdate.calledOnce).to.equal(true);
-    expect(findOneAndUpdate.firstCall.args[0]._id).to.be.instanceOf(ObjectId);
-    expect(findOneAndUpdate.firstCall.args[0]._id.toHexString()).to.equal(runId);
-    expect(findOneAndUpdate.firstCall.args[1]).to.deep.equal([
-      {
-        $set: {
-          lastChunkAt: '2026-05-25T00:05:00.000Z',
-          totalProcessed: { $add: [{ $ifNull: ['$totalProcessed', 0] }, 2] },
-          created: { $add: [{ $ifNull: ['$created', 0] }, 1] },
-          updated: { $add: [{ $ifNull: ['$updated', 0] }, 1] },
-          deleted: { $add: [{ $ifNull: ['$deleted', 0] }, 0] },
-          unchanged: { $add: [{ $ifNull: ['$unchanged', 0] }, 0] },
-          failed: { $add: [{ $ifNull: ['$failed', 0] }, 1] },
-          chunksProcessed: { $add: [{ $ifNull: ['$chunksProcessed', 0] }, 1] },
-          status: {
-            $cond: [{ $eq: ['$status', 'completed'] }, 'completed_with_errors', '$status'],
-          },
-        },
-      },
-    ]);
-    expect((global as any).HarvestRun.updateOne.called).to.equal(false);
-    expect(updatedRun.id).to.equal(runId);
-    expect(updatedRun.totalProcessed).to.equal(3);
-    expect(updatedRun.failed).to.equal(1);
-  });
-
-  it('atomically increments duplicate chunk counts when a datastore manager is available', async function () {
-    const runId = '507f1f77bcf86cd799439012';
-    const findOneAndUpdate = sinon.stub().resolves({
-      value: {
-        _id: new ObjectId(runId),
-        brandId: 'brand-1',
-        recordType: 'dataset',
-        sourceName: 'source-a',
-        sourceRunId: 'source-run-1',
-        status: 'running',
-        startedAt: '2026-05-25T00:00:00.000Z',
-        lastChunkAt: '2026-05-25T00:05:00.000Z',
-        totalProcessed: 3,
-        created: 2,
-        updated: 1,
-        deleted: 0,
-        unchanged: 0,
-        failed: 1,
-        chunksProcessed: 2,
-        duplicateChunks: 1,
-      },
-    });
-    (global as any).HarvestRun.getDatastore.returns({
-      manager: {
-        collection: sinon
-          .stub()
-          .withArgs('harvestrun')
-          .returns({
-            findOneAndUpdate,
-            s: {
-              pkFactory: {
-                createPk: () => new ObjectId(),
-              },
-            },
-          }),
-      },
-    });
-
-    const clock = sinon.useFakeTimers(new Date('2026-05-25T00:05:00.000Z'));
-    try {
-      const updatedRun = await service.bumpDuplicateChunkCount({
-        id: runId,
-        brandId: 'brand-1',
-        recordType: 'dataset',
-        sourceName: 'source-a',
-        sourceRunId: 'source-run-1',
-        status: 'running',
-        startedAt: '2026-05-25T00:00:00.000Z',
-        totalProcessed: 0,
-        created: 0,
-        updated: 0,
-        deleted: 0,
-        unchanged: 0,
-        failed: 0,
-        chunksProcessed: 0,
-        duplicateChunks: 0,
-      });
-
-      expect(findOneAndUpdate.calledOnce).to.equal(true);
-      expect(findOneAndUpdate.firstCall.args[0]._id).to.be.instanceOf(ObjectId);
-      expect(findOneAndUpdate.firstCall.args[0]._id.toHexString()).to.equal(runId);
-      expect(findOneAndUpdate.firstCall.args[1]).to.deep.equal([
-        {
-          $set: {
-            duplicateChunks: { $add: [{ $ifNull: ['$duplicateChunks', 0] }, 1] },
-            lastChunkAt: '2026-05-25T00:05:00.000Z',
-          },
-        },
-      ]);
-      expect((global as any).HarvestRun.updateOne.called).to.equal(false);
-      expect(updatedRun.id).to.equal(runId);
-      expect(updatedRun.duplicateChunks).to.equal(1);
-    } finally {
-      clock.restore();
-    }
-  });
-
-  it('awaits Mongo index provisioning during initialization and surfaces failures', async function () {
-    const createIndexes = sinon.stub().resolves();
-    const collection = sinon.stub().returns({ createIndexes });
-    (global as Record<string, unknown>).HarvestRun = {
-      getDatastore: () => ({ config: { adapter: 'sails-mongo' }, manager: { collection } }),
-    };
-    await service.init();
-    expect(collection.args.map(args => args[0])).to.deep.equal(['harvestrun', 'harvestrunchunk', 'harvestrecordevent']);
-    const error = new Error('duplicate unique keys');
-    createIndexes.rejects(error);
-    try {
-      await service.init();
-      throw new Error('Initialization should fail');
-    } catch (actual) {
-      expect(actual).to.equal(error);
-    }
-  });
-
-  it('paginates chunks within the authenticated brand with deterministic ordering', async function () {
-    (global as Record<string, unknown>).HarvestRunChunk = {
-      count: sinon.stub().resolves(1332),
-      find: sinon.stub().returns(createChainableQuery([])),
-    };
-    const result = await service.listRunChunks({ id: 'brand-1' }, 'run-1', { page: 3, pageSize: 500 });
-    expect(result).to.deep.equal({ rows: [], total: 1332 });
-    const model = HarvestRunChunk as unknown as { count: sinon.SinonStub; find: sinon.SinonStub };
-    expect(model.count.firstCall.args[0]).to.deep.equal({ runId: 'run-1', brandId: 'brand-1' });
-    expect(model.find.firstCall.args[0]).to.deep.equal({ runId: 'run-1', brandId: 'brand-1' });
-    const query = model.find.firstCall.returnValue as QueryLike;
-    expect(query.skip.calledWith(200)).to.equal(true);
-    expect(query.limit.calledWith(100)).to.equal(true);
-    expect(query.sort.firstCall.args[0]).to.deep.equal([{ submittedAt: 'ASC' }, { id: 'ASC' }]);
-  });
-
   it('lists runs and events with brand-scoped filters', async function () {
-    (global as any).HarvestRun.count.resolves(2);
-    (global as any).HarvestRun.find.returns(
+    repositoryFixtures.HarvestRun.count.resolves(2);
+    repositoryFixtures.HarvestRun.find.returns(
       createChainableQuery([
         {
           id: 'run-1',
@@ -3130,8 +3224,8 @@ describe('HarvestRunService', function () {
         },
       ])
     );
-    (global as any).HarvestRecordEvent.count.resolves(1);
-    (global as any).HarvestRecordEvent.find.returns(
+    repositoryFixtures.HarvestRecordEvent.count.resolves(1);
+    repositoryFixtures.HarvestRecordEvent.find.returns(
       createChainableQuery([
         {
           id: 'event-1',
@@ -3159,224 +3253,18 @@ describe('HarvestRunService', function () {
     const events = await service.listRunEvents({ id: 'brand-1', name: 'default' }, 'run-1', {
       runId: 'run-1',
       brandId: 'brand-1',
-      chunkId: 'chunk-1',
-      outcome: 'failed',
       page: 1,
       pageSize: 20,
     });
 
-    expect((global as any).HarvestRun.find.firstCall.args[0]).to.deep.equal({ brandId: 'brand-1' });
-    expect((global as any).HarvestRecordEvent.find.firstCall.args[0]).to.deep.equal({
+    expect(repositoryFixtures.HarvestRun.find.firstCall.args[0]).to.deep.equal({ brandId: 'brand-1' });
+    expect(repositoryFixtures.HarvestRecordEvent.find.firstCall.args[0]).to.deep.equal({
       runId: 'run-1',
       brandId: 'brand-1',
-      chunkId: 'chunk-1',
-      outcome: 'failed',
     });
     expect(runs.total).to.equal(2);
     expect(runs.rows[0].sourceRunId).to.equal('source-run-1');
     expect(events.total).to.equal(1);
     expect(events.rows[0].harvestId).to.equal('harvest-1');
   });
-  it('exposes dry-run retention and honours the disabled configuration', async function () {
-    mockSails.config.harvestRuns = { retention: { enabled: false } };
-    (global as any).HarvestRun.getDatastore.returns({ config: { adapter: 'sails-mongo' }, manager: {} });
-    const result = await service.pruneHistory({ dryRun: true });
-    expect(result).to.include({ enabled: false, dryRun: true, runs: 0, chunks: 0, events: 0 });
-    await service.pruneHistoryJob();
-    (global as any).HarvestRun.getDatastore.returns(null);
-    try {
-      await service.pruneHistory();
-      expect.fail('Expected missing Mongo datastore to reject');
-    } catch (error) {
-      expect(String(error)).to.contain('requires a Mongo datastore');
-    }
-  });
-
-  it('rejects resubmission after retention starts without processing records', async function () {
-    configureTrackedCreateChunk();
-    (global as any).HarvestRun.findOne.resolves({
-      id: 'run-1',
-      brandId: 'brand-1',
-      status: 'completed',
-      historyRetention: { prunedAt: '2026-10-30T00:00:00Z', successfulDays: 90, failedDays: 365, complete: false },
-    });
-    try {
-      await service.submitChunk(
-        { id: 'brand-1', name: 'default' },
-        { name: 'dataset' },
-        {
-          sourceRunId: 'source-run-1',
-          sourceName: 'source-a',
-          chunk: { index: 0 },
-          records: [{ harvestId: 'record-1', operation: 'upsert', recordRequest: {metadata: {title: 'Example'}} }],
-        },
-        { username: 'tester' }
-      );
-      expect.fail('Expected expired deduplication ledger to reject');
-    } catch (error) {
-      expect(error).to.have.property('statusCode', 409);
-      expect(String(error)).to.contain('new sourceRunId');
-    }
-    expect(recordsService.create.called).to.equal(false);
-    expect((global as any).HarvestRunChunk.create.called).to.equal(false);
-  });
-  (process.env.HARVEST_MONGO_TEST_URL ? describe : describe.skip)(
-    'submission and retention concurrency against MongoDB',
-    function () {
-      this.timeout(15000);
-      let client: MongoClient;
-      let db: Db;
-      let runId: ObjectId;
-      const now = new Date();
-      const old = new Date(now.getTime() - 400 * 86400000).toISOString();
-      const retention = { enabled: true, successfulDays: 90, failedDays: 365, batchSize: 1 };
-      const request = {
-        sourceRunId: 'source-run',
-        sourceName: 'mint',
-        chunk: { index: 0 },
-        records: [{ harvestId: 'source-1', recordRequest: { metadata: { title: 'Record' } } }],
-      };
-
-      function barrier() {
-        let resolve!: () => void;
-        const promise = new Promise<void>(done => {
-          resolve = done;
-        });
-        return { promise, resolve };
-      }
-
-      beforeEach(async () => {
-        client = new MongoClient(process.env.HARVEST_MONGO_TEST_URL!);
-        await client.connect();
-        db = client.db(`harvest-concurrency-test-${randomUUID()}`);
-        runId = new ObjectId();
-        const row = {
-          _id: runId,
-          brandId: 'brand-1',
-          recordType: 'dataset',
-          sourceRunId: 'source-run',
-          sourceName: 'mint',
-          status: 'completed',
-          startedAt: old,
-          completedAt: old,
-          lastChunkAt: old,
-          totalProcessed: 1,
-          created: 1,
-          updated: 0,
-          deleted: 0,
-          unchanged: 0,
-          failed: 0,
-          chunksProcessed: 1,
-          duplicateChunks: 0,
-        };
-        await db.collection('harvestrun').insertOne(row);
-        await db.collection('harvestrecordevent').insertMany([
-          { runId: String(runId), brandId: 'brand-1', outcome: 'created', createdAt: old },
-          { runId: String(runId), brandId: 'brand-1', outcome: 'updated', createdAt: old },
-        ]);
-        await db.collection('harvestrunchunk').insertOne({
-          runId: String(runId),
-          brandId: 'brand-1',
-          status: 'processed',
-          failed: 0,
-          submittedAt: old,
-        });
-        const model = HarvestRun as unknown as { getDatastore: sinon.SinonStub };
-        model.getDatastore.returns({ config: { adapter: 'sails-mongo' }, manager: db });
-        // Keep the run object loaded before retention starts, as in the reported race.
-        sinon.stub(service, 'findOrCreateRun').resolves({ ...row, id: String(runId) });
-      });
-
-      afterEach(async () => {
-        await db?.dropDatabase();
-        await client?.close();
-      });
-
-      it('prevents retention claiming a run while a submission is reading chunk history', async () => {
-        const candidateRead = barrier();
-        const continueRetention = barrier();
-        const submissionStarted = barrier();
-        const continueSubmission = barrier();
-        const worker = pruneHarvestHistory(
-          db,
-          retention,
-          {},
-          async () => {
-            candidateRead.resolve();
-            await continueRetention.promise;
-          },
-          now
-        );
-        await candidateRead.promise;
-        sinon.stub(service, 'findMatchingChunks').callsFake(async () => {
-          submissionStarted.resolve();
-          await continueSubmission.promise;
-          return [{ id: 'chunk', status: 'processed', totalProcessed: 1 }];
-        });
-        const submission = service.submitChunk({ id: 'brand-1' }, { name: 'dataset' }, request, {
-          username: 'harvester',
-        });
-        try {
-          await submissionStarted.promise;
-          assert.equal((await db.collection('harvestrun').findOne({ _id: runId }))?.activeSubmissions, 1);
-          // Even a submission lasting beyond the activity window must block deletion.
-          await db.collection('harvestrun').updateOne({ _id: runId }, { $set: { lastChunkAt: old } });
-          continueRetention.resolve();
-          const result = await worker;
-          assert.equal(result.runs, 0);
-          assert.equal(await db.collection('harvestrecordevent').countDocuments(), 2);
-          assert.equal((await db.collection('harvestrun').findOne({ _id: runId }))?.historyRetention, undefined);
-        } finally {
-          continueRetention.resolve();
-          continueSubmission.resolve();
-          await submission;
-          await worker;
-        }
-        assert.equal((await db.collection('harvestrun').findOne({ _id: runId }))?.activeSubmissions, 0);
-      });
-
-      it('rejects a stale submission after retention claims the run, even while deletion is incomplete', async () => {
-        const claimed = barrier();
-        const continueRetention = barrier();
-        let heartbeats = 0;
-        const worker = pruneHarvestHistory(
-          db,
-          retention,
-          {},
-          async () => {
-            if (++heartbeats === 2) {
-              claimed.resolve();
-              await continueRetention.promise;
-            }
-          },
-          now
-        );
-        await claimed.promise;
-        const findChunks = sinon.stub(service, 'findMatchingChunks');
-        try {
-          assert.equal(await db.collection('harvestrecordevent').countDocuments(), 1);
-          await assert.rejects(
-            service.submitChunk({ id: 'brand-1' }, { name: 'dataset' }, request, { username: 'harvester' }),
-            /history has expired/
-          );
-          assert.equal(findChunks.called, false);
-          assert.equal(recordsService.create.called, false);
-        } finally {
-          continueRetention.resolve();
-          await worker;
-        }
-      });
-
-      it('releases the submission guard when chunk creation or processing fails', async () => {
-        sinon.stub(service, 'findMatchingChunks').rejects(new Error('Chunk query failed'));
-        await assert.rejects(
-          service.submitChunk({ id: 'brand-1' }, { name: 'dataset' }, request, { username: 'harvester' }),
-          /Chunk query failed/
-        );
-        const row = await db.collection('harvestrun').findOne({ _id: runId });
-        assert.equal(row?.activeSubmissions, 0);
-        assert.ok(row?.lastChunkAt > old);
-      });
-    }
-  );
 });

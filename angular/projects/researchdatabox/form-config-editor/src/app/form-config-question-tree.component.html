@@ -1,0 +1,92 @@
+<section class="fc-card qt-inspector" aria-labelledby="qt-inspector-title">
+  <h3 id="qt-inspector-title">Question tree</h3>
+  <div class="fc-inline qt-health">
+    <p>{{ tree.questions.length }} questions · {{ tree.outcomes.length }} outcomes · {{ tree.tagCount }} metadata tags</p>
+    <span class="qt-pill" [class.qt-warning]="tree.issues.length">
+      @if (tree.issues.length) { <span aria-hidden="true">⚠</span> {{ issueCount(tree.issues.length) }} }
+      @else { <span aria-hidden="true">✓</span> {{ tree.questions.length }} valid }
+    </span>
+  </div>
+  @if (tree.issues.length) {
+    <details>
+      <summary>Validation issues</summary>
+      <ul>@for (issue of tree.issues; track $index) {
+        <li>{{ issue.text }}
+          @for (question of issue.questions; track question.index) {
+            <button type="button" class="fc-link" (click)="open($event, 'flow', question.index)">{{ questionLabel(question) }}</button>
+          }
+        </li>
+      }</ul>
+      <button type="button" class="fc-link" (click)="repair()">Open question tree JSON to fix</button>
+    </details>
+  }
+  <div class="fc-inline">
+    <button id="qt-open-builder" type="button" class="fc-primary" (click)="open($event, 'flow')" [attr.aria-disabled]="loading || null">Open flow builder</button>
+    <button type="button" (click)="open($event, 'simulate')" [attr.aria-disabled]="loading || null">Simulate</button>
+  </div>
+  @if (error) { <p class="fc-error" role="status">{{ error }}</p> }
+  @if (tree.outcomes.length) {
+    <h4>Outcome ladder</h4>
+    <ol class="qt-outcomes" aria-label="Outcomes from lowest to highest">
+      @for (outcome of tree.outcomes; track $index) { <li class="qt-pill">{{ outcome.name }}</li> }
+    </ol>
+    <p class="fc-muted">The highest triggered outcome wins.</p>
+    <button type="button" class="fc-link" (click)="open($event, 'outcomes')" [attr.aria-disabled]="loading || null">Edit outcomes and tags</button>
+  }
+  <label for="qt-search">Find a question</label>
+  <input id="qt-search" type="search" [value]="search" (input)="filter($any($event.target).value)" />
+  @let results = matches;
+  <ul class="qt-jumps">
+    @for (question of results.slice(page * rows, (page + 1) * rows); track question.index) {
+      <li>
+        <button type="button" (click)="open($event, 'flow', question.index)" [attr.aria-disabled]="loading || null">
+          {{ questionLabel(question) }}
+        </button>
+        <span>{{ question.rule }}</span>
+        @if (question.outcomes.length) {
+          @if (question.answers.length <= 3) {
+            <ul>@for (answer of question.answers; track $index) { <li>{{ answer.summary }}</li> }</ul>
+          } @else {
+            @for (outcome of question.outcomes; track outcome) { <span class="qt-pill">{{ outcome }}</span> }
+          }
+        }
+      </li>
+    } @empty { <li>{{ search ? 'No matching questions.' : 'No questions to inspect.' }}</li> }
+  </ul>
+  @if (results.length > rows) {
+    <div class="fc-inline qt-pages" role="group" aria-label="Question results pages">
+      <button type="button" [attr.aria-disabled]="!page" (click)="page && (page = page - 1)">Previous questions</button>
+      <span>{{ page * rows + 1 }}–{{ results.slice(0, (page + 1) * rows).length }} of {{ results.length }}</span>
+      <button type="button" [attr.aria-disabled]="(page + 1) * rows >= results.length"
+        (click)="(page + 1) * rows < results.length && (page = page + 1)">Next questions</button>
+    </div>
+  }
+  <details>
+    <summary>Downstream form bindings ({{ bindings.length }})</summary>
+    @if (bindings.length) {
+      <ul>
+        @for (binding of bindings; track $index) {
+          @let title = bindingLabel(binding);
+          <li class="qt-binding">
+            <div class="qt-binding-links">
+              <strong>{{ title }}</strong>
+              <button type="button" class="fc-link" (click)="showLocation(binding)">Show location<span class="fc-sr-only"> for {{ title === 'Hidden field' ? binding.name : title }}</span></button>
+            </div>
+            <p class="fc-muted">{{ binding.name }} @if (binding.detail) { · {{ editor.translate(binding.detail) }} }</p>
+            @if (readsOutcome(binding)) { <p>Reads the tree outcome.</p> }
+            @if (bindingQuestions(binding); as questions) {
+              @if (questions.length) {
+                <div class="qt-binding-links">
+                  @for (question of questions; track question.index) {
+                    <button type="button" class="fc-link" (click)="open($event, 'flow', question.index)"
+                      [attr.aria-label]="'Reads ' + questionLabel(question)">Reads Q{{ question.index + 1 }}</button>
+                  }
+                </div>
+              }
+            }
+          </li>
+        }
+      </ul>
+    } @else { <p class="fc-muted">No sibling expressions or form validators reference this tree’s answers.</p> }
+  </details>
+</section>

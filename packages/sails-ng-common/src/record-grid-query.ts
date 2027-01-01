@@ -1,4 +1,4 @@
-import type { NamedQueryJson } from './named-query.model';
+import type { NamedQueryJson } from './named-query.model.js';
 
 export interface RecordGridSelection {
   selection: string;

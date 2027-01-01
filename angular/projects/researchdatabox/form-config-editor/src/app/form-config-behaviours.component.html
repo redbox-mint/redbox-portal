@@ -1,0 +1,222 @@
+<div class="fc-behaviour-workbench" [class.fc-behaviour-editing]="buffer">
+  <section class="fc-card fc-behaviour-list" aria-labelledby="fc-behaviour-heading">
+    <div class="fc-behaviour-heading">
+      <h2 id="fc-behaviour-heading">Behaviours</h2>
+      @if (!invalidList) {
+        <button class="fc-primary" type="button" id="fc-behaviour-add" [disabled]="buffer?.applying"
+          (click)="edit(behaviours.length)">Add behaviour</button>
+      }
+    </div>
+    <p>Run steps when the form opens or an answer changes. Use a field’s Rules to show, hide, lock or calculate that field.</p>
+    <button type="button" class="fc-link" (click)="openSettings()">Form settings</button>
+    @if (invalidList) {
+      <p>The authored behaviours need review in the form JSON.</p>
+      <button type="button" (click)="editor.openFormProperty('behaviours')">Open behaviours JSON</button>
+    } @else {
+      @if (behaviours.length) {
+        <ol class="fc-behaviour-entries" role="list">
+          @for (entry of behaviours; track $index) {
+            <li [class.fc-behaviour-selected]="buffer?.index === $index && !stale">
+              <h3>{{ name(entry, $index) }}</h3>
+              <p>{{ summary(entry) }}</p>
+              <div class="fc-behaviour-actions">
+                <span>{{ status(entry) }}@if (buffer?.index === $index && !stale) { · Editing }</span>
+                <button type="button" [id]="'fc-behaviour-edit-' + $index"
+                  [attr.aria-label]="'Edit ' + name(entry, $index)" [disabled]="buffer?.applying"
+                  (click)="edit($index)">Edit</button>
+                @if (canPreview(entry)) {
+                  <button type="button" (click)="tryPreview(entry, $index)"
+                    [attr.aria-label]="(ready(entry) ? 'Reload Preview for ' : 'Try in Preview for ') + name(entry, $index)">
+                    {{ ready(entry) ? 'Reload Preview' : 'Try in Preview' }}
+                  </button>
+                }
+              </div>
+            </li>
+          }
+        </ol>
+      } @else {
+        <p class="fc-muted">This form has no behaviours.</p>
+      }
+
+    }
+  </section>
+
+  @if (buffer; as active) {
+    <section class="fc-card fc-behaviour-editor" aria-labelledby="fc-behaviour-editor-heading">
+      <h2 id="fc-behaviour-editor-heading">{{ active.original === undefined ? 'New behaviour' : name(active.original, active.index) }}</h2>
+      @if (editor.behaviourLocation?.origin) {
+        <button type="button" class="fc-link" (click)="editor.returnToBehaviourOrigin()">Return to field Rules</button>
+      }
+      @if (active.generation !== generation) {
+        <p class="fc-guidance">The draft changed while this behaviour was open. To apply edits, close this editor and reopen the current behaviour. You can copy your edits before closing.</p>
+      }
+      <div class="fc-behaviour-actions">
+        <button class="fc-link" type="button" [attr.aria-pressed]="!active.rawMode" [disabled]="active.applying || !canStructure(active)"
+          (click)="setRawMode(active, false)">Pipeline</button>
+        <button class="fc-link" type="button" [attr.aria-pressed]="active.rawMode" [disabled]="active.applying"
+          (click)="setRawMode(active, true)">Raw JSON</button>
+      </div>
+      @if (active.rawMode) {
+        <p id="fc-behaviour-raw-help">Advanced settings and custom steps can be edited in this JSON. Apply replaces this entry.</p>
+        <form-config-raw-json controlId="fc-behaviour-raw" label="Behaviour JSON" [rows]="14"
+          [value]="active.raw" (valueChange)="changeRaw(active, $event)" [readOnly]="active.applying"
+          [invalid]="blocksApply(active)"
+          [description]="'fc-behaviour-raw-help' + (active.error ? ' fc-behaviour-error' : '') + (active.findings.length ? ' fc-behaviour-errors' : '')" />
+      } @else {
+        <div class="fc-behaviour-fields">
+          <label for="fc-behaviour-name">Behaviour name
+            <input id="fc-behaviour-name" type="text" [ngModel]="active.value['name'] ?? ''"
+              (ngModelChange)="patch(active, 'name', $event)" [readOnly]="active.applying">
+          </label>
+        </div>
+        <div [attr.inert]="active.applying ? '' : null">
+          <form-config-behaviour-pipeline [editor]="editor" [value]="active.value" [invalidControls]="invalidControls" [fieldFindings]="fieldFindings" (edited)="sync(active)" />
+        </div>
+      }
+      @if (active.error) {
+        <p id="fc-behaviour-error" class="fc-inline-error" role="alert">{{ active.error }}</p>
+      }
+      @if (active.findings.length) {
+        <div id="fc-behaviour-errors" tabindex="-1" role="group" [attr.aria-label]="blocksApply(active) ? 'Behaviour errors' : 'Behaviour warnings'">
+          @if (blocksApply(active)) { <p>Correct the behaviour before applying it.</p> }
+          <ul>
+            @for (issue of active.findings; track $index) {
+              <li>
+                <strong>{{ compileLocation(issue.pointer) }}</strong> {{ issue.message }}
+                <button type="button" class="fc-link" (click)="locate(issue.pointer)">Show location<span class="fc-sr-only"> for {{ compileLocation(issue.pointer) }}</span></button>
+                <details><summary>Technical details</summary><code>{{ issue.pointer }}</code></details>
+              </li>
+            }
+          </ul>
+        </div>
+      }
+      @if (active.review; as review) {
+        <section aria-labelledby="fc-behaviour-review">
+          <h3 id="fc-behaviour-review" tabindex="-1">Review behaviour changes</h3>
+          <p>{{ summary(active.value) }}</p>
+          @if (unlockNote(active.value); as note) {
+            <p>{{ note }}</p>
+          }
+          @for (outcome of mappingDefaults(active.value); track outcome) {
+            <p>{{ outcome }}</p>
+          }
+          @if (ruleSuggestion; as field) {
+            <p>Consider using Rules for a single-field show, hide, lock or calculation.
+              <a class="fc-link" href="#fc-rules-trigger"
+                (click)="$event.preventDefault(); editor.openFieldRules(field)">Open {{ editor.arrangementLabel(field) }} Rules</a>
+            </p>
+          }
+          @for (write of stagedWrites; track $index) {
+            <p><strong>{{ write.label }}</strong>
+              @if (write.rules.length) {
+                has rules that can write the same state as “{{ active.value['name'] }}”. This behaviour runs on its trigger. Each rule also runs on its own condition.
+              } @else {
+                can receive a new stored answer when this behaviour runs in Edit. A read-only field in Edit can still receive that answer.
+              }
+            </p>
+            @for (rule of write.rules; track rule.pointer) {
+              <p>{{ rule.name }} <button type="button" class="fc-link" (click)="editor.jump({ pointer: rule.pointer, severity: 'warning', message: '', code: 'rule-location' })">Show rule location</button></p>
+            }
+          }
+          <details [open]="active.rawMode">
+          <summary>Changed properties</summary>
+          <ul class="fc-behaviour-changes" tabindex="0" aria-label="Changed properties">
+            @for (change of review; track change.pointer) {
+              <li><code>{{ change.pointer }}</code>
+                @if (!change.after) { <span>Removed</span> }
+                @if (change.before) { <p>Previous value</p><pre>{{ change.before }}</pre> }
+                @if (change.after) { <p>New value</p><pre>{{ change.after }}</pre> }
+              </li>
+            }
+          </ul>
+          </details>
+        </section>
+      }
+      <div class="fc-behaviour-actions">
+        <button type="button" [disabled]="active.applying" (click)="cancel()">Cancel</button>
+        @if (!active.review) {
+          <button type="button" class="fc-primary" [disabled]="stale || active.applying" (click)="review(active)">
+            {{ active.applying ? 'Checking behaviour…' : active.rawMode ? 'Review JSON' : 'Review behaviour' }}
+          </button>
+        } @else {
+          <button type="button" class="fc-primary" [disabled]="stale || active.applying || blocksApply(active)" (click)="apply(active)">
+            {{ active.applying ? 'Checking behaviour…' : 'Apply behaviour' }}
+          </button>
+        }
+        @if (active.original !== undefined) {
+          <button type="button" [disabled]="stale || active.applying" (click)="removeDialog.showModal()">Remove behaviour</button>
+          <dialog #removeDialog class="fc-group-dialog" aria-labelledby="fc-behaviour-remove-title">
+            <h3 id="fc-behaviour-remove-title">Remove “{{ name(active.original, active.index) }}” from this form?</h3>
+            <div class="fc-behaviour-actions">
+              <button type="button" autofocus (click)="removeDialog.close()">Cancel</button>
+              <button type="button" [disabled]="stale || active.applying" class="fc-destructive" (click)="removeDialog.close(); remove(active)">Remove behaviour</button>
+            </div>
+          </dialog>
+        }
+      </div>
+    </section>
+  }
+</div>
+
+@if (editor.formSettingsUndo) {
+  <div class="fc-behaviour-undo">
+    <button type="button" (click)="editor.formSettingsUndo.restore()">Undo {{ editor.formSettingsUndo.label }}</button>
+  </div>
+}
+
+<section class="fc-card fc-form-settings" aria-labelledby="fc-form-settings-heading">
+  <h2 id="fc-form-settings-heading" tabindex="-1">Form settings</h2>
+  <fieldset aria-describedby="fc-sync-help">
+    <legend class="fc-section-legend">Answers returned after saving</legend>
+    <p id="fc-sync-help">Choose how returned answers update a form that stays open after saving.</p>
+    @if (hasLegacySync) {
+      <p>The form uses an authored value. <button class="fc-link" type="button"
+        (click)="editor.openFormProperty('serverSyncOnSave')">Show value in form JSON</button></p>
+    }
+    @for (option of syncOptions; track option.value) {
+      <label class="fc-sync-choice">
+        <input type="radio" name="fc-server-sync" [checked]="syncValue === undefined ? option.value === '' : syncValue === option.value"
+          [attr.aria-describedby]="'fc-sync-' + option.value"
+          (change)="editSetting('serverSyncOnSave', option.value || undefined)">
+        {{ option.label }}
+      </label>
+      <p class="fc-muted" [id]="'fc-sync-' + option.value">{{ option.help }}</p>
+    }
+  </fieldset>
+  <details>
+    <summary>Technical settings</summary>
+    <div class="fc-behaviour-fields">
+      @for (setting of classSettings; track setting.key) {
+        @if (legacyClass(setting.key)) {
+          <p>{{ setting.label }} use an authored value.
+            <button type="button" class="fc-link" (click)="editor.openFormProperty(setting.key)">Show {{ setting.label }} in form JSON</button>
+          </p>
+        } @else {
+          <label [for]="'fc-setting-' + setting.key">{{ setting.label }}
+            <input [id]="'fc-setting-' + setting.key" type="text" [ngModel]="classText(setting.key)"
+              (ngModelChange)="editSetting(setting.key, $event)">
+          </label>
+        }
+      }
+    </div>
+    <p>Saved diagnostics flag
+      <strong>{{ hasSetting('debugValue') ? (savedSetting('debugValue') === true ? 'On' : savedSetting('debugValue') === false ? 'Off' : json(savedSetting('debugValue'))) : 'Unset' }}</strong>.
+      Only the Preview session controls whether its Debug tab opens.
+    </p>
+    <button type="button" class="fc-link" (click)="editor.openPreviewDiagnostics()">Open Preview diagnostics</button>
+    @if (hasSetting('defaultComponentConfig')) {
+      <p>Component defaults supply fallback settings for fields.
+        <button type="button" class="fc-link" (click)="editor.openFormProperty('defaultComponentConfig')">Show component defaults in form JSON</button>
+      </p>
+    }
+    <p><button type="button" class="fc-link" (click)="editor.showTab('validation'); editor.focusElement('fc-tab-validation')">Open browser feedback groups</button></p>
+    <p class="fc-muted">These groups control which validation messages appear while people edit the form.</p>
+  </details>
+  @if (settingsError) {
+    <p class="fc-inline-error" role="alert">{{ settingsError }}</p>
+  }
+  <div class="fc-behaviour-actions">
+    @if (settings) { <button type="button" (click)="cancelSettings()">Cancel settings edits</button> }
+    <button type="button" class="fc-primary" [disabled]="!settings" (click)="applySettings()">Apply form settings</button>
+  </div>
+</section>

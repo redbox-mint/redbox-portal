@@ -16,7 +16,7 @@ import { ComponentFixture, TestBed, waitForAsync } from '@angular/core/testing';
 import { Subscription } from 'rxjs';
 import { FormComponent } from './form.component';
 import { FormStateFacade } from './form-state/facade/form-state.facade';
-import {FormComponentEventBus, createFormSaveSuccessEvent, createFormSaveRequestedEvent} from './form-state/events';
+import { FormComponentEventBus, createFormSaveSuccessEvent, createFormSaveRequestedEvent } from './form-state/events';
 import { FormStatus } from '@researchdatabox/sails-ng-common';
 import { Store } from '@ngrx/store';
 import * as FormActions from './form-state/state/form.actions';
@@ -42,7 +42,7 @@ describe('FormComponent Integration Tests', () => {
     name: 'testing',
     debugValue: true,
     defaultComponentConfig: {
-      defaultComponentCssClasses: 'form-control'
+      defaultComponentCssClasses: 'form-control',
     },
     editCssClasses: 'redbox-form form',
     componentDefinitions: [
@@ -51,29 +51,29 @@ describe('FormComponent Integration Tests', () => {
         model: {
           class: 'SimpleInputModel',
           config: {
-            value: 'initial value'
-          }
+            value: 'initial value',
+          },
         },
         component: {
           class: 'SimpleInputComponent',
           config: {
             type: 'text',
-            label: 'Test Field'
-          }
-        }
-      }
-    ]
+            label: 'Test Field',
+          },
+        },
+      },
+    ],
   };
 
   beforeEach(async () => {
     activeFixtures = [];
     await createTestbedModule({
       declarations: {
-        "SimpleInputComponent": SimpleInputComponent,
-        "TypeaheadInputComponent": TypeaheadInputComponent
+        SimpleInputComponent: SimpleInputComponent,
+        TypeaheadInputComponent: TypeaheadInputComponent,
       },
       imports: {
-        "TypeaheadModule": TypeaheadModule
+        TypeaheadModule: TypeaheadModule,
       },
     });
 
@@ -95,7 +95,7 @@ describe('FormComponent Integration Tests', () => {
     statusSub = undefined;
     resetTokenSub?.unsubscribe();
     resetTokenSub = undefined;
-    activeFixtures.forEach((fixture) => fixture.destroy());
+    activeFixtures.forEach(fixture => fixture.destroy());
     activeFixtures = [];
     TestBed.resetTestingModule();
   });
@@ -168,7 +168,6 @@ describe('FormComponent Integration Tests', () => {
     facade.submit({ force: false });
 
     expect(statusChanges).toContain(FormStatus.SAVING);
-
   }));
 
   it('should handle submit success flow via event bus', waitForAsync(async () => {
@@ -188,20 +187,12 @@ describe('FormComponent Integration Tests', () => {
     await fixture.whenStable();
     expect(statusChanges).toContain(FormStatus.SAVING);
     // Goes from READY -> SAVING -> READY
-    expect(statusChanges).toEqual([
-      FormStatus.READY,
-      FormStatus.SAVING,
-    ]);
-    eventBus.publish(createFormSaveSuccessEvent({savedData: {test: 'data'}}));
+    expect(statusChanges).toEqual([FormStatus.READY, FormStatus.SAVING]);
+    eventBus.publish(createFormSaveSuccessEvent({ savedData: { test: 'data' } }));
     fixture.detectChanges();
     await fixture.whenStable();
-    expect(statusChanges).toEqual([
-      FormStatus.READY,
-      FormStatus.SAVING,
-      FormStatus.READY,
-    ]);
+    expect(statusChanges).toEqual([FormStatus.READY, FormStatus.SAVING, FormStatus.READY]);
     expect(facade.status()).toBe(FormStatus.READY);
-
   }));
 
   /**
@@ -314,7 +305,7 @@ describe('FormComponent Integration Tests', () => {
    * Test imperative facade methods
    * Verify load, submit, reset methods dispatch correct actions
    */
-  it('should provide imperative facade methods that dispatch actions', waitForAsync( async () => {
+  it('should provide imperative facade methods that dispatch actions', waitForAsync(async () => {
     // Arrange: Spy on store dispatch
     const dispatchSpy = spyOn(store, 'dispatch');
 
@@ -333,7 +324,7 @@ describe('FormComponent Integration Tests', () => {
       force: true,
       operation: 'submit',
       targetStep: 'review',
-      enabledValidationGroups: ["all"],
+      enabledValidationGroups: ['all'],
     });
 
     // Assert: submitForm action dispatched with parameters
@@ -342,7 +333,7 @@ describe('FormComponent Integration Tests', () => {
         force: true,
         operation: 'submit',
         targetStep: 'review',
-        enabledValidationGroups: ["all"],
+        enabledValidationGroups: ['all'],
       })
     );
 
@@ -365,12 +356,12 @@ describe('FormComponent Integration Tests', () => {
             class: 'TypeaheadInputComponent',
             config: {
               sourceType: 'static',
-              staticOptions: [{ label: 'Jane Doe', value: 'jane' }]
-            }
+              staticOptions: [{ label: 'Jane Doe', value: 'jane' }],
+            },
           },
-          model: { class: 'TypeaheadInputModel', config: {} }
-        }
-      ]
+          model: { class: 'TypeaheadInputModel', config: {} },
+        },
+      ],
     };
 
     const { fixture } = await createReadyForm(formConfig);

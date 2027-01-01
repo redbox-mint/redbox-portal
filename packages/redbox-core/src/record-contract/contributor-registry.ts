@@ -6,8 +6,8 @@ import type {
   RecordContractDiagnostic,
   RecordContractPointer,
   RecordContractPublicContext,
-} from './types';
-import { isRecordContractPointer, recordContractPointer, recordContractPointersOverlap } from './json-pointer';
+} from './types.js';
+import { isRecordContractPointer, recordContractPointer, recordContractPointersOverlap } from './json-pointer.js';
 
 export type RecordContractContributorNullability = 'non-null' | 'nullable' | 'configuration';
 

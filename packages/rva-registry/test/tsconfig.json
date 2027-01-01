@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "composite": false,
+    "outDir": "../dist-test",
+    "rootDir": "..",
+    "tsBuildInfoFile": "../dist-test/tsconfig.tsbuildinfo",
+    "incremental": true,
+    "noEmitOnError": true,
+    "declaration": false,
+    "declarationMap": false,
+    "inlineSourceMap": true,
+    "inlineSources": true
+  },
+  "include": ["../src/**/*.ts", "**/*.ts"]
+}

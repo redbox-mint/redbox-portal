@@ -1,3 +1,4 @@
+import { sourceDirectory } from '../support/source-paths.js';
 import path from 'path';
 import jsonata from 'jsonata';
 import {
@@ -6,33 +7,19 @@ import {
   migrateFormConfigFile,
   migrateFormConfigVerify,
   reusableFormDefinitions,
-} from '../../src';
+} from '../../src/index.js';
 import { consoleLogger as testingLogger } from '@researchdatabox/sails-ng-common';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 
 describe('Migrate v4 to v5 Visitor', async () => {
-  const relPath = path.relative(path.join(__dirname, 'packages/sails-ng-common'), __dirname);
+  const relPath = path.relative(
+    path.join(sourceDirectory(import.meta.dirname), 'packages/sails-ng-common'),
+    sourceDirectory(import.meta.dirname)
+  );
 
   describe('full migration', async () => {
-    beforeEach(() => {
-      (globalThis as any).sails = { config: { auth: { defaultBrand: 'default' } } };
-      (globalThis as any).VocabularyService = {
-        getEntries: async () => ({
-          entries: [
-            { label: 'Open', value: 'open' },
-            { label: 'Closed', value: 'closed' },
-          ],
-        }),
-      };
-    });
-
-    afterEach(() => {
-      delete (globalThis as any).sails;
-      delete (globalThis as any).VocabularyService;
-    });
-
     // Full form config migration tests
     [
       {
@@ -306,7 +293,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect(migratedFieldConfig?.labelTemplate).to.equal('{{default (split notation "/" -1) notation}} - {{label}}');
     expect(migratedField.model?.class).to.equal('CheckboxTreeModel');
     expect(Array.isArray(migratedField.model?.config?.defaultValue)).to.equal(true);
-    expect((migratedField.model?.config?.defaultValue as unknown[]).length).to.equal(0);
+    expect(migratedField.model?.config?.defaultValue).to.deep.equal([]);
     expect(warnings.some(msg => msg.includes('missing vocabId/vocabRef'))).to.equal(true);
     expect(warnings.some(msg => msg.includes("malformed 'leafOnly'"))).to.equal(true);
     expect(warnings.some(msg => msg.includes("invalid 'maxDepth'"))).to.equal(true);
@@ -1314,7 +1301,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
     if (nameField.component?.class === 'ReusableComponent') {
       expect(nameField.component?.config?.componentDefinitions).to.have.length(1);
       expect(
-        (nameField.component?.config?.componentDefinitions[0].component.config as Record<string, unknown>)
+        (nameField.component?.config?.componentDefinitions![0].component.config as Record<string, unknown>)
           ?.requireSelection
       ).to.be.true;
     } else {
@@ -1325,7 +1312,7 @@ describe('Migrate v4 to v5 Visitor', async () => {
     if (emailField.component?.class === 'ReusableComponent') {
       expect(emailField.component?.config?.componentDefinitions).to.have.length(1);
       expect(
-        (emailField.component?.config?.componentDefinitions[0].component.config as Record<string, unknown>)?.readonly
+        (emailField.component?.config?.componentDefinitions![0].component.config as Record<string, unknown>)?.readonly
       ).to.be.true;
     } else {
       expect((emailField.component?.config as Record<string, unknown>)?.requireSelection).to.be.true;
@@ -1577,7 +1564,8 @@ describe('Migrate v4 to v5 Visitor', async () => {
     expect(migratedConfig.enabledValidationGroups).to.deep.equal(['all', 'transitionDraftToSubmitted']);
     expect(migratedConfig.disableWhenInvalid).to.equal(false);
     expect(migratedConfig.disableWhenPristine).to.equal(true);
-    expect((migrated.componentDefinitions[1].component.config as Record<string, unknown>).disableWhenPristine).to.be.undefined;
+    expect((migrated.componentDefinitions[1].component.config as Record<string, unknown>).disableWhenPristine).to.be
+      .undefined;
   });
 
   it('migrates the legacy workspace selector and preserves its configuration', async function () {

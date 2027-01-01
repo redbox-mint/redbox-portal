@@ -231,6 +231,7 @@ packages/redbox-core/coverage/*
 
 packages/**/coverage
 packages/**/dist
+/packages/redbox-core/types/
 packages/redbox-dev-tools/.nyc_output/
 packages/redbox-dev-tools/support/junit/
 
@@ -240,3 +241,7 @@ packages/redbox-dev-tools/support/junit/
 /playwright-application-bundles.json
 # Local Figshare E2E verification reports
 /support/figshare/E2E*.md
+
+# Compiled tests and tooling
+packages/**/dist-test/
+packages/**/dist-scripts/

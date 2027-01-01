@@ -73,15 +73,7 @@ export const AUTOSAVE_DEBOUNCE_MS = 1500;
 
 export type EditorTab = 'edit' | 'history';
 export type EditorDialog =
-  | 'publish'
-  | 'reset'
-  | 'discard'
-  | 'change-record'
-  | 'from-default'
-  | 'restore'
-  | 'view'
-  | 'conflict'
-  | 'sample';
+  'publish' | 'reset' | 'discard' | 'change-record' | 'from-default' | 'restore' | 'view' | 'conflict' | 'sample';
 
 interface Message {
   key: string;
@@ -632,8 +624,10 @@ export class EditorComponent implements OnInit, OnDestroy, AfterViewInit {
     if (!params) return [{ text: this.i18n.t(key), code: false }];
     const markers = Object.fromEntries(Object.keys(params).map(name => [name, `\u0001${name}\u0002`]));
     const text = String(this.i18n.t(key, { ...markers, interpolation: RAW_INTERPOLATION }));
-    return text
-      .split(/\u0001(\w+)\u0002/)
+    // Match the control characters delimiting interpolated names above.
+    // oxlint-disable-next-line no-control-regex
+    const parts = text.split(/\u0001(\w+)\u0002/);
+    return parts
       .map((part, index) => (index % 2 ? { text: params[part] ?? '', code: true } : { text: part, code: false }))
       .filter(segment => segment.text);
   }
@@ -1400,7 +1394,7 @@ export class EditorComponent implements OnInit, OnDestroy, AfterViewInit {
       if (this.destroyed) return;
       this.history = history;
       this.historyLoaded = true;
-    } catch (error) {
+    } catch {
       this.historyFailed = true;
       this.logger.error('Email template history failed to load');
     } finally {

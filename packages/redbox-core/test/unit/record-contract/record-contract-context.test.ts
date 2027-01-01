@@ -3,16 +3,16 @@ import { expect } from 'chai';
 import {
   renderRecordContractPublicContext,
   renderRecordJsonSchema,
-} from '../../../src/record-contract/json-schema-renderer';
-import { snapshotRecordContractPublicContext } from '../../../src/record-contract/record-contract-context';
+} from '../../../src/record-contract/json-schema-renderer.js';
+import { snapshotRecordContractPublicContext } from '../../../src/record-contract/record-contract-context.js';
 import type {
   RecordContractContextRequest,
   RecordContractCreateContextRequest,
   RecordContractUpdateContext,
   RecordContractUpdateContextRequest,
-} from '../../../src/record-contract/record-contract-context';
-import type { RecordContractCompileRequest } from '../../../src/record-contract/record-contract-compiler';
-import type { RecordContract, RecordContractPublicContext } from '../../../src/record-contract/types';
+} from '../../../src/record-contract/record-contract-context.js';
+import type { RecordContractCompileRequest } from '../../../src/record-contract/record-contract-compiler.js';
+import type { RecordContract, RecordContractPublicContext } from '../../../src/record-contract/types.js';
 
 const publicContext = {
   brand: 'default',

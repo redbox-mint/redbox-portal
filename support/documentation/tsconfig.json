@@ -1,14 +1,23 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "module": "commonjs",
-    "moduleResolution": "node",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
     "target": "ES2022",
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "strict": true,
     "skipLibCheck": true,
-    "types": ["node", "mocha"]
+    "types": ["node", "mocha"],
+    "outDir": "../../.tmp/documentation",
+    "rootDir": ".",
+    "tsBuildInfoFile": "../../.tmp/documentation/tsconfig.tsbuildinfo",
+    "incremental": true,
+    "noEmitOnError": true,
+    "declaration": false,
+    "declarationMap": false,
+    "inlineSourceMap": true,
+    "inlineSources": true
   },
-  "include": ["src/**/*.ts", "test/**/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "examples/*.ts"]
 }

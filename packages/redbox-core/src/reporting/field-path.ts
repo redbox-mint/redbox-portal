@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { CatalogueVariant } from '../record-catalogue/types';
-import type { ReportingFieldDefinition } from './types';
+import type { CatalogueVariant } from '../record-catalogue/types.js';
+import type { ReportingFieldDefinition } from './types.js';
 
 const blockedKeys = new Set(['__proto__', 'prototype', 'constructor']);
 const envelopePaths = new Set(['metaMetadata.createdOn', 'metaMetadata.form', 'lastSaveDate', 'workflow.stage']);

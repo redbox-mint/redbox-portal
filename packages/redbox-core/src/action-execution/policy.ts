@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { ActionConfigurationError, isActionFailureKind } from './failure';
+import { ActionConfigurationError, isActionFailureKind } from './failure.js';
 import type {
   ActionExecutionMode,
   ActionExecutionPhase,
   ActionExecutionPolicy,
   ActionFailureKind,
   RetryScheduleConfig,
-} from './types';
+} from './types.js';
 
 const MAX_TIMEOUT_MS = 600_000;
 const MAX_DELAY_MS = 60_000;

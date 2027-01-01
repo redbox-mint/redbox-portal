@@ -1,6 +1,6 @@
-import { ReportConfig } from '../config/ReportConfig';
+import type { ReportConfig } from '../config/ReportConfig.js';
 
-export interface ReportModel extends ReportConfig{
-    id:string;
-    name:string;
+export interface ReportModel extends ReportConfig {
+  id: string;
+  name: string;
 }

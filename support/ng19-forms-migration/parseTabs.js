@@ -17,11 +17,11 @@ module.exports = function parseTabs(input) {
             tabs: tabFields.map(container => ({
               id: container.definition.id,
               buttonLabel: container.definition.label,
-              componentDefinitions: container.definition.fields // placeholder
-            }))
-          }
-        }
-      }
-    ]
+              componentDefinitions: container.definition.fields, // placeholder
+            })),
+          },
+        },
+      },
+    ],
   };
 };

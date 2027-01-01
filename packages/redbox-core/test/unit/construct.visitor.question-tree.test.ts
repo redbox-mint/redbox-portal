@@ -1,5 +1,5 @@
 let expect: Chai.ExpectStatic;
-import { cloneDeep, get } from 'lodash';
+import _ from 'lodash';
 import {
   consoleLogger,
   FormConfigFrame,
@@ -9,7 +9,7 @@ import {
   QuestionTreeFormComponentDefinitionOutline,
   QuestionTreeOutcomeInfoKey,
 } from '@researchdatabox/sails-ng-common';
-import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor.js';
 
 describe('Construct Visitor question tree optional config', () => {
   before(async () => {
@@ -81,8 +81,8 @@ describe('Construct Visitor question tree optional config', () => {
       it(`treats omitted config like empty config at ${location} in ${formMode} mode without changing input`, async () => {
         const omitted = makeForm(location, false);
         const empty = makeForm(location, true);
-        const originalOmitted = cloneDeep(omitted);
-        const originalEmpty = cloneDeep(empty);
+        const originalOmitted = _.cloneDeep(omitted);
+        const originalEmpty = _.cloneDeep(empty);
         const visitor = new ConstructFormConfigVisitor(consoleLogger);
         const expected = await visitor.start({ data: empty, formMode });
         const actual = await visitor.start({ data: omitted, formMode });
@@ -92,7 +92,7 @@ describe('Construct Visitor question tree optional config', () => {
           location === 'root'
             ? 'componentDefinitions[0]'
             : `componentDefinitions[0].component.config.${location === 'tab' && formMode === 'edit' ? 'tabs' : 'panels'}[0].component.config.componentDefinitions[0]`;
-        const tree: QuestionTreeFormComponentDefinitionOutline = get(actual, treePath);
+        const tree: QuestionTreeFormComponentDefinitionOutline = _.get(actual, treePath);
         expect(tree).to.have.nested.property('component.class', 'QuestionTreeComponent');
         expect(tree).to.have.nested.property('model.class', 'QuestionTreeModel');
         const config = tree.component.config;

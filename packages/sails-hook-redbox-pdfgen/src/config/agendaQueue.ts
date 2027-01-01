@@ -14,9 +14,7 @@ function mergeConfigObjects(
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...existing };
   for (const [key, value] of Object.entries(override)) {
-    merged[key] = isPlainObject(merged[key]) && isPlainObject(value)
-      ? mergeConfigObjects(merged[key], value)
-      : value;
+    merged[key] = isPlainObject(merged[key]) && isPlainObject(value) ? mergeConfigObjects(merged[key], value) : value;
   }
   return merged;
 }
@@ -35,9 +33,7 @@ export function mergeAgendaQueueJobs(
   const mergedJobs: AgendaJobsConfig = { ...existingJobs };
   for (const [jobName, hookJob] of Object.entries(hookJobs)) {
     const existingJob = existingJobs[jobName];
-    mergedJobs[jobName] = existingJob == null
-      ? hookJob
-      : mergeJobConfig(existingJob, hookJob);
+    mergedJobs[jobName] = existingJob == null ? hookJob : mergeJobConfig(existingJob, hookJob);
   }
   return mergedJobs;
 }

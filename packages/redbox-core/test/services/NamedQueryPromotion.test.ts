@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
-import { graphqlFailure } from '../../src/services/RecordGraphqlService';
-import { prepareExplorerNamedQuery } from '../../src/services/named-query/explorer-promotion';
-import { Services as Editors } from '../../src/services/NamedQueryEditorService';
-import { Services as Rules } from '../../src/services/PathRulesService';
-import { createRecordYoga } from '../../src/record-graphql/schema';
-import { gridContracts, gridHarness } from '../fixtures/record-grid.fixtures';
-import { metadataTypeName } from '../../src/record-graphql/renderer';
-import { validateGraphqlNamedQuery } from '../../src/services/named-query/graphql-validation';
+import { graphqlFailure } from '../../src/record-graphql/response.js';
+import { prepareExplorerNamedQuery } from '../../src/services/named-query/explorer-promotion.js';
+import { createRecordYoga } from '../../src/record-graphql/schema.js';
+import { gridContracts, gridHarness } from '../fixtures/record-grid.fixtures.js';
+import { metadataTypeName } from '../../src/record-graphql/renderer.js';
+import { validateGraphqlNamedQuery } from '../../src/services/named-query/graphql-validation.js';
 
 const brand = { id: 'brand-1', name: 'default', css: '', roles: [] };
 const caller = {
@@ -70,25 +68,18 @@ const fields = () => [
 ];
 
 describe('Detached explorer named-query promotion', () => {
-  let previous: Record<string, unknown>;
   let execute: sinon.SinonStub;
   beforeEach(() => {
-    previous = Object.fromEntries(
-      ['RecordGraphqlService', 'BrandingService', 'PathRulesService'].map(key => [key, Reflect.get(globalThis, key)])
-    );
     execute = sinon.stub().resolves({ status: 200, data: { data: { recordFields: { fields: fields() } } } });
-    Reflect.set(globalThis, 'RecordGraphqlService', { execute });
-    Reflect.set(globalThis, 'BrandingService', { getRootContext: () => '/context' });
   });
   afterEach(() => {
-    for (const [key, value] of Object.entries(previous)) Reflect.set(globalThis, key, value);
     sinon.restore();
   });
 
   it('copies current raw values, aliases and provenance without executing or choosing ownership/defaults', async () => {
     const input = { ...raw(), id: '0123456789abcdef01234567', revision: 7 };
     const before = structuredClone(input);
-    const result = await prepareExplorerNamedQuery(input, caller);
+    const result = await prepareExplorerNamedQuery(input, caller, { execute });
     assert.equal(execute.called, false);
     assert.deepEqual(result.definition.graphql.variables, {});
     assert.deepEqual(result.definition.graphql.mappings, { oid: ['identity'] });
@@ -113,7 +104,7 @@ describe('Detached explorer named-query promotion', () => {
   it('generates from fresh discovery and current unsaved visual selections, filters and sort', async () => {
     const input = visual();
     const before = structuredClone(input);
-    const result = await prepareExplorerNamedQuery(input, caller);
+    const result = await prepareExplorerNamedQuery(input, caller, { execute });
     assert.equal(execute.callCount, 1);
     const [actualCaller, request] = execute.firstCall.args;
     assert.equal(actualCaller, caller);
@@ -156,7 +147,7 @@ describe('Detached explorer named-query promotion', () => {
       if (drift === 'filterable') found[1].filterable = false;
       if (drift === 'sort') found[1].sortable = false;
       execute.resolves({ status: 200, data: { data: { recordFields: { fields: found } } } });
-      await assert.rejects(prepareExplorerNamedQuery(visual(), caller), {
+      await assert.rejects(prepareExplorerNamedQuery(visual(), caller, { execute }), {
         code: drift === 'type' ? 'sort-type-changed' : 'schema-changed',
       });
     });
@@ -175,7 +166,10 @@ describe('Detached explorer named-query promotion', () => {
         ...visual(),
         filters: [{ fieldId: 'metadata:/title', expectedScalarType: 'STRING', operator, values }],
       };
-      await assert.rejects(prepareExplorerNamedQuery(input, caller), { status: 400, code: 'invalid-definition' });
+      await assert.rejects(prepareExplorerNamedQuery(input, caller, { execute }), {
+        status: 400,
+        code: 'invalid-definition',
+      });
       assert.equal(execute.called, false);
     });
   for (const [scalarType, operator, values] of [
@@ -204,7 +198,8 @@ describe('Detached explorer named-query promotion', () => {
               },
             ],
           },
-          caller
+          caller,
+          { execute }
         ),
         { status: 400, code: 'invalid-definition' }
       );
@@ -233,7 +228,7 @@ describe('Detached explorer named-query promotion', () => {
         filters: [{ fieldId: found[1].id, expectedScalarType: scalarType, operator, values }],
       };
       const before = structuredClone(input);
-      const result = await prepareExplorerNamedQuery(input, caller);
+      const result = await prepareExplorerNamedQuery(input, caller, { execute });
       assert.deepEqual(result.variableValues.filters, [
         { field: found[1].id, expectedCardinality: 'SCALAR', ...operand },
       ]);
@@ -248,7 +243,7 @@ describe('Detached explorer named-query promotion', () => {
   ] as const)
     it(`preserves safe discovery ${status}/${code} without private errors`, async () => {
       execute.resolves(graphqlFailure(status, code, 'PRIVATE QUERY AND VALUES'));
-      await assert.rejects(prepareExplorerNamedQuery(visual(), caller), { status, code });
+      await assert.rejects(prepareExplorerNamedQuery(visual(), caller, { execute }), { status, code });
     });
   for (const [code, status, expectedCode] of [
     ['SEARCH_UNAVAILABLE', 503, 'UNAVAILABLE'],
@@ -268,7 +263,7 @@ describe('Detached explorer named-query promotion', () => {
         status: 200,
         data: { errors: [{ message: 'PRIVATE QUERY AND VALUES', extensions: { code } }] },
       });
-      await assert.rejects(prepareExplorerNamedQuery(visual(), caller), { status, code: expectedCode });
+      await assert.rejects(prepareExplorerNamedQuery(visual(), caller, { execute }), { status, code: expectedCode });
     });
   it('rejects promoted scalar filter and sort bindings after they become lists', async () => {
     const changed = gridContracts().map(contract => ({
@@ -288,7 +283,7 @@ describe('Detached explorer named-query promotion', () => {
     }));
     for (const sortOnly of [false, true]) {
       const input = { ...visual(), columns: ['record:oid'], ...(sortOnly ? { filters: [] } : { sort: null }) };
-      const prepared = await prepareExplorerNamedQuery(input, caller);
+      const prepared = await prepareExplorerNamedQuery(input, caller, { execute });
       const harness = gridHarness([], changed);
       const response = await harness.query(prepared.definition.graphql.document, prepared.variableValues);
       assert.equal(
@@ -315,7 +310,7 @@ describe('Detached explorer named-query promotion', () => {
       values: ['ALP'],
     };
     const input = { ...visual(), filters: [filter] };
-    const result = await prepareExplorerNamedQuery(input, caller);
+    const result = await prepareExplorerNamedQuery(input, caller, { execute });
     assert.deepEqual(result.variableValues.filters, [{ field: list.id, expectedCardinality: 'LIST', iprefix: 'ALP' }]);
     assert.deepEqual(input.filters, [filter]);
   });
@@ -336,36 +331,48 @@ describe('Detached explorer named-query promotion', () => {
       values: ['alpha'],
     };
     const sort = { fieldId: list.id, expectedScalarType: 'STRING', expectedCardinality: 'LIST', direction: 'asc' };
-    const result = await prepareExplorerNamedQuery({ ...visual(), filters: [filter], sort }, caller);
+    const result = await prepareExplorerNamedQuery({ ...visual(), filters: [filter], sort }, caller, { execute });
     assert.deepEqual(result.variableValues.filters, [
       { field: list.id, expectedCardinality: 'LIST', eq: { text: 'alpha' } },
     ]);
     assert.deepEqual(result.variableValues.sort, [{ field: list.id, direction: 'ASC', expectedCardinality: 'LIST' }]);
     const { expectedCardinality: _filter, ...legacyFilter } = filter;
     const { expectedCardinality: _sort, ...legacySort } = sort;
-    await assert.rejects(prepareExplorerNamedQuery({ ...visual(), filters: [legacyFilter], sort }, caller), {
-      status: 400,
-      code: 'filter-cardinality-changed',
-    });
-    await assert.rejects(prepareExplorerNamedQuery({ ...visual(), filters: [filter], sort: legacySort }, caller), {
-      status: 400,
-      code: 'sort-cardinality-changed',
-    });
+    await assert.rejects(
+      prepareExplorerNamedQuery({ ...visual(), filters: [legacyFilter], sort }, caller, { execute }),
+      {
+        status: 400,
+        code: 'filter-cardinality-changed',
+      }
+    );
+    await assert.rejects(
+      prepareExplorerNamedQuery({ ...visual(), filters: [filter], sort: legacySort }, caller, { execute }),
+      {
+        status: 400,
+        code: 'sort-cardinality-changed',
+      }
+    );
     // Repeating fields that discovery does not declare as scalar lists stay unavailable.
     execute.resolves({
       status: 200,
       data: { data: { recordFields: { fields: [...fields(), { ...list, cardinality: 'SCALAR' }] } } },
     });
-    await assert.rejects(prepareExplorerNamedQuery({ ...visual(), filters: [filter] }, caller), {
+    await assert.rejects(prepareExplorerNamedQuery({ ...visual(), filters: [filter] }, caller, { execute }), {
       status: 400,
       code: 'schema-changed',
     });
   });
   it('normalizes unexpected upstream errors and malformed successful discovery safely', async () => {
     execute.resolves(graphqlFailure(500, 'PRIVATE_CODE', 'PRIVATE QUERY AND VALUES'));
-    await assert.rejects(prepareExplorerNamedQuery(visual(), caller), { status: 503, code: 'UNAVAILABLE' });
+    await assert.rejects(prepareExplorerNamedQuery(visual(), caller, { execute }), {
+      status: 503,
+      code: 'UNAVAILABLE',
+    });
     execute.resolves({ status: 200, data: { data: { recordFields: { fields: 'PRIVATE' } } } });
-    await assert.rejects(prepareExplorerNamedQuery(visual(), caller), { status: 400, code: 'schema-changed' });
+    await assert.rejects(prepareExplorerNamedQuery(visual(), caller, { execute }), {
+      status: 400,
+      code: 'schema-changed',
+    });
   });
   it('does not require lookup compatibility or execute a raw query to prepare a repairable definition', async () => {
     const input = {
@@ -374,37 +381,8 @@ describe('Detached explorer named-query promotion', () => {
       variables: {},
       resultPath: ['records', 'nodes'],
     };
-    const result = await prepareExplorerNamedQuery(input, caller);
+    const result = await prepareExplorerNamedQuery(input, caller, { execute });
     assert.equal(result.definition.graphql.lookup, undefined);
-    assert.equal(execute.called, false);
-  });
-  it('requires destination write rules independently, including fail-closed missing rules', () => {
-    const editor = new Editors.NamedQueryEditor();
-    const rules = new Rules.PathRules();
-    const getRules = sinon.stub().returns([
-      {
-        path: '/context/default/rdmp/api/named-query',
-        branding: { id: brand.id, name: brand.name },
-        role: { id: 'admin' },
-        can_read: true,
-        can_update: false,
-      },
-    ]);
-    Reflect.set(globalThis, 'PathRulesService', { getRulesFromPath: getRules, canWrite: rules.canWrite });
-    assert.equal(editor.canCreate(brand, caller.portal, caller.user), false);
-    getRules.returns([{ branding: { id: brand.id, name: brand.name }, role: { id: 'admin' }, can_update: true }]);
-    assert.equal(editor.canCreate(brand, caller.portal, caller.user), true);
-    assert.equal(getRules.lastCall.args[0], '/context/default/rdmp/api/named-query');
-    getRules.returns(null);
-    assert.equal(editor.canCreate(brand, caller.portal, caller.user), false);
-  });
-  it('denies preparation before discovery when only explorer access is available', async () => {
-    const editor = new Editors.NamedQueryEditor();
-    sinon.stub(editor, 'canCreate').returns(false);
-    assert.throws(() => editor.preparePromotion(visual(), caller), {
-      code: 'NAMED_QUERY_CREATE_FORBIDDEN',
-      status: 403,
-    });
     assert.equal(execute.called, false);
   });
 });

@@ -17,5 +17,5 @@ headers {
 
 
 tests {
-  test("Frame requires authenticated brand Admin", () => { expect(res.getStatus()).to.equal(403); });
+  test("Frame requires authenticated brand Admin", () => { expect(res.getStatus()).to.equal(401); });
 }

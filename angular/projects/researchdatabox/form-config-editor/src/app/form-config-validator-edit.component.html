@@ -1,0 +1,96 @@
+<form aria-label="Form validator settings" (ngSubmit)="reviewSettings()">
+  <fieldset [disabled]="reviewFocused" [attr.aria-busy]="working || null">
+    <legend>{{ editing ? 'Edit form validator' : 'Add form validator' }}</legend>
+    <label>Check
+      <select [id]="controlId + '-kind'" [ngModel]="kind" (ngModelChange)="changeKind($event)" name="kind">
+        @for (entry of templates; track entry[0]) { <option [value]="entry[0]">{{ entry[1] }}</option> }
+      </select>
+    </label>
+    <p class="fc-muted">
+      @if (kind === 'date-order') {
+        Checked when either date changes. Use Required if a date must be entered.
+      } @else {
+        Blank and whitespace-only answers are treated as missing.
+      }
+    </p>
+    @if (hasRepeatables) {
+      <p class="fc-muted">Form checks use a single answer per selected field. Use field validators on the item template to check every row of a repeating field.</p>
+    }
+    @if (choices.length < 2) {
+      <p>There are fewer than two compatible fields available to everyone who can edit this form.</p>
+    }
+    <div class="fc-special-grid">
+      @for (selection of selections; track $index; let index = $index) {
+        <div class="fc-special-row">
+          <label>{{ kind === 'date-order' ? (index === 0 ? 'Start date field' : 'End date field') : 'Answer field ' + (index + 1) }}
+            <select [id]="controlId + '-field-' + index" [name]="'field-' + index" [ngModel]="selection" (ngModelChange)="choose(index, $event)">
+              <option value="">Choose a field from the outline</option>
+              @for (choice of choices; track key(choice)) {
+                <option [value]="key(choice)" [title]="choice.label"
+                  [disabled]="selection !== key(choice) && selections.includes(key(choice))">{{ optionLabel(choice.label) }}</option>
+              }
+              @if (selection && !hasChoice(selection)) { <option [value]="selection" disabled>Previous field unavailable</option> }
+            </select>
+          </label>
+          @if (selections.length > 2) {
+            <button type="button" (click)="removeSelection(index)">Remove answer field {{ index + 1 }}</button>
+          }
+        </div>
+      }
+    </div>
+    @if (kind !== 'date-order' && selections.length < choices.length) {
+      <button type="button" (click)="addSelection()">Choose another field</button>
+    }
+    <div class="fc-special-row">
+      <label>Show the error
+        <select name="target" [(ngModel)]="target">
+          <option value="">Summary only</option>
+          @for (choice of targets; track key(choice)) {
+            <option [value]="key(choice)" [title]="choice.label">Summary and link to {{ optionLabel(choice.label) }}</option>
+          }
+        </select>
+      </label>
+    </div>
+    <form-config-translation-picker [controlId]="controlId + '-message'" label="Error message"
+      [value]="message" [translations]="editor.translations" [multiline]="true" (committed)="message = $event" />
+    <div class="fc-special-row">
+      <label>Blocking save operation
+        <select name="operation" [(ngModel)]="operation" [attr.aria-describedby]="controlId + '-scope'">
+          @if (editing) { <option value="@current">Keep current validation groups</option> }
+          <option value="">Use default validation groups</option>
+          @for (entry of editor.operations; track entry[0]) {
+            <option [value]="entry[0]" [title]="entry[0]">{{ optionLabel(editor.operationCaption(entry[0], entry[1])) }}</option>
+          }
+        </select>
+      </label>
+      @if (operation && operation !== '@current') {
+        <p>{{ editor.operationUsage(operation) || 'No form buttons use this operation.' }} <small class="fc-muted">({{ operation }})</small></p>
+        <button type="button" class="fc-link" (click)="editor.openOperation(operation)">Open save operation settings</button>
+      }
+      <p class="fc-muted" [id]="controlId + '-scope'">{{ scopeIssue ||
+        'Save operations use their configured blocking groups. The simulator’s Default validation runs all blocking validators.' }}</p>
+    </div>
+    <details>
+      <summary>Try in Preview</summary>
+      <p>{{ kind === 'date-order' ? 'Set both dates to the same day, run the validation operation, then move the end date later and run it again.' :
+        'Leave the selected answers blank, then run the validation operation. Fill the required answers and run it again.' }}</p>
+    </details>
+    <div class="fc-special-actions">
+      <button type="button" (click)="cancel()">Cancel</button>
+      <button type="submit" class="fc-primary" [attr.aria-disabled]="working || null" [id]="controlId + '-review-action'">Review changes</button>
+      @if (editing) { <button type="button" (click)="reviewRemoval()">Remove check</button> }
+    </div>
+  </fieldset>
+</form>
+@if (working) { <p class="fc-muted">Checking the draft…</p> }
+@if (issue) { <p class="fc-error" tabindex="-1" [id]="controlId + '-issue'">{{ issue }}</p> }
+@if (review; as result) {
+  <section class="fc-guidance" [attr.aria-labelledby]="controlId + '-review'">
+    <h3 tabindex="-1" class="fc-special-review" [id]="controlId + '-review'">Review form validator changes</h3>
+    <ul>@for (item of result.summary; track $index) { <li>{{ item }}</li> }</ul>
+    <div class="fc-special-actions">
+      <button type="button" (click)="resetReview(); editor.focusElement(controlId + '-review-action', { defer: true })">Back to settings</button>
+      <button type="button" class="fc-primary" (click)="apply()">Apply</button>
+    </div>
+  </section>
+}

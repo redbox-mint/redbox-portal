@@ -1,6 +1,6 @@
-import { cloneDeep } from 'lodash';
-import { relatedOutputBytes } from './output-size';
-import { recordContractPointer, recordContractPointerTokens } from '../record-contract/json-pointer';
+import lodash from 'lodash';
+import { relatedOutputBytes } from './output-size.js';
+import { recordContractPointer, recordContractPointerTokens } from '../record-contract/json-pointer.js';
 
 export function projectionTokens(pointer: string): string[] {
   const tokens = recordContractPointerTokens(recordContractPointer(pointer));
@@ -35,7 +35,10 @@ export function selectRelatedMetadata(
       continue;
     }
     // An already selected ancestor includes this value; never write through its borrowed object.
-    if (selectedPaths.some(path => path.length <= tokens.length && path.every((token, index) => token === tokens[index]))) continue;
+    if (
+      selectedPaths.some(path => path.length <= tokens.length && path.every((token, index) => token === tokens[index]))
+    )
+      continue;
     selectedPaths.push(tokens);
     let target = result;
     let sourceContainer: unknown = metadata;
@@ -65,11 +68,15 @@ export function selectRelatedMetadata(
 }
 
 /** Own-property projection, bounded before selected values are cloned. */
-export function projectRelatedMetadata(metadata: unknown, fields: readonly string[], maxBytes?: number): {
+export function projectRelatedMetadata(
+  metadata: unknown,
+  fields: readonly string[],
+  maxBytes?: number
+): {
   metadata: Record<string, unknown>;
   absent: string[];
 } {
   const selected = selectRelatedMetadata(metadata, fields);
   if (maxBytes !== undefined) relatedOutputBytes(selected.metadata, maxBytes);
-  return { metadata: cloneDeep(selected.metadata), absent: selected.absent };
+  return { metadata: lodash.cloneDeep(selected.metadata), absent: selected.absent };
 }

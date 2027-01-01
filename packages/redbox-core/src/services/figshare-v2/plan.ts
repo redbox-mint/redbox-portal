@@ -1,14 +1,26 @@
-import _ from 'lodash';
-import { FigsharePublishingConfigData } from '../../configmodels/FigsharePublishing';
-import { RecordModel, FigsharePublicationPlan, FigshareSyncState, DataLocationEntry, getRecordField } from './types';
+import type _ from 'lodash';
+import type { FigsharePublishingConfigData } from '../../configmodels/FigsharePublishing.js';
+import {
+  type RecordModel,
+  type FigsharePublicationPlan,
+  type FigshareSyncState,
+  type DataLocationEntry,
+  getRecordField,
+} from './types.js';
 
-export function getSelectedDataLocations(config: FigsharePublishingConfigData, record: RecordModel): DataLocationEntry[] {
+export function getSelectedDataLocations(
+  config: FigsharePublishingConfigData,
+  record: RecordModel
+): DataLocationEntry[] {
   const dataLocations = (getRecordField(record, config.record.dataLocationsPath) ?? []) as DataLocationEntry[];
   return selectDataLocations(config, dataLocations);
 }
 
-export function selectDataLocations(config: FigsharePublishingConfigData, dataLocations: DataLocationEntry[]): DataLocationEntry[] {
-  return dataLocations.filter((entry) => {
+export function selectDataLocations(
+  config: FigsharePublishingConfigData,
+  dataLocations: DataLocationEntry[]
+): DataLocationEntry[] {
+  return dataLocations.filter(entry => {
     if (entry == null || typeof entry !== 'object') {
       return false;
     }
@@ -25,13 +37,19 @@ export function selectDataLocations(config: FigsharePublishingConfigData, dataLo
   });
 }
 
-export function preparePublication(config: FigsharePublishingConfigData, record: RecordModel, existingState: FigshareSyncState, correlationId: string): FigsharePublicationPlan {
+export function preparePublication(
+  config: FigsharePublishingConfigData,
+  record: RecordModel,
+  existingState: FigshareSyncState,
+  correlationId: string
+): FigsharePublicationPlan {
   const sameJob = existingState.lockOwner === correlationId;
   const existingArticleId = getRecordField(record, config.record.articleIdPath);
   const hasArticleId = existingArticleId != null && existingArticleId !== '';
   const action = !hasArticleId
     ? 'create'
-    : existingState.status === 'published' && (config.article.republishOnMetadataChange || config.article.republishOnAssetChange)
+    : existingState.status === 'published' &&
+        (config.article.republishOnMetadataChange || config.article.republishOnAssetChange)
       ? 'republish'
       : 'update';
 
@@ -41,14 +59,13 @@ export function preparePublication(config: FigsharePublishingConfigData, record:
 
     correlationId,
     lastError: '',
-    lastSyncAt: new Date().toISOString()
+    lastSyncAt: new Date().toISOString(),
   };
-
 
   return {
     action,
     articleId: hasArticleId ? String(existingArticleId) : undefined,
     sameJob,
-    syncState
+    syncState,
   };
 }

@@ -1,6 +1,6 @@
-import type { RecordSchemaArtifactModel } from './storage/record-schema';
-import type { RecordSchemaProblemCode } from '../record-contract/codes';
-import type { ContractJsonObject } from '../record-contract/types';
+import type { RecordSchemaArtifactModel } from './storage/record-schema.js';
+import type { RecordSchemaProblemCode } from '../record-contract/codes.js';
+import type { ContractJsonObject } from '../record-contract/types.js';
 
 export type RecordSchemaProblemStatus = 400 | 401 | 403 | 404 | 409 | 412 | 413 | 422 | 503;
 

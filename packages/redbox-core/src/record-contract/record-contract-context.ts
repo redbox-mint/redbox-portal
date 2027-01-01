@@ -4,7 +4,7 @@ import type {
   FormConfigFrame,
 } from '@researchdatabox/sails-ng-common';
 
-import type { ContractJsonObject, RecordContractPublicContext, RecordContractSchemaKind } from './types';
+import type { ContractJsonObject, RecordContractPublicContext, RecordContractSchemaKind } from './types.js';
 
 /** The authorization facts required by authoritative context resolution. */
 export interface RecordContractContextActor {

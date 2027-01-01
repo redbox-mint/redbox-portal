@@ -1,6 +1,6 @@
 /**
  * Form Selectors Tests
- * 
+ *
  * Validates memoization and derivations per R6.1, R6.2, R10.1, AC10, AC11, AC21, AC23
  * Task 3: Selector tests for memoization/derivations
  */
@@ -15,65 +15,65 @@ describe('Form Selectors', () => {
     it('should select status', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        status: FormStatus.READY
+        status: FormStatus.READY,
       };
       const result = FormSelectors.selectStatus.projector(state);
-      
+
       expect(result).toBe(FormStatus.READY);
     });
 
     it('should select isDirty', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        isDirty: true
+        isDirty: true,
       };
-      
+
       const result = FormSelectors.selectIsDirty.projector(state);
-      
+
       expect(result).toBe(true);
     });
 
     it('should select error', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        error: 'Test error'
+        error: 'Test error',
       };
-      
+
       const result = FormSelectors.selectError.projector(state);
-      
+
       expect(result).toBe('Test error');
     });
 
     it('should select resetToken', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        resetToken: 5
+        resetToken: 5,
       };
-      
+
       const result = FormSelectors.selectResetToken.projector(state);
-      
+
       expect(result).toBe(5);
     });
 
     it('should select submissionAttempt (AC21)', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        submissionAttempt: 3
+        submissionAttempt: 3,
       };
-      
+
       const result = FormSelectors.selectSubmissionAttempt.projector(state);
-      
+
       expect(result).toBe(3);
     });
 
     it('should select pendingActions', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        pendingActions: ['loadInitialData', 'formValidationPending']
+        pendingActions: ['loadInitialData', 'formValidationPending'],
       };
-      
+
       const result = FormSelectors.selectPending.projector(state);
-      
+
       expect(result).toEqual(['loadInitialData', 'formValidationPending']);
     });
 
@@ -81,11 +81,11 @@ describe('Form Selectors', () => {
       const timestamp = '2025-10-02T10:00:00.000Z';
       const state: FormFeatureState = {
         ...formInitialState,
-        lastSavedAt: timestamp
+        lastSavedAt: timestamp,
       };
-      
+
       const result = FormSelectors.selectLastSavedAt.projector(state);
-      
+
       expect(result).toBe(timestamp);
     });
 
@@ -93,22 +93,22 @@ describe('Form Selectors', () => {
       const snapshot = { field1: 'value1', field2: 'value2' };
       const state: FormFeatureState = {
         ...formInitialState,
-        modelSnapshot: snapshot
+        modelSnapshot: snapshot,
       };
-      
+
       const result = FormSelectors.selectModelSnapshot.projector(state);
-      
+
       expect(result).toEqual(snapshot);
     });
 
     it('should select initialDataLoaded', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        initialDataLoaded: true
+        initialDataLoaded: true,
       };
-      
+
       const result = FormSelectors.selectInitialDataLoaded.projector(state);
-      
+
       expect(result).toBe(true);
     });
   });
@@ -116,17 +116,17 @@ describe('Form Selectors', () => {
   describe('Derived Selectors (R6.1, R6.2)', () => {
     it('should derive isSaving from status (AC23)', () => {
       const status = FormStatus.SAVING;
-      
+
       const result = FormSelectors.selectIsSaving.projector(status);
-      
+
       expect(result).toBe(true);
     });
 
     it('should derive isSaving as false when not SAVING', () => {
       const status = FormStatus.READY;
-      
+
       const result = FormSelectors.selectIsSaving.projector(status);
-      
+
       expect(result).toBe(false);
     });
 
@@ -140,68 +140,68 @@ describe('Form Selectors', () => {
 
     it('should derive isValidationPending from status', () => {
       const status = FormStatus.VALIDATION_PENDING;
-      
+
       const result = FormSelectors.selectIsValidationPending.projector(status);
-      
+
       expect(result).toBe(true);
     });
 
     it('should derive hasValidationError from status', () => {
       const status = FormStatus.VALIDATION_ERROR;
-      
+
       const result = FormSelectors.selectHasValidationError.projector(status);
-      
+
       expect(result).toBe(true);
     });
 
     it('should derive hasLoadError from status', () => {
       const status = FormStatus.LOAD_ERROR;
-      
+
       const result = FormSelectors.selectHasLoadError.projector(status);
-      
+
       expect(result).toBe(true);
     });
 
     it('should derive isInitializing when INIT and not loaded (AC10)', () => {
       const status = FormStatus.INIT;
       const loaded = false;
-      
+
       const result = FormSelectors.selectIsInitializing.projector(status, loaded);
-      
+
       expect(result).toBe(true);
     });
 
     it('should derive isInitializing as false when data is loaded', () => {
       const status = FormStatus.INIT;
       const loaded = true;
-      
+
       const result = FormSelectors.selectIsInitializing.projector(status, loaded);
-      
+
       expect(result).toBe(false);
     });
 
     it('should derive isInitializing as false when not INIT', () => {
       const status = FormStatus.READY;
       const loaded = false;
-      
+
       const result = FormSelectors.selectIsInitializing.projector(status, loaded);
-      
+
       expect(result).toBe(false);
     });
 
     it('should derive isReady from status', () => {
       const status = FormStatus.READY;
-      
+
       const result = FormSelectors.selectIsReady.projector(status);
-      
+
       expect(result).toBe(true);
     });
 
     it('should derive isReady as false when not READY', () => {
       const status = FormStatus.SAVING;
-      
+
       const result = FormSelectors.selectIsReady.projector(status);
-      
+
       expect(result).toBe(false);
     });
   });
@@ -216,11 +216,11 @@ describe('Form Selectors', () => {
         pendingActions: ['submitForm'],
         resetToken: 3,
         submissionAttempt: 2,
-        error: 'Validation failed'
+        error: 'Validation failed',
       };
-      
+
       const result = FormSelectors.selectDebugInfo.projector(state);
-      
+
       expect(result).toEqual({
         status: FormStatus.VALIDATION_ERROR,
         initialDataLoaded: true,
@@ -229,18 +229,18 @@ describe('Form Selectors', () => {
         resetToken: 3,
         submissionAttempt: 2,
         hasError: true,
-        errorMessage: 'Validation failed'
+        errorMessage: 'Validation failed',
       });
     });
 
     it('should show hasError as false when no error', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        error: null
+        error: null,
       };
-      
+
       const result = FormSelectors.selectDebugInfo.projector(state);
-      
+
       expect(result.hasError).toBe(false);
       expect(result.errorMessage).toBeNull();
     });
@@ -251,7 +251,7 @@ describe('Form Selectors', () => {
       const state: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.READY,
-        isDirty: true
+        isDirty: true,
       };
       const rootState = { form: state } as any;
 
@@ -265,7 +265,7 @@ describe('Form Selectors', () => {
     it('should not recompute derived selector when inputs are unchanged (isSaving)', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        status: FormStatus.SAVING
+        status: FormStatus.SAVING,
       };
       const rootState = { form: state } as any;
 
@@ -279,11 +279,11 @@ describe('Form Selectors', () => {
     it('should recompute derived selector when inputs change (isSaving)', () => {
       const state1: FormFeatureState = {
         ...formInitialState,
-        status: FormStatus.SAVING
+        status: FormStatus.SAVING,
       };
       const state2: FormFeatureState = {
         ...formInitialState,
-        status: FormStatus.READY
+        status: FormStatus.READY,
       };
       const rootState1 = { form: state1 } as any;
       const rootState2 = { form: state2 } as any;
@@ -299,7 +299,7 @@ describe('Form Selectors', () => {
       const state: FormFeatureState = {
         ...formInitialState,
         status: FormStatus.INIT,
-        initialDataLoaded: false
+        initialDataLoaded: false,
       };
       const rootState = { form: state } as any;
 
@@ -317,7 +317,7 @@ describe('Form Selectors', () => {
         status: FormStatus.READY,
         isDirty: true,
         submissionAttempt: 1,
-        error: null
+        error: null,
       };
       const rootState = { form: state } as any;
 
@@ -339,7 +339,7 @@ describe('Form Selectors', () => {
         { status: FormStatus.READY, loaded: true, expected: false },
         { status: FormStatus.SAVING, loaded: false, expected: false },
       ];
-      
+
       testCases.forEach(({ status, loaded, expected }) => {
         const result = FormSelectors.selectIsInitializing.projector(status, loaded);
         expect(result).toBe(expected);
@@ -355,7 +355,7 @@ describe('Form Selectors', () => {
         { status: FormStatus.VALIDATION_ERROR, isSaving: false, isReady: false, hasError: true },
         { status: FormStatus.LOAD_ERROR, isSaving: false, isReady: false, hasError: false },
       ];
-      
+
       statuses.forEach(({ status, isSaving, isReady, hasError }) => {
         expect(FormSelectors.selectIsSaving.projector(status)).toBe(isSaving);
         expect(FormSelectors.selectIsReady.projector(status)).toBe(isReady);
@@ -368,11 +368,11 @@ describe('Form Selectors', () => {
     it('should handle null error in debug info', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        error: null
+        error: null,
       };
-      
+
       const result = FormSelectors.selectDebugInfo.projector(state);
-      
+
       expect(result.hasError).toBe(false);
       expect(result.errorMessage).toBeNull();
     });
@@ -380,11 +380,11 @@ describe('Form Selectors', () => {
     it('should handle undefined error in debug info', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        error: undefined
+        error: undefined,
       };
-      
+
       const result = FormSelectors.selectDebugInfo.projector(state);
-      
+
       expect(result.hasError).toBe(false);
       expect(result.errorMessage).toBeUndefined();
     });
@@ -392,33 +392,33 @@ describe('Form Selectors', () => {
     it('should handle empty pendingActions array', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        pendingActions: []
+        pendingActions: [],
       };
-      
+
       const result = FormSelectors.selectPending.projector(state);
-      
+
       expect(result).toEqual([]);
     });
 
     it('should handle null modelSnapshot', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        modelSnapshot: null
+        modelSnapshot: null,
       };
-      
+
       const result = FormSelectors.selectModelSnapshot.projector(state);
-      
+
       expect(result).toBeNull();
     });
 
     it('should handle null lastSavedAt', () => {
       const state: FormFeatureState = {
         ...formInitialState,
-        lastSavedAt: null
+        lastSavedAt: null,
       };
-      
+
       const result = FormSelectors.selectLastSavedAt.projector(state);
-      
+
       expect(result).toBeNull();
     });
   });
@@ -428,7 +428,7 @@ describe('Form Selectors', () => {
       // Arrange: root state with READY status
       const state: FormFeatureState = {
         ...formInitialState,
-        status: FormStatus.READY
+        status: FormStatus.READY,
       };
       const rootState = { form: state } as any;
 
@@ -459,13 +459,11 @@ describe('Form Selectors', () => {
         FormStatus.READY,
         FormStatus.VALIDATION_PENDING,
         FormStatus.VALIDATION_ERROR,
-        FormStatus.READY
+        FormStatus.READY,
       ];
-      
-      const results = statuses.map(status => 
-        FormSelectors.selectIsSaving.projector(status)
-      );
-      
+
+      const results = statuses.map(status => FormSelectors.selectIsSaving.projector(status));
+
       expect(results).toEqual([false, false, true, false, false, false, false]);
     });
   });

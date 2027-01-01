@@ -10,7 +10,7 @@ import {
   QuestionTreeFieldComponentConfigFrame,
   QuestionTreeOutcomeInfoKey,
   QuestionTreeOutcomeInfo,
-  QuestionTreeOutcome,
+  calculateQuestionTreeOutcomeInfo,
   isQuestionTreeQuestionActivated,
   FormValidatorConfig,
   QuestionTreeQuestion,
@@ -123,6 +123,7 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
     }
 
     const componentDefinitions = componentConfigFormConfig.componentDefinitions;
+    const questions = componentConfigFormConfig.questions ?? [];
     const elementFormConfig: FormConfigFrame = {
       name: `form-config-generated-questiontree-${formComponentName}`,
       // Store the child component definitions.
@@ -143,6 +144,7 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
       formConfig: ['component', 'config', 'componentDefinitions'],
     });
     this.formComponentsMap = await this.formService.createFormComponentsMap(elementFormConfig, parentLineagePaths);
+    this.inheritReadonly(this.formComponentsMap.components);
 
     if (_isEmpty(this.formComponentsMap)) {
       throw new Error(`${this.logName}: No components found in the formComponentsMap.`);
@@ -181,11 +183,14 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
       // TODO: is this needed? See how other components with nested components do this?
       if (elemFieldEntry) {
         elemFieldEntry.componentRef = wrapperRef;
-        const question = componentConfigFormConfig.questions.find(question => question.id === key);
+        const question = questions.find(question => question.id === key);
         if (question && elemFieldEntry.model) {
           this.configuredQuestionValidators.set(key, [...elemFieldEntry.model.validators]);
-          this.updateQuestionValidators(elemFieldEntry, question,
-            isQuestionTreeQuestionActivated(key, componentConfigFormConfig.questions, elemVals));
+          this.updateQuestionValidators(
+            elemFieldEntry,
+            question,
+            isQuestionTreeQuestionActivated(key, questions, elemVals)
+          );
         }
       }
     }
@@ -223,22 +228,34 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
     this.moveTowardsConsistentModelDataAndComponents();
   }
 
-  private updateQuestionValidators(entry: FormFieldCompMapEntry, question: QuestionTreeQuestion, active: boolean, emitEvent = false) {
+  private updateQuestionValidators(
+    entry: FormFieldCompMapEntry,
+    question: QuestionTreeQuestion,
+    active: boolean,
+    emitEvent = false
+  ) {
     const model = entry.model;
     if (!model) return;
     const validators = [...(this.configuredQuestionValidators.get(question.id) ?? [])];
     if (active) {
-      validators.push({class: 'required'});
+      validators.push({ class: 'required' });
       if (question.answersMax > 1) {
-        validators.push({class: 'minLength', config: {minLength: question.answersMin}},
-          {class: 'maxLength', config: {maxLength: question.answersMax}});
+        validators.push(
+          { class: 'minLength', config: { minLength: question.answersMin } },
+          { class: 'maxLength', config: { maxLength: question.answersMax } }
+        );
       }
     }
     model.initConfig.config ??= {};
     model.initConfig.config.validators = validators;
-    this.formService.setValidators(model.formControl, validators,
-      this.getFormComponent.enabledValidationGroups, this.getFormComponent.validationGroups,
-      {emitEvent}, entry);
+    this.formService.setValidators(
+      model.formControl,
+      validators,
+      this.getFormComponent.enabledValidationGroups,
+      this.getFormComponent.validationGroups,
+      { emitEvent },
+      entry
+    );
   }
 
   /**
@@ -258,7 +275,7 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
       const questionId = formFieldCompMapEntry?.compConfigJson?.name;
       const question = questions.find(question => question.id === questionId);
       // Outcome metadata is a control too, but is not a question to activate or clear.
-      if (!question) continue;
+      if (!questionId || !question) continue;
       const shouldBeActivated = isQuestionTreeQuestionActivated(questionId, questions, currentModelData);
 
       const isLayoutVisible = formFieldCompMapEntry?.layout?.isVisible;
@@ -290,7 +307,6 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
 
       // Change only one component at a time.
       if (isLayoutChanged || isComponentChanged || hasInactiveAnswer) {
-
         // for debugging
         this.loggerService.debug(`${this.logName}: Updated component ${questionId}`, {
           shouldBeActivated,
@@ -348,76 +364,10 @@ export class QuestionTreeComponent extends FormFieldBaseComponent<QuestionTreeMo
     return outcomeInfo;
   }
 
-  /**
-   * Provide the question tree data model to calculate the outcome and metadata structure.
-   * @param config The question tree component config that contains the available outcome and meta settings.
-   * @param data The question tree data model.
-   */
   public calculateOutcomeInfo(
     config: QuestionTreeFieldComponentConfigFrame,
     data: QuestionTreeModelValueType
   ): QuestionTreeOutcomeInfo | null {
-    const availableOutcomes = Object.fromEntries((config.availableOutcomes ?? []).map(o => [o.value, o]));
-    const availableMeta = config.availableMeta ?? {};
-
-    const availableOutcomeIndexes = Object.fromEntries(config.availableOutcomes.map((a, index) => [a.value, index]));
-    const questions = config.questions;
-
-    const collectedOutcomes = new Set<string>();
-    const collectedMeta: { outcome: QuestionTreeOutcome; [key: string]: QuestionTreeOutcome }[] = [];
-
-    const outcomeKeys: string[] = [QuestionTreeOutcomeInfoKey];
-
-    // Collect the outcomes and meta.
-    for (const [key, value] of Object.entries(data ?? {})) {
-      if (outcomeKeys.includes(key)) {
-        // ignore the outcome data model keys
-        continue;
-      }
-      const question = questions.find(q => q.id === key);
-      if (question === undefined) {
-        throw new Error(`${this.logName}: Unknown question id '${key}'.`);
-      }
-      const answers = question.answers.filter(a => {
-        if (Array.isArray(value)) {
-          return value.includes(a.value);
-        } else {
-          return value === a.value;
-        }
-      });
-      for (const answer of answers) {
-        if (answer.outcome) {
-          collectedOutcomes.add(answer.outcome);
-          collectedMeta.push({
-            outcome: availableOutcomes[answer.outcome],
-            ...Object.fromEntries(
-              Object.entries(answer.meta ?? {}).map(([metaKey, metaValue]) => [
-                metaKey,
-                { value: metaValue, label: availableMeta?.[metaKey]?.[metaValue] ?? null },
-              ])
-            ),
-          });
-        }
-      }
-    }
-
-    // Calculate the most sensitive outcome (0 = least, length - 1 = most).
-    let outcome: QuestionTreeOutcome | null = null;
-    for (const current of collectedOutcomes) {
-      if (outcome === null) {
-        outcome = availableOutcomes[current];
-      } else {
-        const prevIndex = availableOutcomeIndexes[outcome.value];
-        const currentIndex = availableOutcomeIndexes[current];
-        if (currentIndex > prevIndex) {
-          outcome = availableOutcomes[current];
-        }
-      }
-    }
-
-    if (!outcome) {
-      return null;
-    }
-    return { outcome: outcome, meta: collectedMeta };
+    return calculateQuestionTreeOutcomeInfo(config, data);
   }
 }

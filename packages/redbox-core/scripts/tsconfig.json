@@ -1,20 +1,30 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "noEmit": true,
+    "verbatimModuleSyntax": false,
+    "composite": false,
     "rootDir": "../..",
     "types": ["node", "mocha", "chai"],
     "paths": {
       "@researchdatabox/redbox-core": ["../src/index.ts"]
-    }
+    },
+    "outDir": "../dist-scripts",
+    "tsBuildInfoFile": "../dist-scripts/tsconfig.tsbuildinfo",
+    "incremental": true,
+    "noEmitOnError": true,
+    "declaration": false,
+    "declarationMap": false,
+    "inlineSourceMap": true,
+    "inlineSources": true
   },
   "include": [
-    "../src/**/*.ts",
-    "../src/**/*.d.ts",
     "verify-record-contract-coverage.ts",
     "verify-record-schema-rollout.ts",
     "../test/unit/record-contract/record-contract-coverage-command.test.ts",
     "../test/unit/record-contract/record-schema-rollout-evidence-command.test.ts",
-    "../../redbox-hook-dev/src/form-config/**/*.ts"
+    "../../redbox-hook-dev/src/form-config/**/*.ts",
+    "generate-openapi.ts",
+    "../src/**/*.ts",
+    "../src/**/*.mts"
   ]
 }

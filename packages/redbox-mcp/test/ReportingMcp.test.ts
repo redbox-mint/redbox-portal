@@ -5,17 +5,16 @@ import { Client, InMemoryTransport, StreamableHTTPClientTransport } from '@model
 import { createLocalJWKSet, errors, exportJWK, generateKeyPair, SignJWT, type JWTVerifyGetKey } from 'jose';
 import {
   BrandingModel,
-  Controllers,
   RoleModel,
   UserModel,
   ReportingError,
   reportingPrincipal,
   type ReportingApi,
 } from '@researchdatabox/redbox-core';
-import { createReportingMcpServer } from '../src/server';
-import { McpAuthenticator, McpAuthError, resolveOidcIdentity } from '../src/auth';
-import { mcp, mcpConfigSchema, type McpConfig } from '../src/config';
-import { reportingMcpHttpHandler } from '../src/http';
+import { createReportingMcpServer } from '../src/server.js';
+import { McpAuthenticator, McpAuthError } from '../src/auth.js';
+import { mcpConfigSchema, type McpConfig } from '../src/config.js';
+import { createMcpAdapter, reportingMcpHttpHandler } from '../src/index.js';
 
 const brand = Object.assign(new BrandingModel(), { id: 'brand-a', name: 'a' });
 const role = Object.assign(new RoleModel(), { id: 'role-a', name: 'Researcher', branding: brand });
@@ -78,35 +77,6 @@ async function connection(resolve = async () => principal, service = reporting) 
     },
   };
 }
-describe('ReDBox MCP hook registration', () => {
-  it('registers a callable hook, controller and closed defaults without requiring a Sails lift', () => {
-    const hook = require('../src/index') as {
-      registerRedboxConfig(): {
-        mcp: { enabled: boolean };
-        routes: Record<string, unknown>;
-        policies: Record<string, unknown>;
-      };
-      registerRedboxControllers(): Record<string, unknown>;
-      createReportingMcpServer: unknown;
-    };
-    assert.equal(typeof hook, 'function');
-    assert.equal(typeof hook.createReportingMcpServer, 'function');
-    assert.equal(hook.registerRedboxConfig().mcp.enabled, false);
-    assert.ok(hook.registerRedboxConfig().routes['/:branding/mcp']);
-    assert.equal(hook.registerRedboxConfig().routes['/mcp'], undefined);
-    assert.deepEqual(
-      hook.registerRedboxConfig().routes['options /.well-known/oauth-protected-resource/:branding/mcp'],
-      {
-        controller: 'McpController',
-        action: 'handle',
-        csrf: false,
-      }
-    );
-    assert.deepEqual(hook.registerRedboxConfig().policies.McpController, { '*': [] });
-    assert.ok(hook.registerRedboxControllers().McpController);
-  });
-});
-
 describe('Official MCP client tool integration', () => {
   beforeEach(() => {
     invocations = [];
@@ -115,7 +85,7 @@ describe('Official MCP client tool integration', () => {
     const { client, close } = await connection();
     try {
       const { tools } = await client.listTools();
-      assert.deepEqual(tools.map(tool => tool.name).sort(), [
+      assert.deepEqual(tools.map(tool => tool.name).toSorted(), [
         'count_records',
         'get_record',
         'get_reporting_schema',
@@ -281,7 +251,7 @@ describe('MCP OAuth resource-server and HTTP boundary', () => {
     assert.equal(mapped, 1);
     assert.equal(await auth.authenticate(`Bearer ${await token({ roles: ['Admin'], brand: 'other' })}`), principal);
     assert.deepEqual(
-      principal.roles.map(role => role.name),
+      principal.roles.map(grant => grant.name),
       ['Researcher']
     );
   });
@@ -370,7 +340,7 @@ describe('MCP OAuth resource-server and HTTP boundary', () => {
     );
     await assert.rejects(otherAuth.authenticate(`Bearer ${await token()}`), McpAuthError);
     assert.equal(mapped, 0);
-    const otherBrand = Object.assign(new BrandingModel(), { ...brand, id: 'brand-b', name: 'b' });
+    const otherBrand = Object.assign(new BrandingModel(), brand, { id: 'brand-b', name: 'b' });
     const wrongPrincipal = reportingPrincipal(otherBrand, user);
     const auth = new McpAuthenticator(config, async () => wrongPrincipal, keys);
     await assert.rejects(auth.authenticate(`Bearer ${await token()}`), McpAuthError);
@@ -529,41 +499,6 @@ describe('MCP OAuth resource-server and HTTP boundary', () => {
     );
     assert.equal(mapped, false);
   });
-  it('maps only existing OIDC usernames and uses their persisted ID for principal refresh', async () => {
-    const names = ['User', 'BrandingService'];
-    const previous = new Map(names.map(name => [name, Reflect.get(globalThis, name)]));
-    try {
-      for (const stored of [null, { id: 42 }]) {
-        Reflect.set(globalThis, 'User', {
-          findOne: async (query: unknown) => {
-            assert.deepEqual(query, { username: 'subject-1', type: 'oidc' });
-            return stored;
-          },
-        });
-        await assert.rejects(resolveOidcIdentity('subject-1', 'a'), McpAuthError);
-      }
-      const failure = new Error('principal refresh unavailable');
-      Reflect.set(globalThis, 'BrandingService', { getBrand: () => brand });
-      Reflect.set(globalThis, 'User', {
-        findOne: (query: { username?: string; id?: string }) => {
-          if (query.username) return Promise.resolve({ id: 'persisted-id' });
-          assert.deepEqual(query, { id: 'persisted-id' });
-          return {
-            populate: async (association: string) => {
-              assert.equal(association, 'roles');
-              throw failure;
-            },
-          };
-        },
-      });
-      await assert.rejects(resolveOidcIdentity('subject-1', 'a'), error => error === failure);
-    } finally {
-      for (const [name, value] of previous) {
-        if (value === undefined) Reflect.deleteProperty(globalThis, name);
-        else Reflect.set(globalThis, name, value);
-      }
-    }
-  });
   it('returns a safe 503 without an OAuth challenge during an identity-store outage', async () => {
     const server = createServer();
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -615,40 +550,24 @@ describe('MCP OAuth resource-server and HTTP boundary', () => {
     }
   });
   it('returns closed 503 responses for malformed brand URL configurations without throwing', async () => {
-    const hook = require('../src/index') as {
-      registerRedboxControllers(): {
-        McpController: {
-          handle(req: unknown, res: unknown): Promise<{ status: number; displayErrors: Array<{ code: string }> }>;
-        };
-      };
-    };
-    const previousSails = Reflect.get(globalThis, 'sails');
-    const previousBranding = Reflect.get(globalThis, 'BrandingService');
-    const previousFlag = process.env.REDBOX_MCP_ENABLED;
-    const prototype = Controllers.Core.Controller.prototype;
-    const sendResp = Reflect.get(prototype, 'sendResp');
-    Reflect.set(prototype, 'sendResp', (_req: unknown, _res: unknown, response: unknown) => response);
-    try {
-      process.env.REDBOX_MCP_ENABLED = 'true';
-      Reflect.set(globalThis, 'BrandingService', { getBrand: () => brand });
-      for (const raw of [
-        ...['resourceUrl', 'issuer', 'jwksUrl'].map(field => ({ ...config, [field]: 'invalid URL' })),
-        { ...config, allowedOrigins: ['invalid URL'] },
-      ]) {
-        assert.equal(mcpConfigSchema.safeParse(raw).success, false);
-        Reflect.set(globalThis, 'sails', { config: { brandingAware: () => ({ mcp: raw }) } });
-        const response = await hook.registerRedboxControllers().McpController.handle({ params: { branding: 'a' } }, {});
-        assert.equal(response.status, 503);
-        assert.deepEqual(response.displayErrors, [{ code: 'MCP_UNAVAILABLE' }]);
-      }
-    } finally {
-      Reflect.set(prototype, 'sendResp', sendResp);
-      if (previousSails === undefined) Reflect.deleteProperty(globalThis, 'sails');
-      else Reflect.set(globalThis, 'sails', previousSails);
-      if (previousBranding === undefined) Reflect.deleteProperty(globalThis, 'BrandingService');
-      else Reflect.set(globalThis, 'BrandingService', previousBranding);
-      if (previousFlag === undefined) delete process.env.REDBOX_MCP_ENABLED;
-      else process.env.REDBOX_MCP_ENABLED = previousFlag;
+    for (const raw of [
+      ...['resourceUrl', 'issuer', 'jwksUrl'].map(field => ({ ...config, [field]: 'invalid URL' })),
+      { ...config, allowedOrigins: ['invalid URL'] },
+    ]) {
+      assert.equal(mcpConfigSchema.safeParse(raw).success, false);
+      const adapter = createMcpAdapter({
+        settings: () => ({ mcp: raw }),
+        reporting,
+        reportingEnabled: true,
+        recordTypes: {},
+        resolveUsername: async () => principal,
+        resolvePrincipal: async () => principal,
+        linkedAccounts: async () => [],
+        audit() {},
+      });
+      const response = await adapter.handle('a', { method: 'POST', url: '/a/mcp', headers: {} });
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { error: 'MCP_UNAVAILABLE' });
     }
   });
   it('requires allowedOrigins to use the exact browser origin representation', () => {
@@ -948,8 +867,8 @@ describe('MCP OAuth resource-server and HTTP boundary', () => {
                 clearTimeout(timer);
                 let body = '';
                 response.setEncoding('utf8');
-                response.on('data', chunk => {
-                  body += chunk;
+                response.on('data', part => {
+                  body += part;
                 });
                 response.on('error', reject);
                 response.on('end', () => {

@@ -1,0 +1,93 @@
+<div class="picker" (focusout)="focusOut($event)" (keydown.escape)="escape($event)">
+  <label [for]="controlId">{{ label }}</label>
+  <div class="choice-region">
+    <div class="lookup">
+      @if (multiline && !open) {
+        <textarea [id]="controlId" rows="2" [disabled]="disabled" [value]="buffer"
+          [attr.aria-invalid]="invalid || null" [attr.aria-describedby]="controlId + '-current ' + describedBy"
+          (input)="editBuffer($any($event.target).value)" (keydown)="key($event, true)"></textarea>
+      } @else {
+        <input #search [id]="controlId" type="text" autocomplete="off" [disabled]="disabled" [value]="buffer"
+          [attr.aria-invalid]="invalid || null" [attr.aria-describedby]="controlId + '-current ' + describedBy"
+          aria-autocomplete="list" role="combobox" [attr.aria-expanded]="open"
+          [attr.aria-controls]="controlId + '-results'" [attr.aria-activedescendant]="activeId"
+          (input)="input(search.value)" (change)="commitOnChange && commitBuffer()" (keydown)="key($event)">
+      }
+      <button type="button" (click)="toggle()" [disabled]="disabled" [attr.aria-expanded]="open"
+        [attr.aria-controls]="controlId + '-results'" [attr.aria-label]="'Search translations for ' + label"><span aria-hidden="true">⌄</span><span class="fc-sr-only">Search translations</span></button>
+    </div>
+    <ul class="results" [id]="controlId + '-results'" role="listbox" tabindex="-1"
+      [attr.aria-label]="label + ' suggestions'" [hidden]="!open" (mousedown)="$event.preventDefault()">
+      @if (open) {
+        @for (entry of results.entries; track entry.token; let i = $index) {
+          <li [id]="controlId + '-option-' + i" role="option" [attr.aria-selected]="i === active"
+            (mousedown)="$event.preventDefault()" (click)="commit(entry.token)">
+            <strong>{{ entry.text || 'Empty translation' }}</strong><code>{{ entry.token }}</code>
+          </li>
+        }
+        @if (literal; as option) {
+          <li [id]="controlId + '-option-' + results.entries.length" role="option"
+            [attr.aria-selected]="results.entries.length === active"
+            (mousedown)="$event.preventDefault()" (click)="commit(buffer)"><strong>{{ option }}</strong></li>
+        }
+      }
+    </ul>
+  </div>
+  @if (multiline && !open && literal; as option) {
+    <button type="button" (click)="commit(buffer)">{{ option }}</button>
+  }
+  @if (exactKey; as key) {
+    <p class="fc-guidance">Will use translation <code>{{ key }}</code>.</p>
+  }
+  <p class="fc-muted current" [id]="controlId + '-current'">
+    @if (value) {
+      Current {{ label.toLowerCase() }} <code>{{ value }}</code>
+      @if (missing) { <strong class="fc-tag">Missing key.</strong> }
+      @if (current; as resolved) {
+        @if (isFallback(resolved.language)) { <strong class="fc-tag">Using {{ languageName(resolved.language) }}</strong> }
+      }
+    } @else { Enter text or search for a translation by text or key. }
+  </p>
+  @if (missing || (open && !!buffer.trim() && !loading && !failed && !results.count)) {
+    <p class="fc-muted">
+      {{ missing ? 'This key is unavailable in the current languages.' : 'No translation keys match this search.' }}
+      @if (translationsAdminLink; as link) {
+        Add the key in <a [href]="link" target="_blank" rel="noopener">Configure site translations<span class="fc-sr-only"> (opens in a new tab)</span></a>.
+      }
+    </p>
+  }
+  @if (replacingKey; as key) {
+    <p class="fc-guidance">Using this text replaces the translation key <code>{{ key }}</code> in every language.</p>
+  }
+  <div [class.fc-guidance]="replacedKey">
+    <span role="status">@if (replacedKey; as key) {
+      @if (value.trim()) { Replaced the translation <code>{{ key }}</code> with text. }
+      @else { Removed the translation <code>{{ key }}</code>. }
+    } @else if (restoredKey; as key) { Restored the translation <code>{{ key }}</code>. }</span>
+    @if (replacedKey) {
+      <button type="button" (click)="undoReplacement()" [disabled]="disabled">Undo<span class="fc-sr-only"> {{ label.toLowerCase() }} translation {{ value.trim() ? 'replacement' : 'removal' }}</span></button>
+    }
+  </div>
+  <p class="fc-muted" role="status">{{ announcement }}</p>
+  @if (open && failed) {
+    <button type="button" (click)="retry()">Retry translations</button>
+  }
+  @if (preview; as resolved) {
+    <div class="resolution">
+      <p><strong [attr.lang]="resolved.language">{{ resolved.text || 'Empty translation' }}</strong> · {{ languageName(resolved.language) }}</p>
+      <details #languages (toggle)="otherLanguages(languages.open)">
+        <summary>Other languages</summary>
+        @if (otherLoading) { <p role="status">Loading translations…</p> }
+        @if (otherFailed) {
+          <p role="status">Translations unavailable.</p>
+          <button type="button" (click)="otherLanguages(true)">Retry other languages</button>
+        }
+        @if (other; as items) {
+          @for (item of items; track item.code) {
+            <p>{{ item.name }} <strong [attr.lang]="item.code">{{ item.text === undefined ? 'Missing key' : item.text || 'Empty translation' }}</strong></p>
+          } @empty { <p>No other languages are enabled.</p> }
+        }
+      </details>
+    </div>
+  }
+</div>

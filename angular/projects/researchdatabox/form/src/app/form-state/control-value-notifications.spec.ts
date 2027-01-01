@@ -6,9 +6,11 @@ describe('control value notifications', () => {
     const control = new FormControl('original');
     const parent = new FormGroup({ field: control });
     const values: unknown[] = [];
-    control.valueChanges.subscribe(value => publishControlValueNotification(control, () => {
-      values.push({ value, form: parent.value });
-    }));
+    control.valueChanges.subscribe(value =>
+      publishControlValueNotification(control, () => {
+        values.push({ value, form: parent.value });
+      })
+    );
 
     await withExpressionValueNotifications(control, async () => {
       control.setValue('intermediate', { onlySelf: true });
@@ -27,14 +29,22 @@ describe('control value notifications', () => {
     const control = new FormControl('original');
     const parent = new FormGroup({ field: control });
     const values: unknown[] = [];
-    control.valueChanges.subscribe(() => publishControlValueNotification(control, () => { values.push(parent.value); }));
+    control.valueChanges.subscribe(() =>
+      publishControlValueNotification(control, () => {
+        values.push(parent.value);
+      })
+    );
     let completeFirst!: () => void;
     let completeSecond!: () => void;
     const first = withExpressionValueNotifications(control, async () => {
-      await new Promise<void>(resolve => { completeFirst = resolve; });
+      await new Promise<void>(resolve => {
+        completeFirst = resolve;
+      });
     });
     const second = withExpressionValueNotifications(control, async () => {
-      await new Promise<void>(resolve => { completeSecond = resolve; });
+      await new Promise<void>(resolve => {
+        completeSecond = resolve;
+      });
       control.setValue('second', { onlySelf: true });
     });
 
@@ -54,11 +64,13 @@ describe('control value notifications', () => {
     const refreshOther = spyOn(otherParent, 'updateValueAndValidity').and.callThrough();
     const publish = jasmine.createSpy('publish');
 
-    await expectAsync(withExpressionValueNotifications(control, async () => {
-      publishControlValueNotification(other, publish);
-      control.setValue('updated', { emitEvent: false, onlySelf: true });
-      throw new Error('write failed');
-    })).toBeRejectedWithError('write failed');
+    await expectAsync(
+      withExpressionValueNotifications(control, async () => {
+        publishControlValueNotification(other, publish);
+        control.setValue('updated', { emitEvent: false, onlySelf: true });
+        throw new Error('write failed');
+      })
+    ).toBeRejectedWithError('write failed');
 
     expect(parent.value).toEqual({ field: 'updated' });
     expect(refresh).toHaveBeenCalledTimes(1);
@@ -73,7 +85,11 @@ describe('control value notifications', () => {
     const group = new FormGroup({ child });
     const root = new FormGroup({ group });
     const values: unknown[] = [];
-    child.valueChanges.subscribe(() => publishControlValueNotification(child, () => { values.push(root.value); }));
+    child.valueChanges.subscribe(() =>
+      publishControlValueNotification(child, () => {
+        values.push(root.value);
+      })
+    );
 
     await withExpressionValueNotifications(group, async () => {
       group.setValue({ child: 'updated' }, { onlySelf: true });

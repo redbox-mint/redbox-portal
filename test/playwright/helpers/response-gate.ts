@@ -43,7 +43,9 @@ export class ResponseGate {
     this.releasePromise = new Promise<void>(resolve => {
       this.resolveRelease = resolve;
     });
-    this.completed = new Promise<void>(resolve => { this.resolveCompleted = resolve; });
+    this.completed = new Promise<void>(resolve => {
+      this.resolveCompleted = resolve;
+    });
     // dispose also reports capture errors, including when navigation failed before waitForCapture.
     void this.capturedPromise.catch(() => undefined);
     this.handler = async (route: Route): Promise<void> => {

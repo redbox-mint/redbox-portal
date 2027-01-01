@@ -11,9 +11,9 @@ export const generationReducer = createReducer(
     panelOpen: session?.autoOpen === true,
   })),
   on(GenerationActions.reset, () => generationInitialState),
-  on(GenerationActions.openPanel, (state) => ({ ...state, panelOpen: true })),
-  on(GenerationActions.closePanel, (state) => ({ ...state, panelOpen: false })),
-  on(GenerationActions.launchStarted, (state) => ({ ...state, busy: true, error: null })),
+  on(GenerationActions.openPanel, state => ({ ...state, panelOpen: true })),
+  on(GenerationActions.closePanel, state => ({ ...state, panelOpen: false })),
+  on(GenerationActions.launchStarted, state => ({ ...state, busy: true, error: null })),
   on(GenerationActions.launchFailed, (state, { error }) => ({ ...state, busy: false, error })),
   on(GenerationActions.lifecycleChanged, (state, change) => ({
     ...state,
@@ -36,7 +36,7 @@ export const generationReducer = createReducer(
       ? state.reviewedFieldIds
       : [...state.reviewedFieldIds, fieldId],
   })),
-  on(GenerationActions.commitStarted, (state) => ({ ...state, commitPending: true })),
-  on(GenerationActions.commitFinished, (state) => ({ ...state, commitPending: false, status: 'committed' as const })),
-  on(GenerationActions.commitFailed, (state, { error }) => ({ ...state, commitPending: true, error })),
+  on(GenerationActions.commitStarted, state => ({ ...state, commitPending: true })),
+  on(GenerationActions.commitFinished, state => ({ ...state, commitPending: false, status: 'committed' as const })),
+  on(GenerationActions.commitFailed, (state, { error }) => ({ ...state, commitPending: true, error }))
 );

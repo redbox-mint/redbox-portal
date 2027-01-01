@@ -120,8 +120,9 @@ function flatten(value, prefix = '', result = {}) {
 }
 
 function placeholders(value) {
-  return new Set((String(value).match(/{{\s*([^}\s]+)[^}]*}}/g) || [])
-    .map(token => token.replace(/^{{\s*|[^}]*}}$/g, '').trim()));
+  return new Set(
+    (String(value).match(/{{\s*([^}\s]+)[^}]*}}/g) || []).map(token => token.replace(/^{{\s*|[^}]*}}$/g, '').trim())
+  );
 }
 
 function sameSet(left, right) {
@@ -212,19 +213,24 @@ for (const [key, entry] of Object.entries(metadata)) {
 
 for (const [key, value] of Object.entries(english)) {
   if (typeof value === 'string' && /\(s\)/.test(value)) {
-    errors.push(`language-defaults/en/translation.json: '${key}' uses '(s)'; use a properly pluralised label or i18next plural variants`);
+    errors.push(
+      `language-defaults/en/translation.json: '${key}' uses '(s)'; use a properly pluralised label or i18next plural variants`
+    );
   }
   if (key.endsWith('_one')) {
     const otherKey = `${key.slice(0, -4)}_other`;
     if (!Object.prototype.hasOwnProperty.call(english, otherKey)) {
       errors.push(`language-defaults/en/translation.json: plural key '${key}' has no '${otherKey}' variant`);
     } else if (!sameSet(placeholders(value), placeholders(english[otherKey]))) {
-      errors.push(`language-defaults/en/translation.json: plural variants '${key}' and '${otherKey}' use different placeholders`);
+      errors.push(
+        `language-defaults/en/translation.json: plural variants '${key}' and '${otherKey}' use different placeholders`
+      );
     }
   }
 }
 
-const productionLocaleDirs = fs.readdirSync(defaultsRoot, { withFileTypes: true })
+const productionLocaleDirs = fs
+  .readdirSync(defaultsRoot, { withFileTypes: true })
   .filter(entry => entry.isDirectory() && entry.name !== 'demo')
   .map(entry => entry.name);
 for (const locale of productionLocaleDirs) {
@@ -238,4 +244,6 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`Translation verification passed: ${Object.keys(metadata).length} metadata keys, ${Object.keys(english).length} English keys, ${productionLocaleDirs.length} production locale.`);
+console.log(
+  `Translation verification passed: ${Object.keys(metadata).length} metadata keys, ${Object.keys(english).length} English keys, ${productionLocaleDirs.length} production locale.`
+);

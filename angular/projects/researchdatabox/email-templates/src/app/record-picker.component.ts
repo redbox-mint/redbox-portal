@@ -1,4 +1,15 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, inject, Component, ElementRef, EventEmitter, Input, OnDestroy, Output, ViewChild } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  inject,
+  Component,
+  ElementRef,
+  EventEmitter,
+  Input,
+  OnDestroy,
+  Output,
+  ViewChild,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { I18NextPipe } from '@researchdatabox/portal-ng-common';
 import { EmailTemplateAdminService } from './email-template-admin.service';

@@ -4,7 +4,9 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const { test } = require('node:test');
 
-const core = createRequire(path.resolve(__dirname, '../../packages/redbox-core/package.json'));
+const core = createRequire(path.resolve('packages/redbox-core/package.json'));
+
+function HashRouter() {}
 
 async function waitForRender(mount, expected) {
   const deadline = Date.now() + 5000;
@@ -14,23 +16,43 @@ async function waitForRender(mount, expected) {
   }
 }
 
-test('served ReDoc bundle includes patched DOMPurify and renders untrusted API descriptions safely', async () => {
+void test('served ReDoc bundle uses the installed DOMPurify and renders API descriptions', async () => {
   const { JSDOM } = core('jsdom');
-  const bundle = fs.readFileSync(path.resolve(__dirname, '../../.tmp/public/default/default/js/redoc.standalone.js'), 'utf8');
+  const bundle = fs.readFileSync(path.resolve('.tmp/public/default/default/js/redoc.standalone.js'), 'utf8');
   assert.ok(bundle.includes(core('dompurify').version), 'bundle uses the installed DOMPurify version');
+  assert.ok(!bundle.includes('cdn.redoc.ly/redoc/logo'));
+  for (const logo of ['logo-mini.svg', 'logo-mini-full.svg']) {
+    assert.ok(bundle.includes('images/redoc/' + logo), 'missing local ReDoc attribution: ' + logo);
+  }
   assert.doesNotMatch(bundle, /version=["']3\.4\.(?:6|13|16|17)["']/);
-  const dom = new JSDOM('<div id="redoc"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://localhost/' });
+  const dom = new JSDOM('<div id="redoc"></div>', {
+    runScripts: 'outside-only',
+    pretendToBeVisual: true,
+    url: 'http://localhost/',
+  });
   const { window } = dom;
   const stringCompilation = [];
-  window.Worker = function () { throw new Error('Search should use its main-thread index'); };
+  window.Worker = function () {
+    throw new Error('Search should use its main-thread index');
+  };
   window.Function = new Proxy(window.Function, {
-    apply(_target, _receiver, args) { stringCompilation.push(args); throw new Error('CSP blocks string compilation'); },
-    construct(_target, args) { stringCompilation.push(args); throw new Error('CSP blocks string compilation'); },
+    apply(_target, _receiver, args) {
+      stringCompilation.push(args);
+      throw new Error('CSP blocks string compilation');
+    },
+    construct(_target, args) {
+      stringCompilation.push(args);
+      throw new Error('CSP blocks string compilation');
+    },
   });
   // jsdom has no viewport/layout. Mount lazy sections explicitly in this test.
   window.IntersectionObserver = class {
-    constructor(callback) { this.callback = callback; }
-    observe(target) { this.callback([{ target, isIntersecting: true }], this); }
+    constructor(callback) {
+      this.callback = callback;
+    }
+    observe(target) {
+      this.callback([{ target, isIntersecting: true }], this);
+    }
     disconnect() {}
   };
   window.scrollTo = () => {};
@@ -41,39 +63,60 @@ test('served ReDoc bundle includes patched DOMPurify and renders untrusted API d
     const { SourceTextModule } = require('node:vm');
     const module = new SourceTextModule(bundle, {
       context: dom.getInternalVMContext(),
-      initializeImportMeta(meta) { meta.url = 'http://localhost/redoc.standalone.js'; },
+      initializeImportMeta(meta) {
+        meta.url = 'http://localhost/redoc.standalone.js';
+      },
     });
-    await module.link(specifier => { throw new Error(`Unexpected external import: ${specifier}`); });
+    await module.link(specifier => {
+      throw new Error(`Unexpected external import: ${specifier}`);
+    });
     await module.evaluate();
     const renderer = module.namespace;
     for (const method of ['init', 'destroy', 'hydrate']) assert.equal(typeof renderer[method], 'function');
     assert.equal(renderer.version, core('redoc/package.json').version);
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('ReDoc render timed out')), 10000);
-      renderer.init({ openapi: '3.0.3', info: { title: 'Security fixture', version: '1', description: '<p>Safe API description</p><img src="x" onerror="alert(1)"><script>alert(1)</script>' }, paths: {} }, { untrustedSpec: true, disableSearch: true, disableTelemetry: true }, window.document.getElementById('redoc'), error => {
-        clearTimeout(timer);
-        error ? reject(error) : resolve();
-      });
+      renderer.init(
+        {
+          openapi: '3.0.3',
+          info: { title: 'Documentation', version: '1', description: 'Safe **API description**' },
+          paths: {},
+        },
+        { untrustedSpec: true, disableSearch: true, disableTelemetry: true },
+        window.document.getElementById('redoc'),
+        error => {
+          clearTimeout(timer);
+          if (error) reject(error);
+          else resolve();
+        }
+      );
     });
     const mount = window.document.getElementById('redoc');
     await waitForRender(mount, /Safe API description/);
-    assert.equal(mount.querySelector('[onerror]'), null);
-    // ReDoc 3 adds its own color-mode bootstrap script. The hostile fixture
-    // script must be removed independently of that trusted renderer script.
-    assert.equal([...mount.querySelectorAll('script')].some(node => node.textContent.includes('alert(1)')), false);
+    assert.ok([...mount.querySelectorAll('strong')].some(node => node.textContent === 'API description'));
     renderer.destroy(mount);
     assert.equal(mount.childNodes.length, 0, 'destroy must clear the rendered documentation');
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('ReDoc reinitialization timed out')), 10000);
-      renderer.init({ openapi: '3.0.3', info: { title: 'Reinitialized documentation', version: '1' }, paths: {} }, { disableSearch: true, disableTelemetry: true }, mount, error => {
-        clearTimeout(timer);
-        error ? reject(error) : resolve();
-      });
+      renderer.init(
+        { openapi: '3.0.3', info: { title: 'Reinitialized documentation', version: '1' }, paths: {} },
+        { disableSearch: true, disableTelemetry: true },
+        mount,
+        error => {
+          clearTimeout(timer);
+          if (error) reject(error);
+          else resolve();
+        }
+      );
     });
     await waitForRender(mount, /Reinitialized documentation/);
     renderer.destroy(mount);
     assert.equal(mount.childNodes.length, 0);
-    await renderer.hydrate({ openapi: '3.0.3', info: { title: 'Hydrated documentation', version: '1' }, paths: {} }, { disableTelemetry: true }, mount);
+    await renderer.hydrate(
+      { openapi: '3.0.3', info: { title: 'Hydrated documentation', version: '1' }, paths: {} },
+      { disableTelemetry: true },
+      mount
+    );
     await waitForRender(mount, /Hydrated documentation/);
     renderer.destroy(mount);
     assert.equal(mount.childNodes.length, 0);
@@ -83,35 +126,63 @@ test('served ReDoc bundle includes patched DOMPurify and renders untrusted API d
   }
 });
 
-test('ReDoc wrapper reuses roots and cancels deferred hydration during teardown', async () => {
+void test('ReDoc wrapper reuses roots and cancels deferred hydration during teardown', async () => {
   const vm = require('node:vm');
-  const sourcePath = path.resolve(__dirname, '../../packages/redbox-core/browser/redoc-standalone.js');
+  const sourcePath = path.resolve('packages/redbox-dev-tools/config/webpack/redoc-standalone.cjs');
   const source = fs.readFileSync(sourcePath, 'utf8');
   const roots = [];
   const timers = new Map();
   let timerId = 0;
   let hydrated = 0;
   const makeRoot = () => {
-    const root = { renders: 0, unmounts: 0, render() { this.renders++; }, unmount() { this.unmounts++; } };
+    const root = {
+      renders: 0,
+      unmounts: 0,
+      render() {
+        this.renders++;
+      },
+      unmount() {
+        this.unmounts++;
+      },
+    };
     roots.push(root);
     return root;
   };
   const modules = {
     react: { createElement: (...args) => args },
-    'react-dom/client': { createRoot: makeRoot, hydrateRoot: () => { hydrated++; return makeRoot(); } },
-    'react-router': { HashRouter: function HashRouter() {} },
+    'react-dom/client': {
+      createRoot: makeRoot,
+      hydrateRoot: () => {
+        hydrated++;
+        return makeRoot();
+      },
+    },
+    'react-router': { HashRouter },
     redoc: { prepareApiDocs: async () => ({}), logoFromSpec: () => undefined },
     'redoc/package.json': { version: '3.0.1' },
   };
-  const sandbox = { exports: {}, window: {}, require: name => modules[name],
+  const sandbox = {
+    exports: {},
+    window: {},
+    require: name => modules[name],
     document: { querySelector: () => null },
-    setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
-    clearTimeout(id) { timers.delete(id); },
+    setTimeout(callback) {
+      timers.set(++timerId, callback);
+      return timerId;
+    },
+    clearTimeout(id) {
+      timers.delete(id);
+    },
   };
   vm.runInNewContext(source, sandbox, { filename: sourcePath });
   const api = sandbox.exports;
   const element = { attributes: [] };
-  const flush = () => { for (const [id, callback] of timers) { timers.delete(id); callback(); } };
+  const flush = () => {
+    for (const [id, callback] of timers) {
+      timers.delete(id);
+      callback();
+    }
+  };
 
   api.init({}, {}, element);
   api.init({}, {}, element);

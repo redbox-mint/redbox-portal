@@ -8,7 +8,9 @@ describe('CheckboxInputComponent', () => {
   let translationService: any;
 
   beforeEach(async () => {
-    ({ translationService } = await createTestbedModule({ declarations: { "CheckboxInputComponent": CheckboxInputComponent } }));
+    ({ translationService } = await createTestbedModule({
+      declarations: { CheckboxInputComponent: CheckboxInputComponent },
+    }));
     translationService.getCurrentLanguage = jasmine.createSpy('getCurrentLanguage').and.returnValue('en');
   });
 
@@ -51,12 +53,10 @@ describe('CheckboxInputComponent', () => {
         },
       ],
     });
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
     await fixture.whenStable();
     fixture.detectChanges();
-    const inputs = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>(
-      'input[type="checkbox"]',
-    );
+    const inputs = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     expect(inputs[0].disabled).toBeTrue();
     expect(inputs[0].checked).toBeTrue();
     expect(inputs[1].disabled).toBeFalse();
@@ -75,10 +75,15 @@ describe('CheckboxInputComponent', () => {
       name: 'checkbox-blur-validation',
       componentDefinitions: ['target', 'sibling'].map(name => ({
         name,
-        component: { class: 'CheckboxInputComponent', config: { options: [
-          { label: 'Option 1', value: 'option1' },
-          { label: 'Option 2', value: 'option2' },
-        ] } },
+        component: {
+          class: 'CheckboxInputComponent',
+          config: {
+            options: [
+              { label: 'Option 1', value: 'option1' },
+              { label: 'Option 2', value: 'option2' },
+            ],
+          },
+        },
         model: { class: 'CheckboxInputModel', config: { value: [], validators: [{ class: 'required' }] } },
         layout: { class: 'DefaultLayout', config: { label: name } },
       })),
@@ -109,6 +114,31 @@ describe('CheckboxInputComponent', () => {
     expect(element.querySelectorAll('.rb-form-field-error-summary').length).toBe(1);
     expect(Array.from(targetInputs).every(input => input.classList.contains('is-invalid'))).toBeTrue();
     expect(Array.from(siblingInputs).some(input => input.classList.contains('is-invalid'))).toBeFalse();
+  });
+
+  it('keeps unanswered distinct from No and retains a checkbox for Must be checked', async () => {
+    const { fixture, formComponent } = await createFormAndWaitForReady({
+      name: 'boolean-required',
+      enabledValidationGroups: [],
+      componentDefinitions: ['required', 'requiredTrue'].map(rule => ({
+        name: rule,
+        component: { class: 'CheckboxInputComponent', config: { booleanMode: true } },
+        model: { class: 'CheckboxInputModel', config: { validators: [{ class: rule }] } },
+      })),
+    });
+    const host = fixture.nativeElement as HTMLElement;
+    const [yes, no] = host.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect(yes.checked).toBeFalse();
+    expect(no.checked).toBeFalse();
+    const required = formComponent.form?.get('required');
+    expect(required?.hasError('required')).toBeTrue();
+    no.click();
+    fixture.detectChanges();
+    expect(required?.value).toBeFalse();
+    expect(required?.errors).toBeNull();
+    const mustBeChecked = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(mustBeChecked?.getAttribute('aria-required')).toBe('true');
+    expect(formComponent.form?.get('requiredTrue')?.hasError('requiredTrue')).toBeTrue();
   });
 
   it('should render Checkbox input component', async () => {
@@ -244,6 +274,37 @@ describe('CheckboxInputComponent', () => {
     expect(checkbox?.checked).toBeTrue();
   });
 
+  it('renders one labelled checkbox for a legacy yes/no field with multiple options', async () => {
+    const formConfig: FormConfigFrame = {
+      name: 'test',
+      defaultComponentConfig: { defaultComponentCssClasses: 'row' },
+      componentDefinitions: [
+        {
+          name: 'confirm',
+          model: { class: 'CheckboxInputModel', config: { value: false } },
+          component: {
+            class: 'CheckboxInputComponent',
+            config: {
+              booleanMode: true,
+              options: [
+                { label: 'First', value: 'first' },
+                { label: 'Second', value: 'second' },
+              ],
+            },
+          },
+        },
+      ],
+    };
+    const { fixture } = await createFormAndWaitForReady(formConfig);
+    const inputs = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement>('input[type=checkbox]');
+    expect(inputs.length).toBe(1);
+    expect(inputs[0].labels?.[0].textContent?.trim()).toBe('First');
+    inputs[0].click();
+    const component = fixture.debugElement.query(By.directive(CheckboxInputComponent))
+      .componentInstance as CheckboxInputComponent;
+    expect(component.formControl?.value).toBeTrue();
+  });
+
   it('should render the legacy toggle when booleanMode changes after initialisation', async () => {
     const formConfig: FormConfigFrame = {
       name: 'testing_checkbox_dynamic_boolean_mode',
@@ -310,9 +371,7 @@ describe('CheckboxInputComponent', () => {
           component: {
             class: 'CheckboxInputComponent',
             config: {
-              options: [
-                { label: '@checkbox-language-label', value: 'en' },
-              ],
+              options: [{ label: '@checkbox-language-label', value: 'en' }],
             },
           },
         },
@@ -395,7 +454,8 @@ describe('CheckboxInputComponent', () => {
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
-    const component = fixture.debugElement.query(By.directive(CheckboxInputComponent)).componentInstance as CheckboxInputComponent;
+    const component = fixture.debugElement.query(By.directive(CheckboxInputComponent))
+      .componentInstance as CheckboxInputComponent;
     const compiled = fixture.nativeElement as HTMLElement;
     const activeInput = compiled.querySelector<HTMLInputElement>('#checkbox_field_disabled_test-active');
     const legacyInput = compiled.querySelector<HTMLInputElement>('#checkbox_field_disabled_test-legacy');
@@ -442,7 +502,8 @@ describe('CheckboxInputComponent', () => {
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
-    const component = fixture.debugElement.query(By.directive(CheckboxInputComponent)).componentInstance as CheckboxInputComponent;
+    const component = fixture.debugElement.query(By.directive(CheckboxInputComponent))
+      .componentInstance as CheckboxInputComponent;
     const compiled = fixture.nativeElement as HTMLElement;
     const activeInput = compiled.querySelector<HTMLInputElement>('#checkbox_field_set_test-active');
     const legacyInput = compiled.querySelector<HTMLInputElement>('#checkbox_field_set_test-legacy');
@@ -488,7 +549,8 @@ describe('CheckboxInputComponent', () => {
     };
 
     const { fixture } = await createFormAndWaitForReady(formConfig);
-    const component = fixture.debugElement.query(By.directive(CheckboxInputComponent)).componentInstance as CheckboxInputComponent;
+    const component = fixture.debugElement.query(By.directive(CheckboxInputComponent))
+      .componentInstance as CheckboxInputComponent;
 
     component.setProperty('options', [
       { label: 'Alpha', value: 'a' },
@@ -506,5 +568,4 @@ describe('CheckboxInputComponent', () => {
     ]);
     expect(checkboxInputs[0].title).toEqual('updated tooltip');
   });
-
 });

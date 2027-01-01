@@ -507,7 +507,7 @@ export class DataGridsComponent extends BaseComponent implements OnDestroy {
   private setSavedUrl(id?: string): void {
     const url = new URL(window.location.href);
     url.hash = id && /^[a-f0-9]{24}$/.test(id) ? `grid=${id}` : '';
-    window.history.replaceState(null, '', url);
+    if (url.hash !== window.location.hash) window.history.replaceState(null, '', url);
   }
   async reopen(grid: Pick<GridDefinition, 'id'>, results = false): Promise<void> {
     if (!grid.id || this.saving) return;
@@ -1434,7 +1434,7 @@ export class DataGridsComponent extends BaseComponent implements OnDestroy {
     );
   }
   workflowLabel(stage: string): string {
-    return String(fieldValue(this.field('record:workflowStep'), stage));
+    return fieldValue(this.field('record:workflowStep'), stage);
   }
   async discoverRawFields(): Promise<void> {
     const original = this.rawDraft;

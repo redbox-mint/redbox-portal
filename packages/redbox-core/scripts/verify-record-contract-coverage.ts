@@ -1,28 +1,31 @@
+import { createRequire } from 'node:module';
 import { promises as fs } from 'fs';
 import path from 'path';
 
 import type { FormConfigFrame, ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
 
-import { recordSchema, type RecordSchemaLimitsConfig } from '../src/config/recordSchema.config';
-import { reusableFormDefinitions } from '../src/config/reusableFormDefinitions.config';
-import { FormConfigExports as CoreFormConfigExports } from '../src/form-config';
+import { recordSchema, type RecordSchemaLimitsConfig } from '../src/config/recordSchema.config.js';
+import { reusableFormDefinitions } from '../src/config/reusableFormDefinitions.config.js';
+import { FormConfigExports as CoreFormConfigExports } from '../src/form-config/index.js';
 import {
   CORE_RECORD_CONTRACT_COMPONENT_INVENTORY,
   createCoreRecordContractContributors,
   type CoreRecordContractComponentClassification,
-} from '../src/record-contract/core-contributors';
+} from '../src/record-contract/core-contributors.js';
 import {
   RecordContractContributorRegistry,
   type RecordContractComponentContributor,
   type RecordContractContributorRegistration,
-} from '../src/record-contract/contributor-registry';
-import { RecordContractCompiler } from '../src/record-contract/record-contract-compiler';
-import { renderRecordJsonSchema } from '../src/record-contract/json-schema-renderer';
+} from '../src/record-contract/contributor-registry.js';
+import { RecordContractCompiler } from '../src/record-contract/record-contract-compiler.js';
+import { renderRecordJsonSchema } from '../src/record-contract/json-schema-renderer.js';
 import {
   compileRecordJsonSchemaArtifact,
   RecordJsonSchemaCompilationError,
-} from '../src/record-contract/record-json-schema-artifact';
-import type { RecordContractPublicContext, RecordContractSchemaKind } from '../src/record-contract/types';
+} from '../src/record-contract/record-json-schema-artifact.js';
+import type { RecordContractPublicContext, RecordContractSchemaKind } from '../src/record-contract/types.js';
+
+const require = createRequire(import.meta.url);
 
 const DevHookDataRecordForm = (
   require('../../redbox-hook-dev/src/form-config/dataRecord-1.0-draft') as { readonly default: FormConfigFrame }
@@ -78,7 +81,10 @@ const PersistedCoreContributorCoverageForm = {
   ],
 } as FormConfigFrame;
 
-const APPROVED_SNAPSHOT_PATH = path.resolve(__dirname, '../test/snapshots/record-contract-coverage.json');
+const APPROVED_SNAPSHOT_PATH = path.resolve(
+  import.meta.dirname,
+  '../../../test/snapshots/record-contract-coverage.json'
+);
 const APPROVED_SNAPSHOT_MAX_BYTES = 64 * 1024;
 const MAX_COVERAGE_FORMS = 20;
 const COVERAGE_FORM_ID = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
@@ -391,6 +397,6 @@ async function main(): Promise<void> {
   }
 }
 
-if (require.main === module) {
+if (import.meta.main) {
   void main();
 }

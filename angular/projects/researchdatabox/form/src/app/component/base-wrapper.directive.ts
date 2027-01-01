@@ -7,9 +7,9 @@ import { Directive, ViewContainerRef } from '@angular/core';
  *
  */
 @Directive({
-    selector: '[redboxFormBaseWrapper]',
-    standalone: false
+  selector: '[redboxFormBaseWrapper]',
+  standalone: false,
 })
 export class FormBaseWrapperDirective {
-  constructor(public viewContainerRef: ViewContainerRef) { }
+  constructor(public viewContainerRef: ViewContainerRef) {}
 }

@@ -3,5 +3,6 @@ import { importProvidersFrom, provideZonelessChangeDetection } from '@angular/co
 import { AdminAiProfilesModule } from './app/admin-ai-profiles.module';
 import { AdminAiProfilesComponent } from './app/admin-ai-profiles.component';
 
-bootstrapApplication(AdminAiProfilesComponent, { providers: [importProvidersFrom(AdminAiProfilesModule), provideZonelessChangeDetection()] })
-  .catch(error => console.error(error));
+bootstrapApplication(AdminAiProfilesComponent, {
+  providers: [importProvidersFrom(AdminAiProfilesModule), provideZonelessChangeDetection()],
+}).catch(error => console.error(error));

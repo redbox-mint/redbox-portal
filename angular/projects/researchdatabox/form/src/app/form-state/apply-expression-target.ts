@@ -3,6 +3,7 @@ import { FormFieldBaseComponent, FormFieldModel, LoggerService } from '@research
 import {
   FormExpressionsTargetComponentPrefix,
   FormExpressionsTargetFieldDisabled,
+  FormExpressionsTargetFieldReadonly,
   FormExpressionsTargetFieldVisible,
   FormExpressionsTargetLayoutPrefix,
   FormExpressionsTargetModelDisabled,
@@ -12,7 +13,11 @@ import {
 } from '@researchdatabox/sails-ng-common';
 import { FormComponentEventBus } from './events/form-component-event-bus.service';
 import { createFormValidationGroupsChangeRequestEvent } from './events/form-component-event.types';
-import { ControlSetValueOptions, isTypeFormValidationGroupsChangeRequestInfo, setControlValue } from './custom-set-value.control';
+import {
+  ControlSetValueOptions,
+  isTypeFormValidationGroupsChangeRequestInfo,
+  setControlValue,
+} from './custom-set-value.control';
 import { CustomDisplaySyncComponentLike, syncComponentDisplayFromModel } from './custom-display-sync.control';
 import { ValueNotificationCause, withExpressionValueNotifications } from './control-value-notifications';
 
@@ -81,19 +86,31 @@ export async function applyExpressionTarget(
     // The model.value property must be handled specially.
     if (host.model?.formControl && (ctx.replaceImportedRows || !isEqual(host.model.formControl.value, targetValue))) {
       const control = host.model.formControl;
-      await withExpressionValueNotifications(control, async options => {
-        // Validate once, retaining Angular's asynchronous validation events.
-        await setControlValue(control, targetValue, ctx.replaceImportedRows ? {
-          ...options, replaceImportedRows: true, onlyImportedRows: ctx.onlyImportedRows, isCurrent: ctx.isActive,
-        } : options);
-      }, ctx.cause);
+      await withExpressionValueNotifications(
+        control,
+        async options => {
+          // Validate once, retaining Angular's asynchronous validation events.
+          await setControlValue(
+            control,
+            targetValue,
+            ctx.replaceImportedRows
+              ? {
+                  ...options,
+                  replaceImportedRows: true,
+                  onlyImportedRows: ctx.onlyImportedRows,
+                  isCurrent: ctx.isActive,
+                }
+              : options
+          );
+        },
+        ctx.cause
+      );
       if (ctx.isActive?.() === false) return;
       await syncComponentDisplayFromModel(host.displayComponent ?? host.component);
       // Propagate populated values to dependent fields, then refresh form status
       // after asynchronous custom-control/display updates have completed.
       if (ctx.isActive?.() !== false) ctx.broadcastFormStatus?.();
     }
-
   } else if (target === FormExpressionsTargetModelDisabled) {
     // The model.disabled property must be handled specially.
     const disabled = toBoolean(targetValue);
@@ -104,21 +121,19 @@ export async function applyExpressionTarget(
     if (control && control.disabled !== wasDisabled) {
       if (ctx.isActive?.() !== false) ctx.broadcastFormStatus?.();
     }
-
   } else if (target.startsWith(FormExpressionsTargetLayoutPrefix)) {
     const name = target.substring(FormExpressionsTargetLayoutPrefix.length);
     host.layout?.setProperty?.(name, targetValue);
-
   } else if (target.startsWith(FormExpressionsTargetComponentPrefix)) {
     const name = target.substring(FormExpressionsTargetComponentPrefix.length);
     host.component?.setProperty?.(name, targetValue);
-
   } else if (target === FormExpressionsTargetFieldVisible) {
     const name = 'visible';
     const visible = toBoolean(targetValue);
     host.component?.setProperty?.(name, visible);
     host.layout?.setProperty?.(name, visible);
-
+  } else if (target === FormExpressionsTargetFieldReadonly) {
+    host.component?.setRuntimeReadonly(toBoolean(targetValue));
   } else if (target === FormExpressionsTargetFieldDisabled) {
     const name = 'disabled';
     const disabled = toBoolean(targetValue);
@@ -131,22 +146,22 @@ export async function applyExpressionTarget(
     if (control && control.disabled !== wasDisabled) {
       if (ctx.isActive?.() !== false) ctx.broadcastFormStatus?.();
     }
-
   } else if (target === FormExpressionsTargetValidationGroups) {
     if (isTypeFormValidationGroupsChangeRequestInfo(targetValue)) {
-      ctx.eventBus.publish(createFormValidationGroupsChangeRequestEvent({
-        // Create a broadcast event, as this event is intended as a general broadcast.
-        sourceId: '*',
-        fieldId: ctx.eventFieldId,
-        ...targetValue,
-      }));
+      ctx.eventBus.publish(
+        createFormValidationGroupsChangeRequestEvent({
+          // Create a broadcast event, as this event is intended as a general broadcast.
+          sourceId: '*',
+          fieldId: ctx.eventFieldId,
+          ...targetValue,
+        })
+      );
     } else {
       ctx.logger.error(
         `applyExpressionTarget: Invalid value '${targetValue}' for expression target ${FormExpressionsTargetValidationGroups}, expected {initial?: '[value]', groups: {include?: string[], exclude?: string[]}}.`,
         { target, targetValue }
       );
     }
-
   } else {
     ctx.logger.warn(`applyExpressionTarget: Unknown target '${target}' in expression config.`, { target, targetValue });
   }

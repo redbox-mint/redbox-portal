@@ -7,6 +7,6 @@
 import type { AuthBootstrapConfig } from '@researchdatabox/redbox-core';
 
 export const auth: Partial<AuthBootstrapConfig> = {
-    defaultPortal: 'rdmp',
-    postLogoutRedir: '/default/rdmp/home',
+  defaultPortal: 'rdmp',
+  postLogoutRedir: '/default/rdmp/home',
 };

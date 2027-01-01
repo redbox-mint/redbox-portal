@@ -1,4 +1,4 @@
-import { playwrightDemoTileLayers } from '../playwright/environment';
+import { playwrightDemoTileLayers } from '../playwright/environment.js';
 import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 
 const formConfig: FormConfigFrame = {
@@ -9,10 +9,7 @@ const formConfig: FormConfigFrame = {
   defaultComponentConfig: {
     defaultComponentCssClasses: 'row',
   },
-  attachmentFields: [
-    "dataLocations",
-    "file_upload_1"
-  ],
+  attachmentFields: ['dataLocations', 'file_upload_1'],
   editCssClasses: 'redbox-form form',
   validationGroups: {
     all: {
@@ -859,7 +856,7 @@ const formConfig: FormConfigFrame = {
                         class: 'RepeatableComponent',
                         config: {
                           elementTemplate: {
-                            name: "",
+                            name: '',
                             model: {
                               class: 'SimpleInputModel',
                               config: {
@@ -933,7 +930,7 @@ const formConfig: FormConfigFrame = {
         class: 'RepeatableComponent',
         config: {
           elementTemplate: {
-            name: "",
+            name: '',
             // first group component
             model: {
               class: 'GroupModel',

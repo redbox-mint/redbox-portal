@@ -1,7 +1,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
-import { Generator, GeneratorOptions } from '../utils/generator';
-import { RedboxPaths } from '../utils/paths';
+import { Generator, GeneratorOptions } from '../utils/generator.js';
+import { RedboxPaths } from '../utils/paths.js';
 
 export interface AngularServiceGeneratorOptions extends GeneratorOptions {
   app: string;
@@ -40,14 +40,16 @@ export class AngularServiceGenerator extends Generator {
 
   private generateServiceContent(serviceClassName: string): string {
     const className = `${serviceClassName}Service`;
-    
+
     let methodsContent = '';
     if (this.methods.length > 0) {
       const methodInfos = this.methods.map(method => ({
         raw: method,
-        identifier: this.toSafeMethodName(method)
+        identifier: this.toSafeMethodName(method),
       }));
-      methodsContent = methodInfos.map(method => `
+      methodsContent = methodInfos
+        .map(
+          method => `
   /**
    * ${this.capitalize(method.identifier)}
    */
@@ -56,7 +58,9 @@ export class AngularServiceGenerator extends Generator {
     const result$ = this.http.get(url, { ...this.reqOptsJsonBodyOnly, context: this.httpContext });
     return await firstValueFrom(result$);
   }
-`).join('\n');
+`
+        )
+        .join('\n');
     }
 
     return `import { Injectable, Inject } from '@angular/core';
@@ -95,7 +99,10 @@ ${methodsContent}
   }
 
   private toClassName(name: string): string {
-    return name.split('-').map(s => s.charAt(0).toUpperCase() + s.slice(1)).join('');
+    return name
+      .split('-')
+      .map(s => s.charAt(0).toUpperCase() + s.slice(1))
+      .join('');
   }
 
   private capitalize(s: string): string {
@@ -116,11 +123,13 @@ ${methodsContent}
     }
 
     const parts = trimmed.split(/[^A-Za-z0-9_$]+/).filter(Boolean);
-    const camel = parts.map((part, index) => {
-      const lower = part.toLowerCase();
-      if (index === 0) return lower;
-      return lower.charAt(0).toUpperCase() + lower.slice(1);
-    }).join('');
+    const camel = parts
+      .map((part, index) => {
+        const lower = part.toLowerCase();
+        if (index === 0) return lower;
+        return lower.charAt(0).toUpperCase() + lower.slice(1);
+      })
+      .join('');
     let candidate = camel || trimmed.replace(/[^A-Za-z0-9_$]/g, '');
     if (!candidate) {
       throw new Error(`Method name '${method}' cannot be converted to a valid identifier.`);

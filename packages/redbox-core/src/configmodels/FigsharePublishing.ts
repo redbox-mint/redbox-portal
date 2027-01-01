@@ -1,17 +1,8 @@
-import { AppConfig } from './AppConfig.interface';
+import { AppConfig } from './AppConfig.interface.js';
 
 export type FigshareBindingKind = 'path' | 'handlebars' | 'jsonata' | 'crosswalk';
 export type FigshareArticleItemType =
-  | 'dataset'
-  | 'fileset'
-  | 'figure'
-  | 'media'
-  | 'poster'
-  | 'paper'
-  | 'presentation'
-  | 'thesis'
-  | 'code'
-  | 'metadata';
+  'dataset' | 'fileset' | 'figure' | 'media' | 'poster' | 'paper' | 'presentation' | 'thesis' | 'code' | 'metadata';
 
 export interface PathBinding {
   kind: 'path';
@@ -87,8 +78,8 @@ export interface AuthorLookupRule {
 export interface EmbargoBinding {
   /** A non-empty/truthy result means the record has an active embargo. */
   accessRights: ValueBinding;
-  /** Figshare v2 embargo scope. Must evaluate to `article` or `file`. */
-  embargoType: ValueBinding;
+  /** Figshare v2 embargo scope. Defaults to the model's article binding when omitted. */
+  embargoType?: ValueBinding;
   fullEmbargoUntil?: ValueBinding;
   reason?: ValueBinding;
 }
@@ -170,14 +161,31 @@ export interface FigshareProcessingConfig {
   serviceUserType: string;
 }
 export const DEFAULT_FIGSHARE_PROCESSING: FigshareProcessingConfig = {
-  enabled: false, coalesceMs: 5000, leaseMs: 120000, heartbeatMs: 20000,
-  maxAttempts: 5, retryBaseMs: 60000, observationMs: 120000, cleanupMs: 300000,
-  serviceUsername: '', serviceUserType: ''
+  enabled: false,
+  coalesceMs: 5000,
+  leaseMs: 120000,
+  heartbeatMs: 20000,
+  maxAttempts: 5,
+  retryBaseMs: 60000,
+  observationMs: 120000,
+  cleanupMs: 300000,
+  serviceUsername: '',
+  serviceUserType: '',
 };
 export const DEFAULT_FIGSHARE_IMPERSONATION: FigshareImpersonationConfig = {
-  enabled: false, institutionalIdPath: 'metadata.contributor_ci.dc_identifier',
-  emailPath: 'metadata.contributor_ci.email', allowEmailFallback: false,
-  operations: { create: 'owner', recovery: 'owner', metadata: 'token', assets: 'token', embargo: 'token', publish: 'token', read: 'token' }
+  enabled: false,
+  institutionalIdPath: 'metadata.contributor_ci.dc_identifier',
+  emailPath: 'metadata.contributor_ci.email',
+  allowEmailFallback: false,
+  operations: {
+    create: 'owner',
+    recovery: 'owner',
+    metadata: 'token',
+    assets: 'token',
+    embargo: 'token',
+    publish: 'token',
+    read: 'token',
+  },
 };
 
 export interface FigsharePublishingConfigData {
@@ -278,6 +286,23 @@ export interface FigsharePublishingConfigData {
     extraFields: WriteBackBinding[];
   };
 }
+
+/**
+ * Startup overrides are merged with the model by the Figshare consumers.
+ * Fixed object settings may be omitted. New array entries and bindings that
+ * switch away from the default path kind must still be complete.
+ */
+type DefaultedFigshareConfig<T> = T extends readonly unknown[]
+  ? T
+  : T extends ValueBinding
+    ? T extends PathBinding
+      ? Partial<T>
+      : T
+    : T extends object
+      ? { [K in keyof T]?: DefaultedFigshareConfig<T[K]> }
+      : T;
+
+export type FigsharePublishingConfigOverrides = DefaultedFigshareConfig<FigsharePublishingConfigData>;
 
 function createDefaultBinding(path: string, defaultValue?: unknown): ValueBinding {
   return {
@@ -554,24 +579,46 @@ export const FIGSHARE_PUBLISHING_SCHEMA = {
       default: false,
     },
     processing: {
-      type: 'object', title: 'admin-config-label-background-processing',
+      type: 'object',
+      title: 'admin-config-label-background-processing',
       description: 'Enable only after migration, indexes and worker cutover. Local attachment bytes are retained.',
       properties: {
         enabled: { type: 'boolean', default: false },
-        ...Object.fromEntries((['coalesceMs', 'leaseMs', 'heartbeatMs', 'maxAttempts', 'retryBaseMs', 'observationMs', 'cleanupMs'] as const).map(key => [key, { type: 'integer', minimum: 1, default: DEFAULT_FIGSHARE_PROCESSING[key] }])),
+        ...Object.fromEntries(
+          (
+            [
+              'coalesceMs',
+              'leaseMs',
+              'heartbeatMs',
+              'maxAttempts',
+              'retryBaseMs',
+              'observationMs',
+              'cleanupMs',
+            ] as const
+          ).map(key => [key, { type: 'integer', minimum: 1, default: DEFAULT_FIGSHARE_PROCESSING[key] }])
+        ),
         serviceUsername: { type: 'string', title: 'admin-config-label-local-service-username' },
-        serviceUserType: { type: 'string', title: 'admin-config-label-local-service-user-type' }
-      }
+        serviceUserType: { type: 'string', title: 'admin-config-label-local-service-user-type' },
+      },
     },
     impersonation: {
-      type: 'object', title: 'admin-config-label-figshare-ownership',
+      type: 'object',
+      title: 'admin-config-label-figshare-ownership',
       properties: {
         enabled: { type: 'boolean', default: false },
         institutionalIdPath: { type: 'string', default: DEFAULT_FIGSHARE_IMPERSONATION.institutionalIdPath },
         emailPath: { type: 'string', default: DEFAULT_FIGSHARE_IMPERSONATION.emailPath },
         allowEmailFallback: { type: 'boolean', default: false },
-        operations: { type: 'object', properties: Object.fromEntries(Object.entries(DEFAULT_FIGSHARE_IMPERSONATION.operations).map(([key, value]) => [key, { type: 'string', enum: ['token', 'owner'], default: value }])) }
-      }
+        operations: {
+          type: 'object',
+          properties: Object.fromEntries(
+            Object.entries(DEFAULT_FIGSHARE_IMPERSONATION.operations).map(([key, value]) => [
+              key,
+              { type: 'string', enum: ['token', 'owner'], default: value },
+            ])
+          ),
+        },
+      },
     },
     connection: {
       type: 'object',
@@ -647,8 +694,16 @@ export const FIGSHARE_PUBLISHING_SCHEMA = {
           enum: ['immediate', 'afterUploadsComplete', 'manual'],
           default: 'afterUploadsComplete',
         },
-        republishOnMetadataChange: { type: 'boolean', title: 'admin-config-label-republish-on-metadata-change', default: true },
-        republishOnAssetChange: { type: 'boolean', title: 'admin-config-label-republish-on-asset-change', default: true },
+        republishOnMetadataChange: {
+          type: 'boolean',
+          title: 'admin-config-label-republish-on-metadata-change',
+          default: true,
+        },
+        republishOnAssetChange: {
+          type: 'boolean',
+          title: 'admin-config-label-republish-on-asset-change',
+          default: true,
+        },
         curationLock: {
           type: 'object',
           title: 'admin-config-label-curation-lock',
@@ -664,11 +719,23 @@ export const FIGSHARE_PUBLISHING_SCHEMA = {
       type: 'object',
       title: 'admin-config-label-record',
       properties: {
-        articleIdPath: { type: 'string', title: 'admin-config-label-article-id-path', default: 'metadata.figshare_article_id' },
-        dataLocationsPath: { type: 'string', title: 'admin-config-label-data-locations-path', default: 'metadata.dataLocations' },
+        articleIdPath: {
+          type: 'string',
+          title: 'admin-config-label-article-id-path',
+          default: 'metadata.figshare_article_id',
+        },
+        dataLocationsPath: {
+          type: 'string',
+          title: 'admin-config-label-data-locations-path',
+          default: 'metadata.dataLocations',
+        },
         statusPath: { type: 'string', title: 'admin-config-label-status-path', default: 'metadata.figshareStatus' },
         errorPath: { type: 'string', title: 'admin-config-label-error-path', default: 'metadata.figshareError' },
-        syncStatePath: { type: 'string', title: 'admin-config-label-sync-state-path', default: 'metadata.figshareSyncState' },
+        syncStatePath: {
+          type: 'string',
+          title: 'admin-config-label-sync-state-path',
+          default: 'metadata.figshareSyncState',
+        },
         allFilesUploadedPath: { type: 'string', title: 'admin-config-label-all-files-uploaded-path', default: '' },
       },
     },
@@ -701,7 +768,11 @@ export const FIGSHARE_PUBLISHING_SCHEMA = {
           enum: ['email', 'orcid', 'username', 'none'],
           default: 'email',
         },
-        externalNameField: { type: 'string', title: 'admin-config-label-external-name-field', default: 'text_full_name' },
+        externalNameField: {
+          type: 'string',
+          title: 'admin-config-label-external-name-field',
+          default: 'text_full_name',
+        },
         maxInlineAuthors: { type: 'integer', title: 'admin-config-label-max-inline-authors', default: 50 },
         lookup: {
           type: 'array',
@@ -878,8 +949,16 @@ export const FIGSHARE_PUBLISHING_SCHEMA = {
       type: 'object',
       title: 'admin-config-label-queue',
       properties: {
-        publishAfterUploadDelay: { type: 'string', title: 'admin-config-label-publish-after-upload-delay', default: 'in 2 minutes' },
-        uploadedFilesCleanupDelay: { type: 'string', title: 'admin-config-label-uploaded-files-cleanup-delay', default: 'in 5 minutes' },
+        publishAfterUploadDelay: {
+          type: 'string',
+          title: 'admin-config-label-publish-after-upload-delay',
+          default: 'in 2 minutes',
+        },
+        uploadedFilesCleanupDelay: {
+          type: 'string',
+          title: 'admin-config-label-uploaded-files-cleanup-delay',
+          default: 'in 5 minutes',
+        },
       },
     },
     workflow: {
@@ -894,8 +973,16 @@ export const FIGSHARE_PUBLISHING_SCHEMA = {
             namedQuery: { type: 'string', title: 'admin-config-label-named-query', default: '' },
             targetStep: { type: 'string', title: 'admin-config-label-target-step', default: '' },
             paramMap: { type: 'object', title: 'admin-config-label-parameter-map', default: {} },
-            figshareTargetFieldKey: { type: 'string', title: 'admin-config-label-figshare-target-field-key', default: '' },
-            figshareTargetFieldValue: { type: 'string', title: 'admin-config-label-figshare-target-field-value', default: '' },
+            figshareTargetFieldKey: {
+              type: 'string',
+              title: 'admin-config-label-figshare-target-field-key',
+              default: '',
+            },
+            figshareTargetFieldValue: {
+              type: 'string',
+              title: 'admin-config-label-figshare-target-field-value',
+              default: '',
+            },
             username: { type: 'string', title: 'admin-config-label-username', default: '' },
             userType: { type: 'string', title: 'admin-config-label-user-type', default: '' },
           },
@@ -906,7 +993,11 @@ export const FIGSHARE_PUBLISHING_SCHEMA = {
       type: 'object',
       title: 'admin-config-label-write-back',
       properties: {
-        articleId: { type: 'string', title: 'admin-config-label-article-id-target-path', default: 'metadata.figshare_article_id' },
+        articleId: {
+          type: 'string',
+          title: 'admin-config-label-article-id-target-path',
+          default: 'metadata.figshare_article_id',
+        },
         articleUrls: {
           type: 'array',
           title: 'admin-config-label-article-url-target-paths',

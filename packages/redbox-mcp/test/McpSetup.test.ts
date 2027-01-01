@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { of } from 'rxjs';
+import { createMcpAdapter } from '../src/index.js';
 import {
   BrandingModel,
-  Controllers,
+  type McpAdapterInput,
   RoleModel,
   UserModel,
   ReportingError,
@@ -12,8 +10,8 @@ import {
   reportingPrincipal,
   type ReportingApi,
 } from '@researchdatabox/redbox-core';
-import { mcp, mcpDeploymentEnabled, mcpSetupConfigSchema, resolveMcpConfig } from '../src/config';
-import { connectionSetup, hasMcpOidcIdentity } from '../src/setup';
+import { mcp, mcpDeploymentEnabled, mcpSetupConfigSchema, resolveMcpConfig } from '../src/config.js';
+import { connectionSetup, oidcUsernames } from '../src/setup.js';
 
 const brand = Object.assign(new BrandingModel(), { id: 'brand-setup', name: 'default' });
 const role = Object.assign(new RoleModel(), { id: 'researcher', name: 'Researcher', branding: brand });
@@ -21,6 +19,7 @@ const librarianRole = Object.assign(new RoleModel(), { id: 'librarian', name: 'L
 const adminRole = Object.assign(new RoleModel(), { id: 'admin', name: 'Admin', branding: brand });
 brand.roles = [role, adminRole, librarianRole];
 const user = Object.assign(new UserModel(), { id: 'alice', username: 'alice', type: 'oidc', roles: [role] });
+const userWith = (overrides: Partial<UserModel>) => Object.assign(new UserModel(), user, overrides);
 const principal = reportingPrincipal(brand, user);
 const configuration = {
   ...mcp,
@@ -50,21 +49,14 @@ const api: ReportingApi = {
 
 describe('MCP deployment and user setup', () => {
   let previousFlag: string | undefined;
-  const globals = ['sails', 'BrandingService', 'User', 'UsersService', 'TranslationService'] as const;
-  let previousGlobals: unknown[];
   beforeEach(() => {
     previousFlag = process.env.REDBOX_MCP_ENABLED;
     process.env.REDBOX_MCP_ENABLED = 'true';
-    previousGlobals = globals.map(key => Reflect.get(globalThis, key));
     schemaCalls = [];
   });
   afterEach(() => {
     if (previousFlag === undefined) delete process.env.REDBOX_MCP_ENABLED;
     else process.env.REDBOX_MCP_ENABLED = previousFlag;
-    globals.forEach((key, index) => {
-      if (previousGlobals[index] === undefined) Reflect.deleteProperty(globalThis, key);
-      else Reflect.set(globalThis, key, previousGlobals[index]);
-    });
   });
 
   it('requires an explicit true environment flag, including over customer enabled settings', () => {
@@ -93,7 +85,7 @@ describe('MCP deployment and user setup', () => {
   });
 
   it('reports malformed callback URLs as configuration diagnostics instead of throwing', async () => {
-    const admin = reportingPrincipal(brand, { ...user, roles: [adminRole] });
+    const admin = reportingPrincipal(brand, userWith({ roles: [adminRole] }));
     const result = await connectionSetup(
       configuration,
       { clients: { codex: { callbackUrl: 'invalid URL' } } },
@@ -104,32 +96,6 @@ describe('MCP deployment and user setup', () => {
     );
     assert.equal(result.state, 'needs-configuration');
     assert.deepEqual(result.configurationProblems, ['mcpSetup.clients.codex.callbackUrl']);
-  });
-
-  it('resolves navigation availability from the deployment flag during hook configuration', () => {
-    const hook = require('../src/index') as (application: unknown) => { configure(): void };
-    const application = { config: { mcp: { ...configuration, enabled: true } } };
-    process.env.REDBOX_MCP_ENABLED = 'false';
-    hook(application).configure();
-    assert.equal(application.config.mcp.enabled, false);
-    process.env.REDBOX_MCP_ENABLED = 'true';
-    hook(application).configure();
-    assert.equal(application.config.mcp.enabled, true);
-  });
-
-  it('registers only admin setup URLs and the admin browser policy chain', () => {
-    const hook = require('../src/index') as {
-      registerRedboxConfig(): { routes: Record<string, unknown>; policies: Record<string, { '*': string[] }> };
-    };
-    const { routes, policies } = hook.registerRedboxConfig();
-    assert.deepEqual(
-      Object.keys(routes).filter(route => route.includes('/admin/mcp')),
-      ['get /:branding/:portal/admin/mcp', 'get /:branding/:portal/admin/mcp/status']
-    );
-    assert.ok(!Object.keys(routes).some(route => route.includes('/user/mcp')));
-    assert.ok(policies.McpSetupController['*'].includes('menuResolver'));
-    assert.ok(policies.McpSetupController['*'].includes('contentSecurityPolicy'));
-    assert.ok(!policies.McpSetupController['*'].includes('isWebServiceAuthenticated'));
   });
 
   it('uses authorized schema discovery and returns only permitted record types and public connection details', async () => {
@@ -147,8 +113,7 @@ describe('MCP deployment and user setup', () => {
   });
 
   it('reports missing identity bindings as configuration work without claiming the account is ready', async () => {
-    Reflect.set(globalThis, 'UsersService', { getLinkedAccounts: () => of({ linkedAccounts: [] }) });
-    const admin = reportingPrincipal(brand, { ...user, roles: [adminRole] });
+    const admin = reportingPrincipal(brand, userWith({ roles: [adminRole] }));
     for (const identityBindings of [
       [],
       [{ issuer: 'https://other.example', subject: 'alice-subject', username: 'alice' }],
@@ -165,7 +130,7 @@ describe('MCP deployment and user setup', () => {
       (await connectionSetup(configuration, {}, false, ['rdmp'], principal, api)).state,
       'reporting-disabled'
     );
-    const local = reportingPrincipal(brand, { ...user, type: 'local' });
+    const local = reportingPrincipal(brand, userWith({ type: 'local' }));
     assert.equal((await connectionSetup(configuration, {}, true, ['rdmp'], local, api)).state, 'oidc-required');
     assert.deepEqual(schemaCalls, []);
     assert.equal(
@@ -180,46 +145,52 @@ describe('MCP deployment and user setup', () => {
     assert.equal(ordinary.state, 'needs-configuration');
     assert.equal(ordinary.connection, undefined);
     assert.equal('configurationProblems' in ordinary, false);
-    const admin = reportingPrincipal(brand, { ...user, roles: [adminRole] });
+    const admin = reportingPrincipal(brand, userWith({ roles: [adminRole] }));
     const result = await connectionSetup(invalid, {}, true, ['rdmp'], admin, api);
     assert.deepEqual(result.configurationProblems, ['mcp.issuer']);
     assert.ok(!JSON.stringify(result).includes('secret-invalid-value'));
-    const forged = reportingPrincipal(brand, {
-      ...user,
-      roles: [Object.assign(new RoleModel(), { id: 'other-role', name: 'Admin' })],
-    });
+    const forged = reportingPrincipal(
+      brand,
+      userWith({
+        roles: [Object.assign(new RoleModel(), { id: 'other-role', name: 'Admin' })],
+      })
+    );
     assert.equal((await connectionSetup(invalid, {}, true, [], forged, api)).isAdmin, false);
   });
 
   it('recognizes a linked OIDC identity on a local primary account and rechecks disabled aliases', async () => {
-    const localUser = { ...user, type: 'local' };
+    const localUser = userWith({ type: 'local' });
     const local = reportingPrincipal(brand, localUser);
     let disabled = false;
-    Reflect.set(globalThis, 'BrandingService', { getBrand: () => brand });
-    Reflect.set(globalThis, 'UsersService', {
-      getLinkedAccounts: () => of({ linkedAccounts: [{ type: 'oidc', username: 'alice-oidc' }] }),
-      getEffectiveUser: () => of(localUser),
-    });
-    Reflect.set(globalThis, 'User', {
-      findOne: (query: Record<string, unknown>) =>
-        query.username
-          ? Promise.resolve({ id: 'oidc-alias' })
-          : { populate: async () => ({ ...user, id: 'oidc-alias', loginDisabled: disabled }) },
-    });
+
+    const input: McpAdapterInput = {
+      settings: () => ({ mcp: configuration }),
+      reportingEnabled: true,
+      reporting: api,
+      recordTypes: {},
+      linkedAccounts: async () => [{ type: 'oidc', username: 'alice-oidc' }],
+      resolveUsername: async (username, brandName) => {
+        assert.equal(username, 'alice-oidc');
+        assert.equal(brandName, brand.name);
+        if (disabled) throw new ReportingError('AUTHENTICATION_REQUIRED');
+        return local;
+      },
+      resolvePrincipal: async () => local,
+      audit() {},
+    };
     const boundConfig = {
       ...configuration,
       identityBindings: [{ issuer: configuration.issuer, subject: 'alias-subject', username: 'alice-oidc' }],
     };
-    const available = await hasMcpOidcIdentity(local);
-    assert.equal(await hasMcpOidcIdentity(local, resolveMcpConfig(configuration, brand.name).data), false);
-    assert.equal(available, true);
-    assert.equal((await connectionSetup(boundConfig, {}, true, ['rdmp'], local, api, available)).state, 'ready');
-    disabled = true;
-    assert.equal(await hasMcpOidcIdentity(local), false);
+    const available = await oidcUsernames(local, input);
+    assert.deepEqual(available, ['alice-oidc']);
     assert.equal(
-      (await connectionSetup(boundConfig, {}, true, ['rdmp'], local, api, true)).state,
+      (await connectionSetup(configuration, {}, true, ['rdmp'], local, api, available)).state,
       'needs-configuration'
     );
+    assert.equal((await connectionSetup(boundConfig, {}, true, ['rdmp'], local, api, available)).state, 'ready');
+    disabled = true;
+    assert.deepEqual(await oidcUsernames(local, input), []);
   });
 
   it('does not turn infrastructure failures into a misleading access-denied result', async () => {
@@ -233,133 +204,42 @@ describe('MCP deployment and user setup', () => {
     );
   });
 
-  it('guards both page and status against disabled, anonymous, other-brand and disabled-user requests', async () => {
-    const hook = require('../src/index') as {
-      registerRedboxControllers(): {
-        McpSetupController: Record<
-          'page' | 'status',
-          (req: unknown, res: unknown) => Promise<{ status: number; data?: unknown }>
-        >;
-      };
-    };
-    const prototype = Controllers.Core.Controller.prototype;
-    const sendResp = Reflect.get(prototype, 'sendResp');
-    Reflect.set(prototype, 'sendResp', (_req: unknown, _res: unknown, response: unknown) => response);
-    const sendView = Reflect.get(prototype, 'sendView');
-    Reflect.set(prototype, 'sendView', (_req: unknown, _res: unknown, view: string) => ({ status: 200, view }));
-    Reflect.set(globalThis, 'TranslationService', { t: (key: string) => key });
-    let persistedDisabled = false;
-    let persistedRoles = [adminRole];
-    Reflect.set(globalThis, 'sails', {
-      config: {
-        brandingAware: () => ({ mcp: configuration, mcpSetup: {} }),
-        reporting: { enabled: true },
-        recordtype: {
-          rdmp: { reporting: { enabled: true }, labels: { name: 'Plan', namePlural: '@plan-label' } },
-          dataRecord: { reporting: { enabled: true }, labels: { name: 'Data record' } },
-          unnamed: { reporting: { enabled: true } },
-          restricted: { reporting: { enabled: true }, labels: { namePlural: 'Restricted records' } },
-        },
+  it('checks persisted role IDs and limits status to public settings and authorized labels', async () => {
+    let roles = [role];
+    let disabled = false;
+    const adapter = createMcpAdapter({
+      settings: name => (name === brand.name ? { mcp: configuration } : undefined),
+      reportingEnabled: true,
+      reporting: api,
+      recordTypes: { rdmp: 'Plans', restricted: 'Restricted records' },
+      resolvePrincipal: async (name, id) => {
+        assert.equal(name, brand.name);
+        assert.equal(id, user.id);
+        return reportingPrincipal(brand, userWith({ roles, loginDisabled: disabled }));
       },
-      services: { reportingservice: api },
-      getActions: () => ({ 'user/redirlogin': () => ({ status: 302 }) }),
+      resolveUsername: async () => principal,
+      linkedAccounts: async () => [],
+      audit() {},
     });
-    Reflect.set(globalThis, 'BrandingService', { getBrand: () => brand, getBrandAndPortalPath: () => '/default/rdmp' });
-    Reflect.set(globalThis, 'User', {
-      findOne: () => ({ populate: async () => ({ ...user, roles: persistedRoles, loginDisabled: persistedDisabled }) }),
-    });
-    Reflect.set(globalThis, 'UsersService', { getEffectiveUser: () => of({ ...user, roles: persistedRoles }) });
-    const controller = hook.registerRedboxControllers().McpSetupController;
-    const authenticated = { params: { branding: 'default' }, isAuthenticated: () => true, user: { id: user.id } };
-    try {
-      delete process.env.REDBOX_MCP_ENABLED;
-      for (const action of ['page', 'status'] as const)
-        assert.equal((await controller[action](authenticated, {})).status, 404);
-      process.env.REDBOX_MCP_ENABLED = 'true';
-      for (const action of ['page', 'status'] as const)
-        assert.equal((await controller[action]({ isAuthenticated: () => false }, {})).status, 302);
-      authenticated.params.branding = 'another';
-      for (const action of ['page', 'status'] as const)
-        assert.equal((await controller[action](authenticated, {})).status, 404);
-      authenticated.params.branding = 'default';
-      persistedDisabled = true;
-      assert.equal((await controller.status(authenticated, {})).status, 401);
-      persistedDisabled = false;
-      for (const allowedRole of [adminRole, librarianRole]) {
-        persistedRoles = [allowedRole];
-        assert.equal((await controller.page(authenticated, {})).status, 200);
-        const response = await controller.status(authenticated, {});
-        assert.equal(Reflect.get(response.data as object, 'state'), 'ready');
-        assert.equal(Reflect.get(response.data as object, 'brand'), 'default');
-        assert.deepEqual(Reflect.get(response.data as object, 'recordTypeLabels'), {
-          rdmp: '@plan-label',
-          dataRecord: 'Data record',
-          unnamed: 'unnamed',
-        });
-        assert.ok(!JSON.stringify(response.data).includes('Restricted records'));
-        assert.equal(Reflect.get(response.data as object, 'institutionalLoginUrl'), '/default/rdmp/user/login');
-      }
-      // Session claims cannot override persisted roles. Same-named foreign roles cannot grant access.
-      for (const denied of [[role], [], [Object.assign(new RoleModel(), { id: 'forged', name: 'Admin' })]]) {
-        persistedRoles = denied;
-        for (const action of ['page', 'status'] as const)
-          assert.equal(
-            (await controller[action]({ ...authenticated, user: { id: user.id, roles: [adminRole] } }, {})).status,
-            403
-          );
-      }
-    } finally {
-      Reflect.set(prototype, 'sendResp', sendResp);
-      Reflect.set(prototype, 'sendView', sendView);
+    const login = '/default/rdmp/user/login';
+    const status = () => adapter.status(brand.name, user.id, login);
+    assert.equal((await adapter.status('other', user.id, login)).status, 404);
+    assert.equal((await adapter.status(brand.name, '', login)).status, 401);
+    disabled = true;
+    assert.equal((await status()).status, 401);
+    disabled = false;
+    for (roles of [[role], [], [Object.assign(new RoleModel(), { id: 'foreign', name: 'Admin' })]]) {
+      assert.equal((await status()).status, 403);
     }
-  });
-
-  it('gates real discovery HTTP requests before and after an MCP handler has been cached', async () => {
-    const hook = require('../src/index') as {
-      registerRedboxControllers(): { McpController: { handle(req: unknown, res: unknown): Promise<unknown> } };
-    };
-    const prototype = Controllers.Core.Controller.prototype;
-    const sendResp = Reflect.get(prototype, 'sendResp');
-    Reflect.set(
-      prototype,
-      'sendResp',
-      (_req: unknown, res: import('node:http').ServerResponse, response: { status: number }) => {
-        res.writeHead(response.status, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: 'MCP_UNAVAILABLE' }));
-      }
-    );
-    const runtime = {
-      config: { brandingAware: () => ({ mcp: configuration }), reporting: { enabled: true } },
-      services: { reportingservice: api },
-      log: { info() {} },
-    };
-    Reflect.set(globalThis, 'sails', runtime);
-    Reflect.set(globalThis, 'BrandingService', { getBrand: () => brand });
-    const server = createServer((req, res) => {
-      void hook
-        .registerRedboxControllers()
-        .McpController.handle(Object.assign(req, { params: { branding: 'default' } }), res);
-    });
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const port = (server.address() as AddressInfo).port;
-    const previousResource = configuration.resourceUrl;
-    configuration.resourceUrl = `https://127.0.0.1:${port}/default/mcp`;
-    const url = `http://127.0.0.1:${port}/.well-known/oauth-protected-resource/default/mcp`;
-    try {
-      delete process.env.REDBOX_MCP_ENABLED;
-      assert.equal((await fetch(url)).status, 404);
-      process.env.REDBOX_MCP_ENABLED = 'true';
-      assert.equal((await fetch(url)).status, 200);
-      runtime.config.reporting.enabled = false;
-      assert.equal((await fetch(url)).status, 503);
-      runtime.config.reporting.enabled = true;
-      process.env.REDBOX_MCP_ENABLED = 'false';
-      assert.equal((await fetch(url)).status, 404);
-      assert.deepEqual(schemaCalls, []);
-    } finally {
-      configuration.resourceUrl = previousResource;
-      await new Promise<void>((resolve, reject) => server.close(error => (error ? reject(error) : resolve())));
-      Reflect.set(prototype, 'sendResp', sendResp);
+    for (roles of [[adminRole], [librarianRole]]) {
+      const response = await status();
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      const { data } = JSON.parse(await response.text());
+      assert.equal(data.state, 'ready');
+      assert.deepEqual(data.recordTypeLabels, { rdmp: 'Plans' });
+      assert.equal(data.institutionalLoginUrl, login);
+      assert.ok(!JSON.stringify(data).includes('identityBindings'));
     }
   });
 });

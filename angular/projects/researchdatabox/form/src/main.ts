@@ -5,5 +5,6 @@ import { FormModule } from './app/form.module';
 
 const logger = new LoggerService();
 
-platformBrowser().bootstrapModule(FormModule)
+platformBrowser()
+  .bootstrapModule(FormModule)
   .catch(err => logger.error('Failed to bootstrap form app', err));

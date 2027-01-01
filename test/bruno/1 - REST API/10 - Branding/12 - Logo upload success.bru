@@ -35,5 +35,6 @@ tests {
     var raw = res.getBody();
     var body = typeof raw === 'string' ? JSON.parse(raw) : raw;
     expect(body).to.have.property('hash');
+    expect(body.hash).to.match(/^[a-f0-9]{64}$/);
   });
 }

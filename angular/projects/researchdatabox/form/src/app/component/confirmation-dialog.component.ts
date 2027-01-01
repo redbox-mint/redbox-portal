@@ -17,7 +17,7 @@ import { ConfirmationDialogService } from '../confirmation-dialog.service';
         <div class="modal-dialog" role="document">
           <div class="modal-content" cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
             <div class="modal-header">
-              <h5 id="confirmationDialogTitle" class="modal-title">{{ title() | i18next }}</h5>
+              <h2 id="confirmationDialogTitle" class="modal-title h5">{{ title() | i18next }}</h2>
               <button
                 type="button"
                 class="btn-close"

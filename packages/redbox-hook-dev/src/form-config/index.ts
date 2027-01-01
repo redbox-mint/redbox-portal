@@ -1,30 +1,30 @@
-import { manualForms } from './pw-remaining-manual';
-import checkboxDetails from './checkbox-details-1.0';
+import checkboxDetails from './checkbox-details-1.0.js';
+import relatedPlan from './related-plan-1.0-draft.js';
+import relatedActivity from './related-activity-1.0-draft.js';
+import { manualForms } from './pw-remaining-manual.js';
 import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
-import defaultDraft from './default-1.0-draft';
-import relatedPlan from './related-plan-1.0-draft';
-import relatedActivity from './related-activity-1.0-draft';
-import dataRecordDraft from './dataRecord-1.0-draft';
-import dataPublicationDraft from './dataPublication-1.0-draft';
-import dataPublicationQueued from './dataPublication-1.0-queued';
-import dataPublicationEmbargoed from './dataPublication-1.0-embargoed';
-import dataPublicationPublished from './dataPublication-1.0-published';
-import dataPublicationRetired from './dataPublication-1.0-retired';
-import existingLocationsDraft from './existing-locations-workspace-1.0-draft';
-import pw01ExpressionChainingDraft from './pw-01-expression-chaining-1.0-draft';
-import { pw02Calculations, pw02Validation, pw02Nested } from './pw-02-repeatables';
-import { pw03Source, pw03LogicalRow } from './pw-03-logical-row';
-import pw04EarlyLookup from './pw-04-early-lookup';
-import { pw05Summaries, pw05Nested } from './pw-05-validation-focus';
-import pw06Accordion from './pw-06-accordion';
-import { pw07DateControl, pw07DateWriteback } from './pw-07-date-writeback';
-import pw08SaveBusy from './pw-08-save-busy';
-import pw09RapidSaveRetry from './pw-09-rapid-save-retry';
-import pw10SaveCompletions from './pw-10-save-completions';
-import pw11TransportValidation from './pw-11-transport-validation';
-import pw12ConflictResolution from './pw-12-conflict-resolution';
-import researchActivityDraft from './researchActivity-1.0-draft';
-import demoRdmpDraft from './demoRdmp-1.0-draft';
+import defaultDraft from './default-1.0-draft.js';
+import dataRecordDraft from './dataRecord-1.0-draft.js';
+import dataPublicationDraft from './dataPublication-1.0-draft.js';
+import dataPublicationQueued from './dataPublication-1.0-queued.js';
+import dataPublicationEmbargoed from './dataPublication-1.0-embargoed.js';
+import dataPublicationPublished from './dataPublication-1.0-published.js';
+import dataPublicationRetired from './dataPublication-1.0-retired.js';
+import existingLocationsDraft from './existing-locations-workspace-1.0-draft.js';
+import researchActivityDraft from './researchActivity-1.0-draft.js';
+import demoRdmpDraft from './demoRdmp-1.0-draft.js';
+import pw01ExpressionChainingDraft from './pw-01-expression-chaining-1.0-draft.js';
+import { pw02Calculations, pw02Validation, pw02Nested } from './pw-02-repeatables.js';
+import { pw03Source, pw03LogicalRow } from './pw-03-logical-row.js';
+import pw04EarlyLookup from './pw-04-early-lookup.js';
+import { pw05Summaries, pw05Nested } from './pw-05-validation-focus.js';
+import pw06Accordion from './pw-06-accordion.js';
+import { pw07DateControl, pw07DateWriteback } from './pw-07-date-writeback.js';
+import pw08SaveBusy from './pw-08-save-busy.js';
+import pw09RapidSaveRetry from './pw-09-rapid-save-retry.js';
+import pw10SaveCompletions from './pw-10-save-completions.js';
+import pw11TransportValidation from './pw-11-transport-validation.js';
+import pw12ConflictResolution from './pw-12-conflict-resolution.js';
 
 /**
  * Demo form configurations.
@@ -35,6 +35,9 @@ import demoRdmpDraft from './demoRdmp-1.0-draft';
  */
 export const FormConfigExports: Record<string, FormConfigFrame> = {
   ...manualForms,
+  'checkbox-details-1.0': checkboxDetails,
+  'related-plan-1.0-draft': relatedPlan,
+  'related-activity-1.0-draft': relatedActivity,
 
   'pw-12-conflict-resolution-1.0-draft': pw12ConflictResolution,
   'pw-11-transport-validation-1.0-draft': pw11TransportValidation,
@@ -53,10 +56,7 @@ export const FormConfigExports: Record<string, FormConfigFrame> = {
   'pw-02-validation-1.0-draft': pw02Validation,
   'pw-02-nested-1.0-draft': pw02Nested,
   'pw-01-expression-chaining-1.0-draft': pw01ExpressionChainingDraft,
-  'checkbox-details-1.0': checkboxDetails,
   'default-1.0-draft': defaultDraft,
-  'related-plan-1.0-draft': relatedPlan,
-  'related-activity-1.0-draft': relatedActivity,
   'dataRecord-1.0-draft': dataRecordDraft,
   'dataPublication-1.0-draft': dataPublicationDraft,
   'dataPublication-1.0-queued': dataPublicationQueued,

@@ -1,4 +1,14 @@
-const { Services } = require('../../../packages/sails-hook-redbox-storage-mongo/src/services/MongoStorageService');
+import { fixtureBuild } from '../../helpers/fixtureBuild';
+const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
+import { prismaDatabase, mongoDatabase } from '@researchdatabox/redbox-core';
+const { PrismaStorage } = fixtureBuild(
+  'sails-hook-redbox-storage-mongo',
+  'persistence/PrismaStorage'
+) as typeof import('../../../packages/sails-hook-redbox-storage-mongo/dist/persistence/PrismaStorage');
+const { prismaRecordDocuments } = fixtureBuild(
+  'sails-hook-redbox-storage-mongo',
+  'persistence/PrismaRecordDocuments'
+) as typeof import('../../../packages/sails-hook-redbox-storage-mongo/dist/persistence/PrismaRecordDocuments');
 
 describe('Mongo storage concurrency across service instances', function () {
   this.timeout(60_000);
@@ -9,16 +19,23 @@ describe('Mongo storage concurrency across service instances', function () {
   let firstService: any;
   let secondService: any;
 
-  before(function () {
-    const db = Record.getDatastore().manager;
-    recordCollection = db.collection(Record.tableName);
-    tombstoneCollection = db.collection(DeletedRecord.tableName);
-    firstService = new Services.MongoStorageService();
-    secondService = new Services.MongoStorageService();
-    firstService.recordCol = recordCollection;
-    firstService.deletedRecordCol = tombstoneCollection;
-    secondService.recordCol = recordCollection;
-    secondService.deletedRecordCol = tombstoneCollection;
+  before(async function () {
+    const db = await mongoDatabase(fixture.owner, 'redboxStorage');
+    recordCollection = db.collection('record');
+    tombstoneCollection = db.collection('deletedrecord');
+    const client = await prismaDatabase(fixture.owner, 'redboxStorage');
+    const FixtureStorage = PrismaStorage as unknown as new (
+      owner: ConstructorParameters<typeof PrismaStorage>[0]
+    ) => InstanceType<typeof PrismaStorage>;
+    firstService = new FixtureStorage(fixture.owner);
+    secondService = new FixtureStorage(fixture.owner);
+    for (const service of [firstService, secondService]) {
+      service.client = client;
+      service.recordCol = prismaRecordDocuments(client, 'record');
+      service.deletedRecordCol = prismaRecordDocuments(client, 'deletedrecord');
+      service.recordIdentityCol = prismaRecordDocuments(client, 'recordidentity');
+      service._requiredIndicesReady = true;
+    }
   });
 
   afterEach(async function () {

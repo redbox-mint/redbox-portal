@@ -1,4 +1,5 @@
-import { compileRelatedDisplayContract } from '../../../src/related-records/display-descriptors';
+import { compileRelatedDisplayContract } from '../../../src/related-records/display-descriptors.js';
+import { createRequire } from 'node:module';
 import { expect } from 'chai';
 import { AllDefs, FormComponentDefinitionKind } from '@researchdatabox/sails-ng-common';
 import { performance } from 'perf_hooks';
@@ -19,15 +20,17 @@ import {
   renderRecordJsonSchema,
   compileRecordJsonSchemaArtifact,
   recordSchema,
-} from '../../../src';
+} from '../../../src/index.js';
 import type {
   ContractNode,
   RecordContractComponentContributor,
   RecordContractContributorRegistration,
   RecordContractPublicContext,
   RecordSchemaLimitsConfig,
-} from '../../../src';
-import { createRecordContractFixture } from '../../fixtures/record-contract.fixtures';
+} from '../../../src/index.js';
+import { createRecordContractFixture } from '../../fixtures/record-contract.fixtures.js';
+
+const require = createRequire(import.meta.url);
 
 const publicContext: RecordContractPublicContext = {
   brand: 'default',
@@ -161,11 +164,14 @@ describe('RecordContractCompiler and core contributors', function () {
       context: { ...publicContext, unknownProperties: 'declared' },
       form: form([
         field('lookup', 'TypeaheadInputComponent', {
-          valueMode: 'optionObject', freeTextValueMode: 'string', optionObjectFields: { name: 'label' },
+          valueMode: 'optionObject',
+          freeTextValueMode: 'string',
+          optionObjectFields: { name: 'label' },
           optionObjectPropertyTypes: { ids: ['string', { items: ['string'] }, 'null'] },
         }),
         field('linked', 'SimpleInputComponent', {
-          type: 'hidden', hiddenValueTypes: ['object', 'string', { items: ['object', 'string'] }, 'null'],
+          type: 'hidden',
+          hiddenValueTypes: ['object', 'string', { items: ['object', 'string'] }, 'null'],
         }),
         field('plain', 'TypeaheadInputComponent', { valueMode: 'optionObject' }),
       ]),
@@ -181,21 +187,31 @@ describe('RecordContractCompiler and core contributors', function () {
       { lookup: 'free text', linked: null },
       { lookup: { name: 'Example', ids: ['ID-1'] }, linked: [{ title: 'Example' }, 'Legacy'] },
       { lookup: { ids: 'ID-1' }, linked: { title: 'Example' } },
-    ]) expect(validator.validate(metadata).valid).to.equal(true);
+    ])
+      expect(validator.validate(metadata).valid).to.equal(true);
     for (const metadata of [
-      { lookup: 123 }, { lookup: { ids: [123] } }, { lookup: { undeclared: 'no' } },
-      { linked: [123] }, { plain: 'legacy setting still expects an object' },
-    ]) expect(validator.validate(metadata).valid).to.equal(false);
+      { lookup: 123 },
+      { lookup: { ids: [123] } },
+      { lookup: { undeclared: 'no' } },
+      { linked: [123] },
+      { plain: 'legacy setting still expects an object' },
+    ])
+      expect(validator.validate(metadata).valid).to.equal(false);
   });
 
   it('documents checkbox row identity and the detail types for each option', async function () {
     const result = await compiler().compile({
-      form: form([field('formats', 'CheckboxWithDetailsComponent', {
-        options: [{ value: 'open', label: 'Open' }, { value: 'other', label: 'Other' }],
-        detailFieldsByValue: {
-          other: [{ name: 'description', component: { class: 'TextAreaComponent' } }],
-        },
-      })]),
+      form: form([
+        field('formats', 'CheckboxWithDetailsComponent', {
+          options: [
+            { value: 'open', label: 'Open' },
+            { value: 'other', label: 'Other' },
+          ],
+          detailFieldsByValue: {
+            other: [{ name: 'description', component: { class: 'TextAreaComponent' } }],
+          },
+        }),
+      ]),
       context: publicContext,
     });
     const schema = renderRecordJsonSchema(expectCompiled(result));
@@ -244,49 +260,112 @@ describe('RecordContractCompiler and core contributors', function () {
   });
 
   it('keeps reusable display annotations specific to each usage', async function () {
-    const usage = (name: string, display: boolean): FormConfigFrame['componentDefinitions'][number] => ({ name,
-      component: { class: 'GroupComponent', config: { componentDefinitions: [{ name: 'usage',
-        component: { class: 'ReusableComponent', config: { componentDefinitions: display ? [{
-          name: 'title', component: { class: 'SimpleInputComponent' }, relatedDisplay: { relationId: 'activities' },
-        }] : [] } }, overrides: { reusableFormName: 'title' },
-      }] } },
+    const usage = (name: string, display: boolean): FormConfigFrame['componentDefinitions'][number] => ({
+      name,
+      component: {
+        class: 'GroupComponent',
+        config: {
+          componentDefinitions: [
+            {
+              name: 'usage',
+              component: {
+                class: 'ReusableComponent',
+                config: {
+                  componentDefinitions: display
+                    ? [
+                        {
+                          name: 'title',
+                          component: { class: 'SimpleInputComponent' },
+                          relatedDisplay: { relationId: 'activities' },
+                        },
+                      ]
+                    : [],
+                },
+              },
+              overrides: { reusableFormName: 'title' },
+            },
+          ],
+        },
+      },
     });
-    const reusableFormDefinitions: ReusableFormDefinitions = { title: [{ name: 'title',
-      component: { class: 'SimpleInputComponent' } }] };
-    const contract = expectCompiled(await compiler().compile({ form: form([usage('a', true), usage('b', false)]),
-      reusableFormDefinitions, context: publicContext }));
+    const reusableFormDefinitions: ReusableFormDefinitions = {
+      title: [{ name: 'title', component: { class: 'SimpleInputComponent' } }],
+    };
+    const contract = expectCompiled(
+      await compiler().compile({
+        form: form([usage('a', true), usage('b', false)]),
+        reusableFormDefinitions,
+        context: publicContext,
+      })
+    );
     const a = contract.root.properties.a;
     const b = contract.root.properties.b;
     expect(a.kind).to.equal('object');
     expect(b.kind).to.equal('object');
     if (a.kind !== 'object' || b.kind !== 'object') throw new Error('Expected groups');
-    expect(a.properties.title.annotations?.extensions?.['x-redbox-related-display']).to.have.property('relationId', 'activities');
+    expect(a.properties.title.annotations?.extensions?.['x-redbox-related-display']).to.have.property(
+      'relationId',
+      'activities'
+    );
     expect(b.properties.title.annotations?.extensions?.['x-redbox-related-display']).to.equal(undefined);
     expect(a.properties.title.definitionKey).not.to.equal(b.properties.title.definitionKey);
   });
 
   it('compiles explicitly flattened reusable metadata paths', async function () {
-    const usage: ReusableFormComponentDefinitionFrame = { name: 'wrapper',
-      component: { class: 'ReusableComponent', config: { componentDefinitions: [{ name: 'template',
-        component: { class: 'GroupComponent' }, overrides: { replaceName: '' } }] } },
-      overrides: { reusableFormName: 'flattened' } };
-    const reusableFormDefinitions: ReusableFormDefinitions = { flattened: [{ name: 'template',
-      component: { class: 'GroupComponent', config: { componentDefinitions: [{ name: 'title',
-        component: { class: 'SimpleInputComponent' }, relatedDisplay: { relationId: 'activities' } }] } } }] };
-    const contract = expectCompiled(await compiler().compile({ form: form([usage]), reusableFormDefinitions, context: publicContext }));
+    const usage: ReusableFormComponentDefinitionFrame = {
+      name: 'wrapper',
+      component: {
+        class: 'ReusableComponent',
+        config: {
+          componentDefinitions: [
+            { name: 'template', component: { class: 'GroupComponent' }, overrides: { replaceName: '' } },
+          ],
+        },
+      },
+      overrides: { reusableFormName: 'flattened' },
+    };
+    const reusableFormDefinitions: ReusableFormDefinitions = {
+      flattened: [
+        {
+          name: 'template',
+          component: {
+            class: 'GroupComponent',
+            config: {
+              componentDefinitions: [
+                {
+                  name: 'title',
+                  component: { class: 'SimpleInputComponent' },
+                  relatedDisplay: { relationId: 'activities' },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    };
+    const contract = expectCompiled(
+      await compiler().compile({ form: form([usage]), reusableFormDefinitions, context: publicContext })
+    );
     expect(contract.root.properties).to.have.property('title');
     expect(contract.root.properties).not.to.have.property('wrapper');
     expect(contract.fieldOwners).to.have.property('/title');
   });
 
   it('shares unnamed reusable wrapper metadata paths with related-display compilation', async function () {
-    const usage: ReusableFormComponentDefinitionFrame = { name: 'actual',
+    const usage: ReusableFormComponentDefinitionFrame = {
+      name: 'actual',
       component: { class: 'ReusableComponent', config: { componentDefinitions: [] } },
-      overrides: { reusableFormName: 'unnamed' } };
+      overrides: { reusableFormName: 'unnamed' },
+    };
     const definition = form([usage]);
-    const reusableFormDefinitions: ReusableFormDefinitions = { unnamed: [{ name: '',
-      component: { class: 'SimpleInputComponent' }, relatedDisplay: { relationId: 'activities' } }] };
-    const contract = expectCompiled(await compiler().compile({ form: definition, reusableFormDefinitions, context: publicContext }));
+    const reusableFormDefinitions: ReusableFormDefinitions = {
+      unnamed: [
+        { name: '', component: { class: 'SimpleInputComponent' }, relatedDisplay: { relationId: 'activities' } },
+      ],
+    };
+    const contract = expectCompiled(
+      await compiler().compile({ form: definition, reusableFormDefinitions, context: publicContext })
+    );
     const targets = compileRelatedDisplayContract(definition, reusableFormDefinitions)!.displayTargets;
     expect(targets).to.deep.equal([{ metadataPointer: '/actual', relationId: 'activities' }]);
     expect(contract.fieldOwners).to.have.property(targets[0].metadataPointer);
@@ -307,7 +386,10 @@ describe('RecordContractCompiler and core contributors', function () {
       ...field('title', 'TextAreaComponent'),
       constraints: { authorization: { allowRoles: ['Admin'] } },
     } as FormComponentDefinitionFrame;
-    for (const components of [[researcher, staff], [staff, researcher]]) {
+    for (const components of [
+      [researcher, staff],
+      [staff, researcher],
+    ]) {
       const definition = form(components);
       expect(() => compileRelatedDisplayContract(definition)).to.throw(
         'Conflicting relatedDisplay declarations at /title'
@@ -505,7 +587,7 @@ describe('RecordContractCompiler and core contributors', function () {
   });
 
   it('compiles the configured data record form with RegExp validator configuration', async function () {
-    const configuredFormModule = require('../../../../redbox-hook-dev/src/form-config/dataRecord-1.0-draft') as {
+    const configuredFormModule = require('../../../../redbox-hook-dev/src/form-config/dataRecord-1.0-draft.js') as {
       default: FormConfigFrame;
     };
     const configuredForm = configuredFormModule.default;

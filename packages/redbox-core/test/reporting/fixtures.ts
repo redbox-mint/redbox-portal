@@ -1,9 +1,15 @@
-import * as sinon from 'sinon';
-import { BrandingModel, RoleModel, UserModel, type RecordModel } from '../../src/model';
-import { reporting, type ReportingConfig } from '../../src/config/reporting.config';
-import { reportingPrincipal } from '../../src/reporting/authorization';
-import { resolveReportingRegistry } from '../../src/reporting/registry';
-import type { RecordTypeConfig } from '../../src/config/recordtype.config';
+import {
+  createCoreRecordContractContributors,
+  RecordContractContributorRegistry,
+} from '../../src/record-contract/index.js';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { Forms, type FormsInput } from '../../src/forms/Forms.js';
+import type { ReportingRuntimeInput } from '../../src/reporting/runtime.js';
+import { BrandingModel, RoleModel, UserModel, type RecordModel } from '../../src/model/storage/index.js';
+import { reporting, type ReportingConfig } from '../../src/config/reporting.config.js';
+import { reportingPrincipal } from '../../src/reporting/authorization.js';
+import { resolveReportingRegistry } from '../../src/reporting/registry.js';
+import type { RecordTypeConfig } from '../../src/config/recordtype.config.js';
 export const brand = Object.assign(new BrandingModel(), { id: 'brand-a', name: 'a' });
 export const role = Object.assign(new RoleModel(), { id: 'reporter-a', name: 'Reporter', branding: brand });
 brand.roles = [role, Object.assign(new RoleModel(), { id: 'admin-a', name: 'Admin', branding: brand })];
@@ -114,16 +120,24 @@ export function storedRecord(oid = 'record-1', overrides: Partial<RecordModel> =
   };
 }
 
-/** Each reporting suite owns its Sails fixture, including after unrelated suites remove the global. */
-export function installReportingTestSails(): () => void {
-  const previous = Reflect.get(globalThis, 'sails');
-  Reflect.set(globalThis, 'sails', {
-    config: {},
-    services: {},
-    log: { info: sinon.stub(), warn: sinon.stub(), error: sinon.stub(), debug: sinon.stub(), verbose: sinon.stub() },
-  });
-  return () => {
-    if (previous === undefined) Reflect.deleteProperty(globalThis, 'sails');
-    else Reflect.set(globalThis, 'sails', previous);
+export const makeRegistry = () =>
+  new RecordContractContributorRegistry(
+    createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' as const }))
+  );
+export function runtimeInput(): ReportingRuntimeInput {
+  return {
+    config: {
+      auth: { defaultPortal: 'default' },
+      reporting: configuration,
+      recordtype: structuredClone(recordTypes),
+      reusableFormDefinitions: {},
+    },
+    log: nothingLogger,
+    registry: makeRegistry(),
+    sources: {
+      forms: new Forms({ log: nothingLogger, config: {} } as FormsInput),
+      types: {} as ReportingRuntimeInput['sources']['types'],
+      workflows: {} as ReportingRuntimeInput['sources']['workflows'],
+    },
   };
 }

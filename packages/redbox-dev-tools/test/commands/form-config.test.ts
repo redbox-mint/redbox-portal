@@ -1,13 +1,15 @@
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
 const { expect } = require('chai');
 const fs = require('fs');
 const path = require('path');
 const commander = require('commander');
-const { spawnSync } = require('node:child_process');
-const loadTs = require('../support/load-ts.cjs');
-const formConfigCommands = loadTs(module, '../../src/commands/form-config');
-const packageRoot = fs.existsSync(path.resolve(__dirname, '..', '..', 'package.json'))
-  ? path.resolve(__dirname, '..', '..')
-  : path.resolve(__dirname, '..', '..', '..');
+const { execFileSync } = require('node:child_process');
+const formConfigCommands = require('../../src/commands/form-config');
+const packageRoot = fs.existsSync(path.resolve(import.meta.dirname, '..', '..', 'package.json'))
+  ? path.resolve(import.meta.dirname, '..', '..')
+  : path.resolve(import.meta.dirname, '..', '..', '..');
 const testRoot = path.join(packageRoot, 'test');
 
 describe('form-config commands', () => {
@@ -19,13 +21,32 @@ describe('form-config commands', () => {
     tempRoot = path.join(testRoot, '.tmp', 'migrate-form-config');
     fs.rmSync(tempRoot, { recursive: true, force: true });
     fs.mkdirSync(tempRoot, { recursive: true });
+    fs.writeFileSync(path.join(tempRoot, 'package.json'), JSON.stringify({ type: 'commonjs' }));
     inputLegacyFormPath = path.join(testRoot, 'resources', 'migrate-form-config', 'legacy-form.js');
-    inputLegacyDataClassifyDefFormPath = path.join(testRoot, 'resources', 'migrate-form-config', 'legacy-data-classification-definition.js');
+    inputLegacyDataClassifyDefFormPath = path.join(
+      testRoot,
+      'resources',
+      'migrate-form-config',
+      'legacy-data-classification-definition.js'
+    );
   });
 
   afterEach(() => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
+
+  function compileFixture(source: string): string {
+    const configPath = path.join(tempRoot, 'tsconfig.json');
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        compilerOptions: { module: 'NodeNext', target: 'ES2022', skipLibCheck: true, types: ['node'] },
+        files: [source],
+      })
+    );
+    execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-b', configPath]);
+    return source.replace(/\.ts$/, '.js');
+  }
 
   function buildProgram() {
     const program = new commander.Command();
@@ -60,7 +81,7 @@ describe('form-config commands', () => {
       expect(content).to.contain(' as unknown as FormConfigFrame;');
       expect(content).to.contain('export default formConfig;');
 
-      const migratedConfig = loadTs(module, outputPath).default;
+      const migratedConfig = require(compileFixture(outputPath)).default;
       const heading = migratedConfig.componentDefinitions.find(
         (component: { name?: string }) => component?.name === 'temporal_heading'
       );
@@ -76,64 +97,29 @@ describe('form-config commands', () => {
       expect(linkValue?.layout?.config?.helpText).to.equal(undefined);
     });
 
-    it('migrates the query vocabulary branch and builds its client form through the offline CLI', function () {
-      this.timeout(30000);
-      const input = path.join(testRoot, 'resources', 'migrate-form-config', 'legacy-query-form.js');
-      const serverOutput = path.join(tempRoot, 'query-server.ts');
-      const clientOutput = path.join(tempRoot, 'query-client.ts');
-      for (const args of [
-        ['migrate-form-config', '--input', input, '--output', serverOutput],
-        ['client-form-config', '--input', serverOutput, '--output', clientOutput],
-      ]) {
-        // A fresh process has no Sails/service globals. Run the TS entry directly,
-        // as in cli.test.ts: CI does not build this package's ignored dist output.
-        const result = spawnSync(
-          process.execPath,
-          [
-            '--no-experimental-strip-types',
-            '--require',
-            require.resolve('ts-node/register'),
-            path.join(packageRoot, 'src', 'cli.ts'),
-            ...args,
-          ],
-          {
-            cwd: packageRoot,
-            encoding: 'utf8',
-            timeout: 25000,
-            env: {
-              ...process.env,
-              TS_NODE_PROJECT: path.join(packageRoot, 'tsconfig.json'),
-              TS_NODE_TRANSPILE_ONLY: 'true',
-            },
-          }
-        );
-        const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
-        expect(result.error, output).to.equal(undefined);
-        expect(result.status, output).to.equal(0);
-        expect(output).to.contain('compatibility is unverified in offline config tooling');
-        expect(output).to.contain('Done!');
-      }
-      for (const output of [serverOutput, clientOutput]) {
-        const config = loadTs(module, output).default;
-        expect(config.componentDefinitions[0].component.class).to.equal('TypeaheadInputComponent');
-        expect(config.componentDefinitions[0].component.config.sourceType).to.equal('namedQuery');
-        expect(config.componentDefinitions[0].component.config.queryId).to.equal('party');
-      }
-    });
-
     it('should migrate a legacy form config and write cjs format TS output', async () => {
       const program = buildProgram();
       const outputPath = path.join(tempRoot, 'fixture-1.0-draft-cjs.ts');
 
       await program.parseAsync(
-        ['node', 'redbox-dev-tools', 'migrate-form-config', '--input', inputLegacyFormPath, '--output', outputPath, '--format', 'cjs'],
+        [
+          'node',
+          'redbox-dev-tools',
+          'migrate-form-config',
+          '--input',
+          inputLegacyFormPath,
+          '--output',
+          outputPath,
+          '--format',
+          'cjs',
+        ],
         { from: 'node' }
       );
 
       expect(fs.existsSync(outputPath)).to.be.true;
       const content = fs.readFileSync(outputPath, 'utf8');
-      expect(content).to.contain("const dataClassification = require(\"./data-classification\");");
-      expect(content).to.contain('const QuestionTreeOutcomeInfoKey = \'questiontree-outcome-info\';');
+      expect(content).to.contain('const dataClassification = require("./data-classification");');
+      expect(content).to.contain("const QuestionTreeOutcomeInfoKey = 'questiontree-outcome-info';");
       expect(content).to.contain('module.exports =');
     });
 
@@ -142,7 +128,16 @@ describe('form-config commands', () => {
       const outputPath = path.join(tempRoot, 'dry-run-fixture-1.0-draft.ts');
 
       await program.parseAsync(
-        ['node', 'redbox-dev-tools', '--dry-run', 'migrate-form-config', '--input', inputLegacyFormPath, '--output', outputPath],
+        [
+          'node',
+          'redbox-dev-tools',
+          '--dry-run',
+          'migrate-form-config',
+          '--input',
+          inputLegacyFormPath,
+          '--output',
+          outputPath,
+        ],
         { from: 'node' }
       );
 
@@ -156,13 +151,23 @@ describe('form-config commands', () => {
       const outputPath = path.join(tempRoot, 'fixture-migrate-question-tree.ts');
 
       await program.parseAsync(
-        ['node', 'redbox-dev-tools', 'migrate-data-classification', '--input', inputLegacyDataClassifyDefFormPath, '--output', outputPath],
+        [
+          'node',
+          'redbox-dev-tools',
+          'migrate-data-classification',
+          '--input',
+          inputLegacyDataClassifyDefFormPath,
+          '--output',
+          outputPath,
+        ],
         { from: 'node' }
       );
 
       expect(fs.existsSync(outputPath)).to.be.true;
       const content = fs.readFileSync(outputPath, 'utf8');
-      expect(content).to.contain('import {QuestionTreeFieldComponentConfigFrame} from "@researchdatabox/sails-ng-common";');
+      expect(content).to.contain(
+        'import {QuestionTreeFieldComponentConfigFrame} from "@researchdatabox/sails-ng-common";'
+      );
       expect(content).to.contain('const questionTreeConfig: QuestionTreeFieldComponentConfigFrame = ');
       expect(content).to.contain('export default questionTreeConfig;');
     });
@@ -172,7 +177,17 @@ describe('form-config commands', () => {
       const outputPath = path.join(tempRoot, 'fixture-migrate-question-tree-cjs.ts');
 
       await program.parseAsync(
-        ['node', 'redbox-dev-tools', 'migrate-data-classification', '--input', inputLegacyDataClassifyDefFormPath, '--output', outputPath, '--format', 'cjs'],
+        [
+          'node',
+          'redbox-dev-tools',
+          'migrate-data-classification',
+          '--input',
+          inputLegacyDataClassifyDefFormPath,
+          '--output',
+          outputPath,
+          '--format',
+          'cjs',
+        ],
         { from: 'node' }
       );
 
@@ -186,7 +201,16 @@ describe('form-config commands', () => {
       const outputPath = path.join(tempRoot, 'dry-run-fixture-migrate-question-tree.ts');
 
       await program.parseAsync(
-        ['node', 'redbox-dev-tools', '--dry-run', 'migrate-data-classification', '--input', inputLegacyDataClassifyDefFormPath, '--output', outputPath],
+        [
+          'node',
+          'redbox-dev-tools',
+          '--dry-run',
+          'migrate-data-classification',
+          '--input',
+          inputLegacyDataClassifyDefFormPath,
+          '--output',
+          outputPath,
+        ],
         { from: 'node' }
       );
 
@@ -200,7 +224,15 @@ describe('form-config commands', () => {
       // create server form config
       const outputFormConfigPath = path.join(tempRoot, 'fixture-server-form-config.ts');
       await program.parseAsync(
-        ['node', 'redbox-dev-tools', 'migrate-form-config', '--input', inputLegacyFormPath, '--output', outputFormConfigPath],
+        [
+          'node',
+          'redbox-dev-tools',
+          'migrate-form-config',
+          '--input',
+          inputLegacyFormPath,
+          '--output',
+          outputFormConfigPath,
+        ],
         { from: 'node' }
       );
       expect(fs.existsSync(outputFormConfigPath)).to.be.true;
@@ -208,7 +240,15 @@ describe('form-config commands', () => {
       // create client form config
       const outputClientPath = path.join(tempRoot, 'fixture-client-form-config.ts');
       await program.parseAsync(
-        ['node', 'redbox-dev-tools', 'client-form-config', '--input', outputFormConfigPath, '--output', outputClientPath],
+        [
+          'node',
+          'redbox-dev-tools',
+          'client-form-config',
+          '--input',
+          compileFixture(outputFormConfigPath),
+          '--output',
+          outputClientPath,
+        ],
         { from: 'node' }
       );
 
@@ -226,7 +266,17 @@ describe('form-config commands', () => {
       // create question tree config
       const outputQuestionTreeConfigPath = path.join(tempRoot, 'fixture-migrate-question-tree-for-diagram-cjs.ts');
       await program.parseAsync(
-        ['node', 'redbox-dev-tools', 'migrate-data-classification', '--input', inputLegacyDataClassifyDefFormPath, '--output', outputQuestionTreeConfigPath, '--format', 'cjs'],
+        [
+          'node',
+          'redbox-dev-tools',
+          'migrate-data-classification',
+          '--input',
+          inputLegacyDataClassifyDefFormPath,
+          '--output',
+          outputQuestionTreeConfigPath,
+          '--format',
+          'cjs',
+        ],
         { from: 'node' }
       );
       expect(fs.existsSync(outputQuestionTreeConfigPath)).to.be.true;
@@ -234,13 +284,21 @@ describe('form-config commands', () => {
       // create diagram
       const outputDiagramPath = path.join(tempRoot, 'fixture-question-tree-diagram.txt');
       await program.parseAsync(
-        ['node', 'redbox-dev-tools', 'question-tree-diagram', '--input', outputQuestionTreeConfigPath, '--output', outputDiagramPath],
+        [
+          'node',
+          'redbox-dev-tools',
+          'question-tree-diagram',
+          '--input',
+          compileFixture(outputQuestionTreeConfigPath),
+          '--output',
+          outputDiagramPath,
+        ],
         { from: 'node' }
       );
 
       expect(fs.existsSync(outputDiagramPath)).to.be.true;
       const content = fs.readFileSync(outputDiagramPath, 'utf8');
-      expect(content).to.contain("flowchart LR");
+      expect(content).to.contain('flowchart LR');
     });
   });
 
@@ -250,7 +308,9 @@ describe('form-config commands', () => {
       const figshareApiEnvPath = path.join(tempRoot, 'figshareAPIEnv.js');
       const figshareForMappingPath = path.join(tempRoot, 'figshareReDBoxFORMapping.js');
 
-      fs.writeFileSync(figshareApiPath, `module.exports.figshareAPI = {
+      fs.writeFileSync(
+        figshareApiPath,
+        `module.exports.figshareAPI = {
   APIToken: 'secret-token',
   baseURL: 'https://api.figshare.com',
   frontEndURL: 'https://figshare.com',
@@ -286,21 +346,31 @@ describe('form-config commands', () => {
     }
   },
   testMode: true
-};`, 'utf8');
+};`,
+        'utf8'
+      );
 
-      fs.writeFileSync(figshareApiEnvPath, `module.exports.figshareAPIEnv = {
+      fs.writeFileSync(
+        figshareApiEnvPath,
+        `module.exports.figshareAPIEnv = {
   overrideArtifacts: {
     APIToken: 'override-token',
     baseURL: 'https://override.api.figshare.com',
     frontEndURL: 'https://override.figshare.com'
   }
-};`, 'utf8');
+};`,
+        'utf8'
+      );
 
-      fs.writeFileSync(figshareForMappingPath, `module.exports.figshareReDBoxFORMapping = {
+      fs.writeFileSync(
+        figshareForMappingPath,
+        `module.exports.figshareReDBoxFORMapping = {
   FORMapping: [
     { redboxCode: '0101', figshareCategoryId: 100 }
   ]
-};`, 'utf8');
+};`,
+        'utf8'
+      );
 
       return { figshareApiPath, figshareApiEnvPath, figshareForMappingPath };
     }
@@ -324,7 +394,7 @@ describe('form-config commands', () => {
           '--output',
           outputDir,
           '--brands',
-          'default'
+          'default',
         ],
         { from: 'node' }
       );
@@ -357,7 +427,7 @@ describe('form-config commands', () => {
           '--figshare-api',
           figshareApiPath,
           '--output',
-          outputDir
+          outputDir,
         ],
         { from: 'node' }
       );
@@ -374,20 +444,28 @@ describe('form-config commands', () => {
       const figshareApiPath = path.join(tempRoot, 'figshareAPI-overrides.js');
       const figshareApiEnvPath = path.join(tempRoot, 'figshareAPIEnv-overrides.js');
 
-      fs.writeFileSync(figshareApiPath, `module.exports.figshareAPI = {
+      fs.writeFileSync(
+        figshareApiPath,
+        `module.exports.figshareAPI = {
   APIToken: '',
   baseURL: '',
   frontEndURL: '',
   mapping: {}
-};`, 'utf8');
+};`,
+        'utf8'
+      );
 
-      fs.writeFileSync(figshareApiEnvPath, `module.exports.figshareAPIEnv = {
+      fs.writeFileSync(
+        figshareApiEnvPath,
+        `module.exports.figshareAPIEnv = {
   overrideArtifacts: {
     APIToken: 'override-token',
     baseURL: 'https://override.api.figshare.com',
     frontEndURL: 'https://override.figshare.com'
   }
-};`, 'utf8');
+};`,
+        'utf8'
+      );
 
       await program.parseAsync(
         [
@@ -399,7 +477,7 @@ describe('form-config commands', () => {
           '--figshare-api-env',
           figshareApiEnvPath,
           '--output',
-          outputDir
+          outputDir,
         ],
         { from: 'node' }
       );

@@ -1,14 +1,20 @@
-import { isSiemSecretHeader, SiemConfigurationError } from '../../configmodels/SiemConfiguration';
+import { isSiemSecretHeader, SiemConfigurationError } from '../../configmodels/SiemConfiguration.js';
 
 /** A destination ID is identity, not authorization to move its credentials. */
 export function assertSiemCredentialTarget(incoming: unknown, existing: unknown): void {
   const endpoint = (destination: unknown): unknown => {
     const value: unknown = Reflect.get(Object(destination), 'endpointUrl');
     if (typeof value !== 'string') return value;
-    try { return new URL(value).href; } catch { return value; }
+    try {
+      return new URL(value).href;
+    } catch {
+      return value;
+    }
   };
-  if (endpoint(incoming) !== endpoint(existing) ||
-      Reflect.get(Object(incoming), 'adapterType') !== Reflect.get(Object(existing), 'adapterType')) {
+  if (
+    endpoint(incoming) !== endpoint(existing) ||
+    Reflect.get(Object(incoming), 'adapterType') !== Reflect.get(Object(existing), 'adapterType')
+  ) {
     throw new SiemConfigurationError(
       `Destination "${Reflect.get(Object(incoming), 'id')}" changed endpoint or adapter. Replace or explicitly clear every masked credential before saving or testing.`
     );

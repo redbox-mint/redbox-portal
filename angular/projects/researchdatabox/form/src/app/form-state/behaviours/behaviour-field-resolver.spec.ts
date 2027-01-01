@@ -4,7 +4,9 @@ import { resolveFieldByIdentity, resolveFieldByPointer } from './behaviour-field
 
 describe('logical behaviour targets', () => {
   function setup() {
-    const rows = new FormArray(['Alpha', 'Beta', 'Gamma'].map(value => new FormGroup({ value: new FormControl(value) })));
+    const rows = new FormArray(
+      ['Alpha', 'Beta', 'Gamma'].map(value => new FormGroup({ value: new FormControl(value) }))
+    );
     const target = rows.at(1).controls.value;
     const entry = { model: { formControl: target } } as unknown as FormFieldCompMapEntry;
     const ctx = { formComponent: { form: new FormGroup({ rows }), getQuerySource: () => undefined } };

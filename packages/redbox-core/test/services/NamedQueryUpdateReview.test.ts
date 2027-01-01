@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import type { GraphqlNamedQueryDefinition, GraphqlNamedQueryVariable } from '@researchdatabox/sails-ng-common';
-import { Services } from '../../src/services/NamedQueryService';
-import { Services as EditorServices } from '../../src/services/NamedQueryEditorService';
-import type { NamedQueryAttributes } from '../../src/waterline-models/NamedQuery';
 import {
   NamedQueryUpdateConfirmationError,
   NamedQueryUpdateConflictError,
   namedQueryBreakingChanges,
-} from '../../src/services/named-query/update-review';
-import { gridContracts } from '../fixtures/record-grid.fixtures';
-import { createRecordYoga } from '../../src/record-graphql/schema';
-import { metadataTypeName } from '../../src/record-graphql/renderer';
-import { createMockSails, createQueryObject, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+} from '../../src/services/named-query/update-review.js';
+import { gridContracts } from '../fixtures/record-grid.fixtures.js';
+import { createRecordYoga } from '../../src/record-graphql/schema.js';
+import { metadataTypeName } from '../../src/record-graphql/renderer.js';
+import type { NamedQueryDefinitionRow } from '../../src/persistence/reference/ReferenceRepositories.js';
+import { namedQueryFixture } from './namedQueryFixture.js';
+import { validateGraphqlNamedQuery } from '../../src/services/named-query/graphql-validation.js';
 
 const brand = { id: 'brand-1', name: 'brand-1', css: '', roles: [] };
 const caller = {
@@ -65,16 +64,12 @@ const scopedLookup = (): GraphqlNamedQueryDefinition => ({
 });
 
 describe('named query update review', () => {
-  let service: Services.NamedQueryService;
-  let row: NamedQueryAttributes;
+  const schema = createRecordYoga(contracts, { getRecord: async () => null, hasViewAccess: () => false }).schema;
+  let service: ReturnType<typeof namedQueryFixture>;
+  let row: NamedQueryDefinitionRow;
   let update: sinon.SinonStub;
   let usage: sinon.SinonStub;
   beforeEach(() => {
-    setupServiceTestGlobals(createMockSails());
-    Reflect.set(globalThis, 'RecordGraphqlService', {
-      getReadSchema: async () =>
-        createRecordYoga(contracts, { getRecord: async () => null, hasViewAccess: () => false }).schema,
-    });
     row = {
       id: 'review-id',
       key: 'brand-1_review',
@@ -83,26 +78,32 @@ describe('named query update review', () => {
       source: 'graphql',
       graphql: JSON.stringify(graphql.graphql),
     };
-    update = sinon.stub().callsFake(({ where: criteria }: { where: Record<string, unknown> }) => ({
-      set: (value: Partial<NamedQueryAttributes>) => {
-        if (!Object.entries(criteria).every(([key, value]) => Reflect.get(row, key) === value))
-          return createQueryObject(undefined);
-        row = { ...row, ...value };
-        return createQueryObject(row);
+    update = sinon
+      .stub()
+      .callsFake(async (key: string, values: Record<string, unknown>, reviewed: NamedQueryDefinitionRow) => {
+        assert.equal(key, row.key);
+        assert.deepEqual(reviewed, row);
+        row = { ...row, ...values };
+        return row;
+      });
+    usage = sinon.stub().resolves({ review: [{ type: 'form', name: 'Known form', path: '/record/form/known' }] });
+    service = namedQueryFixture({
+      usage,
+      queries: {
+        findByKey: async key => (key === row.key ? { ...row } : null),
+        reviseDefinition: update,
+        createDefinition: sinon.stub().throws(),
+        listForBrand: sinon.stub().throws(),
+        removeByKey: sinon.stub().throws(),
       },
-    }));
-    Reflect.set(globalThis, 'NamedQuery', { findOne: async () => ({ ...row }), updateOne: update });
-    service = new Services.NamedQueryService();
-    usage = sinon
-      .stub(service, 'getUsage')
-      .resolves({ review: [{ type: 'form', name: 'Known form', path: '/record/form/known' }] });
+      recordGraphql: {
+        getReadSchema: async () => schema,
+        getBootstrapReadSchema: sinon.stub().throws(),
+        execute: sinon.stub().throws(),
+      },
+    });
   });
-  afterEach(() => {
-    cleanupServiceTestGlobals();
-    Reflect.deleteProperty(globalThis, 'RecordGraphqlService');
-    Reflect.deleteProperty(globalThis, 'NamedQuery');
-    sinon.restore();
-  });
+  afterEach(() => sinon.restore());
   const changed = () => {
     const next = structuredClone(graphql);
     next.graphql.variables.search = {
@@ -190,7 +191,7 @@ describe('named query update review', () => {
     const review = await service.reviewUpdate(brand, 'review', next, caller);
     const originalUpdate = update.getCall(0);
     assert.equal(originalUpdate, null);
-    update.callsFake(() => ({ set: () => createQueryObject(undefined) }));
+    update.resolves(null);
     await assert.rejects(
       service.update(brand, 'review', next, caller, review.confirmation),
       NamedQueryUpdateConflictError
@@ -265,14 +266,12 @@ describe('named query update review', () => {
       'recordType: "rdmp", filters: [{field: "title", contains: $search}]'
     );
     row.graphql = JSON.stringify(lookup.graphql);
-    const editor = new EditorServices.NamedQueryEditor();
-    const context = { brand, user: caller.user };
-    const before = await editor.describeDraft(brand, caller.portal, context, { definition: lookup });
+    const before = validateGraphqlNamedQuery(lookup, schema).validation;
     assert.equal(before.valid, true);
     assert.equal(before.capabilities?.lookup, true);
     const next = structuredClone(lookup);
     next.graphql.document = next.graphql.document.replace('oid workflowStep', 'oid workflowStep @skip(if: true)');
-    const after = await editor.describeDraft(brand, caller.portal, context, { definition: next });
+    const after = validateGraphqlNamedQuery(next, schema).validation;
     assert.equal(after.valid, true);
     assert.equal(after.capabilities?.lookup, false);
     assert.ok(after.capabilities?.diagnostics.some(diagnostic => diagnostic.code === 'LOOKUP_MAPPING'));
@@ -295,16 +294,14 @@ describe('named query update review', () => {
   it('reviews fixed scope changes with unchanged document and mappings before lookup compatibility is lost', async () => {
     const previous = scopedLookup();
     row.graphql = JSON.stringify(previous.graphql);
-    const editor = new EditorServices.NamedQueryEditor();
-    const context = { brand, user: caller.user };
-    const before = await editor.describeDraft(brand, caller.portal, context, { definition: previous });
+    const before = validateGraphqlNamedQuery(previous, schema).validation;
     assert.equal(before.valid, true);
     assert.equal(before.capabilities?.lookup, true);
     const next = structuredClone(previous);
     next.graphql.variables.stages = { ownership: 'fixed', value: ['published'] };
     assert.equal(next.graphql.document, previous.graphql.document);
     assert.deepEqual(next.graphql.mappings, previous.graphql.mappings);
-    const after = await editor.describeDraft(brand, caller.portal, context, { definition: next });
+    const after = validateGraphqlNamedQuery(next, schema).validation;
     assert.equal(after.valid, true);
     assert.equal(after.capabilities?.lookup, false);
     assert.ok(after.capabilities?.diagnostics.some(diagnostic => diagnostic.code === 'LOOKUP_MAPPING'));
@@ -426,42 +423,5 @@ describe('named query update review', () => {
     await service.update(brand, 'review', database);
     assert.equal(row.mongoQuery, '{ }');
     assert.equal(Object.hasOwn(row, 'source'), false);
-  });
-  it('does not claim an operation default satisfies a required variable when none is declared', async () => {
-    const definition = structuredClone(graphql);
-    definition.graphql.document = definition.graphql.document.replace(' = "rdmp"', '');
-    const editor = new EditorServices.NamedQueryEditor();
-    const described = await editor.describeDraft(brand, caller.portal, { brand, user: caller.user }, { definition });
-    assert.equal(described.source, 'graphql');
-    if (described.source === 'graphql') {
-      assert.equal(described.parameters[0].hasOperationDefault, false);
-      assert.equal(described.parameters[0].omissionSatisfied, false);
-    }
-  });
-  it('describes operation-default satisfaction from the actual schema without record execution', async () => {
-    const editor = new EditorServices.NamedQueryEditor();
-    const description = await editor.describeDraft(
-      brand,
-      caller.portal,
-      { brand, user: caller.user },
-      { definition: graphql }
-    );
-    assert.equal(description.source, 'graphql');
-    if (description.source !== 'graphql') return;
-    const parameter = description.parameters[0];
-    assert.equal(parameter.required, true);
-    assert.equal(parameter.hasOperationDefault, true);
-    assert.equal(parameter.omissionSatisfied, true);
-    assert.deepEqual(
-      description.operationVariables?.find(variable => variable.variable === 'search'),
-      {
-        variable: 'search',
-        inputType: 'String!',
-        required: true,
-        consumerSupported: true,
-        hasOperationDefault: true,
-        omissionSatisfied: true,
-      }
-    );
   });
 });

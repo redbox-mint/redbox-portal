@@ -13,13 +13,12 @@ import {
   normalizeRecordSchemaConfig,
   RECORD_SCHEMA_PROBLEM_CODES,
   RecordTypeModel,
-  WaterlineModels,
   recordSchema,
   resolveRecordSchemaUnknownProperties,
   validateRecordSchemaConfig,
   validateRecordTypeRecordSchemaConfig,
-} from '../../src';
-import type { RecordTypeDefinition } from '../../src';
+} from '../../src/index.js';
+import type { RecordTypeDefinition } from '../../src/index.js';
 
 function withConfigValue(path: string, value: unknown): unknown {
   const candidate: Record<string, unknown> = structuredClone({ ...recordSchema });
@@ -231,9 +230,7 @@ describe('record-schema configuration', function () {
     expect(definition.recordSchema).to.deep.equal({ unknownProperties: 'declared' });
   });
 
-  it('mirrors the override in Waterline and storage record-type representations', function () {
-    expect(WaterlineModels.RecordType.attributes.recordSchema).to.deep.include({ type: 'json' });
-
+  it('retains schema overrides in storage record-type representations', function () {
     const storedRecordType = new RecordTypeModel();
     storedRecordType.recordValidation = { mode: 'shadow' };
     storedRecordType.recordSchema = { unknownProperties: 'declared' };

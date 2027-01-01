@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
-import type { RecordHookExecutionAuditSummary } from '../../src/action-execution/audit';
+import type { RecordHookExecutionAuditSummary } from '../../src/action-execution/audit.js';
 import {
   getRecordAuditTimestamp,
   RecordAuditActionType,
   RecordAuditModel,
-} from '../../src/model/storage/RecordAuditModel';
+} from '../../src/model/storage/RecordAuditModel.js';
 
 describe('Record audit event timestamps', () => {
   it('captures update time from the saved snapshot before queue processing', () => {

@@ -17,8 +17,8 @@ describe('DashboardConfigApiService', () => {
       rowRulesConfig: [],
       groupRowConfig: [],
       groupRowRulesConfig: [],
-      formatRules: {}
-    }
+      formatRules: {},
+    },
   };
 
   beforeEach(async () => {
@@ -33,11 +33,14 @@ describe('DashboardConfigApiService', () => {
           provide: ConfigService,
           useValue: {
             getConfig: async () => ({
-              baseUrl: 'https://portal.example', branding: 'default', portal: 'rdmp', csrfToken: 'test-csrf-token'
-            })
-          }
-        }
-      ]
+              baseUrl: 'https://portal.example',
+              branding: 'default',
+              portal: 'rdmp',
+              csrfToken: 'test-csrf-token',
+            }),
+          },
+        },
+      ],
     });
     service = await TestBed.inject(DashboardConfigApiService).waitForInit();
     http = TestBed.inject(HttpTestingController);
@@ -46,7 +49,10 @@ describe('DashboardConfigApiService', () => {
   afterEach(() => http.verify());
 
   it('saves stage settings through the CSRF-protected session route with the base revision', async () => {
-    const result = service.save({ kind: 'workflow', recordType: 'rdmp', stage: 'draft' }, { expectedRevision: 3, settings });
+    const result = service.save(
+      { kind: 'workflow', recordType: 'rdmp', stage: 'draft' },
+      { expectedRevision: 3, settings }
+    );
     const request = http.expectOne(`${baseUrl}/workflows/rdmp/draft`);
     expect(request.request.method).toBe('PUT');
     expect(request.request.body).toEqual({ expectedRevision: 3, settings });
@@ -66,12 +72,20 @@ describe('DashboardConfigApiService', () => {
   });
 
   it('surfaces typed errors with their structured details', async () => {
-    const result = service.save({ kind: 'workflow', recordType: 'rdmp', stage: 'draft' }, { expectedRevision: 1, settings });
+    const result = service.save(
+      { kind: 'workflow', recordType: 'rdmp', stage: 'draft' },
+      { expectedRevision: 1, settings }
+    );
     http.expectOne(`${baseUrl}/workflows/rdmp/draft`).flush(
-      { errors: [{ code: 'stale-revision', detail: 'Changed by someone else', meta: { currentRevision: 2 } }], meta: {} },
+      {
+        errors: [{ code: 'stale-revision', detail: 'Changed by someone else', meta: { currentRevision: 2 } }],
+        meta: {},
+      },
       { status: 409, statusText: 'Conflict' }
     );
-    await expectAsync(result).toBeRejectedWith(jasmine.objectContaining({ code: 'stale-revision', status: 409, details: { currentRevision: 2 } }));
-    await result.catch((e) => expect(e).toEqual(jasmine.any(DashboardConfigApiError)));
+    await expectAsync(result).toBeRejectedWith(
+      jasmine.objectContaining({ code: 'stale-revision', status: 409, details: { currentRevision: 2 } })
+    );
+    await result.catch(e => expect(e).toEqual(jasmine.any(DashboardConfigApiError)));
   });
 });

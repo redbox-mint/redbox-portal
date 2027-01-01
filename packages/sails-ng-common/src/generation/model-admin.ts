@@ -47,9 +47,15 @@ export interface GenerationAdminModelDraft {
   parameters?: GenerationAdminParameters;
   routingPolicy?: GenerationAdminRouting;
 }
-export interface GenerationAdminCreateModel extends GenerationAdminModelDraft { key: string; }
-export interface GenerationAdminUpdateDraft extends GenerationAdminModelDraft { expectedContentHash: string; }
-export interface GenerationAdminPublishModel { expectedContentHash: string; }
+export interface GenerationAdminCreateModel extends GenerationAdminModelDraft {
+  key: string;
+}
+export interface GenerationAdminUpdateDraft extends GenerationAdminModelDraft {
+  expectedContentHash: string;
+}
+export interface GenerationAdminPublishModel {
+  expectedContentHash: string;
+}
 export interface GenerationAdminModelVersion extends GenerationAdminModelDraft {
   id: string;
   brandId: string;
@@ -115,5 +121,11 @@ export interface GenerationAdminErrorResponse {
   error: { code: string; messageKey: string; retryable: boolean };
 }
 
-export interface GenerationAdminUsage { key: string; name: string; }
-export interface GenerationAdminDeletion { deleted: boolean; uses: GenerationAdminUsage[]; }
+export interface GenerationAdminUsage {
+  key: string;
+  name: string;
+}
+export interface GenerationAdminDeletion {
+  deleted: boolean;
+  uses: GenerationAdminUsage[];
+}

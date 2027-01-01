@@ -1,5 +1,5 @@
 import { handlebarsInstance, normaliseVisual } from '@researchdatabox/sails-ng-common';
-import { toPath } from 'lodash';
+import lodash from 'lodash';
 
 /** Read data descriptors only, including every intermediate path segment. */
 function ownPath(value: unknown, path: unknown, fallback: unknown): unknown {
@@ -7,8 +7,8 @@ function ownPath(value: unknown, path: unknown, fallback: unknown): unknown {
   if (typeof path === 'number' && Number.isSafeInteger(path) && path >= 0) path = String(path);
   if (typeof path !== 'string' && !Array.isArray(path)) return fallback;
   // As with lodash.get, a literal own key takes precedence over dotted syntax.
-  const parts = typeof path === 'string' && value != null && Object.hasOwn(Object(value), path)
-    ? [path] : toPath(path);
+  const parts =
+    typeof path === 'string' && value != null && Object.hasOwn(Object(value), path) ? [path] : lodash.toPath(path);
   if (!parts.length) return fallback;
   for (const part of parts) {
     if (value == null || ['__proto__', 'prototype', 'constructor'].includes(part)) return fallback;
@@ -43,22 +43,26 @@ export function compileEmailTemplatePreview(source: string): Handlebars.Template
   const template = environment.template.bind(environment);
   environment.template = specification => {
     const { main } = specification as PreviewSpecification;
-    return template({ ...specification, main(container: PreviewContainer, ...args: unknown[]) {
-      // Handlebars' strict failure interpolates the failing object into its
-      // message, which throws before attaching coordinates for null-prototype
-      // objects. Capture the compiler's location in the ORIGINAL render instead.
-      // No diagnostic compile, extra helper calls, output, or wider context.
-      container.strict = (value, name, loc) => {
-        const descriptor = value == null ? undefined : Object.getOwnPropertyDescriptor(Object(value), name);
-        if (!descriptor || !Object.hasOwn(descriptor, 'value')) {
-          throw Object.assign(new Error('Email preview lookup failed.'), {
-            lineNumber: loc?.start.line, column: loc?.start.column,
-          });
-        }
-        return descriptor.value;
-      };
-      return main(container, ...args);
-    } });
+    return template({
+      ...specification,
+      main(container: PreviewContainer, ...args: unknown[]) {
+        // Handlebars' strict failure interpolates the failing object into its
+        // message, which throws before attaching coordinates for null-prototype
+        // objects. Capture the compiler's location in the ORIGINAL render instead.
+        // No diagnostic compile, extra helper calls, output, or wider context.
+        container.strict = (value, name, loc) => {
+          const descriptor = value == null ? undefined : Object.getOwnPropertyDescriptor(Object(value), name);
+          if (!descriptor || !Object.hasOwn(descriptor, 'value')) {
+            throw Object.assign(new Error('Email preview lookup failed.'), {
+              lineNumber: loc?.start.line,
+              column: loc?.start.column,
+            });
+          }
+          return descriptor.value;
+        };
+        return main(container, ...args);
+      },
+    });
   };
   return environment.compile(normaliseVisual(source), { strict: true });
 }

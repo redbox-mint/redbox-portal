@@ -1,6 +1,5 @@
-import {FormConfigVisitorOutline} from "./visitor/base.outline";
-import {FieldDefinitionOutline} from "./field.outline";
-
+import { FormConfigVisitorOutline } from './visitor/base.outline.js';
+import { FieldDefinitionOutline } from './field.outline.js';
 
 /**
  * The base form field definition.
@@ -8,8 +7,8 @@ import {FieldDefinitionOutline} from "./field.outline";
  * This is the basic structure used by component, model, and layout definitions.
  */
 export abstract class FieldDefinition implements FieldDefinitionOutline {
-    abstract class: string;
-    abstract config?: object;
+  abstract class: string;
+  abstract config?: object;
 
-    abstract accept(visitor: FormConfigVisitorOutline): Promise<void>;
+  abstract accept(visitor: FormConfigVisitorOutline): Promise<void>;
 }

@@ -1,11 +1,11 @@
-import { FieldLayoutConfig, FieldLayoutDefinition } from '../field-layout.model';
-import { FormConfigVisitorOutline } from '../visitor/base.outline';
+import { FieldLayoutConfig, FieldLayoutDefinition } from '../field-layout.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
   InlineFieldLayoutConfigOutline,
   InlineFieldLayoutDefinitionOutline,
   InlineLayoutName,
-} from './inline-layout.outline';
-import { FieldLayoutConfigKind, FieldLayoutDefinitionKind } from '../shared.outline';
+} from './inline-layout.outline.js';
+import { FieldLayoutConfigKind, FieldLayoutDefinitionKind } from '../shared.outline.js';
 
 export class InlineFieldLayoutConfig extends FieldLayoutConfig implements InlineFieldLayoutConfigOutline {
   constructor() {

@@ -32,11 +32,7 @@ export type FormConflictStatus = 'stale' | 'reviewing' | 'retrying' | 'form-chan
 
 /** The typed server fact that caused the memory-only conflict state. */
 export type FormConflictCause =
-  | 'record-stale'
-  | 'precondition-required'
-  | 'form-changed'
-  | 'deleted'
-  | 'permission-lost';
+  'record-stale' | 'precondition-required' | 'form-changed' | 'deleted' | 'permission-lost';
 
 /** Memory-only state for one FormComponent instance. */
 export interface FormConflictState {

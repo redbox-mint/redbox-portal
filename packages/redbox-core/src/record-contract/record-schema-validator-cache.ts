@@ -4,7 +4,7 @@ import {
   type CompiledRecordJsonSchemaArtifact,
   type CompiledRecordJsonSchemaValidator,
   type PublishedRecordJsonSchemaDocument,
-} from './record-json-schema-artifact';
+} from './record-json-schema-artifact.js';
 
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 

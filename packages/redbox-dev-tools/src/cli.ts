@@ -1,28 +1,27 @@
+import { createRequire } from 'node:module';
 import { spawnSync } from 'child_process';
+import { isPublicExtensionEntry } from '@researchdatabox/redbox-core/extensions';
 import { Command } from 'commander';
 import * as fs from 'fs';
 import * as path from 'path';
-import { resolvePaths } from './utils/paths';
-import { generateHookArchetype } from './templates/hook-archetype';
+import { resolvePaths } from './utils/paths.js';
+import { generateHookArchetype } from './templates/hook-archetype.js';
 import {
   registerClientFormConfigCommand,
   registerMigrateDataClassificationCommand,
   registerMigrateFigshareConfigCommand,
-  registerMigrateFormConfigCommand, registerQuestionTreeDiagramCommand
-} from './commands/form-config';
-import { generateCompletionScript } from './completion';
-import {
-  parseAttributes,
-  parseBelongsTo,
-  parseHasMany,
-  parseLanguageDefaults,
-  parseNavMappings,
-  parseRoutes,
-} from './cli-parsers';
-import {registerSyncTranslationCommand} from "./commands/sync-translation";
+  registerMigrateFormConfigCommand,
+  registerQuestionTreeDiagramCommand,
+} from './commands/form-config.js';
+import { generateCompletionScript } from './completion/index.js';
+import { parseLanguageDefaults, parseNavMappings, parseRoutes } from './cli-parsers.js';
+import { registerSyncTranslationCommand } from './commands/sync-translation.js';
+import { findRetiredFrameworkDependencies, findRetiredViewApis, hasRuntimeExtensionExport } from './utils/v6-checks.js';
+
+const require = createRequire(import.meta.url);
 
 const program = new Command();
-const packageJson = readPackageJson(path.resolve(__dirname, '..', 'package.json')) as { version?: string };
+const packageJson = readPackageJson(path.resolve(import.meta.dirname, '..', 'package.json')) as { version?: string };
 // List of dependencies that are common in our legacy hooks but should not be in modern hook packages as they are supplied by redbox-core
 const forbiddenHookDeps = ['axios', 'rxjs', 'lodash', 'mocha', 'chai', 'ts-node', 'typescript'];
 const allowedSharedHookDeps: Record<'dependencies' | 'devDependencies' | 'peerDependencies', Set<string>> = {
@@ -63,13 +62,33 @@ function migrateHookDependencyContract(pkg: any): any {
 
   for (const depName of forbiddenHookDeps) {
     delete nextPkg.dependencies[depName];
-    delete nextPkg.devDependencies[depName];
+    // The v6 scaffold builds with its explicitly pinned local compiler.
+    if (depName !== 'typescript') delete nextPkg.devDependencies[depName];
     delete nextPkg.peerDependencies[depName];
   }
 
-  nextPkg.peerDependencies['@researchdatabox/redbox-core'] = nextPkg.peerDependencies['@researchdatabox/redbox-core'] ?? '*';
-  nextPkg.devDependencies['@researchdatabox/redbox-core'] = nextPkg.devDependencies['@researchdatabox/redbox-core'] ?? nextPkg.peerDependencies['@researchdatabox/redbox-core'];
-  nextPkg.devDependencies['@researchdatabox/redbox-dev-tools'] = nextPkg.devDependencies['@researchdatabox/redbox-dev-tools'] ?? '*';
+  const exactOrInstalled = (version: unknown, installed: string): string =>
+    typeof version === 'string' && /^(?:\d+\.\d+\.\d+(?:-[\w.-]+)?$|file:|workspace:)/.test(version)
+      ? version
+      : installed;
+  const coreVersion = readPackageJson(require.resolve('@researchdatabox/redbox-core/package.json')).version;
+  if (nextPkg.devDependencies.typescript != null)
+    nextPkg.devDependencies.typescript = exactOrInstalled(
+      nextPkg.devDependencies.typescript,
+      readPackageJson(require.resolve('typescript/package.json')).version
+    );
+  nextPkg.peerDependencies['@researchdatabox/redbox-core'] = exactOrInstalled(
+    nextPkg.peerDependencies['@researchdatabox/redbox-core'],
+    coreVersion
+  );
+  nextPkg.devDependencies['@researchdatabox/redbox-core'] = exactOrInstalled(
+    nextPkg.devDependencies['@researchdatabox/redbox-core'],
+    coreVersion
+  );
+  nextPkg.devDependencies['@researchdatabox/redbox-dev-tools'] = exactOrInstalled(
+    nextPkg.devDependencies['@researchdatabox/redbox-dev-tools'],
+    packageJson.version!
+  );
 
   return nextPkg;
 }
@@ -82,12 +101,15 @@ function findForbiddenHookDeps(pkg: any): string[] {
     const deps = pkg[section] ?? {};
 
     for (const depName of Object.keys(deps)) {
+      if (!/^(?:\d+\.\d+\.\d+(?:-[\w.-]+)?$|file:|workspace:)/.test(deps[depName]))
+        findings.push(`${section}.${depName}: exact version required`);
       if (isForbiddenSharedHookDep(section, depName)) {
         findings.push(`${section}.${depName}`);
       }
     }
 
     for (const depName of forbiddenHookDeps) {
+      if (section === 'devDependencies' && depName === 'typescript') continue;
       if (deps[depName] != null) {
         findings.push(`${section}.${depName}`);
       }
@@ -107,7 +129,7 @@ program
   .option('--dry-run', 'Print intended changes without writing files', false);
 
 function resolveSkillsDir(): string {
-  return path.resolve(__dirname, '..', 'skills');
+  return path.resolve(import.meta.dirname, '..', 'skills');
 }
 
 program
@@ -133,13 +155,13 @@ registerSyncTranslationCommand(program);
 
 program
   .command('init [name]')
-  .description('Initialize a new ReDBox hook project from the standard archetype')
-  .option('--template <template>', 'Archetype template name', 'standard')
+  .description('Initialize a ReDBox v6 extension project')
+  .option('--template <template>', 'Archetype template: v6', 'v6')
   .option('--description <description>', 'Project description')
   .option('--force', 'Overwrite existing archetype files', false)
   .action((name: string | undefined, options: { template: string; description?: string; force?: boolean }) => {
-    if (options.template !== 'standard') {
-      console.error(`❌ Unsupported template: ${options.template}. Supported templates: standard`);
+    if (options.template !== 'v6') {
+      console.error(`❌ Unsupported template: ${options.template}. Supported template: v6`);
       process.exit(1);
     }
 
@@ -166,16 +188,16 @@ program
 
     console.log('\n✨ Archetype ready!\n');
     console.log('Next steps:');
-    console.log('  1. Install dependencies: npm install');
-    console.log('  2. Compile TypeScript: npm run compile');
-    console.log('  3. Run unit tests: npm run test:unit');
-    console.log('  4. Start tailoring the hook in src/, test/, and support/\n');
+    console.log('  1. Install dependencies with the matching v6 core; follow README.md');
+    console.log('  2. Compile TypeScript: npm run build');
+    console.log('  3. Bind concrete factory inputs in your application; see README.md\n');
   });
 
 program
   .command('check')
   .description('Validate that a hook uses the shared Redbox dependency contract')
-  .action(() => {
+  .option('--v6', 'Also check neutral v6 metadata, runtime exports and retired APIs in views/')
+  .action((options: { v6?: boolean }) => {
     const packageJsonPath = path.join(process.cwd(), 'package.json');
     if (!fs.existsSync(packageJsonPath)) {
       console.error('❌ package.json not found in the current directory.');
@@ -184,6 +206,15 @@ program
 
     const pkg = readPackageJson(packageJsonPath);
     const findings = findForbiddenHookDeps(pkg);
+    if (options.v6 || pkg.redbox?.extension != null) {
+      findings.push(...findRetiredFrameworkDependencies(pkg));
+      if (pkg.sails != null) findings.push('sails: remove legacy hook discovery metadata');
+      const entry = pkg.redbox?.extension;
+      if (!isPublicExtensionEntry(entry)) findings.push('redbox.extension: declare a public v6 extension subpath');
+      else if (!hasRuntimeExtensionExport(pkg.exports, entry))
+        findings.push('exports: expose the declared redbox.extension subpath with a runtime target');
+      findings.push(...findRetiredViewApis(process.cwd()));
+    }
 
     if (findings.length === 0) {
       console.log('✅ Hook dependency contract looks good.');
@@ -194,7 +225,9 @@ program
     for (const finding of findings) {
       console.error(`  - ${finding}`);
     }
-    console.error('Shared runtime dependencies should come from @researchdatabox/redbox-core, and shared toolchain dependencies should come from @researchdatabox/redbox-dev-tools.');
+    console.error(
+      'Shared runtime dependencies should come from @researchdatabox/redbox-core, and shared toolchain dependencies should come from @researchdatabox/redbox-dev-tools.'
+    );
     process.exit(1);
   });
 
@@ -239,12 +272,13 @@ generate
     parseLanguageDefaults
   )
   .option('--auth <roles>', 'Default roles for auth rules (can be overridden per-route)', val => val.split(','))
+  .option('--public', 'Explicitly allow unauthenticated access (default: protected)')
   .action(async (name, options) => {
     try {
       const globalOptions = program.opts();
       const paths = resolvePaths(globalOptions);
 
-      const { ControllerGenerator } = require('./generators/controller');
+      const { ControllerGenerator } = await import('./generators/controller.js');
       const generator = new ControllerGenerator({
         name,
         actions: options.actions,
@@ -252,6 +286,7 @@ generate
         route: options.route,
         routes: options.routes,
         auth: options.auth,
+        public: options.public,
         navigation: options.nav,
         languageDefaults: options.lang,
         className: options.className,
@@ -278,7 +313,7 @@ generate
       const globalOptions = program.opts();
       const paths = resolvePaths(globalOptions);
 
-      const { ServiceGenerator } = require('./generators/service');
+      const { ServiceGenerator } = await import('./generators/service.js');
       const generator = new ServiceGenerator({
         name,
         methods: options.methods,
@@ -304,6 +339,7 @@ generate
   .option('--route <route>', 'Route path (for controllers)')
   .option('--http <verb>', 'HTTP verb (GET, POST, etc.)')
   .option('--auth <roles>', 'Comma-separated list of roles', val => val.split(','))
+  .option('--public', 'Explicitly allow unauthenticated access (default: protected)')
   .option(
     '--nav <nav>',
     'Navigation mappings: type[:containerId]:labelKey[:itemId],... (e.g., menu:plan:create-rdmp:plan-create)',
@@ -319,13 +355,14 @@ generate
       const globalOptions = program.opts();
       const paths = resolvePaths(globalOptions);
 
-      const { AddMethodGenerator } = require('./generators/add-method');
+      const { AddMethodGenerator } = await import('./generators/add-method.js');
       const generator = new AddMethodGenerator({
         file: options.file,
         method: options.method,
         route: options.route,
         http: options.http,
         auth: options.auth,
+        public: options.public,
         navigation: options.nav,
         languageDefaults: options.lang,
         dryRun: globalOptions.dryRun,
@@ -352,7 +389,7 @@ generate
       const globalOptions = program.opts();
       const paths = resolvePaths(globalOptions);
 
-      const { AngularAppGenerator } = require('./generators/angular-app');
+      const { AngularAppGenerator } = await import('./generators/angular-app.js');
       const generator = new AngularAppGenerator({
         name,
         ejsView: options.ejsView,
@@ -381,7 +418,7 @@ generate
       const globalOptions = program.opts();
       const paths = resolvePaths(globalOptions);
 
-      const { AngularServiceGenerator } = require('./generators/angular-service');
+      const { AngularServiceGenerator } = await import('./generators/angular-service.js');
       const generator = new AngularServiceGenerator({
         name,
         app: options.app,
@@ -410,7 +447,7 @@ generate
       const globalOptions = program.opts();
       const paths = resolvePaths(globalOptions);
 
-      const { FormComponentGenerator } = require('./generators/form-component');
+      const { FormComponentGenerator } = await import('./generators/form-component.js');
       const generator = new FormComponentGenerator({
         name,
         app: options.app,
@@ -431,13 +468,13 @@ generate
 
 generate
   .command('migration <description>')
-  .description('Generate an app-local data migration in api/migrations/ (runs at lift, before coreBootstrap)')
+  .description('Generate a TypeScript data migration for a v6 extension in src/migrations/')
   .action(async (description: string) => {
     try {
       const globalOptions = program.opts();
       const paths = resolvePaths(globalOptions);
 
-      const { MigrationGenerator } = require('./generators/migration');
+      const { MigrationGenerator } = await import('./generators/migration.js');
       const generator = new MigrationGenerator({
         description,
         dryRun: globalOptions.dryRun,
@@ -446,11 +483,18 @@ generate
 
       console.log(`\n🛠️  Generating data migration: ${description}...\n`);
       await generator.generate();
-      console.log(`\n✅ Done! Created migration '${generator.migrationName}'.\n`);
-      console.log('Next steps:');
-      console.log(`  1. Implement up() in ${path.relative(paths.root, generator.migrationPath)} (remove the placeholder throw)`);
-      console.log('  2. Make sure up() is idempotent - it can run more than once');
-      console.log('  3. Test by lifting the app, then verify the Migration table contains the new name\n');
+      const binding = `migration${generator.migrationName.replace(/-/g, '_')}`;
+      console.log(`\nImplement idempotent run() in ${path.relative(paths.root, generator.migrationPath)}.`);
+      console.log('Add these lines to the public extension entry point (src/index.ts in the v6 scaffold).');
+      console.log(`  import { migration as ${binding} } from './migrations/${generator.migrationName}.js';`);
+      console.log(`  export { ${binding} };`);
+      console.log(`  Add ${binding} to the migrations array returned by registerRedboxExtension().`);
+      console.log(`In the deployment, import ${binding} from the installed hook.`);
+      console.log(
+        'Add its binding by name to the existing createPortalFastifyApplication bindings.work callback. ' +
+          'See the Data Migrations wiki page.'
+      );
+      console.log('Verify startup records the migration name in the migration ledger.\n');
     } catch (error: any) {
       console.error(`\n❌ Error: ${error.message}\n`);
       process.exit(1);
@@ -466,7 +510,7 @@ generate
       const globalOptions = program.opts();
       const paths = resolvePaths(globalOptions);
 
-      const { FormFieldGenerator } = require('./generators/form-field');
+      const { FormFieldGenerator } = await import('./generators/form-field.js');
       const generator = new FormFieldGenerator({
         name,
         type: options.type,
@@ -514,42 +558,13 @@ program
 
 generate
   .command('model <name>')
-  .description('Generate a new Waterline model with decorator-based definition')
-  .option('--identity <identity>', 'Waterline identity (table name), defaults to lowercase name')
-  .option(
-    '--attrs <attrs>',
-    'Comma-separated list of attributes in format name:type[:required][:unique]',
-    parseAttributes
-  )
-  .option('--belongs-to <associations>', 'Comma-separated belongsTo associations in format name:model', parseBelongsTo)
-  .option(
-    '--has-many <associations>',
-    'Comma-separated hasMany associations in format name:model:via[:dominant]',
-    parseHasMany
-  )
-  .action(async (name, options) => {
-    try {
-      const globalOptions = program.opts();
-      const paths = resolvePaths(globalOptions);
-
-      const { ModelGenerator } = require('./generators/model');
-      const generator = new ModelGenerator({
-        name,
-        identity: options.identity,
-        attributes: options.attrs,
-        associations: [...(options.belongsTo || []), ...(options.hasMany || [])],
-        dryRun: globalOptions.dryRun,
-        root: paths.root,
-        paths,
-      });
-
-      console.log(`\n🛠️  Generating Waterline model: ${name}...\n`);
-      await generator.generate();
-      console.log('\n✅ Done!\n');
-    } catch (error: any) {
-      console.error(`\n❌ Error: ${error.message}\n`);
-      process.exit(1);
-    }
+  .description('Explain migration from retired model generators')
+  .allowUnknownOption()
+  .action(() => {
+    console.error(
+      'Model generation has been removed. Add declared Prisma fields and service/repository operations; see Persistence-Migration.md.'
+    );
+    process.exitCode = 1;
   });
 
 program.parse();

@@ -22,6 +22,7 @@ body:json {
 
 script:pre-request {
   require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "backgroundExportCookie" });
+  await require("./bruno-helpers.js").csrf({ bru, req });
 }
 
 tests {

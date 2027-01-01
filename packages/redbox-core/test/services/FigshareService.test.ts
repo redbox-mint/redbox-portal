@@ -1,23 +1,37 @@
+import { isCurationLocked } from '../../src/integrations/figshare/runtime.js';
+const require = createModuleRequire(import.meta.url);
+
+const collaborators: any = {};
+let environment: any;
+import { createRequire as createModuleRequire } from 'node:module';
 import * as sinon from 'sinon';
 import { Readable } from 'node:stream';
 import { createRequire } from 'node:module';
-import type { FigshareFile, FigshareSyncState, RecordModel } from '../../src/services/figshare-v2/types';
-import type { FigshareClient } from '../../src/services/figshare-v2/http';
-import type { FigsharePublishingConfigData } from '../../src/configmodels/FigsharePublishing';
+import assert from 'node:assert/strict';
+import type {
+  FigshareCategory,
+  FigshareFile,
+  FigshareSyncState,
+  RecordModel,
+} from '../../src/services/figshare-v2/types.js';
+import type { FigshareClient } from '../../src/services/figshare-v2/http.js';
+import type { FigsharePublishingConfigData } from '../../src/configmodels/FigsharePublishing.js';
 
-const testRequire = createRequire(__filename);
+const testRequire = createRequire(import.meta.filename);
 const { agendaQueue } = testRequire('../../src/config/agendaQueue.config');
 const { FigsharePublishing, FIGSHARE_PUBLISHING_SCHEMA } = testRequire('../../src/configmodels/FigsharePublishing');
-const { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } = testRequire('./testHelper');
-const { resolveFigsharePublishingConfig } = testRequire('../../src/services/figshare-v2/config');
-const { createRunContext } = testRequire('../../src/services/figshare-v2/context');
-const { mapCreateArticleResponse } = testRequire('../../src/services/figshare-v2/http');
-const { buildMetadataPayload, syncMetadataPhase } = testRequire('../../src/services/figshare-v2/metadata');
-const { syncAssetsPhase } = testRequire('../../src/services/figshare-v2/assets');
-const { syncEmbargoPhase } = testRequire('../../src/services/figshare-v2/embargo');
+const { restoreRepositoryFixtures, createDomainFixture, installRepositoryFixtures } = testRequire('./testHelper');
+let resolveFigsharePublishingConfig: any;
+let createRunContext: any;
+const { mapCreateArticleResponse } = testRequire(
+  '../../src/services/figshare-v2/http'
+) as typeof import('../../src/services/figshare-v2/http.js');
+let buildMetadataPayload: any, syncMetadataPhase: any;
+let syncAssetsPhase: any;
+let syncEmbargoPhase: any;
 const { getRecordField, setRecordField } = testRequire('../../src/services/figshare-v2/types');
-const { RBValidationError } = testRequire('../../src/model/RBValidationError');
-const {createSinonStubLogger} = testRequire("../logger.test") as typeof import('../logger.test');
+import { RBValidationError } from '../../src/model/RBValidationError.js';
+const { createSinonStubLogger } = testRequire('../logger.test') as typeof import('../logger.test.js');
 
 let expect!: Chai.ExpectStatic;
 
@@ -139,8 +153,7 @@ function buildFigsharePublishingConfig(overrides: Record<string, unknown> = {}) 
         username: '',
         userType: '',
         ...((overrides.workflow as Record<string, unknown> | undefined)?.transitionJob as
-          | Record<string, unknown>
-          | undefined),
+          Record<string, unknown> | undefined),
       },
     },
     writeBack: {
@@ -265,14 +278,14 @@ function buildAssetRecord(dataLocations: any[]): RecordModel {
 }
 
 function installDatastreamStub(buffer: Buffer, size?: number) {
-  (global as any).sails.config.record = { datastreamService: 'datastreamservice' };
-  (global as any).sails.services.datastreamservice = {
+  environment.config.record = { datastreamService: 'datastreamservice' };
+  environment.collaborators.datastreamservice = {
     getDatastream: sinon.stub().resolves({
       readstream: Readable.from([buffer]),
       ...(size === undefined ? {} : { size }),
     }),
   };
-  return (global as any).sails.services.datastreamservice.getDatastream as sinon.SinonStub;
+  return environment.collaborators.datastreamservice.getDatastream as sinon.SinonStub;
 }
 
 function buildAssetClient(
@@ -309,31 +322,30 @@ function buildAssetClient(
     publishArticle: async () => ({}),
     listLicenses: async () => [],
     searchInstitutionAccounts: async () => [],
-  };
+  } as unknown as FigshareClient;
 }
 
 describe('FigshareService', function () {
   let service: any;
-  let ServiceExports: typeof import('../../src/services').ServiceExports;
   let getConfigStub: sinon.SinonStub;
   let appConfigByBrandStub: sinon.SinonStub;
 
   beforeEach(function () {
-    const mockSails = createMockSails({
+    environment = createDomainFixture({
       log: createSinonStubLogger(sinon),
     });
-    mockSails.config.queue = { serviceName: 'queueservice' };
-    mockSails.config.figshareDev = buildFigshareDevConfig();
+    environment.config.queue = { serviceName: 'queueservice' };
+    environment.config.figshareDev = buildFigshareDevConfig();
     const mockQueueService = {
+      scheduleUnique: sinon.stub(),
       now: sinon.stub(),
       schedule: sinon.stub(),
     };
-    mockSails.services.queueservice = mockQueueService;
+    environment.collaborators.queueservice = mockQueueService;
 
-    setupServiceTestGlobals(mockSails);
-    (global as any).AgendaQueueService = mockQueueService;
+    installRepositoryFixtures();
+    collaborators.AgendaQueueService = mockQueueService;
     const { Services } = testRequire('../../src/services/FigshareService');
-    ({ ServiceExports } = testRequire('../../src/services'));
 
     appConfigByBrandStub = sinon.stub().callsFake((brand: string) => ({
       figsharePublishing: buildFigsharePublishingConfig({
@@ -343,25 +355,23 @@ describe('FigshareService', function () {
         },
       }),
     }));
-    sinon.stub(ServiceExports, 'AppConfigService').get(() => ({
-      getAppConfigurationForBrand: appConfigByBrandStub,
-    }));
-    (global as any).BrandingService = {
+
+    collaborators.BrandingService = {
       getBrand: sinon.stub().returns({ id: 'default-id', name: 'default' }),
       getBrandById: sinon.stub().returns(undefined),
       getDefault: sinon.stub().returns({ id: 'default-id', name: 'default' }),
     };
-    (global as any).RecordsService = {
+    collaborators.RecordsService = {
       getMeta: sinon.stub().resolves({}),
       hasEditAccess: sinon.stub().resolves(true),
       updateMetaInternal: sinon.stub().resolves({ success: true, wasPersisted: () => true, isComplete: () => true }),
     };
-    (global as any).UsersService = {
+    collaborators.UsersService = {
       getUserWithUsername: sinon.stub().returns({
         toPromise: sinon.stub().resolves({ username: 'figshare-job-user', type: 'admin', roles: [{ name: 'admin' }] }),
       }),
     };
-    (global as any).IntegrationAuditService = {
+    collaborators.IntegrationAuditService = {
       startAudit: sinon.stub().callsFake((_oid: string, _action: string, opts: Record<string, unknown>) => ({
         startedAt: '2025-01-01T00:00:00.000Z',
         ...opts,
@@ -369,42 +379,98 @@ describe('FigshareService', function () {
       completeAudit: sinon.stub(),
       failAudit: sinon.stub(),
     };
-    (global as any).TranslationService = {
+    collaborators.TranslationService = {
       t: sinon.stub().returnsArg(0),
     };
-    (global as any).NamedQueryService = {
+    collaborators.NamedQueryService = {
       getNamedQueryConfig: sinon.stub().resolves({}),
       performNamedQueryFromConfigResults: sinon.stub().resolves([]),
     };
-    (global as any).RecordTypesService = {
+    collaborators.RecordTypesService = {
       get: sinon.stub().returns({ toPromise: sinon.stub().resolves({}) }),
     };
-    (global as any).WorkflowStepsService = {
+    collaborators.WorkflowStepsService = {
       get: sinon.stub().returns({ toPromise: sinon.stub().resolves({}) }),
     };
 
-    service = new Services.FigshareService();
+    const { createFigshareProvider } = testRequire('../../src/integrations/figshare/provider');
+    const configuration = {
+      configuration: (name: string) => appConfigByBrandStub(name),
+      brandById: (id: string) => collaborators.BrandingService.getBrandById(id),
+      brandByName: (name: string) => collaborators.BrandingService.getBrand(name),
+      get development() {
+        return environment.config.figshareDev;
+      },
+      get environment() {
+        return environment.config.environment;
+      },
+      log: environment.log,
+    };
+    const provider = createFigshareProvider({
+      configuration,
+      get records() {
+        return collaborators.RecordsService;
+      },
+      user: async (name: string) => collaborators.UsersService.getUserWithUsername(name).toPromise(),
+      recordType: async (...args: any[]) => collaborators.RecordTypesService.get(...args).toPromise(),
+      workflowStep: async (...args: any[]) => collaborators.WorkflowStepsService.get(...args).toPromise(),
+      eligible: () => true,
+      store: () => {
+        throw new Error('No store configured for this scenario');
+      },
+      datastream: () => environment.collaborators.datastreamservice,
+      disks: {
+        disk: (...args: any[]) => collaborators.StorageManagerService.disk(...args),
+        stagingDisk: () => collaborators.StorageManagerService.stagingDisk(),
+      },
+      crosswalk: {
+        get resolveCrosswalkValues() {
+          return collaborators.FigshareVocabularyService?.resolveCrosswalkValues;
+        },
+      },
+      get audit() {
+        return collaborators.IntegrationAuditService;
+      },
+      queue: mockQueueService,
+      administrator: () => true,
+      log: environment.log,
+      translate: (key: string) => collaborators.TranslationService.t(key),
+      runWork: (operation: () => any) => operation(),
+    });
+    service = provider.service;
+    resolveFigsharePublishingConfig = require('../../src/integrations/figshare/config').createFigshareConfiguration(
+      configuration
+    ).resolveFigsharePublishingConfig;
+    const context = require('../../src/integrations/figshare/context').createFigshareContext({
+      brandName: service.input.brandName,
+      branding: collaborators.BrandingService,
+    });
+    createRunContext = context.createRunContext;
+    buildMetadataPayload = service.input.mapping.buildMetadataPayload;
+    syncMetadataPhase = service.input.mapping.syncMetadataPhase;
+    syncAssetsPhase = service.input.assets.syncAssetsPhase;
+    syncEmbargoPhase = service.input.embargo.syncEmbargoPhase;
     getConfigStub = sinon
       .stub(service, 'getConfig')
       .callsFake((record?: any) => resolveFigsharePublishingConfig(record));
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).BrandingService;
-    delete (global as any).RecordsService;
-    delete (global as any).UsersService;
-    delete (global as any).AgendaQueueService;
-    delete (global as any).IntegrationAuditService;
-    delete (global as any).TranslationService;
-    delete (global as any).NamedQueryService;
-    delete (global as any).RecordTypesService;
-    delete (global as any).WorkflowStepsService;
+    restoreRepositoryFixtures();
+    delete collaborators.BrandingService;
+    delete collaborators.RecordsService;
+    delete collaborators.UsersService;
+    delete collaborators.AgendaQueueService;
+    delete collaborators.IntegrationAuditService;
+    delete collaborators.TranslationService;
+    delete collaborators.NamedQueryService;
+    delete collaborators.RecordTypesService;
+    delete collaborators.WorkflowStepsService;
     sinon.restore();
   });
 
   it('exports the canonical figshare lifecycle methods', function () {
-    const exports = service.exports() as Record<string, unknown>;
+    const exports = service as Record<string, unknown>;
     expect(exports).to.have.property('createUpdateFigshareArticle');
     expect(exports).to.have.property('uploadFilesToFigshareArticle');
     expect(exports).to.have.property('publishAfterUploadFilesJob');
@@ -429,21 +495,28 @@ describe('FigshareService', function () {
     client.getArticle = sinon.stub().resolves({ id: '12345', is_embargoed: false });
     client.setEmbargo = sinon.stub().resolves({});
 
-    await syncEmbargoPhase(client, config, {
-      metadata: {
-        embargoActive: true,
-        embargoType: 'file',
-        embargoUntil: '2026-08-31T01:42:13.000Z',
-        embargoReason: 'File embargo reason',
-      },
-    } as RecordModel, '12345');
+    await syncEmbargoPhase(
+      client,
+      config,
+      {
+        metadata: {
+          embargoActive: true,
+          embargoType: 'file',
+          embargoUntil: '2026-08-31T01:42:13.000Z',
+          embargoReason: 'File embargo reason',
+        },
+      } as unknown as RecordModel,
+      '12345'
+    );
 
-    expect((client.setEmbargo as sinon.SinonStub).calledOnceWithExactly('12345', {
-      is_embargoed: true,
-      embargo_type: 'file',
-      embargo_date: '2026-08-31T01:42:13.000Z',
-      embargo_reason: 'File embargo reason',
-    })).to.equal(true);
+    expect(
+      (client.setEmbargo as sinon.SinonStub).calledOnceWithExactly('12345', {
+        is_embargoed: true,
+        embargo_type: 'file',
+        embargo_date: '2026-08-31T01:42:13.000Z',
+        embargo_reason: 'File embargo reason',
+      })
+    ).to.equal(true);
   });
 
   it('clears an existing embargo when the active binding is empty', async function () {
@@ -461,7 +534,7 @@ describe('FigshareService', function () {
     client.getArticle = sinon.stub().resolves({ id: '67890', is_embargoed: true });
     client.clearEmbargo = sinon.stub().resolves({});
 
-    await syncEmbargoPhase(client, config, { metadata: {} } as RecordModel, '67890');
+    await syncEmbargoPhase(client, config, { metadata: {} } as unknown as RecordModel, '67890');
 
     expect((client.clearEmbargo as sinon.SinonStub).calledOnceWithExactly('67890')).to.equal(true);
   });
@@ -489,14 +562,19 @@ describe('FigshareService', function () {
     });
     client.setEmbargo = sinon.stub().resolves({});
 
-    await syncEmbargoPhase(client, config, {
-      metadata: {
-        embargoActive: 'embargoed',
-        embargoType: 'article',
-        embargoUntil: '2027-01-31T00:00:00.000Z',
-        embargoReason: 'Full embargo reason',
-      },
-    } as RecordModel, '12345');
+    await syncEmbargoPhase(
+      client,
+      config,
+      {
+        metadata: {
+          embargoActive: 'embargoed',
+          embargoType: 'article',
+          embargoUntil: '2027-01-31T00:00:00.000Z',
+          embargoReason: 'Full embargo reason',
+        },
+      } as unknown as RecordModel,
+      '12345'
+    );
 
     expect((client.setEmbargo as sinon.SinonStub).called).to.equal(false);
   });
@@ -517,9 +595,14 @@ describe('FigshareService', function () {
 
     let thrown: unknown;
     try {
-      await syncEmbargoPhase(client, config, {
-        metadata: { embargoActive: true, embargoType: 'account' },
-      } as RecordModel, '12345');
+      await syncEmbargoPhase(
+        client,
+        config,
+        {
+          metadata: { embargoActive: true, embargoType: 'account' },
+        } as unknown as RecordModel,
+        '12345'
+      );
     } catch (error) {
       thrown = error;
     }
@@ -529,8 +612,8 @@ describe('FigshareService', function () {
 
   it('infers record oid from the full job id prefix when record fields are empty', function () {
     const context = createRunContext(
-      { redboxOid: '', id: '', oid: '', metaMetadata: { brandId: 'default' }, metadata: {} } as RecordModel,
-      buildFigsharePublishingConfig() as FigsharePublishingConfigData,
+      { redboxOid: '', id: '', oid: '', metaMetadata: { brandId: 'default' }, metadata: {} } as unknown as RecordModel,
+      buildFigsharePublishingConfig() as unknown as FigsharePublishingConfigData,
       ' rdmp-1_0.test:publish-job '
     );
 
@@ -545,8 +628,8 @@ describe('FigshareService', function () {
         oid: 'legacy-oid',
         metaMetadata: { brandId: 'default' },
         metadata: {},
-      } as RecordModel,
-      buildFigsharePublishingConfig() as FigsharePublishingConfigData,
+      } as unknown as RecordModel,
+      buildFigsharePublishingConfig() as unknown as FigsharePublishingConfigData,
       'job-id:publish-job'
     );
 
@@ -554,23 +637,43 @@ describe('FigshareService', function () {
   });
 
   it('validates locally in the deprecated pre-save alias without calling Figshare', async function () {
-    const record = { redboxOid: 'oid', metaMetadata: { brandId: 'default' }, metadata: { title: 'Dataset', description: 'Description', forCodes: ['0101'], license: 'CC-BY' }, workflow: { stage: 'draft' } };
+    const record = {
+      redboxOid: 'oid',
+      metaMetadata: { brandId: 'default' },
+      metadata: { title: 'Dataset', description: 'Description', forCodes: ['0101'], license: 'CC-BY' },
+      workflow: { stage: 'draft' },
+    };
     const remote = sinon.stub(service, 'makeClient').throws(new Error('Must not access Figshare before commit'));
-    const result = await service.createUpdateFigshareArticle('oid', record, { triggerCondition: '<%= record.workflow.stage === "queued" %>' }, { username: 'researcher' });
+    const result = await service.createUpdateFigshareArticle(
+      'oid',
+      record,
+      { triggerCondition: '<%= record.workflow.stage === "queued" %>' },
+      { username: 'researcher' }
+    );
     expect(result).to.equal(record);
     expect(remote.called).to.equal(false);
   });
 
   it('keeps disabled processing compatible with unsupported legacy delays and warns once per brand', async function () {
-    appConfigByBrandStub.returns({ figsharePublishing: buildFigsharePublishingConfig({
-      processing: { enabled: false }, queue: { publishAfterUploadDelay: 'in one minute', uploadedFilesCleanupDelay: 'tomorrow at noon' }
-    }) });
-    const record = { redboxOid: 'oid', metaMetadata: { brandId: 'default' }, metadata: {}, workflow: { stage: 'draft' } };
+    appConfigByBrandStub.returns({
+      figsharePublishing: buildFigsharePublishingConfig({
+        processing: { enabled: false },
+        queue: { publishAfterUploadDelay: 'in one minute', uploadedFilesCleanupDelay: 'tomorrow at noon' },
+      }),
+    });
+    const record = {
+      redboxOid: 'oid',
+      metaMetadata: { brandId: 'default' },
+      metadata: {},
+      workflow: { stage: 'draft' },
+    };
     const wake = sinon.stub(service, 'wakeFigshareRecord').resolves(record);
     await service.createUpdateFigshareArticle('oid', record, { triggerCondition: '<%= false %>' }, {});
     await service.uploadFilesToFigshareArticle('oid', record);
     await service.uploadFilesToFigshareArticle('oid', record);
-    const warnings = ((global as any).sails.log.warn as sinon.SinonStub).getCalls().filter(call => String(call.args[0]).includes('processing.enabled is false'));
+    const warnings = (environment.log.warn as sinon.SinonStub)
+      .getCalls()
+      .filter(call => String(call.args[0]).includes('processing.enabled is false'));
     expect(warnings).to.have.length(1);
     expect(warnings[0].args[0]).to.include('default');
     expect(wake.callCount).to.equal(2);
@@ -579,7 +682,9 @@ describe('FigshareService', function () {
     const record = { redboxOid: 'oid', metadata: {} };
     const wake = sinon.stub(service, 'wakeFigshareRecord').resolves(record);
     await service.uploadFilesToFigshareArticle('oid', record, {}, {});
-    await service.publishAfterUploadFilesJob({ attrs: { data: { oid: 'oid', articleId: 'stale', user: { username: 'stale' } } } });
+    await service.publishAfterUploadFilesJob({
+      attrs: { data: { oid: 'oid', articleId: 'stale', user: { username: 'stale' } } },
+    });
     await service.deleteFilesFromRedbox({ attrs: { data: { oid: 'oid', articleId: 'stale' } } });
     expect(wake.callCount).to.equal(3);
     expect(wake.secondCall.args).to.deep.equal(['oid']);
@@ -655,6 +760,122 @@ describe('FigshareService', function () {
     expect(payload.custom_fields).to.deep.equal({
       'Number and size of Dataset': '',
       'Author Research Institute': [],
+    });
+  });
+
+  describe('Figshare legacy category publishing', function () {
+    let config: FigsharePublishingConfigData;
+    let client: FigshareClient;
+    let catalogue: sinon.SinonStub;
+
+    const categories = [
+      { id: 26212, title: 'Engineering', is_selectable: false },
+      { id: 26848, title: 'Other engineering', is_selectable: false },
+      { id: 26860, title: 'Other engineering not elsewhere classified', is_selectable: true },
+    ];
+
+    function record(codes: unknown = []): RecordModel {
+      return {
+        redboxOid: 'record-1',
+        metaMetadata: { brandId: 'brand-1' },
+        metadata: { title: 'Dataset', description: 'Description', forCodes: codes, figshare_article_id: '34989604' },
+      } as unknown as RecordModel;
+    }
+
+    beforeEach(function () {
+      config = new FigsharePublishing();
+      config.metadata.license.required = false;
+      config.categories.mappingTable = [
+        { sourceCode: '40', figshareCategoryId: 26212 },
+        { sourceCode: '4099', figshareCategoryId: 26848 },
+        { sourceCode: '409999', figshareCategoryId: 26860 },
+      ];
+      catalogue = sinon.stub().resolves(categories);
+      client = {
+        listAccountCategories: catalogue,
+        createArticle: sinon.stub().resolves({ id: 'created' }),
+        updateArticle: sinon.stub().resolves({ status: 'draft' }),
+      } as unknown as FigshareClient;
+    });
+
+    it('submits the selectable child, preserving the article binding', async function () {
+      const source = record(['40', '4099', '409999']);
+      const article = await syncMetadataPhase(client, config, source, {
+        action: 'update',
+        articleId: '34989604',
+        sameJob: true,
+        syncState: { status: 'syncing' },
+      });
+      assert.deepEqual((client.updateArticle as sinon.SinonStub).firstCall.args[1].categories, [26860]);
+      assert.equal((client.updateArticle as sinon.SinonStub).firstCall.args[0], '34989604');
+      assert.equal(article.id, '34989604');
+      assert.equal(source.metadata.figshare_article_id, '34989604');
+      assert.equal((client.createArticle as sinon.SinonStub).callCount, 0);
+    });
+
+    for (const allowUnmapped of [false, true]) {
+      for (const codes of [['40', '4099'], ['unknown']]) {
+        it(`requires selectable targets for ${codes.join(',')} (allowUnmapped=${allowUnmapped})`, async function () {
+          config.categories.allowUnmapped = allowUnmapped;
+          await assert.rejects(
+            buildMetadataPayload(config, record(codes), client),
+            (error: unknown) =>
+              error instanceof RBValidationError &&
+              /Choose at least one selectable category/.test(error.displayErrors[0].detail ?? '')
+          );
+        });
+      }
+      it(`retains empty selections without fetching a catalogue (allowUnmapped=${allowUnmapped})`, async function () {
+        config.categories.allowUnmapped = allowUnmapped;
+        for (const codes of [[], undefined, null, '']) {
+          assert.deepEqual((await buildMetadataPayload(config, record(codes), client)).categories, []);
+        }
+        sinon.assert.notCalled(catalogue);
+      });
+    }
+
+    it('uses flags rather than source code length and retains mapping-table ordering and duplicates', async function () {
+      catalogue.resolves(categories.map(category => ({ ...category, is_selectable: category.id !== 26860 })));
+      const payload = await buildMetadataPayload(config, record(['4099', '409999', '40', '4099']), client);
+      assert.deepEqual(payload.categories, [26848, 26212, 26848]);
+    });
+
+    it('keeps selectable matches alongside unmapped selections under either existing policy', async function () {
+      for (const allowUnmapped of [false, true]) {
+        config.categories.allowUnmapped = allowUnmapped;
+        assert.deepEqual(
+          (await buildMetadataPayload(config, record(['unknown', '409999']), client)).categories,
+          [26860]
+        );
+      }
+    });
+
+    it('treats missing flags and unlisted IDs as selectable, matching the normalizer default', async function () {
+      catalogue.resolves([{ id: 26212, title: 'Engineering' }] satisfies FigshareCategory[]);
+      assert.deepEqual((await buildMetadataPayload(config, record(['40', '4099']), client)).categories, [26212, 26848]);
+    });
+
+    it('propagates catalogue failures and sends no article mutation', async function () {
+      catalogue.rejects(new Error('Category catalogue unavailable'));
+      await assert.rejects(
+        syncMetadataPhase(client, config, record(['40']), {
+          action: 'update',
+          articleId: '34989604',
+          sameJob: true,
+          syncState: { status: 'syncing' },
+        }),
+        /Category catalogue unavailable/
+      );
+      assert.equal((client.updateArticle as sinon.SinonStub).callCount, 0);
+      assert.equal((client.createArticle as sinon.SinonStub).callCount, 0);
+    });
+
+    it('documents the local-preview limitation: without a client, legacy IDs have no selectability metadata', async function () {
+      assert.deepEqual(
+        (await buildMetadataPayload(config, record(['40', '4099', '409999']))).categories,
+        [26212, 26848, 26860]
+      );
+      sinon.assert.notCalled(catalogue);
     });
   });
 
@@ -742,11 +963,11 @@ describe('FigshareService', function () {
         unresolvedCodes: [],
         historicalTargets: [],
       });
-      (global as any).FigshareVocabularyService = { resolveCrosswalkValues };
+      collaborators.FigshareVocabularyService = { resolveCrosswalkValues };
     });
 
     afterEach(function () {
-      delete (global as any).FigshareVocabularyService;
+      delete collaborators.FigshareVocabularyService;
     });
 
     function buildRecord(metadata: Record<string, unknown> = {}): RecordModel {
@@ -873,10 +1094,7 @@ describe('FigshareService', function () {
       const payload = await buildMetadataPayload(config, buildRecord());
 
       expect(payload.categories).to.deep.equal([25508]);
-      sinon.assert.calledWithMatch(
-        (global as any).sails.log.warn,
-        /omitted historical category targets: 0102 → src-99/
-      );
+      sinon.assert.calledWithMatch(environment.log.warn, /omitted historical category targets: 0102 → src-99/);
     });
 
     it('reports the shared unmapped-categories error when the crosswalk resolves nothing', async function () {
@@ -1241,10 +1459,12 @@ describe('FigshareService', function () {
       }
       return [];
     };
-    const client: FigshareClient = {
+    const client = {
       createArticle: async () => ({ id: 'unused' }),
       updateArticle: async () => ({ id: 'unused' }),
       getArticle: async () => ({ id: 'unused' }),
+      listAccountCategories: async () => [],
+      listPublicCategories: async () => [],
       listArticleFiles: async () => [],
       createArticleFile: async () => ({ location: '' }),
       getLocation: async () => ({ id: '', upload_url: '' }),
@@ -1256,34 +1476,11 @@ describe('FigshareService', function () {
       publishArticle: async () => ({}),
       listLicenses: async () => [{ value: 1, name: 'CC-BY' }],
       searchInstitutionAccounts,
-      listAccountCategories: async () => [],
-      listPublicCategories: async () => [],
-    };
+    } as unknown as FigshareClient;
 
     const payload = await buildMetadataPayload(config, record, client);
 
     expect(payload.authors).to.deep.equal([{ id: 2544547 }, { id: 4402702 }, { name: 'External Author' }]);
-  });
-
-  it('includes non-object HTTP response bodies in error summaries', function () {
-    const error = Object.assign(new Error('Figshare HTTP request failed'), {
-      statusCode: 401,
-      responseBody: 'Unauthorized',
-    });
-
-    const summary = (service as any).summarizeError(error);
-
-    expect(summary.statusCode).to.equal(401);
-    expect(summary.responseSummary.rawResponseBody).to.equal('Unauthorized');
-    expect(summary.responseSummary.message).to.equal('Figshare HTTP request failed');
-
-    const objectBodySummary = (service as any).summarizeError(
-      Object.assign(new Error('boom'), {
-        statusCode: 422,
-        responseBody: { message: 'Invalid embargo' },
-      })
-    );
-    expect(objectBodySummary.responseSummary).to.deep.equal({ message: 'Invalid embargo' });
   });
 
   it('extracts created article id from the Figshare Location header', async function () {
@@ -1332,10 +1529,12 @@ describe('FigshareService', function () {
       lastSaveDate: '',
       id: '',
     };
-    const client: FigshareClient = {
+    const client = {
       createArticle: async () => ({ id: 'unused' }),
       updateArticle: async () => ({ status: 'draft' }) as any,
       getArticle: async () => ({ id: 'unused' }),
+      listAccountCategories: async () => [],
+      listPublicCategories: async () => [],
       listArticleFiles: async () => [],
       createArticleFile: async () => ({ location: '' }),
       getLocation: async () => ({ id: '', upload_url: '' }),
@@ -1347,9 +1546,7 @@ describe('FigshareService', function () {
       publishArticle: async () => ({}),
       listLicenses: async () => [{ value: 1, name: 'CC-BY' }],
       searchInstitutionAccounts: async () => [],
-      listAccountCategories: async () => [],
-      listPublicCategories: async () => [],
-    };
+    } as unknown as FigshareClient;
 
     const article = await syncMetadataPhase(client, config, record, {
       action: 'update',
@@ -1363,8 +1560,8 @@ describe('FigshareService', function () {
   });
 
   it('does not throw from getConfig when the record brand cannot be resolved', function () {
-    (global as any).BrandingService.getBrand = sinon.stub().returns(undefined);
-    (global as any).BrandingService.getBrandById = sinon.stub().returns(undefined);
+    collaborators.BrandingService.getBrand = sinon.stub().returns(undefined);
+    collaborators.BrandingService.getBrandById = sinon.stub().returns(undefined);
 
     const resolved = service.getConfig({
       metaMetadata: { brandId: 'ghost-brand' },
@@ -1374,11 +1571,11 @@ describe('FigshareService', function () {
     // branding configuration defaults path instead of throwing before the enabled check.
     expect(resolved).to.not.equal(null);
     expect(appConfigByBrandStub.calledWith('ghost-brand')).to.be.true;
-    expect(((global as any).sails.log.warn as sinon.SinonStub).called).to.be.true;
+    expect((environment.log.warn as sinon.SinonStub).called).to.be.true;
   });
 
   it('resolves live mode when figshareDev is disabled', function () {
-    (global as any).sails.config.figshareDev = { enabled: false, mode: 'fixture' };
+    environment.config.figshareDev = { enabled: false, mode: 'fixture' };
     const resolved = service.getConfig({
       metaMetadata: { brandId: 'default' },
     } as any);
@@ -1387,8 +1584,8 @@ describe('FigshareService', function () {
   });
 
   it('resolves fixture mode from figshareDev in non-production environments', function () {
-    (global as any).sails.config.environment = 'development';
-    (global as any).sails.config.figshareDev = buildFigshareDevConfig({
+    environment.config.environment = 'development';
+    environment.config.figshareDev = buildFigshareDevConfig({
       fixtures: {
         article: { id: 'fixture-dev' },
       },
@@ -1403,8 +1600,8 @@ describe('FigshareService', function () {
   });
 
   it('ignores figshareDev fixture mode in production', function () {
-    (global as any).sails.config.environment = 'production';
-    (global as any).sails.config.figshareDev = buildFigshareDevConfig();
+    environment.config.environment = 'production';
+    environment.config.figshareDev = buildFigshareDevConfig();
 
     const resolved = service.getConfig({
       metaMetadata: { brandId: 'default' },
@@ -1425,7 +1622,7 @@ describe('FigshareService', function () {
         },
       },
     }));
-    (global as any).sails.config.figshareDev = { enabled: false, mode: 'live' };
+    environment.config.figshareDev = { enabled: false, mode: 'live' };
 
     const resolved = service.getConfig({
       metaMetadata: { brandId: 'default' },
@@ -1444,28 +1641,21 @@ describe('FigshareService', function () {
   });
 
   it('uses only article.curationLock when checking curation lock state', function () {
-    const record: any = {
-      metaMetadata: { brandId: 'default' },
-    };
-    getConfigStub.callsFake(
-      () =>
-        buildFigsharePublishingConfig({
-          article: {
-            itemType: 'dataset',
-            publishMode: 'manual',
-            republishOnMetadataChange: true,
-            republishOnAssetChange: true,
-            curationLock: {
-              enabled: true,
-              statusField: 'status',
-              targetValue: 'public',
-            },
-          },
-        }) as any
-    );
-
-    expect((service as any).isCurationLocked(record, { status: 'public' })).to.equal(true);
-    expect((service as any).isCurationLocked(record, { status: 'draft' })).to.equal(false);
+    const config = buildFigsharePublishingConfig({
+      article: {
+        itemType: 'dataset',
+        publishMode: 'manual',
+        republishOnMetadataChange: true,
+        republishOnAssetChange: true,
+        curationLock: {
+          enabled: true,
+          statusField: 'status',
+          targetValue: 'public',
+        },
+      },
+    }) as unknown as FigsharePublishingConfigData;
+    expect(isCurationLocked(config, { id: 1, status: 'public' })).to.equal(true);
+    expect(isCurationLocked(config, { id: 1, status: 'draft' })).to.equal(false);
   });
 
   describe('syncAssetsPhase (URL-only repeat sync)', function () {
@@ -1569,7 +1759,9 @@ describe('FigshareService', function () {
       const client = buildAssetClient([]);
       client.listArticleFiles = sinon.stub().resolves([existingLink]);
       client.createArticleFile = sinon.stub().rejects(new Error('Figshare rejected replacement'));
-      const record = buildAssetRecord([{ type: 'url', location: url.replace('version=1', 'version=2'), selected: true }]);
+      const record = buildAssetRecord([
+        { type: 'url', location: url.replace('version=1', 'version=2'), selected: true },
+      ]);
       let error: unknown;
       try {
         await syncAssetsPhase(client, buildLiveAssetConfig(), record, { id: 'article-1' }, {});
@@ -1583,10 +1775,9 @@ describe('FigshareService', function () {
 
     it('deletes only deselected links and retains the selected existing link', async function () {
       const client = buildAssetClient([]);
-      client.listArticleFiles = sinon.stub().resolves([
-        existingLink,
-        { ...existingLink, id: 456, download_url: 'https://example.org/removed' },
-      ]);
+      client.listArticleFiles = sinon
+        .stub()
+        .resolves([existingLink, { ...existingLink, id: 456, download_url: 'https://example.org/removed' }]);
       const record = buildAssetRecord([{ type: 'url', location: url, selected: true }]);
       await syncAssetsPhase(client, buildLiveAssetConfig(), record, { id: 'article-1' }, {});
       expect((client.createArticleFile as sinon.SinonStub).called).to.equal(false);
@@ -1674,7 +1865,7 @@ describe('FigshareService', function () {
 
     it('stages attachments through StorageManager and uploads ordered Figshare parts', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1696,7 +1887,7 @@ describe('FigshareService', function () {
 
       const stagingKey = fakeDisk.calls.put[0].key;
       expect(stagingKey).to.match(STAGING_KEY_PATTERN);
-      expect((global as any).StorageManagerService.disk.calledWith('figshare-staging')).to.equal(true);
+      expect(collaborators.StorageManagerService.disk.calledWith('figshare-staging')).to.equal(true);
       expect(getDatastreamStub.calledWith('oid-1', 'file-1')).to.equal(true);
       expect(fakeDisk.calls.put).to.deep.equal([{ key: stagingKey, options: { contentLength: payload.length } }]);
       expect((client.createArticleFile as sinon.SinonStub).firstCall.args[1]).to.deep.equal({
@@ -1717,7 +1908,7 @@ describe('FigshareService', function () {
 
     it('sanitizes the internal staging filename without changing the Figshare filename', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1740,7 +1931,7 @@ describe('FigshareService', function () {
 
     it('promotes local datastreams even when Figshare already has a same-named file', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1772,7 +1963,7 @@ describe('FigshareService', function () {
 
     it('removes the temporary destroy error handler when an ensured datastream emits finish', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1782,8 +1973,8 @@ describe('FigshareService', function () {
         },
         emitClose: false,
       });
-      (global as any).sails.config.record = { datastreamService: 'datastreamservice' };
-      (global as any).sails.services.datastreamservice = {
+      environment.config.record = { datastreamService: 'datastreamservice' };
+      environment.collaborators.datastreamservice = {
         getDatastream: sinon.stub().resolves({ readstream, size: 8 }),
       };
       const client = buildAssetClient([{ partNo: 1, startOffset: 0, endOffset: 7 }]);
@@ -1828,7 +2019,7 @@ describe('FigshareService', function () {
 
         return Readable.from(chunks());
       };
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1861,7 +2052,7 @@ describe('FigshareService', function () {
 
     it('retains the staged object after success when retainForRetry is configured', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1881,7 +2072,7 @@ describe('FigshareService', function () {
 
     it('deletes the staged object when a part upload fails regardless of cleanup policy', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1908,7 +2099,7 @@ describe('FigshareService', function () {
 
     it('uses metadata size when the source size is unknown', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1929,7 +2120,7 @@ describe('FigshareService', function () {
 
     it('preserves uneven part boundaries and reports truncated staged objects', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1953,7 +2144,7 @@ describe('FigshareService', function () {
 
       const truncatedDisk = makeFakeDisk();
       truncatedDisk.disk.getStream = async () => Readable.from([Buffer.from('abc')]);
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(truncatedDisk.disk),
         stagingDisk: sinon.stub().returns(truncatedDisk.disk),
       };
@@ -1973,7 +2164,7 @@ describe('FigshareService', function () {
 
     it('falls back to the configured staging disk when no Figshare disk is named', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -1985,13 +2176,13 @@ describe('FigshareService', function () {
 
       await syncAssetsPhase(client, config, record, { id: 'article-1' }, { status: 'syncing' });
 
-      expect((global as any).StorageManagerService.disk.called).to.equal(false);
-      expect((global as any).StorageManagerService.stagingDisk.calledOnce).to.equal(true);
+      expect(collaborators.StorageManagerService.disk.called).to.equal(false);
+      expect(collaborators.StorageManagerService.stagingDisk.calledOnce).to.equal(true);
     });
 
     it('falls back to the configured staging disk when the built-in Figshare disk is not registered', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().throws(new Error("disk 'figshare-staging' is not registered")),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -2003,16 +2194,16 @@ describe('FigshareService', function () {
 
       await syncAssetsPhase(client, config, record, { id: 'article-1' }, { status: 'syncing' });
 
-      expect((global as any).StorageManagerService.disk.calledWith('figshare-staging')).to.equal(true);
-      expect((global as any).StorageManagerService.stagingDisk.calledOnce).to.equal(true);
+      expect(collaborators.StorageManagerService.disk.calledWith('figshare-staging')).to.equal(true);
+      expect(collaborators.StorageManagerService.stagingDisk.calledOnce).to.equal(true);
       expect(fakeDisk.calls.put).to.have.lengthOf(1);
-      expect(((global as any).sails.log.warn as sinon.SinonStub).called).to.equal(true);
+      expect((environment.log.warn as sinon.SinonStub).called).to.equal(true);
     });
 
     it('fails fast when a custom Figshare staging disk is not registered', async function () {
       const fakeDisk = makeFakeDisk();
       const diskError = new Error("disk 'custom-figshare-staging' is not registered");
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().throws(diskError),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -2029,15 +2220,15 @@ describe('FigshareService', function () {
       }
 
       expect(error).to.equal(diskError);
-      expect((global as any).StorageManagerService.disk.calledWith('custom-figshare-staging')).to.equal(true);
-      expect((global as any).StorageManagerService.stagingDisk.called).to.equal(false);
+      expect(collaborators.StorageManagerService.disk.calledWith('custom-figshare-staging')).to.equal(true);
+      expect(collaborators.StorageManagerService.stagingDisk.called).to.equal(false);
       expect(fakeDisk.calls.put).to.deep.equal([]);
-      expect(((global as any).sails.log.warn as sinon.SinonStub).called).to.equal(false);
+      expect((environment.log.warn as sinon.SinonStub).called).to.equal(false);
     });
 
     it('does not touch StorageManager in fixture mode', async function () {
       const fakeDisk = makeFakeDisk();
-      (global as any).StorageManagerService = {
+      collaborators.StorageManagerService = {
         disk: sinon.stub().returns(fakeDisk.disk),
         stagingDisk: sinon.stub().returns(fakeDisk.disk),
       };
@@ -2055,9 +2246,9 @@ describe('FigshareService', function () {
 
       const result = await syncAssetsPhase(client, config, record, { id: 'article-1' }, { status: 'syncing' });
 
-      expect((global as any).StorageManagerService.disk.called).to.equal(false);
-      expect((global as any).StorageManagerService.stagingDisk.called).to.equal(false);
-      expect((global as any).sails.services.datastreamservice.getDatastream.called).to.equal(false);
+      expect(collaborators.StorageManagerService.disk.called).to.equal(false);
+      expect(collaborators.StorageManagerService.stagingDisk.called).to.equal(false);
+      expect(environment.collaborators.datastreamservice.getDatastream.called).to.equal(false);
       expect(result.uploadedAttachments[0].id).to.equal('fixture-attachment-1');
     });
   });
@@ -2081,8 +2272,9 @@ describe('FigshareService', function () {
     expect(schema.properties.queue.properties.publishAfterUploadDelay.default).to.equal('in 2 minutes');
     expect(schema.properties.assets.properties.staging.properties.disk.default).to.equal('figshare-staging');
     expect(schema.properties.assets.properties.staging.properties.keyPrefix.default).to.equal('figshare/');
-    expect(schema.properties.embargo.properties.accessRights.properties.embargoType.properties.kind.enum)
-      .to.include.members(['path', 'handlebars', 'jsonata']);
+    expect(
+      schema.properties.embargo.properties.accessRights.properties.embargoType.properties.kind.enum
+    ).to.include.members(['path', 'handlebars', 'jsonata']);
     expect(schema.properties.workflow.properties.transitionJob.properties.username.default).to.equal('');
     expect(schema.properties.testing).to.equal(undefined);
   });

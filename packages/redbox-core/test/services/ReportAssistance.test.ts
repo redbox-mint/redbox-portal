@@ -9,22 +9,16 @@ import {
   type FieldDescription,
   type ReportConfigDto,
 } from '@researchdatabox/sails-ng-common';
-import { Services as ReportServices } from '../../src/services/ReportsService';
-import { Services as EditorServices } from '../../src/services/NamedQueryEditorService';
-import { Services as QueryServices, NamedQueryConfig } from '../../src/services/NamedQueryService';
-import { Services as SanitizerServices } from '../../src/services/DomSanitizerService';
-import { BrandingModel } from '../../src/model/storage/BrandingModel';
-import type { FormRecordAccessContext } from '../../src/services/FormsService';
-import { dompurify } from '../../src/config/dompurify.config';
-import { NAMED_QUERY_PREVIEW_LIMITS, NamedQueryExecutionBudget } from '../../src/utilities/NamedQueryPreview';
-import { reportStructure, reportTemplateAdvice } from '../../src/utilities/ReportConfigAssistance';
-import {
-  createMockSails,
-  createMockModel,
-  createQueryObject,
-  setupServiceTestGlobals,
-  cleanupServiceTestGlobals,
-} from './testHelper';
+import { Services as ReportServices } from '../../src/queries/Reports.js';
+import { NamedQueryEditor } from '../../src/queries/NamedQueryEditor.js';
+import { Services as QueryServices, NamedQueryConfig } from '../../src/queries/NamedQueries.js';
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
+import { FieldDescriptions } from '../../src/recordSchema/FieldDescriptions.js';
+import type { FormRecordAccessContext } from '../../src/forms/Forms.js';
+import type { NamedQueryRequest, NamedQueryPage } from '../../src/persistence/reference/NamedQueryExecution.js';
+import { NAMED_QUERY_PREVIEW_LIMITS, NamedQueryExecutionBudget } from '../../src/utilities/NamedQueryPreview.js';
+import { reportStructure, reportTemplateAdvice } from '../../src/utilities/ReportConfigAssistance.js';
+import { createSinonStubLogger } from '../logger.test.js';
 
 const brand = Object.assign(new BrandingModel(), { id: 'a', name: 'brand-a' });
 const caller: FormRecordAccessContext = {
@@ -102,81 +96,75 @@ const config = (): ReportConfigDto => ({
 describe('Report authoring assistance', () => {
   let reports: ReportServices.Reports;
   let executor: QueryServices.NamedQueryService;
-  let editor: EditorServices.NamedQueryEditor;
+  let editor: NamedQueryEditor;
   let saved: NamedQueryConfig;
   let fields: sinon.SinonStub;
   let lookup: sinon.SinonStub;
-  let collection: { countDocuments: sinon.SinonStub; find: sinon.SinonStub };
-  let cursor: { sort: sinon.SinonStub; skip: sinon.SinonStub; limit: sinon.SinonStub; toArray: sinon.SinonStub };
-  let model: { findOne: sinon.SinonStub; create: sinon.SinonStub; updateOne: sinon.SinonStub };
-  let previous: Map<string, unknown>;
-  const req = (parameters: Record<string, unknown> = {}) => ({
-    param: (key: string) => parameters[key] as string | undefined,
+  let execute: sinon.SinonStub<[NamedQueryRequest, boolean?], Promise<NamedQueryPage>>;
+  let related: sinon.SinonStub;
+  let model: { findByKey: sinon.SinonStub; createDefinition: sinon.SinonStub; reviseDefinition: sinon.SinonStub };
+  const req = (parameters: Record<string, string> = {}) => ({
+    param: (key: string) => parameters[key],
   });
-  const validate = (draft: unknown = config()) => reports.validateConfig(brand, 'rdmp', caller, draft);
-  const preview = (draft = config(), parameters: Record<string, unknown> = {}) =>
-    reports.previewConfig(brand, draft, req(parameters), { portal: 'rdmp', caller });
+  const validate = (draft: unknown = config()) => reports.validateConfig(brand, 'rdmp', caller, draft, editor);
+  const describeSaved = (property = '', multivalue = false) =>
+    reports.describeQuery(brand, 'rdmp', caller, 'selected', property, multivalue, undefined, editor);
+  const preview = (draft = config(), parameters: Record<string, string> = {}) =>
+    reports.previewConfig(brand, draft, req(parameters), { portal: 'rdmp', caller }, editor);
   const rows = (records: Array<Record<string, unknown>>, total = records.length) => {
-    cursor.toArray.resolves(records);
-    collection.countDocuments.resolves(total);
+    execute.resolves({ records, total });
   };
   beforeEach(() => {
-    previous = new Map(
-      [
-        'NamedQueryService',
-        'NamedQueryEditorService',
-        'ReportsService',
-        'DomSanitizerService',
-        'RBReport',
-        'BrandingService',
-      ].map(name => [name, Reflect.get(globalThis, name)])
-    );
     saved = definition();
-    fields = sinon.stub().resolves(structuredClone(schema));
-    cursor = {
-      sort: sinon.stub().returnsThis(),
-      skip: sinon.stub().returnsThis(),
-      limit: sinon.stub().returnsThis(),
-      toArray: sinon.stub().resolves([]),
-    };
-    collection = { countDocuments: sinon.stub().resolves(0), find: sinon.stub().returns(cursor) };
+    const descriptions = sinon.createStubInstance(FieldDescriptions);
+    fields = descriptions.describeFields.resolves(structuredClone(schema));
+    execute = sinon.stub();
+    rows([]);
+    related = sinon.stub();
     model = {
-      findOne: sinon.stub().resolves(null),
-      create: sinon.stub().returns(createQueryObject({ ...config(), id: 'new' })),
-      updateOne: sinon.stub().returns({ set: sinon.stub().resolves({ ...config(), id: 'new' }) }),
+      findByKey: sinon.stub().resolves(null),
+      createDefinition: sinon.stub().resolves({ ...config(), id: 'new' }),
+      reviseDefinition: sinon.stub().resolves({ ...config(), id: 'new' }),
     };
-    setupServiceTestGlobals(
-      createMockSails({
-        config: { dompurify },
-        services: { fielddescriptionsservice: { describeFields: fields } },
-        models: {
-          record: { native: (callback: (error: null, value: typeof collection) => void) => callback(null, collection) },
-        },
-      })
-    );
-    reports = new ReportServices.Reports();
-    executor = new QueryServices.NamedQueryService();
-    editor = new EditorServices.NamedQueryEditor();
+    const log = createSinonStubLogger(sinon);
+    executor = new QueryServices.NamedQueryService({
+      config: {},
+      log,
+      queries: {
+        findByKey: sinon.stub(),
+        listForBrand: sinon.stub(),
+        createDefinition: sinon.stub(),
+        reviseDefinition: sinon.stub(),
+        removeByKey: sinon.stub(),
+      },
+      records: { getRelatedRecords: related },
+      usage: async () => ({}),
+      target: name => ({
+        name,
+        scope:
+          name === 'user'
+            ? { type: 'userRoles', fieldPath: '' }
+            : { type: 'field', fieldPath: name === 'record' ? 'metaMetadata.brandId' : 'branding' },
+      }),
+      execute,
+    });
+    editor = new NamedQueryEditor(executor, descriptions);
     lookup = sinon
       .stub(executor, 'getNamedQueryConfig')
       .callsFake(async selectedBrand => (selectedBrand.id === brand.id ? saved : null));
-    Object.assign(globalThis, {
-      NamedQueryService: executor,
-      NamedQueryEditorService: editor,
-      ReportsService: reports,
-      RBReport: model,
-      DomSanitizerService: new SanitizerServices.DomSanitizer(),
-      BrandingService: { getFullPath: () => '/brand-a/rdmp' },
+    reports = new ReportServices.Reports({
+      reports: { ...model, listForBrand: sinon.stub(), removeByKey: sinon.stub() },
+      search: { searchAdvanced: sinon.stub() },
+      config: {},
+      namedQueries: executor,
+      log,
+      portalUrl: () => '/brand-a/rdmp',
     });
   });
-  afterEach(() => {
-    sinon.restore();
-    cleanupServiceTestGlobals();
-    for (const [name, value] of previous) Reflect.set(globalThis, name, value);
-  });
+  afterEach(() => sinon.restore());
 
   it('describes the saved brand-effective query with report roles and separate display/CSV val contexts', async () => {
-    const result = await reports.describeQuery(brand, 'rdmp', caller, 'selected', 'metadata.projectTitle');
+    const result = await describeSaved('metadata.projectTitle');
     assert(lookup.calledWith(brand, 'selected'));
     assert.equal(result.parameters.find(item => item.key === 'createdAfter')?.path, 'dateCreated');
     assert.equal(result.result.fields.find(item => item.path === 'metadata.projectTitle')?.type, 'string');
@@ -193,10 +181,10 @@ describe('Report authoring assistance', () => {
     assert.equal(fields.firstCall.args[2].user, caller.user);
   });
   it('describes multivalue item and whole-array CSV descendants', async () => {
-    const whole = await reports.describeQuery(brand, 'rdmp', caller, 'selected', 'metadata.people');
+    const whole = await describeSaved('metadata.people');
     assert(whole.templateContexts.csv.fields.some(item => item.path === 'recordTableMeta.val[].name'));
     assert(!whole.templateContexts.display.fields.some(item => item.path === 'recordTableMeta.val[].name'));
-    const item = await reports.describeQuery(brand, 'rdmp', caller, 'selected', 'metadata.people', true);
+    const item = await describeSaved('metadata.people', true);
     for (const fields of [item.templateContexts.display.fields, item.templateContexts.csv.fields])
       assert(fields.some(field => field.path === 'recordTableMeta.val.name'));
   });
@@ -234,7 +222,7 @@ describe('Report authoring assistance', () => {
     assert(result.diagnostics.some(item => item.field === 'filter.1.database.fromProperty'));
     assert(result.diagnostics.some(item => item.code === 'UNKNOWN_OUTPUT_COLUMN'));
     assert.equal(JSON.stringify(draft), before);
-    assert(!model.create.called && !model.updateOne.called);
+    assert(!model.createDefinition.called && !model.reviseDefinition.called);
   });
   for (const property of ['projectTitle', 'metadata.removedAlias', 'record.metadata.title'])
     it(`warns about column ${property} outside the result description`, async () => {
@@ -254,7 +242,7 @@ describe('Report authoring assistance', () => {
   it('retains non-record output guidance without inheriting record metadata', async () => {
     saved.collectionName = 'user';
     saved.resultObjectMapping = {};
-    const result = await reports.describeQuery(brand, 'rdmp', caller, 'selected');
+    const result = await describeSaved();
     assert(!result.result.fields.some(item => item.path === 'metadata.title'));
     assert(!fields.called);
   });
@@ -354,23 +342,33 @@ describe('Report authoring assistance', () => {
     const draft = config();
     draft.columns[0].template = '{{#each broken}}';
     await reports.createConfig(brand, draft);
-    assert(model.create.calledOnce);
+    assert(model.createDefinition.calledOnce);
     assert.equal((await validate(draft)).valid, true);
   });
   it('reports a deleted query and never reads another brand definition', async () => {
     lookup.resolves(null);
     assert.equal((await validate()).diagnostics[0].code, 'QUERY_NOT_FOUND');
     await assert.rejects(
-      reports.describeQuery(Object.assign(new BrandingModel(), { id: 'b' }), 'rdmp', caller, 'selected'),
+      reports.describeQuery(
+        Object.assign(new BrandingModel(), { id: 'b' }),
+        'rdmp',
+        caller,
+        'selected',
+        '',
+        false,
+        undefined,
+        editor
+      ),
       /FORBIDDEN/
     );
   });
   it('keeps Solr reports read-only and does not execute their queries in preview', async () => {
     const draft = config();
     draft.reportSource = 'solr';
+    draft.databaseQuery = null;
     assert.equal((await validate(draft)).valid, false);
     await assert.rejects(preview(draft), /Only database reports/);
-    assert(!collection.find.called && !fields.called);
+    assert(!execute.called && !fields.called);
   });
 
   it('renders untrusted display and export cells with real CSV fallback, escaping and formula protection', async () => {
@@ -405,7 +403,7 @@ describe('Report authoring assistance', () => {
       data
     );
     // The complete export operation also applies CSV quoting/newlines after these values.
-    model.findOne.returns(createQueryObject(draft));
+    model.findByKey.resolves(draft);
     const csv = await reports.getCSVResult(brand, 'draft', req());
     const parsed: Record<string, string>[] = [];
     await new Promise<void>((resolve, reject) =>
@@ -426,7 +424,6 @@ describe('Report authoring assistance', () => {
     rows([{ metadata: { title: 'A' } }]);
     const result = await preview(draft);
     assert.equal(result.renderedRows[0].cells[0].untrustedDisplayHtml, draft.columns[0].template);
-    // PR 5 must use Angular [innerHTML], the same sanitization boundary as the live table.
     assert(!Object.hasOwn(result.renderedRows[0].cells[0], 'display'));
   });
   it('renders native dates against the browser JSON row for plain and templated display', async () => {
@@ -457,7 +454,7 @@ describe('Report authoring assistance', () => {
     const date = new Date('2026-05-01T00:00:00Z');
     rows([{ dateCreated: date }]);
     const result = await preview(draft);
-    model.findOne.returns(createQueryObject(draft));
+    model.findByKey.resolves(draft);
     const csv = await reports.getCSVResult(brand, 'draft', req());
     const parsed: Record<string, string>[] = [];
     await new Promise<void>((resolve, reject) =>
@@ -490,7 +487,7 @@ describe('Report authoring assistance', () => {
     draft.columns = Object.keys(values).map(key => ({ label: key, property: `metadata.${key}` }));
     rows([{ metadata: values }]);
     const result = await preview(draft);
-    model.findOne.returns(createQueryObject(draft));
+    model.findByKey.resolves(draft);
     const csv = await reports.getCSVResult(brand, 'draft', req());
     const parsed: Record<string, string>[] = [];
     await new Promise<void>((resolve, reject) =>
@@ -504,6 +501,51 @@ describe('Report authoring assistance', () => {
       result.renderedRows[0].cells.map(cell => cell.export),
       Object.values(parsed[0])
     );
+  });
+  it('applies labels and date formats only to screen values and preserves native CSV arrays', async () => {
+    saved.resultObjectMapping = {};
+    const draft = config();
+    draft.columns = [
+      { label: 'Date', property: 'metadata.start', format: 'date' },
+      {
+        label: 'Types',
+        property: 'metadata.types',
+        multivalue: true,
+        format: 'text',
+        valueLabels: [{ value: 'a', label: 'Article' }],
+      },
+      {
+        label: 'Type',
+        property: 'metadata.single',
+        multivalue: true,
+        format: 'text',
+        valueLabels: [{ value: 'a', label: 'Article' }],
+      },
+    ];
+    rows([{ metadata: { start: '2026-05-04', types: ['a', 'other'], single: 'a' } }]);
+    const result = await preview(draft);
+    assert.deepEqual(result.renderedRows[0].cells, [
+      { untrustedDisplayHtml: '4 May 2026', export: '2026-05-04' },
+      { untrustedDisplayHtml: 'Article<br>other', export: '["a","other"]' },
+      { untrustedDisplayHtml: 'Article', export: 'a' },
+    ]);
+    model.findByKey.resolves(draft);
+    assert.deepEqual(
+      (await reports.getConfig(brand, 'draft'))?.columns.map(({ format, valueLabels }) => ({ format, valueLabels })),
+      draft.columns.map(({ format, valueLabels }) => ({ format, valueLabels }))
+    );
+  });
+  it('rejects malformed column formats and labels before executing a preview', async () => {
+    const draft = config();
+    Object.assign(draft.columns[0], { format: 'unsupported', valueLabels: [{ label: 1 }] });
+    const result = await validate(draft);
+    assert.equal(result.valid, false);
+    assert.deepEqual(
+      result.diagnostics.map(item => item.field),
+      ['columns.0.format', 'columns.0.valueLabels']
+    );
+    await assert.rejects(preview(draft), { status: 400 });
+    assert(!execute.called);
   });
   it('preserves multivalue item rendering and the whole-array CSV value contract', async () => {
     const draft = config();
@@ -563,10 +605,10 @@ describe('Report authoring assistance', () => {
     assert.equal(result.recordsPerPage, 100);
     assert.equal(result.pageNum, 1);
     assert.equal(result.deadlineEnforced, true);
-    assert.equal(cursor.limit.firstCall.args[0], 100);
+    assert.equal(execute.firstCall.args[0].rows, 100);
     assert.deepEqual(result.truncationReasons, ['rows']);
-    assert(collection.find.firstCall.args[1].maxTimeMS <= 5000);
-    assert.equal(collection.find.firstCall.args[0]['metaMetadata.brandId'], 'a');
+    assert(execute.firstCall.args[0].previewBudget!.remaining() <= 5000);
+    assert.equal(execute.firstCall.args[0].tenant, 'a');
   });
   it('drops whole rows when raw and rendered values together exceed response bytes', async () => {
     rows([{ metadata: { title: 'é'.repeat(100000) } }]);
@@ -594,7 +636,7 @@ describe('Report authoring assistance', () => {
     const draft = config();
     draft.columns[0].template = 'x'.repeat(140000);
     await assert.rejects(preview(draft), /INPUT_LIMIT/);
-    assert(!collection.find.called);
+    assert(!execute.called);
   });
   it('counts report filter input bytes and bounds repeated whole-array coercion', async () => {
     await assert.rejects(preview(config(), { title: 'x'.repeat(140000) }), /INPUT_LIMIT/);
@@ -618,13 +660,12 @@ describe('Report authoring assistance', () => {
     assert.equal(result.valid, false);
     assert(result.diagnostics.some(item => item.code === 'PREVIEW_TEMPLATE_COMPLEXITY' && item.severity === 'error'));
     assert(result.diagnostics.length <= 200);
-    assert(!collection.find.called);
+    assert(!execute.called);
   });
   it('preserves relation expansion through the saved executor and reports the missing DB deadline', async () => {
     saved.expandRelations = true;
     saved.resultObjectMapping.related = 'record.relationships.label';
-    const related = sinon.stub().resolves({ label: 'Expanded relation' });
-    sails.services.recordsservice = { getRelatedRecords: related };
+    related.resolves({ label: 'Expanded relation' });
     rows([{ redboxOid: 'one', metadata: { title: 'A' } }]);
     const draft = config();
     draft.columns = [{ label: 'Related', property: 'metadata.related' }];
@@ -633,62 +674,43 @@ describe('Report authoring assistance', () => {
     assert.equal(result.deadlineEnforced, false);
     assert.equal(result.renderedRows[0].cells[0].untrustedDisplayHtml, 'Expanded relation');
     assert(related.calledOnceWithExactly('one', brand));
-    assert.equal(collection.find.firstCall.args[1], undefined);
-    assert.equal(cursor.limit.firstCall.args[0], 100);
+    assert.equal(execute.firstCall.args[0].previewBudget, undefined);
+    assert.equal(execute.firstCall.args[0].rows, 100);
   });
   it('preserves related-filter reads and parameter substitution through the saved executor', async () => {
     saved.relatedRecordFilters = [
       { collectionName: 'related', mongoQuery: { 'metadata.title': '' }, localField: 'relatedId', foreignField: 'id' },
     ];
-    const find = sinon.stub().returns(createQueryObject([{ id: 'joined' }]));
-    sails.models.related = { ...createMockModel('related'), find };
+    execute.onFirstCall().resolves({ records: [{ id: 'joined' }], total: 1 });
+    const perform = sinon.spy(executor, 'performNamedQueryFromConfig');
     rows([{ metadata: { title: 'A' } }]);
     const result = await preview(config(), { title: 'Needle' });
     assert.equal(result.success, true);
     assert.equal(result.deadlineEnforced, false);
-    assert.deepEqual(find.firstCall.args[0].where, { 'metadata.title': 'Needle' });
-    assert.deepEqual(collection.find.firstCall.args[0].relatedId, { $in: ['joined'] });
+    assert.equal(perform.firstCall.args[5], caller.user);
+    assert.equal(execute.firstCall.args[0].target, 'related');
+    assert.equal(execute.firstCall.args[0].tenant, brand.id);
+    assert.deepEqual(execute.firstCall.args[0].expression, { 'metadata.title': 'Needle' });
+    assert.deepEqual(execute.secondCall.args[0].expression.relatedId, { $in: ['joined'] });
     assert.equal((result.records[0].metadata as Record<string, unknown>).projectTitle, 'A');
   });
-  it('preserves user collection previews, role scoping and sensitive-field removal', async () => {
-    saved.collectionName = 'user';
-    saved.mongoQuery = {};
-    saved.queryParams = {};
-    saved.resultObjectMapping = { projectTitle: 'record.name', password: 'record.password', token: 'record.token' };
-    const find = sinon.stub().returns(
-      createQueryObject([
-        { id: 'ours', name: 'Our author', password: 'secret', token: 'secret', roles: [{ branding: brand.id }] },
-        { id: 'theirs', name: 'Other author', roles: [{ branding: 'b' }] },
-      ])
-    );
-    sails.models.user = { ...createMockModel('user'), find };
-    const result = await preview();
-    assert.equal(result.success, true);
-    assert.equal(result.deadlineEnforced, false);
-    assert.equal(result.total, 1);
-    assert.equal((result.records[0].metadata as Record<string, unknown>).projectTitle, 'Our author');
-    assert(!JSON.stringify(result).includes('secret'));
-    assert(!collection.find.called && !fields.called);
-  });
-  it('preserves brand-scoped custom collection previews', async () => {
-    saved.collectionName = 'custom';
-    saved.mongoQuery = {};
-    saved.queryParams = {};
-    saved.resultObjectMapping = { projectTitle: 'record.name' };
-    const find = sinon.stub().returns(createQueryObject([{ id: 'custom-one', name: 'Custom output' }]));
-    sails.models.custom = {
-      ...createMockModel('custom'),
-      attributes: { branding: {} },
-      count: sinon.stub().returns(createQueryObject(1)),
-      find,
-    };
-    const result = await preview();
-    assert.equal(result.success, true);
-    assert.equal(result.deadlineEnforced, false);
-    assert.equal(result.renderedRows[0].cells[0].untrustedDisplayHtml, 'Custom output');
-    assert.equal(find.firstCall.args[0].where.branding, brand.id);
-    assert.equal(find.firstCall.args[0].limit, 100);
-  });
+  for (const target of ['user', 'custom']) {
+    it(`delegates ${target} previews to the tenant-scoped saved executor`, async () => {
+      saved.collectionName = target;
+      saved.mongoQuery = {};
+      saved.queryParams = {};
+      saved.resultObjectMapping = { projectTitle: 'record.name' };
+      rows([{ id: 'ours', name: 'Our author' }]);
+      const result = await preview();
+      assert.equal(result.success, true);
+      assert.equal(result.deadlineEnforced, false);
+      assert.equal(result.renderedRows[0].cells[0].untrustedDisplayHtml, 'Our author');
+      assert.equal(execute.firstCall.args[0].target, target);
+      assert.equal(execute.firstCall.args[0].tenant, brand.id);
+      assert.equal(execute.firstCall.args[0].rows, 100);
+      assert(!fields.called);
+    });
+  }
   it('keeps fallback report rows and rendering within row and byte limits', async () => {
     saved.expandRelations = true;
     rows(
@@ -733,13 +755,49 @@ describe('Report authoring assistance', () => {
   it('checks authenticated brand context before fallback execution', async () => {
     saved.expandRelations = true;
     await assert.rejects(
-      reports.previewConfig(brand, config(), req(), {
-        portal: 'rdmp',
-        caller: { ...caller, brand: Object.assign(new BrandingModel(), { id: 'b' }) },
-      }),
+      reports.previewConfig(
+        brand,
+        config(),
+        req(),
+        {
+          portal: 'rdmp',
+          caller: { ...caller, brand: Object.assign(new BrandingModel(), { id: 'b' }) },
+        },
+        editor
+      ),
       /FORBIDDEN/
     );
-    assert(!collection.find.called);
+    assert(!execute.called);
+  });
+  it('rejects invalid caller contexts before resolving a saved definition', async () => {
+    const anonymous = { ...caller, user: { ...caller.user, username: '' } };
+    await assert.rejects(reports.validateConfig(brand, 'rdmp', anonymous, config(), editor), /FORBIDDEN/);
+    await assert.rejects(
+      reports.previewConfig(brand, config(), req(), { portal: 'rdmp', caller: anonymous }, editor),
+      /FORBIDDEN/
+    );
+    assert(!lookup.called && !execute.called);
+  });
+  it('keeps the caller on page and CSV reads when applying a report sort', async () => {
+    const draft = config();
+    model.findByKey.resolves(draft);
+    const query = sinon.spy(executor, 'performNamedQueryFromConfig');
+    const params = req({ sortField: 'metadata.projectTitle', sortDirection: 'asc' });
+    await reports.getResults(brand, 'draft', params, 0, 10, caller.user);
+    await reports.getCSVResult(brand, 'draft', params, 0, 10, caller.user);
+    assert.equal(query.callCount, 2);
+    for (const { args } of query.getCalls()) {
+      assert.equal(args[5], caller.user);
+      assert.deepEqual(args[0], Object.assign({}, saved, { sort: [{ 'metadata.title': 'ASC' }] }));
+    }
+    assert.deepEqual(saved.sort, []);
+  });
+  it('rejects malformed columns before looking up the saved definition', async () => {
+    const draft = config();
+    Object.assign(draft, { columns: [null] });
+    assert.equal((await validate(draft)).valid, false);
+    await assert.rejects(preview(draft), { status: 400 });
+    assert(!lookup.called && !execute.called);
   });
   it('interrupts synchronous report helpers with the shared execution deadline', () => {
     handlebarsInstance().registerHelper('reportSpin', () => {

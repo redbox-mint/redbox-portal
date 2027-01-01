@@ -1,7 +1,4 @@
 {
   // Recommended extensions for this workspace
-  "recommendations": [
-    "esbenp.prettier-vscode",
-    "oxc.oxc-vscode"
-  ]
+  "recommendations": ["esbenp.prettier-vscode", "oxc.oxc-vscode"]
 }

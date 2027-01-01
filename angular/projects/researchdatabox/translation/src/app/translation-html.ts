@@ -5,10 +5,14 @@ import { TableCell, TableHeader, TableView } from '@tiptap/extension-table';
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import DOMPurify from 'dompurify';
 import {
-  filterTranslationHtmlClasses, translationHtmlTags, translationHtmlAttributes,
-  filterTranslationColumnWidth, normalizeTranslationTableWidths, readTranslationCellWidths,
+  filterTranslationHtmlClasses,
+  translationHtmlTags,
+  translationHtmlAttributes,
+  filterTranslationColumnWidth,
+  normalizeTranslationTableWidths,
+  readTranslationCellWidths,
   translationHtmlSanitizerConfig,
-  type TranslationHtmlClasses
+  type TranslationHtmlClasses,
 } from '@researchdatabox/sails-ng-common';
 
 const sectionAttribute = 'data-translation-section';
@@ -21,12 +25,12 @@ const tableSectionTags = ['THEAD', 'TBODY', 'TFOOT'];
 export const TranslationTableCell = TableCell.extend({
   addAttributes() {
     return { ...this.parent?.(), colwidth: { default: null, parseHTML: readTranslationCellWidths } };
-  }
+  },
 });
 export const TranslationTableHeader = TableHeader.extend({
   addAttributes() {
     return { ...this.parent?.(), colwidth: { default: null, parseHTML: readTranslationCellWidths } };
-  }
+  },
 });
 
 /** The resizing plugin's table view does not apply document class attributes itself. */
@@ -56,30 +60,53 @@ export function translationTableView(policy: TranslationHtmlClasses) {
 export function translationPresentationExtensions(policy: TranslationHtmlClasses) {
   return [
     Node.create({
-      name: 'translationDiv', group: 'block', content: 'block+',
+      name: 'translationDiv',
+      group: 'block',
+      content: 'block+',
       parseHTML: () => [{ tag: 'div' }],
-      renderHTML: ({ HTMLAttributes }) => ['div', HTMLAttributes, 0]
+      renderHTML: ({ HTMLAttributes }) => ['div', HTMLAttributes, 0],
     }),
     Mark.create({
-      name: 'translationSpan', excludes: '',
+      name: 'translationSpan',
+      excludes: '',
       parseHTML: () => [{ tag: 'span[class]' }],
-      renderHTML: ({ HTMLAttributes }) => ['span', HTMLAttributes, 0]
+      renderHTML: ({ HTMLAttributes }) => ['span', HTMLAttributes, 0],
     }),
     Extension.create({
       name: 'translationPresentation',
       addGlobalAttributes() {
         return [
           {
-            types: ['paragraph', 'heading', 'blockquote', 'codeBlock', 'bulletList', 'orderedList',
-              'listItem', 'horizontalRule', 'table', 'tableRow', 'tableHeader', 'tableCell',
-              'link', 'bold', 'italic', 'strike', 'underline', 'code', 'translationDiv', 'translationSpan'],
+            types: [
+              'paragraph',
+              'heading',
+              'blockquote',
+              'codeBlock',
+              'bulletList',
+              'orderedList',
+              'listItem',
+              'horizontalRule',
+              'table',
+              'tableRow',
+              'tableHeader',
+              'tableCell',
+              'link',
+              'bold',
+              'italic',
+              'strike',
+              'underline',
+              'code',
+              'translationDiv',
+              'translationSpan',
+            ],
             attributes: {
               class: {
                 default: null,
-                parseHTML: element => filterTranslationHtmlClasses(element.getAttribute('class'), element.tagName, policy) || null,
-                renderHTML: attributes => attributes['class'] ? { class: attributes['class'] } : {}
-              }
-            }
+                parseHTML: element =>
+                  filterTranslationHtmlClasses(element.getAttribute('class'), element.tagName, policy) || null,
+                renderHTML: attributes => (attributes['class'] ? { class: attributes['class'] } : {}),
+              },
+            },
           },
           {
             types: ['tableHeader', 'tableCell'],
@@ -87,9 +114,9 @@ export function translationPresentationExtensions(policy: TranslationHtmlClasses
               scope: {
                 default: null,
                 parseHTML: element => element.getAttribute('scope'),
-                renderHTML: attributes => attributes['scope'] ? { scope: attributes['scope'] } : {}
-              }
-            }
+                renderHTML: attributes => (attributes['scope'] ? { scope: attributes['scope'] } : {}),
+              },
+            },
           },
           {
             types: ['tableRow'],
@@ -101,35 +128,42 @@ export function translationPresentationExtensions(policy: TranslationHtmlClasses
                   const tag = element.parentElement?.tagName.toLowerCase();
                   return tag === 'thead' || tag === 'tfoot' ? tag : 'tbody';
                 },
-                renderHTML: attributes => attributes['translationSection']
-                  ? { [sectionAttribute]: attributes['translationSection'] } : {}
+                renderHTML: attributes =>
+                  attributes['translationSection'] ? { [sectionAttribute]: attributes['translationSection'] } : {},
               },
               translationSectionClass: {
                 default: null,
                 parseHTML: element => {
                   const parent = element.parentElement;
-                  return parent ? filterTranslationHtmlClasses(parent.getAttribute('class'), parent.tagName, policy) || null : null;
+                  return parent
+                    ? filterTranslationHtmlClasses(parent.getAttribute('class'), parent.tagName, policy) || null
+                    : null;
                 },
-                renderHTML: attributes => attributes['translationSectionClass']
-                  ? { [sectionClassAttribute]: attributes['translationSectionClass'] } : {}
+                renderHTML: attributes =>
+                  attributes['translationSectionClass']
+                    ? { [sectionClassAttribute]: attributes['translationSectionClass'] }
+                    : {},
               },
               // Distinguishes adjacent sections that share a tag and classes, such as two divided tbody groups.
               translationSectionIndex: {
                 default: null,
                 parseHTML: element => {
                   const parent = element.parentElement;
-                  const sections = Array.from(parent?.parentElement?.children ?? [])
-                    .filter(child => tableSectionTags.includes(child.tagName));
+                  const sections = Array.from(parent?.parentElement?.children ?? []).filter(child =>
+                    tableSectionTags.includes(child.tagName)
+                  );
                   return parent ? sections.indexOf(parent) : null;
                 },
-                renderHTML: attributes => attributes['translationSectionIndex'] != null
-                  ? { [sectionIndexAttribute]: attributes['translationSectionIndex'] } : {}
-              }
-            }
-          }
+                renderHTML: attributes =>
+                  attributes['translationSectionIndex'] != null
+                    ? { [sectionIndexAttribute]: attributes['translationSectionIndex'] }
+                    : {},
+              },
+            },
+          },
         ];
-      }
-    })
+      },
+    }),
   ];
 }
 
@@ -151,7 +185,10 @@ export function restoreTranslationTableSections(html: string): string {
     let sectionKey: string | undefined;
     rows.forEach((row, index) => {
       // A new row joins the preceding section, except that a row after the last header row starts the body.
-      const previous = explicit.slice(0, index + 1).reverse().find((value): value is Section => value !== null);
+      const previous = explicit
+        .slice(0, index + 1)
+        .reverse()
+        .find((value): value is Section => value !== null);
       const next = explicit.slice(index).find((value): value is Section => value !== null);
       const startsBody = previous?.tag === 'thead' && next !== undefined && next.tag !== 'thead';
       const { tag: sectionTag, classes, key } = (!previous || startsBody ? next : previous)!;
@@ -166,25 +203,32 @@ export function restoreTranslationTableSections(html: string): string {
       }
       section.appendChild(row);
     });
-    Array.from(table.children).filter(element =>
-      tableSectionTags.includes(element.tagName) && !element.children.length
-    ).forEach(element => element.remove());
+    Array.from(table.children)
+      .filter(element => tableSectionTags.includes(element.tagName) && !element.children.length)
+      .forEach(element => element.remove());
   });
   return document.body.innerHTML;
 }
 
 /** Keep Angular's HTML sanitisation; never turn a translation into trusted HTML. */
-export function sanitizeTranslationEditorHtml(html: string, sanitizer: DomSanitizer, policy: TranslationHtmlClasses): string {
+export function sanitizeTranslationEditorHtml(
+  html: string,
+  sanitizer: DomSanitizer,
+  policy: TranslationHtmlClasses
+): string {
   // Editor source comes from DOM-bound inputs. Sanitize it before application-owned DOM
   // parsing or mutation; retain only colwidth metadata for the numeric conversion below.
   const source = DOMPurify.sanitize(html, {
     ...translationHtmlSanitizerConfig,
     ALLOWED_ATTR: [...translationHtmlAttributes, 'colwidth'],
-    RETURN_DOM: true
+    RETURN_DOM: true,
   });
   if (!(source instanceof HTMLElement)) throw new Error('HTML sanitization did not return an element');
   normalizeTranslationTableWidths(source);
-  const document = new DOMParser().parseFromString(sanitizer.sanitize(SecurityContext.HTML, source.innerHTML) ?? '', 'text/html');
+  const document = new DOMParser().parseFromString(
+    sanitizer.sanitize(SecurityContext.HTML, source.innerHTML) ?? '',
+    'text/html'
+  );
   document.body.querySelectorAll('*').forEach(element => {
     if (!translationHtmlTags.includes(element.tagName.toLowerCase())) {
       element.replaceWith(...Array.from(element.childNodes));

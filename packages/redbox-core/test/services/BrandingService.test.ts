@@ -1,29 +1,37 @@
-import {createSinonStubLogger} from "../logger.test";
+import { createRequire } from 'node:module';
+import { pageLocals } from '../../src/pages/locals.js';
+import { brandingExportedMethods } from '../../src/branding/Branding.js';
+import { brandingInput } from '../helpers/brandingInputs.js';
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { createSinonStubLogger } from '../logger.test.js';
+
+const require = createRequire(import.meta.url);
 
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
+import { stubCacheEntryRepository } from '../helpers/cacheRepository.js';
 import { of } from 'rxjs';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { createDomainFixture } from './testHelper.js';
 
 describe('BrandingService', function () {
-  let mockSails: any;
+  let fixture: any;
   let mockBrandingConfig: any;
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    fixture = createDomainFixture({
       config: {
         appPath: '/app',
         http: { rootContext: '' },
         appUrl: 'http://localhost:1500',
         auth: {
           defaultBrand: 'default',
-          defaultPortal: 'portal'
+          defaultPortal: 'portal',
         },
         branding: {
           variableAllowList: ['primary', 'secondary'],
-          previewTtlSeconds: 300
-        }
+          previewTtlSeconds: 300,
+        },
       },
       log: createSinonStubLogger(sinon),
     });
@@ -32,31 +40,20 @@ describe('BrandingService', function () {
       findOne: sinon.stub(),
       find: sinon.stub(),
       create: sinon.stub(),
-      update: sinon.stub()
+      update: sinon.stub(),
     };
 
-    setupServiceTestGlobals(mockSails);
-    (global as any).BrandingConfig = mockBrandingConfig;
-    (global as any).BrandingConfigHistory = {
-      create: sinon.stub(),
-      findOne: sinon.stub()
-    };
-    (global as any).CacheEntry = {
+    repositoryFixtures.BrandingConfig = mockBrandingConfig;
+    repositoryFixtures.BrandingConfigHistory = {
       create: sinon.stub(),
       findOne: sinon.stub(),
-      destroy: sinon.stub()
     };
-    (global as any).ContrastService = {
-      validate: sinon.stub().resolves({ violations: [] })
-    };
+    stubCacheEntryRepository();
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).BrandingConfig;
-    delete (global as any).BrandingConfigHistory;
-    delete (global as any).CacheEntry;
-    delete (global as any).ContrastService;
+    delete repositoryFixtures.BrandingConfig;
+    delete repositoryFixtures.BrandingConfigHistory;
     sinon.restore();
   });
 
@@ -65,7 +62,7 @@ describe('BrandingService', function () {
       // Create service without importing (avoids constructor side effects)
       const mockBrandings = [
         { name: 'other', id: '1' },
-        { name: 'default', id: '2' }
+        { name: 'default', id: '2' },
       ];
 
       // Use a simple object that mimics the service
@@ -74,7 +71,7 @@ describe('BrandingService', function () {
         dBrand: { name: 'default' },
         getDefault: function () {
           return (this as any).brandings.find((o: any) => o.name === this.dBrand.name);
-        }
+        },
       };
 
       const result = mockService.getDefault();
@@ -88,7 +85,7 @@ describe('BrandingService', function () {
         dBrand: { name: 'default' },
         getDefault: function () {
           return (this as any).brandings.find((o: any) => o.name === this.dBrand.name);
-        }
+        },
       };
 
       const result = mockService.getDefault();
@@ -100,11 +97,11 @@ describe('BrandingService', function () {
   describe('getBrand', function () {
     it('should return branding by name', function () {
       const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
+      const brandingService = new Services.Branding(brandingInput(fixture));
 
       brandingService.brandings = [
         { name: 'mybrand', id: '1' },
-        { name: 'default', id: '2' }
+        { name: 'default', id: '2' },
       ];
 
       const result = brandingService.getBrand('mybrand');
@@ -114,7 +111,7 @@ describe('BrandingService', function () {
 
     it('should return undefined for non-existent brand', function () {
       const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
+      const brandingService = new Services.Branding(brandingInput(fixture));
       brandingService.brandings = [];
 
       const result = brandingService.getBrand('nonexistent');
@@ -126,11 +123,11 @@ describe('BrandingService', function () {
   describe('getBrandById', function () {
     it('should return branding by id', function () {
       const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
+      const brandingService = new Services.Branding(brandingInput(fixture));
 
       brandingService.brandings = [
         { name: 'mybrand', id: '123' },
-        { name: 'default', id: '456' }
+        { name: 'default', id: '456' },
       ];
 
       const result = brandingService.getBrandById('123');
@@ -142,7 +139,7 @@ describe('BrandingService', function () {
   describe('getAvailable', function () {
     it('should return list of available branding names', function () {
       const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
+      const brandingService = new Services.Branding(brandingInput(fixture));
 
       brandingService.availableBrandings = ['default', 'mybrand'];
 
@@ -152,228 +149,60 @@ describe('BrandingService', function () {
     });
   });
 
-  describe('getBrandAndPortalPath', function () {
-    it('should return path without root context', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
+  describe('explicit page context after HTTP extraction', () => {
+    const locals = (
+      root = '',
+      brand = 'mybrand',
+      portal = 'myportal',
+      faviconUrl = '/mybrand/myportal/images/favicon'
+    ) =>
+      pageLocals(
+        {
+          root,
+          origin: 'http://localhost:1500',
+          brand: { name: brand },
+          portal,
+          typeface: null,
+          faviconUrl,
+          settings: {},
+          config: {},
+          t: key => key,
+          param: () => undefined,
+          bundleHash: () => '',
+          hasRole: () => false,
+        },
+        {}
+      ).page;
 
-      // Set up mock brandings for the service to work
-      brandingService.availableBrandings = ['default'];
-      brandingService.brandings = [{ name: 'default' }];
-
-      const req = {
-        params: { branding: 'mybrand', portal: 'myportal' },
-        body: {},
-        session: {}
-      };
-
-      const result = brandingService.getBrandAndPortalPath(req);
-
-      expect(result).to.equal('/mybrand/myportal');
+    it('returns the brand and portal path without a root context', () => {
+      expect(locals().base).to.equal('/mybrand/myportal');
     });
-
-    it('should return path with root context when configured', function () {
-      mockSails.config.http.rootContext = 'redbox';
-
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const req = {
-        params: { branding: 'mybrand', portal: 'myportal' },
-        body: {},
-        session: {}
-      };
-
-      const result = brandingService.getBrandAndPortalPath(req);
-
-      expect(result).to.equal('/redbox/mybrand/myportal');
+    it('returns the brand and portal path with an explicit root context', () => {
+      expect(locals('/redbox').base).to.equal('/redbox/mybrand/myportal');
     });
-  });
-
-  describe('getFaviconUrl', function () {
-    it('should return a stable URL so the favicon endpoint can revalidate its ETag', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-      brandingService.brandings = [{
-        name: 'mybrand',
-        favicon: { sha256: 'favicon-hash' }
-      }];
-
-      const req = {
-        params: { branding: 'mybrand', portal: 'myportal' },
-        body: {},
-        session: {}
-      };
-
-      expect(brandingService.getFaviconUrl(req))
-        .to.equal('/mybrand/myportal/images/favicon');
+    it('retains the stable favicon URL for conditional revalidation', () => {
+      expect(locals().faviconUrl).to.equal('/mybrand/myportal/images/favicon');
     });
-
-    it('should use the unversioned URL when no custom favicon is configured', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-      brandingService.brandings = [{ name: 'mybrand' }];
-
-      const req = {
-        params: { branding: 'mybrand', portal: 'myportal' },
-        body: {},
-        session: {}
-      };
-
-      expect(brandingService.getFaviconUrl(req))
-        .to.equal('/mybrand/myportal/images/favicon');
+    it('retains the unversioned favicon URL with default typography', () => {
+      const page = locals();
+      expect(page.typeface).to.equal(null);
+      expect(page.faviconUrl).to.equal('/mybrand/myportal/images/favicon');
     });
-  });
-
-  describe('getBrandNameFromReq', function () {
-    it('should get branding from params', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const req = {
-        params: { branding: 'mybrand' },
-        body: {},
-        session: {}
-      };
-
-      const result = brandingService.getBrandNameFromReq(req);
-
-      expect(result).to.equal('mybrand');
+    it('retains the explicit origin alongside the canonical page base', () => {
+      const page = locals();
+      expect(page.origin + page.base).to.equal('http://localhost:1500/mybrand/myportal');
     });
-
-    it('should fallback to body when params is empty', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const req = {
-        params: {},
-        body: { branding: 'frombody' },
-        session: {}
-      };
-
-      const result = brandingService.getBrandNameFromReq(req);
-
-      expect(result).to.equal('frombody');
+    it('retains an empty explicit root context', () => {
+      expect(locals().root).to.equal('');
     });
-
-    it('should fallback to session when body is empty', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const req = {
-        params: {},
-        body: {},
-        session: { branding: 'fromsession' }
-      };
-
-      const result = brandingService.getBrandNameFromReq(req);
-
-      expect(result).to.equal('fromsession');
+    it('retains the normalized explicit root context', () => {
+      expect(locals('/redbox').root).to.equal('/redbox');
     });
-
-    it('should use default brand when all sources are empty', function () {
+    it('declares callable neutral domain methods without generated service exports', () => {
       const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const req = {
-        params: {},
-        body: {},
-        session: {}
-      };
-
-      const result = brandingService.getBrandNameFromReq(req);
-
-      expect(result).to.equal('default');
-    });
-  });
-
-  describe('getPortalFromReq', function () {
-    it('should get portal from params', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const req = {
-        params: { portal: 'myportal' },
-        body: {},
-        session: {}
-      };
-
-      const result = brandingService.getPortalFromReq(req);
-
-      expect(result).to.equal('myportal');
-    });
-
-    it('should use default portal when all sources are empty', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const req = {
-        params: {},
-        body: {},
-        session: {}
-      };
-
-      const result = brandingService.getPortalFromReq(req);
-
-      expect(result).to.equal('portal');
-    });
-  });
-
-  describe('getFullPath', function () {
-    it('should return full URL with branding and portal', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const req = {
-        params: { branding: 'mybrand', portal: 'myportal' },
-        body: {},
-        session: {}
-      };
-
-      const result = brandingService.getFullPath(req);
-
-      expect(result).to.equal('http://localhost:1500/mybrand/myportal');
-    });
-  });
-
-  describe('getRootContext', function () {
-    it('should return empty string when no root context configured', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const result = brandingService.getRootContext();
-
-      expect(result).to.equal('');
-    });
-
-    it('should return root context with leading slash', function () {
-      mockSails.config.http.rootContext = 'redbox';
-
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-
-      const result = brandingService.getRootContext();
-
-      expect(result).to.equal('/redbox');
-    });
-  });
-
-  describe('exports', function () {
-    it('should export all public methods', function () {
-      const { Services } = require('../../src/services/BrandingService');
-      const brandingService = new Services.Branding();
-      const exported = brandingService.exports();
-
-      expect(exported).to.have.property('bootstrap');
-      expect(exported).to.have.property('loadAvailableBrands');
-      expect(exported).to.have.property('getDefault');
-      expect(exported).to.have.property('getBrand');
-      expect(exported).to.have.property('getAvailable');
-      expect(exported).to.have.property('getBrandAndPortalPath');
-      expect(exported).to.have.property('getFaviconUrl');
-      expect(exported).to.have.property('getBrandNameFromReq');
-      expect(exported).to.have.property('getBrandFromReq');
-      expect(exported).to.have.property('getPortalFromReq');
+      const service = new Services.Branding(brandingInput(fixture));
+      for (const method of brandingExportedMethods) expect(service[method], method).to.be.a('function');
+      expect(service.exports).to.equal(undefined);
     });
   });
 });

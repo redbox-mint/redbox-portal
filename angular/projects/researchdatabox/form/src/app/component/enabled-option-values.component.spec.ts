@@ -50,17 +50,13 @@ describe('enabledOptionValues', () => {
       };
       const { fixture } = await createFormAndWaitForReady(config, { editMode: true });
       const component = fixture.debugElement.query(By.directive(componentType)).componentInstance as
-        | CheckboxInputComponent
-        | RadioInputComponent
-        | DropdownInputComponent;
+        CheckboxInputComponent | RadioInputComponent | DropdownInputComponent;
       const disabled = () =>
         Array.from(
-          (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement | HTMLOptionElement>(
-            selector,
-          ),
+          (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLInputElement | HTMLOptionElement>(selector)
         )
-          .filter((el) => el.value !== '')
-          .map((el) => el.disabled);
+          .filter(el => el.value !== '')
+          .map(el => el.disabled);
       expect(disabled()).toEqual([true, false, true]);
       component.setProperty('enabledOptionValues', []);
       fixture.detectChanges();

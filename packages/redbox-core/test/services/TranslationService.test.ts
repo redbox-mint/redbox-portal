@@ -1,18 +1,24 @@
-import {createSinonStubLogger} from "../logger.test";
+import { createRequire } from 'node:module';
+import { configurationFixtures } from '../helpers/serviceRepositories.js';
+const require = createRequire(import.meta.url);
+
+const collaborators: any = {};
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { createSinonStubLogger } from '../logger.test.js';
 
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper.js';
 
 describe('TranslationService', function () {
-  let mockSails: any;
+  let fixture: any;
   let TranslationService: any;
   let mockI18nBundle: any;
   let mockI18nextInstance: any;
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    fixture = createDomainFixture({
       config: {
         appPath: '/app',
         i18n: {
@@ -21,17 +27,17 @@ describe('TranslationService', function () {
               fallbackLng: ['en'],
               supportedLngs: ['en', 'de', 'fr'],
               ns: ['translation'],
-              defaultNS: 'translation'
-            }
-          }
-        }
+              defaultNS: 'translation',
+            },
+          },
+        },
       },
       log: createSinonStubLogger(sinon),
     });
 
     mockI18nBundle = {
       findOne: sinon.stub().resolves(null),
-      find: sinon.stub().resolves([])
+      find: sinon.stub().resolves([]),
     };
 
     mockI18nextInstance = {
@@ -41,17 +47,17 @@ describe('TranslationService', function () {
       languages: ['en'],
       options: {
         supportedLngs: ['en'],
-        preload: ['en']
-      }
+        preload: ['en'],
+      },
     };
 
-    setupServiceTestGlobals(mockSails);
-    (global as any).I18nBundle = mockI18nBundle;
-    (global as any).BrandingService = {
+    installRepositoryFixtures();
+    repositoryFixtures.I18nBundle = mockI18nBundle;
+    collaborators.BrandingService = {
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrandNameFromReq: sinon.stub().returns('default'),
-      getAvailable: sinon.stub().returns(['default'])
+      getAvailable: sinon.stub().returns(['default']),
     };
 
     // Mock i18next module
@@ -63,13 +69,20 @@ describe('TranslationService', function () {
 
     // Import after mocks are set up
     const { Services } = require('../../src/services/TranslationService');
-    TranslationService = new Services.Translation();
+    TranslationService = new Services.Translation({
+      repository: configurationFixtures(),
+      log: fixture.log,
+      config: fixture.config,
+      getBrand: (name: string) => collaborators.BrandingService.getBrand(name),
+      getBrandById: (id: string) => collaborators.BrandingService.getBrandById(id),
+      availableBrands: () => collaborators.BrandingService.getAvailable(),
+    });
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).I18nBundle;
-    delete (global as any).BrandingService;
+    restoreRepositoryFixtures();
+    delete repositoryFixtures.I18nBundle;
+    delete collaborators.BrandingService;
     const i18next = require('i18next');
     if (i18next.createInstance.restore) {
       i18next.createInstance.restore();
@@ -83,19 +96,19 @@ describe('TranslationService', function () {
       TranslationService.i18nextInstances = {};
 
       const branding = { id: 'brand-new', name: 'new' };
-      (global as any).BrandingService.getBrand.returns(branding);
-      (global as any).BrandingService.getBrandNameFromReq.returns('new');
+      collaborators.BrandingService.getBrand.returns(branding);
+      collaborators.BrandingService.getBrandNameFromReq.returns('new');
 
       const req = {
         param: sinon.stub().returns(null),
         session: {},
         options: { locals: {} },
-        params: { branding: 'new' }
+        params: { branding: 'new' },
       };
       const res = { cookie: sinon.stub() };
       const next = sinon.stub();
 
-      await TranslationService.handle(req, res, next);
+      await TranslationService.getI18nextForBranding(branding);
 
       expect(mockI18nextInstance.init.called).to.be.true;
     });
@@ -127,7 +140,7 @@ describe('TranslationService', function () {
       // First, set up an instance
       TranslationService.i18nextInstances = {
         'brand-1': { mock: 'instance1' },
-        'brand-2': { mock: 'instance2' }
+        'brand-2': { mock: 'instance2' },
       };
 
       await TranslationService.clearInstances('brand-1');
@@ -139,7 +152,7 @@ describe('TranslationService', function () {
     it('should clear all instances when no branding specified', async function () {
       TranslationService.i18nextInstances = {
         'brand-1': { mock: 'instance1' },
-        'brand-2': { mock: 'instance2' }
+        'brand-2': { mock: 'instance2' },
       };
 
       await TranslationService.clearInstances();
@@ -160,7 +173,7 @@ describe('TranslationService', function () {
       mockI18nBundle.find.resolves([
         { locale: 'en' },
         { locale: 'de' },
-        { locale: 'es' } // Additional language from DB
+        { locale: 'es' }, // Additional language from DB
       ]);
 
       const result = await TranslationService.getAvailableLanguagesForBranding(branding);
@@ -174,11 +187,7 @@ describe('TranslationService', function () {
 
     it('should sort languages alphabetically', async function () {
       const branding = { id: 'brand-1', name: 'default' };
-      mockI18nBundle.find.resolves([
-        { locale: 'fr' },
-        { locale: 'de' },
-        { locale: 'en' }
-      ]);
+      mockI18nBundle.find.resolves([{ locale: 'fr' }, { locale: 'de' }, { locale: 'en' }]);
 
       const result = await TranslationService.getAvailableLanguagesForBranding(branding);
 
@@ -188,93 +197,17 @@ describe('TranslationService', function () {
 
     it('should handle DB errors gracefully', async function () {
       const branding = { id: 'brand-1', name: 'default' };
-      mockI18nBundle.find.rejects(new Error('DB error'));
+      mockI18nBundle.find.rejects(new Error('private-translation-provider-secret'));
 
       const result = await TranslationService.getAvailableLanguagesForBranding(branding);
 
       // Should still return configured languages
       expect(result).to.be.an('array');
       expect(result.length).to.be.greaterThan(0);
-    });
-  });
-
-  describe('handle', function () {
-    it('should set language in session and locals', async function () {
-      const req = {
-        param: sinon.stub().returns(null),
-        session: {},
-        options: { locals: {} },
-        params: { branding: 'default' }
-      };
-      const res = {
-        cookie: sinon.stub()
-      };
-      const next = sinon.stub();
-
-      // Set up a mock i18next instance
-      TranslationService.i18nextInstances = {
-        'brand-1': {
-          getFixedT: sinon.stub().returns((key: string) => key)
-        }
-      };
-
-      await TranslationService.handle(req, res, next);
-
-      expect(req.session).to.have.property('lang');
-      expect(req.options.locals).to.have.property('lang');
-      expect(res.cookie.calledWith('lng')).to.be.true;
-      expect(next.calledOnce).to.be.true;
-    });
-
-    it('should use session language when param not provided', async function () {
-      const req: any = {
-        param: sinon.stub().returns(null),
-        session: { lang: 'de' },
-        options: { locals: {} },
-        params: { branding: 'default' }
-      };
-      const res = {
-        cookie: sinon.stub()
-      };
-      const next = sinon.stub();
-
-      TranslationService.i18nextInstances = {
-        'brand-1': {
-          getFixedT: sinon.stub().returns((key: string) => key)
-        }
-      };
-
-      const originalT = TranslationService.t;
-      const originalTInter = TranslationService.tInter;
-      await TranslationService.handle(req, res, next);
-
-      expect(req.options.locals.TranslationService).not.to.equal(TranslationService);
-      expect(TranslationService.t).to.equal(originalT);
-      expect(TranslationService.tInter).to.equal(originalTInter);
-      expect(req.session.lang).to.equal('de');
-    });
-
-    it('should fall back to default for unsupported language', async function () {
-      const req: any = {
-        param: sinon.stub().returns('xx'), // Unsupported language
-        session: {},
-        options: { locals: {} },
-        params: { branding: 'default' }
-      };
-      const res = {
-        cookie: sinon.stub()
-      };
-      const next = sinon.stub();
-
-      TranslationService.i18nextInstances = {
-        'brand-1': {
-          getFixedT: sinon.stub().returns((key: string) => key)
-        }
-      };
-
-      await TranslationService.handle(req, res, next);
-
-      expect(req.session.lang).to.equal('en'); // Default language
+      const calls = ['warn', 'debug', 'verbose'].flatMap(level => fixture.log[level].getCalls());
+      expect(
+        calls.some(call => call.args.some((arg: any) => String(arg).includes('private-translation-provider-secret')))
+      ).to.equal(false);
     });
   });
 
@@ -283,13 +216,11 @@ describe('TranslationService', function () {
       const clearStub = sinon.stub(TranslationService, 'clearInstances').resolves();
       TranslationService.i18nextInstances = { 'brand-1': { mock: true } };
 
-      (global as any).BrandingService.getBrand.returns(undefined);
-      const rebuild = sinon.stub(TranslationService, 'getI18nextForBranding').resolves(mockI18nextInstance);
       await TranslationService.reloadResources('brand-1');
 
       expect(clearStub.calledWith('brand-1')).to.be.true;
-      expect(rebuild.calledOnceWithExactly({ id: 'brand-1', name: 'default' })).to.be.true;
-      rebuild.restore();
+      expect(collaborators.BrandingService.getBrandById.calledOnceWithExactly('brand-1')).to.be.true;
+      expect(collaborators.BrandingService.getBrand.called).to.be.false;
 
       clearStub.restore();
     });
@@ -298,7 +229,7 @@ describe('TranslationService', function () {
       const clearStub = sinon.stub(TranslationService, 'clearInstances').resolves();
       TranslationService.i18nextInstances = {
         'brand-1': { mock: true },
-        'brand-2': { mock: true }
+        'brand-2': { mock: true },
       };
 
       await TranslationService.reloadResources();

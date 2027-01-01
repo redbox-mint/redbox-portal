@@ -4,9 +4,9 @@ import {
   JSON_SCHEMA_DRAFT_2020_12,
   RecordJsonSchemaRendererError,
   renderRecordJsonSchema,
-} from '../../../src/record-contract/json-schema-renderer';
-import { recordContractPointer } from '../../../src/record-contract/json-pointer';
-import type { ContractNode, RecordContract, RecordContractPublicContext } from '../../../src/record-contract/types';
+} from '../../../src/record-contract/json-schema-renderer.js';
+import { recordContractPointer } from '../../../src/record-contract/json-pointer.js';
+import type { ContractNode, RecordContract, RecordContractPublicContext } from '../../../src/record-contract/types.js';
 
 const context: RecordContractPublicContext = {
   brand: 'default',

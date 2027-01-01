@@ -1,7 +1,7 @@
 meta {
   name: AI Generation 2 - Create source activity
   type: http
-  seq: 61
+  seq: 63
 }
 
 post {
@@ -37,6 +37,7 @@ body:json {
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
+  await bruHelper.csrf({bru, req});
 }
 
 tests {

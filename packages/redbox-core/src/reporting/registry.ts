@@ -1,20 +1,20 @@
 import { z } from 'zod';
 import { DateTime } from 'luxon';
-import { validReportingOperations } from './catalogue';
-import { fieldTokens, isMetadataField, isReportingFieldPath, reportingTokensSchema, viewPath } from './field-path';
-import type { VisibilityByPath } from './visibility';
-import type { CatalogueVariant } from '../record-catalogue/types';
-import { reportingLimitsSchema, type ReportingConfig } from '../config/reporting.config';
-import type { RecordTypeConfig } from '../config/recordtype.config';
-import { assertReportingPrincipal, recordRoleNames } from './authorization';
-import { reportingIdSchema, reportingQuerySchema, type ReportingQuery, type ReportingFilter } from './query';
+import { validReportingOperations } from './catalogue.js';
+import { fieldTokens, isMetadataField, isReportingFieldPath, reportingTokensSchema, viewPath } from './field-path.js';
+import type { VisibilityByPath } from './visibility.js';
+import type { CatalogueVariant } from '../record-catalogue/types.js';
+import { reportingLimitsSchema, type ReportingConfig } from '../config/reporting.config.js';
+import type { RecordTypeConfig } from '../config/recordtype.config.js';
+import { assertReportingPrincipal, recordRoleNames } from './authorization.js';
+import { reportingIdSchema, reportingQuerySchema, type ReportingQuery, type ReportingFilter } from './query.js';
 import {
   ReportingError,
   type ReportingFieldDefinition,
   type ReportingPrincipal,
   type ReportingLimits,
   type RecordTypeReportingConfig,
-} from './types';
+} from './types.js';
 
 const label = z.string().min(1).max(200);
 const description = z.string().max(1000);
@@ -219,6 +219,11 @@ export function validateReportingQuery(input: unknown, registry: ReportingRegist
     'pagination' in query &&
     query.pagination &&
     ((query.pagination.limit ?? 0) > registry.limits.maxPageSize || query.pagination.offset > registry.limits.maxOffset)
+  )
+    throw new ReportingError('LIMIT_EXCEEDED');
+  if (
+    (query.operation === 'group' || query.operation === 'time_series') &&
+    (query.pagination?.limit ?? 0) > registry.limits.maxGroups
   )
     throw new ReportingError('LIMIT_EXCEEDED');
   if (query.operation === 'group') {

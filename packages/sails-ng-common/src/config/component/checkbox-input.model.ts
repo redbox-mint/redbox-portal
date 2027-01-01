@@ -1,109 +1,123 @@
-import { FieldModelConfig, FieldModelDefinition } from "../field-model.model";
-import { FormComponentDefinition } from "../form-component.model";
-import { FormConfigVisitorOutline } from "../visitor/base.outline";
+import { FieldModelConfig, FieldModelDefinition } from '../field-model.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
-    FieldComponentConfigKind,
-    FieldComponentDefinitionKind,
-    FieldModelConfigKind,
-    FieldModelDefinitionKind, FormComponentDefinitionKind
-} from "../shared.outline";
-import { FieldComponentConfig, FieldComponentDefinition } from "../field-component.model";
-import { AvailableFieldLayoutDefinitionOutlines } from "../dictionary.outline";
-import type { HistoricalVocabMode } from "./dropdown-input.outline";
+  FieldComponentConfigKind,
+  FieldComponentDefinitionKind,
+  FieldModelConfigKind,
+  FieldModelDefinitionKind,
+  FormComponentDefinitionKind,
+} from '../shared.outline.js';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
+import type { HistoricalVocabMode } from './dropdown-input.outline.js';
 import {
-    CheckboxInputComponentName,
-    CheckboxInputFieldComponentConfigOutline,
-    CheckboxInputFieldComponentDefinitionOutline, CheckboxInputFieldModelConfigOutline,
-    CheckboxInputFieldModelDefinitionOutline,
-    CheckboxInputFormComponentDefinitionOutline, CheckboxInputModelName, CheckboxInputModelValueType,
-    CheckboxOption
-} from "./checkbox-input.outline";
+  CheckboxInputComponentName,
+  CheckboxInputFieldComponentConfigOutline,
+  CheckboxInputFieldComponentDefinitionOutline,
+  CheckboxInputFieldModelConfigOutline,
+  CheckboxInputFieldModelDefinitionOutline,
+  CheckboxInputFormComponentDefinitionOutline,
+  CheckboxInputModelName,
+  CheckboxInputModelValueType,
+  CheckboxOption,
+} from './checkbox-input.outline.js';
 
 /* Checkbox Input Component */
 
+export class CheckboxInputFieldComponentConfig
+  extends FieldComponentConfig
+  implements CheckboxInputFieldComponentConfigOutline
+{
+  placeholder?: string;
+  options: CheckboxOption[] = [];
+  multipleValues?: boolean;
+  booleanMode?: boolean;
+  vocabRef?: string;
+  inlineVocab?: boolean;
+  /** When set, options whose value is not listed are disabled. */
+  enabledOptionValues?: string[] | null;
+  historicalVocabMode?: HistoricalVocabMode;
 
-export class CheckboxInputFieldComponentConfig extends FieldComponentConfig implements CheckboxInputFieldComponentConfigOutline {
-    placeholder?: string;
-    options: CheckboxOption[] = [];
-    multipleValues?: boolean;
-    booleanMode?: boolean;
-    vocabRef?: string;
-    inlineVocab?: boolean;
-    /** When set, options whose value is not listed are disabled. */
-    enabledOptionValues?: string[] | null;
-    historicalVocabMode?: HistoricalVocabMode;
-
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 }
 
+export class CheckboxInputFieldComponentDefinition
+  extends FieldComponentDefinition
+  implements CheckboxInputFieldComponentDefinitionOutline
+{
+  class = CheckboxInputComponentName;
+  config?: CheckboxInputFieldComponentConfigOutline;
 
-export class CheckboxInputFieldComponentDefinition extends FieldComponentDefinition implements CheckboxInputFieldComponentDefinitionOutline {
-    class = CheckboxInputComponentName;
-    config?: CheckboxInputFieldComponentConfigOutline;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitCheckboxInputFieldComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitCheckboxInputFieldComponentDefinition(this);
+  }
 }
-
 
 /* Checkbox Input Model */
 
-
-export class CheckboxInputFieldModelConfig extends FieldModelConfig<CheckboxInputModelValueType> implements CheckboxInputFieldModelConfigOutline {
-    constructor() {
-        super();
-    }
+export class CheckboxInputFieldModelConfig
+  extends FieldModelConfig<CheckboxInputModelValueType>
+  implements CheckboxInputFieldModelConfigOutline
+{
+  constructor() {
+    super();
+  }
 }
 
+export class CheckboxInputFieldModelDefinition
+  extends FieldModelDefinition<CheckboxInputModelValueType>
+  implements CheckboxInputFieldModelDefinitionOutline
+{
+  class = CheckboxInputModelName;
+  config?: CheckboxInputFieldModelConfigOutline;
 
-export class CheckboxInputFieldModelDefinition extends FieldModelDefinition<CheckboxInputModelValueType> implements CheckboxInputFieldModelDefinitionOutline {
-    class = CheckboxInputModelName;
-    config?: CheckboxInputFieldModelConfigOutline;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitCheckboxInputFieldModelDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitCheckboxInputFieldModelDefinition(this);
+  }
 }
 
 /* Checkbox Input Form Component */
 
-export class CheckboxInputFormComponentDefinition extends FormComponentDefinition implements CheckboxInputFormComponentDefinitionOutline {
-    public component!: CheckboxInputFieldComponentDefinitionOutline;
-    public model?: CheckboxInputFieldModelDefinitionOutline;
-    public layout?: AvailableFieldLayoutDefinitionOutlines;
+export class CheckboxInputFormComponentDefinition
+  extends FormComponentDefinition
+  implements CheckboxInputFormComponentDefinitionOutline
+{
+  public component!: CheckboxInputFieldComponentDefinitionOutline;
+  public model?: CheckboxInputFieldModelDefinitionOutline;
+  public layout?: AvailableFieldLayoutDefinitionOutlines;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitCheckboxInputFormComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitCheckboxInputFormComponentDefinition(this);
+  }
 }
 
 export const CheckboxInputMap = [
-    { kind: FieldComponentConfigKind, def: CheckboxInputFieldComponentConfig },
-    { kind: FieldComponentDefinitionKind, def: CheckboxInputFieldComponentDefinition, class: CheckboxInputComponentName },
-    { kind: FieldModelConfigKind, def: CheckboxInputFieldModelConfig },
-    { kind: FieldModelDefinitionKind, def: CheckboxInputFieldModelDefinition, class: CheckboxInputModelName },
-    { kind: FormComponentDefinitionKind, def: CheckboxInputFormComponentDefinition, class: CheckboxInputComponentName },
+  { kind: FieldComponentConfigKind, def: CheckboxInputFieldComponentConfig },
+  { kind: FieldComponentDefinitionKind, def: CheckboxInputFieldComponentDefinition, class: CheckboxInputComponentName },
+  { kind: FieldModelConfigKind, def: CheckboxInputFieldModelConfig },
+  { kind: FieldModelDefinitionKind, def: CheckboxInputFieldModelDefinition, class: CheckboxInputModelName },
+  { kind: FormComponentDefinitionKind, def: CheckboxInputFormComponentDefinition, class: CheckboxInputComponentName },
 ];
 export const CheckboxInputDefaults = {
-    [FormComponentDefinitionKind]: {
-        [CheckboxInputComponentName]: {
-            [FieldComponentDefinitionKind]: CheckboxInputComponentName,
-            [FieldModelDefinitionKind]: CheckboxInputModelName,
-        }
-    }
+  [FormComponentDefinitionKind]: {
+    [CheckboxInputComponentName]: {
+      [FieldComponentDefinitionKind]: CheckboxInputComponentName,
+      [FieldModelDefinitionKind]: CheckboxInputModelName,
+    },
+  },
 };

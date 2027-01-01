@@ -1,4 +1,4 @@
-import { applyMetadataReadConfiguration, compileMetadataReadShape, retainReadPrivacy } from './read-authoring';
+import { applyMetadataReadConfiguration, compileMetadataReadShape, retainReadPrivacy } from './read-authoring.js';
 import type {
   AvailableFormComponentDefinitionFrames,
   FormComponentDefinitionFrame,
@@ -10,12 +10,12 @@ import type {
 } from '@researchdatabox/sails-ng-common';
 import { FormOverride, nothingLogger, effectiveReusableComponents } from '@researchdatabox/sails-ng-common';
 import { performance } from 'perf_hooks';
-import { compileRelatedDisplayContract } from '../related-records/display-descriptors';
-import { hasWriteOnlyFields, mergeReadNodes } from './read-visibility';
+import { compileRelatedDisplayContract } from '../related-records/display-descriptors.js';
+import { hasWriteOnlyFields, mergeReadNodes } from './read-visibility.js';
 
-import type { RecordSchemaLimitsConfig } from '../config/recordSchema.config';
-import { RECORD_SCHEMA_PROBLEM_CODES } from './codes';
-import { freezeDeep } from './deep-freeze';
+import type { RecordSchemaLimitsConfig } from '../config/recordSchema.config.js';
+import { RECORD_SCHEMA_PROBLEM_CODES } from './codes.js';
+import { freezeDeep } from './deep-freeze.js';
 import type {
   ContractCondition,
   ContractNode,
@@ -28,20 +28,20 @@ import type {
   RecordContractPointer,
   RecordContractPublicContext,
   RecordContractValidationSummary,
-} from './types';
+} from './types.js';
 import type {
   RecordContractComponentContribution,
   RecordContractContributorRegistration,
-} from './contributor-registry';
-import { RecordContractContributorRegistry } from './contributor-registry';
+} from './contributor-registry.js';
+import type { RecordContractContributorRegistry } from './contributor-registry.js';
 import {
   appendRecordContractPointer,
   joinRecordContractPointer,
   recordContractPointer,
   recordContractPointerFromTokens,
-} from './json-pointer';
-import { CORE_RECORD_CONTRACT_COMPONENT_INVENTORY } from './core-contributors';
-import { snapshotRecordContractPublicContext, type RecordContractEffectiveForm } from './record-contract-context';
+} from './json-pointer.js';
+import { CORE_RECORD_CONTRACT_COMPONENT_INVENTORY } from './core-contributors.js';
+import { snapshotRecordContractPublicContext, type RecordContractEffectiveForm } from './record-contract-context.js';
 
 type UnknownRecord = Readonly<Record<string, unknown>>;
 
@@ -358,9 +358,12 @@ function validateContractNode(node: ContractNode, baseDepth: number, maxDepth: n
         ) {
           throw new Error('Object node properties must be a plain object.');
         }
-        if (currentNode.required !== undefined && (!Array.isArray(currentNode.required) ||
+        if (
+          currentNode.required !== undefined &&
+          (!Array.isArray(currentNode.required) ||
             currentNode.required.some(key => typeof key !== 'string' || !Object.hasOwn(currentNode.properties, key)) ||
-            new Set(currentNode.required).size !== currentNode.required.length)) {
+            new Set(currentNode.required).size !== currentNode.required.length)
+        ) {
           throw new Error('Object node required properties must be unique and declared.');
         }
         const children = Object.values(currentNode.properties);
@@ -972,8 +975,8 @@ export class RecordContractCompiler {
   }
 
   private isAvailableInEditMode(component: FormComponentDefinitionFrame): boolean {
-    const allowModes = component.constraints?.allowModes;
-    return !Array.isArray(allowModes) || allowModes.length === 0 || allowModes.includes('edit');
+    const { allowModes, denyModes } = component.constraints ?? {};
+    return !denyModes?.includes('edit') && (!allowModes?.length || allowModes.includes('edit'));
   }
 
   /**

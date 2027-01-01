@@ -1,9 +1,9 @@
-const _ = require("lodash");
+const _ = require('lodash');
 
-const outcomePublic = "Public";
-const outcomeNoClassification = "No classification required";
+const outcomePublic = 'Public';
+const outcomeNoClassification = 'No classification required';
 
-const metaTagNoneNoClassification = "NONE-NO-CLASSIFICATION";
+const metaTagNoneNoClassification = 'NONE-NO-CLASSIFICATION';
 
 // In order from least to most sensitive
 const orderedOutcomes = [outcomeNoClassification, outcomePublic];
@@ -13,15 +13,15 @@ const orderedOutcomes = [outcomeNoClassification, outcomePublic];
 //All text is shown from the language file just leaving the labels here for reference
 const dataClassificationStructure = {
   // Round 1
-  "is-data-sensitive": {
+  'is-data-sensitive': {
     conditions: {},
     answers: [
-      {value: "yes", label: "Yes"},
+      { value: 'yes', label: 'Yes' },
       {
-        value: "no",
-        label: "No",
-        outcome: {classification: outcomeNoClassification, metadataTag: metaTagNoneNoClassification}
-      }
+        value: 'no',
+        label: 'No',
+        outcome: { classification: outcomeNoClassification, metadataTag: metaTagNoneNoClassification },
+      },
     ],
     label: `Is any of your research data sensitive?`,
     help: `Help`,
@@ -29,13 +29,13 @@ const dataClassificationStructure = {
     maxAnswers: 1,
   },
   // Round 2
-  "published-or-public-data": {
+  'published-or-public-data': {
     conditions: {
-      "is-data-sensitive": ["yes"]
+      'is-data-sensitive': ['yes'],
     },
     answers: [
-      {value: "yes", label: "Yes"},
-      {value: "no", label: "No"}
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No' },
     ],
     label: `Are you using published or publicly available data?`,
     help: ``,
@@ -43,13 +43,13 @@ const dataClassificationStructure = {
     maxAnswers: 2,
   },
   // round 3
-  "data-from-or-about-individuals": {
+  'data-from-or-about-individuals': {
     conditions: {
-      "published-or-public-data": ["yes"]
+      'published-or-public-data': ['yes'],
     },
     answers: [
-      {value: "yes", label: "Yes"},
-      {value: "no", label: "No"}
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No' },
     ],
     label: `Does this data contain information from or about individuals?`,
     help: ``,

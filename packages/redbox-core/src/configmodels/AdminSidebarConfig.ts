@@ -1,4 +1,4 @@
-import { AppConfig } from './AppConfig.interface';
+import { AppConfig } from './AppConfig.interface.js';
 
 /**
  * Represents a single item within an admin sidebar section
@@ -52,7 +52,7 @@ export interface AdminSidebarItem {
   requiredRoles?: string[];
 
   /**
-   * Optional feature flag key (evaluated via sails.config.appmode)
+   * Optional feature flag key (evaluated via configuration.appmode)
    * @title Feature Flag
    */
   featureFlag?: string;
@@ -110,7 +110,7 @@ export interface AdminSidebarSection {
   hideWhenAuth?: boolean;
 
   /**
-   * Optional feature flag key (evaluated via sails.config.appmode)
+   * Optional feature flag key (evaluated via configuration.appmode)
    * @title Feature Flag
    */
   featureFlag?: string;
@@ -236,7 +236,9 @@ export const DEFAULT_ADMIN_SIDEBAR_CONFIG: AdminSidebarConfigData = {
   header: { titleKey: 'menu-admin', iconClass: 'fa fa-cog' },
   sections: [
     {
-      id: 'records', titleKey: 'admin-nav-records', defaultExpanded: true,
+      id: 'records',
+      titleKey: 'admin-nav-records',
+      defaultExpanded: true,
       items: [
         { id: 'data-grids', labelKey: 'data-grids-title', href: '/admin/data-grids', requiredRoles: ['Admin'] },
         { id: 'named-query', labelKey: 'admin-nav-named-query', href: '/admin/named-query' },
@@ -244,19 +246,23 @@ export const DEFAULT_ADMIN_SIDEBAR_CONFIG: AdminSidebarConfigData = {
         { id: 'harvest-runs', labelKey: 'admin-nav-harvest-runs', href: '/admin/harvest-runs' },
         { id: 'export', labelKey: 'admin-nav-export', href: '/admin/export' },
         { id: 'deleted', labelKey: 'admin-nav-deleted', href: '/admin/deletedRecords' },
-      ]
+      ],
     },
     {
-      id: 'people', titleKey: 'admin-nav-people', defaultExpanded: true,
+      id: 'people',
+      titleKey: 'admin-nav-people',
+      defaultExpanded: true,
       requiredRoles: ['Admin'],
       items: [
         { id: 'users', labelKey: 'admin-nav-users', href: '/admin/users' },
         { id: 'roles', labelKey: 'admin-nav-roles', href: '/admin/roles' },
         { id: 'domains', labelKey: 'admin-nav-domains', href: '/admin/appconfig/edit/authorizedDomainsEmails' },
-      ]
+      ],
     },
     {
-      id: 'site', titleKey: 'admin-nav-site', defaultExpanded: true,
+      id: 'site',
+      titleKey: 'admin-nav-site',
+      defaultExpanded: true,
       requiredRoles: ['Admin'],
       items: [
         { id: 'system-msg', labelKey: 'admin-nav-system-msg', href: '/admin/appconfig/edit/systemMessage' },
@@ -265,45 +271,89 @@ export const DEFAULT_ADMIN_SIDEBAR_CONFIG: AdminSidebarConfigData = {
         { id: 'homepanels', labelKey: 'admin-nav-homepanels', href: '/admin/appconfig/edit/homePanels' },
         { id: 'adminsidebar', labelKey: 'admin-nav-adminsidebar', href: '/admin/appconfig/edit/adminSidebar' },
         { id: 'siem', labelKey: 'menu-siemconfiguration', href: '/admin/siem' },
+        { id: 'form-config', labelKey: 'menu-form-config', href: '/admin/form-config' },
         { id: 'dashboard-config', labelKey: 'admin-nav-dashboard-config', href: '/admin/dashboard-config' },
         { id: 'branding', labelKey: 'admin-nav-branding', href: '/admin/branding' },
         { id: 'translation', labelKey: 'admin-nav-translation', href: '/admin/translation' },
         { id: 'web-analytics', labelKey: 'admin-nav-web-analytics', href: '/admin/appconfig/edit/webAnalytics' },
-      ]
+      ],
     },
     {
-      id: 'lookups', titleKey: 'admin-nav-lookups', defaultExpanded: true,
+      id: 'lookups',
+      titleKey: 'admin-nav-lookups',
+      defaultExpanded: true,
       requiredRoles: ['Admin'],
       items: [
         { id: 'party', labelKey: 'admin-nav-party', href: '/admin/parties' },
         { id: 'vocabulary', labelKey: 'admin-nav-vocabulary', href: '/admin/vocabulary/manager' },
-        { id: 'figshare-vocabularies', labelKey: 'admin-nav-figshare-vocabularies', href: '/admin/integrations/figshare/vocabularies' },
-      ]
+        {
+          id: 'figshare-vocabularies',
+          labelKey: 'admin-nav-figshare-vocabularies',
+          href: '/admin/integrations/figshare/vocabularies',
+        },
+      ],
     },
     {
-      id: 'integrations', titleKey: 'admin-nav-integrations', defaultExpanded: true,
+      id: 'integrations',
+      titleKey: 'admin-nav-integrations',
+      defaultExpanded: true,
       requiredRoles: ['Admin', 'Librarians'],
       items: [
         { id: 'ai-models', labelKey: 'admin-nav-ai-models', href: '/admin/ai-models', requiredRoles: ['Admin'] },
         { id: 'ai-profiles', labelKey: 'admin-nav-ai-profiles', href: '/admin/ai-profiles', requiredRoles: ['Admin'] },
-        { id: 'mcp-connect', labelKey: 'mcp-connect-title', href: '/admin/mcp', requiredRoles: ['Admin', 'Librarians'] },
-        { id: 'figsharepublishing', labelKey: 'admin-nav-figsharepublishing', requiredRoles: ['Admin'], href: '/admin/appconfig/edit/figsharePublishing' },
-        { id: 'figshare-sync', labelKey: 'admin-nav-figshare-sync', requiredRoles: ['Admin'], href: '/admin/integrations/figshare/sync' },
-        { id: 'onipublishing', labelKey: 'admin-nav-onipublishing', requiredRoles: ['Admin'], href: '/admin/appconfig/edit/oniPublishing' },
-        { id: 'doipublishing', labelKey: 'admin-nav-doipublishing', requiredRoles: ['Admin'], href: '/admin/appconfig/edit/doiPublishing' },
-        { id: 'raidpublishing', labelKey: 'admin-nav-raidpublishing', requiredRoles: ['Admin'], href: '/admin/appconfig/edit/raidPublishing' },
-        { id: 'notifications', labelKey: 'admin-nav-notifications', requiredRoles: ['Admin'], href: '/admin/appconfig/edit/integrationNotification' },
-      ]
+        {
+          id: 'mcp-connect',
+          labelKey: 'mcp-connect-title',
+          href: '/admin/mcp',
+          requiredRoles: ['Admin', 'Librarians'],
+        },
+        {
+          id: 'figsharepublishing',
+          labelKey: 'admin-nav-figsharepublishing',
+          requiredRoles: ['Admin'],
+          href: '/admin/appconfig/edit/figsharePublishing',
+        },
+        {
+          id: 'figshare-sync',
+          labelKey: 'admin-nav-figshare-sync',
+          requiredRoles: ['Admin'],
+          href: '/admin/integrations/figshare/sync',
+        },
+        {
+          id: 'onipublishing',
+          labelKey: 'admin-nav-onipublishing',
+          requiredRoles: ['Admin'],
+          href: '/admin/appconfig/edit/oniPublishing',
+        },
+        {
+          id: 'doipublishing',
+          labelKey: 'admin-nav-doipublishing',
+          requiredRoles: ['Admin'],
+          href: '/admin/appconfig/edit/doiPublishing',
+        },
+        {
+          id: 'raidpublishing',
+          labelKey: 'admin-nav-raidpublishing',
+          requiredRoles: ['Admin'],
+          href: '/admin/appconfig/edit/raidPublishing',
+        },
+        {
+          id: 'notifications',
+          labelKey: 'admin-nav-notifications',
+          requiredRoles: ['Admin'],
+          href: '/admin/appconfig/edit/integrationNotification',
+        },
+      ],
     },
     {
-      id: 'developer', titleKey: 'admin-nav-developer', defaultExpanded: true,
+      id: 'developer',
+      titleKey: 'admin-nav-developer',
+      defaultExpanded: true,
       requiredRoles: ['Admin'],
-      items: [
-        { id: 'api-docs', labelKey: 'admin-nav-api-docs', href: '/admin/api-docs' },
-      ]
+      items: [{ id: 'api-docs', labelKey: 'admin-nav-api-docs', href: '/admin/api-docs' }],
     },
   ],
-  footerLinks: []
+  footerLinks: [],
 };
 
 /**
@@ -320,13 +370,13 @@ export const ADMIN_SIDEBAR_CONFIG_SCHEMA = {
       description: 'Header configuration for the admin sidebar',
       widget: {
         formlyConfig: {
-          type: 'admin-sidebar-editor'
-        }
+          type: 'admin-sidebar-editor',
+        },
       },
       properties: {
         titleKey: { type: 'string', title: 'admin-config-label-title-key', default: 'menu-admin' },
-        iconClass: { type: 'string', title: 'admin-config-label-icon-class', default: 'fa fa-cog' }
-      }
+        iconClass: { type: 'string', title: 'admin-config-label-icon-class', default: 'fa fa-cog' },
+      },
     },
     sections: {
       type: 'array',
@@ -344,27 +394,27 @@ export const ADMIN_SIDEBAR_CONFIG_SCHEMA = {
             type: 'array',
             title: 'admin-config-label-required-roles',
             items: { type: 'string' },
-            default: []
+            default: [],
           },
           featureFlag: { type: 'string', title: 'admin-config-label-feature-flag' },
           items: {
             type: 'array',
             title: 'admin-config-label-items',
             items: { $ref: '#/definitions/sidebarItem' },
-            default: []
-          }
+            default: [],
+          },
         },
-        required: ['id', 'titleKey', 'items']
+        required: ['id', 'titleKey', 'items'],
       },
-      default: []
+      default: [],
     },
     footerLinks: {
       type: 'array',
       title: 'admin-config-label-footer-links',
       description: 'Links displayed at the bottom of the sidebar',
       items: { $ref: '#/definitions/sidebarItem' },
-      default: []
-    }
+      default: [],
+    },
   },
   definitions: {
     sidebarItem: {
@@ -380,13 +430,17 @@ export const ADMIN_SIDEBAR_CONFIG_SCHEMA = {
           type: 'array',
           title: 'admin-config-label-required-roles',
           items: { type: 'string' },
-          default: []
+          default: [],
         },
         featureFlag: { type: 'string', title: 'admin-config-label-feature-flag' },
-        visibleWhenTranslationExists: { type: 'boolean', title: 'admin-config-label-visible-when-translation-exists', default: false }
+        visibleWhenTranslationExists: {
+          type: 'boolean',
+          title: 'admin-config-label-visible-when-translation-exists',
+          default: false,
+        },
       },
-      required: ['labelKey', 'href']
-    }
+      required: ['labelKey', 'href'],
+    },
   },
-  required: ['sections', 'footerLinks']
+  required: ['sections', 'footerLinks'],
 };

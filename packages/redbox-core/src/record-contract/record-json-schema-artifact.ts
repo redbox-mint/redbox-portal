@@ -1,11 +1,13 @@
 import { createHash } from 'crypto';
-import Ajv2020, { type AnySchema, type AnySchemaObject, type ValidateFunction } from 'ajv/dist/2020';
+import ajv2020 = require('ajv/dist/2020');
+import Ajv2020 = ajv2020.Ajv2020;
+import type { AnySchema, AnySchemaObject, ValidateFunction } from 'ajv/dist/2020.js';
 
-import { mapAjvErrorsToRecordSchemaProblems, type RecordSchemaValidationProblem } from './ajv-error-mapper';
-import { RECORD_SCHEMA_PROBLEM_CODES } from './codes';
-import { normalizeRedboxCanonicalJsonV1, serializeRedboxCanonicalJsonV1 } from './canonical-json';
-import type { RecordJsonSchemaDocument } from './json-schema-renderer';
-import type { ContractJsonObject, ContractJsonValue } from './types';
+import { mapAjvErrorsToRecordSchemaProblems, type RecordSchemaValidationProblem } from './ajv-error-mapper.js';
+import { RECORD_SCHEMA_PROBLEM_CODES } from './codes.js';
+import { normalizeRedboxCanonicalJsonV1, serializeRedboxCanonicalJsonV1 } from './canonical-json.js';
+import type { RecordJsonSchemaDocument } from './json-schema-renderer.js';
+import type { ContractJsonObject, ContractJsonValue } from './types.js';
 
 const DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 const CONTRIBUTOR_ANNOTATION_KEY = /^(?:x-[A-Za-z0-9_$:-]+|[A-Za-z_$][A-Za-z0-9_$:-]*:[A-Za-z0-9_$:-]+)$/;

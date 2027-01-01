@@ -1,11 +1,14 @@
-import { FormValidatorConfig, FormValidationGroups, FormValidatorTargetFieldConfig } from '../validation/form.model';
-import { AvailableFormComponentDefinitionFrames, AvailableFormComponentDefinitionOutlines } from './dictionary.outline';
-import { CanVisit } from './visitor/base.outline';
-import { KeyValueStringNested, KeyValueStringProperty } from './shared.outline';
-import { MetadataReadConfiguration, FormExpressionsConfigOutline } from './form-component.outline';
-import { FormBehaviourConfigFrame } from './form-behaviour.outline';
-import { ValidationOperationDefinition } from '../validation/record-validation.model';
-import type { RelatedFormDescriptors } from '../related-records.model';
+import { FormValidationGroups, FormValidatorTargetFieldConfig } from '../validation/form.model.js';
+import {
+  AvailableFormComponentDefinitionFrames,
+  AvailableFormComponentDefinitionOutlines,
+} from './dictionary.outline.js';
+import { CanVisit } from './visitor/base.outline.js';
+import { KeyValueStringNested, KeyValueStringProperty } from './shared.outline.js';
+import { MetadataReadConfiguration, FormExpressionsConfigOutline } from './form-component.outline.js';
+import { FormBehaviourConfigFrame } from './form-behaviour.outline.js';
+import { ValidationOperationDefinition } from '../validation/record-validation.model.js';
+import type { RelatedFormDescriptors } from '../related-records.model.js';
 
 /** Closed vocabulary for stored values that may have multiple historical representations. */
 export type MetadataValueType = 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'null';

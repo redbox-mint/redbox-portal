@@ -1,5 +1,5 @@
-import type { ContextSchemaField } from './schema-assist.model';
-import { pathSegments, templateSegment } from './template-path';
+import type { ContextSchemaField } from './schema-assist.model.js';
+import { pathSegments, templateSegment } from './template-path.js';
 
 const field = (path: string, type: string): ContextSchemaField => ({
   path,

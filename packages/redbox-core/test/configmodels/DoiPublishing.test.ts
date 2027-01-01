@@ -3,8 +3,8 @@ import {
   DOI_PUBLISHING_SCHEMA,
   DoiPublishing,
   fromDoiPublishingFormModel,
-  toDoiPublishingFormModel
-} from '../../src/configmodels/DoiPublishing';
+  toDoiPublishingFormModel,
+} from '../../src/configmodels/DoiPublishing.js';
 
 let expect!: Chai.ExpectStatic;
 
@@ -16,8 +16,14 @@ describe('DoiPublishing configuration', function () {
   it('exposes an array source path for every simple metadata collection', function () {
     const metadata = DOI_PUBLISHING_SCHEMA.properties.profiles.items.properties.metadata.properties;
     const collections = [
-      'titles', 'subjects', 'dates', 'alternateIdentifiers', 'relatedIdentifiers',
-      'rightsList', 'descriptions', 'fundingReferences'
+      'titles',
+      'subjects',
+      'dates',
+      'alternateIdentifiers',
+      'relatedIdentifiers',
+      'rightsList',
+      'descriptions',
+      'fundingReferences',
     ] as const;
 
     for (const collection of collections) {
@@ -40,29 +46,33 @@ describe('DoiPublishing configuration', function () {
           publisher: createDefaultBinding('record.publisher'),
           creators: [],
           titles: [{ title: createDefaultBinding('record.title') }],
-          subjects: [{
-            sourcePath: 'metadata.keywords',
-            subject: createDefaultBinding('item.value')
-          }],
-          descriptions: [{
-            sourcePath: 'metadata.notes',
-            description: createDefaultBinding('item.text'),
-            descriptionType: createDefaultBinding('', 'Other')
-          }],
-          types: { resourceTypeGeneral: createDefaultBinding('', 'Dataset') }
+          subjects: [
+            {
+              sourcePath: 'metadata.keywords',
+              subject: createDefaultBinding('item.value'),
+            },
+          ],
+          descriptions: [
+            {
+              sourcePath: 'metadata.notes',
+              description: createDefaultBinding('item.text'),
+              descriptionType: createDefaultBinding('', 'Other'),
+            },
+          ],
+          types: { resourceTypeGeneral: createDefaultBinding('', 'Dataset') },
         },
         writeBack: {
           citationUrlPath: 'metadata.citation_url',
-          citationDoiPath: 'metadata.citation_doi'
+          citationDoiPath: 'metadata.citation_doi',
         },
         validation: {
           requireUrl: true,
           requirePublisher: true,
           requirePublicationYear: true,
           requireCreators: true,
-          requireTitles: true
-        }
-      }
+          requireTitles: true,
+        },
+      },
     };
 
     const form = toDoiPublishingFormModel(config);

@@ -5,7 +5,7 @@ import { field, saveForm } from './forms';
 export async function verifyDatePickerRoundTrips(
   page: Page,
   oid: string,
-  read: (oid: string) => Promise<{ body: Record<string, unknown> }>,
+  read: (oid: string) => Promise<{ body: Record<string, unknown> }>
 ): Promise<void> {
   const date = field(page, 'Review date');
   const picker = page.locator('bs-datepicker-container');

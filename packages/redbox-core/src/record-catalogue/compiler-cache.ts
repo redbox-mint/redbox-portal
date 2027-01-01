@@ -1,14 +1,15 @@
-import { recordSchema } from '../config/recordSchema.config';
-import { formatRecordFormCatalogueFingerprint, formatRecordFormFingerprint } from '../RecordFormFingerprint';
+import { recordSchema } from '../config/recordSchema.config.js';
+import { formatRecordFormCatalogueFingerprint, formatRecordFormFingerprint } from '../RecordFormFingerprint.js';
 import {
   RecordContractCompiler,
   type RecordContract,
   type RecordContractContributorRegistry,
-} from '../record-contract';
-import { buildSharedCatalogue } from './catalogue';
-import type { ReadContractCandidate, SharedFieldCatalogue } from './types';
+} from '../record-contract/index.js';
+import { buildSharedCatalogue } from './catalogue.js';
+import type { ReadContractCandidate, SharedFieldCatalogue } from './types.js';
 
-type ReusableDefinitions = typeof sails.config.reusableFormDefinitions;
+export type ReusableDefinitions =
+  import('../record-contract/index.js').RecordContractCompileRequest['reusableFormDefinitions'];
 
 export async function compileReadContracts(
   candidates: readonly ReadContractCandidate[],

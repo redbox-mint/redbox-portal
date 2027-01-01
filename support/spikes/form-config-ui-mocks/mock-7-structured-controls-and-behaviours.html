@@ -1,0 +1,1850 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReDBox Form Configuration — Structured Controls &amp; Behaviours Mock</title>
+  <style>
+    :root {
+      --fc-border: var(--border, #d1d5db);
+      --fc-control-border: #737e8c;
+      --fc-surface: var(--card, #ffffff);
+      --fc-surface-muted: var(--secondary, #f9fafb);
+      --fc-surface-deeper: var(--muted, #f3f4f6);
+      --fc-text: var(--foreground, #1f2937);
+      --fc-text-muted: var(--muted-foreground, #4b5563);
+      --fc-accent: #174c8c;
+      --fc-accent-soft: #eff6ff;
+      --fc-crimson: #b1101a;
+      --fc-warning: #78380b;
+      --fc-warning-soft: #fffbeb;
+      --fc-warning-border: #f59e0b;
+      --fc-danger: #991b1b;
+      --fc-danger-soft: #fef2f2;
+      --fc-danger-border: #ef4444;
+      --fc-success: #166534;
+      --fc-success-soft: #f0fdf4;
+      --fc-purple: #5b21b6;
+      --fc-purple-soft: #f5f3ff;
+      --fc-teal: #0f766e;
+      --fc-teal-soft: #f0fdfa;
+      --fc-radius: var(--radius, 6px);
+      --fc-font-sans: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+      --fc-font-mono: var(--font-mono, ui-monospace, "Liberation Mono", Menlo, monospace);
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      color: var(--fc-text);
+      font-family: var(--fc-font-sans);
+      font-size: 13.5px;
+      line-height: 1.45;
+    }
+
+    .fc-root {
+      container-type: inline-size;
+      width: 100%;
+    }
+
+    .fc-workbench {
+      border: 1px solid var(--fc-border);
+      border-radius: var(--fc-radius);
+      background: var(--fc-surface);
+      overflow: hidden;
+    }
+
+    /* Header */
+    .fc-heading {
+      padding: 11px 16px;
+      background: var(--fc-crimson);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .fc-heading h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+    .fc-heading-badge {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+    }
+
+    /* Toolbar */
+    .fc-toolbar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding: 9px 14px;
+      background: var(--fc-surface-muted);
+      border-bottom: 1px solid var(--fc-border);
+    }
+    .fc-toolbar-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .fc-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-inline-start: auto;
+      flex-wrap: wrap;
+    }
+
+    /* Tabs */
+    .fc-tabs {
+      display: flex;
+      align-items: stretch;
+      border-bottom: 1px solid var(--fc-border);
+      padding-inline: 10px;
+      gap: 2px;
+      background: var(--fc-surface);
+      overflow-x: auto;
+    }
+    .fc-tabs button {
+      border: 0;
+      border-radius: 0;
+      border-bottom: 3px solid transparent;
+      padding: 9px 12px 7px;
+      background: transparent;
+      color: var(--fc-text-muted);
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 36px;
+    }
+    .fc-tabs button:hover {
+      background: var(--fc-surface-muted);
+      color: var(--fc-text);
+    }
+    .fc-tabs button[aria-selected="true"] {
+      border-bottom-color: var(--fc-crimson);
+      color: var(--fc-crimson);
+    }
+    .fc-tab-count {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: var(--fc-surface-deeper);
+      color: var(--fc-text-muted);
+    }
+    .fc-tabs button[aria-selected="true"] .fc-tab-count {
+      background: #fee2e2;
+      color: var(--fc-crimson);
+    }
+    .fc-tab-new {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--fc-accent-soft);
+      color: var(--fc-accent);
+      border: 1px solid #bfdbfe;
+    }
+
+    /* Controls */
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+    button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
+      outline: 3px solid var(--fc-accent);
+      outline-offset: 2px;
+    }
+    .fc-btn {
+      min-height: 32px;
+      padding: 4px 10px;
+      border: 1px solid var(--fc-control-border);
+      border-radius: 4px;
+      background: #ffffff;
+      color: #1f2937;
+      font-weight: 600;
+      font-size: 12.5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .fc-btn:hover:not(:disabled) { background: #f3f4f6; }
+    .fc-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .fc-btn-primary {
+      background: var(--fc-crimson);
+      border-color: var(--fc-crimson);
+      color: #ffffff;
+    }
+    .fc-btn-primary:hover:not(:disabled) { background: #8f0d15; }
+    .fc-btn-accent {
+      background: var(--fc-accent-soft);
+      border-color: #93c5fd;
+      color: var(--fc-accent);
+    }
+    .fc-btn-accent:hover:not(:disabled) { background: #dbeafe; }
+    .fc-btn-ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--fc-text-muted);
+    }
+    .fc-btn-ghost:hover:not(:disabled) { background: var(--fc-surface-deeper); color: var(--fc-text); }
+    .fc-btn-danger {
+      border-color: #fca5a5;
+      background: var(--fc-danger-soft);
+      color: var(--fc-danger);
+    }
+    .fc-btn-danger:hover:not(:disabled) { background: #fee2e2; }
+    .fc-btn-sm { min-height: 26px; padding: 2px 8px; font-size: 12px; }
+    .fc-btn[aria-expanded="true"] {
+      color: var(--fc-accent);
+      background: var(--fc-accent-soft);
+      border-color: var(--fc-accent);
+    }
+
+    input[type="text"], input[type="number"], select, textarea {
+      border: 1px solid var(--fc-control-border);
+      border-radius: 4px;
+      background: #ffffff;
+      color: #1f2937;
+      padding: 5px 8px;
+      min-height: 32px;
+      width: 100%;
+    }
+    textarea { resize: vertical; font-family: var(--fc-font-mono); font-size: 12.5px; }
+    .fc-code, code { font-family: var(--fc-font-mono); font-size: 12px; }
+
+    .fc-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      border-radius: 4px;
+      padding: 2px 6px;
+      border: 1px solid var(--fc-border);
+      background: var(--fc-surface-deeper);
+      color: var(--fc-text);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .fc-tag-warn { background: var(--fc-warning-soft); border-color: #fcd34d; color: var(--fc-warning); }
+    .fc-tag-accent { background: var(--fc-accent-soft); border-color: #bfdbfe; color: var(--fc-accent); }
+    .fc-tag-success { background: var(--fc-success-soft); border-color: #bbf7d0; color: var(--fc-success); }
+    .fc-tag-danger { background: var(--fc-danger-soft); border-color: #fecaca; color: var(--fc-danger); }
+    .fc-tag-purple { background: var(--fc-purple-soft); border-color: #ddd6fe; color: var(--fc-purple); }
+    .fc-tag-teal { background: var(--fc-teal-soft); border-color: #99f6e4; color: var(--fc-teal); }
+
+    /* JSON Drawer */
+    .fc-source-drawer {
+      background: #1e2430;
+      color: #f3f4f6;
+      padding: 12px 14px;
+      border-bottom: 1px solid #374151;
+    }
+    .fc-source-drawer[hidden] { display: none; }
+    .fc-source-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      gap: 8px;
+    }
+    .fc-source-drawer pre {
+      margin: 0;
+      max-height: 280px;
+      overflow: auto;
+      padding: 10px;
+      border-radius: 4px;
+      background: #141a24;
+      border: 1px solid #374151;
+      font-family: var(--fc-font-mono);
+      font-size: 12px;
+      line-height: 1.45;
+      color: #e5e7eb;
+    }
+
+    /* Panels */
+    .fc-panel {
+      padding: 14px;
+      background: var(--fc-surface-muted);
+    }
+    .fc-panel[hidden] { display: none; }
+
+    /* Structure & Inspector split */
+    .fc-structure {
+      display: grid;
+      grid-template-columns: 215px minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    @container (max-width: 640px) {
+      .fc-structure { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    .fc-outline-card {
+      border: 1px solid var(--fc-border);
+      border-radius: var(--fc-radius);
+      background: var(--fc-surface);
+      padding: 10px;
+      display: grid;
+      gap: 6px;
+    }
+    .fc-outline-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fc-text-muted);
+      margin: 0 0 2px;
+    }
+    .fc-tree-item {
+      width: 100%;
+      text-align: left;
+      padding: 7px 8px;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      background: transparent;
+      cursor: pointer;
+      display: grid;
+      gap: 2px;
+    }
+    .fc-tree-item:hover { background: var(--fc-surface-muted); }
+    .fc-tree-item[aria-selected="true"] {
+      background: var(--fc-accent-soft);
+      border-color: #78a2d8;
+    }
+    .fc-tree-item strong { font-size: 13px; color: var(--fc-text); }
+    .fc-tree-item small { font-size: 11.5px; color: var(--fc-text-muted); font-family: var(--fc-font-mono); }
+
+    .fc-inspector {
+      display: grid;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .fc-card {
+      border: 1px solid var(--fc-border);
+      border-radius: var(--fc-radius);
+      background: var(--fc-surface);
+      padding: 12px 14px;
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+    }
+    .fc-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .fc-card h2, .fc-card h3 {
+      margin: 0;
+      font-size: 14.5px;
+      font-weight: 700;
+    }
+    .fc-field {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+    }
+    .fc-field-label {
+      font-weight: 650;
+      font-size: 12.5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .fc-hint {
+      font-size: 12px;
+      color: var(--fc-text-muted);
+      margin: 0;
+    }
+
+    /* Segmented mode toggles */
+    .fc-segmented {
+      display: inline-flex;
+      border: 1px solid var(--fc-control-border);
+      border-radius: 5px;
+      overflow: hidden;
+      background: var(--fc-surface-muted);
+      width: fit-content;
+      max-width: 100%;
+    }
+    .fc-segmented button {
+      border: 0;
+      border-right: 1px solid var(--fc-border);
+      background: transparent;
+      padding: 5px 11px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--fc-text-muted);
+      cursor: pointer;
+      min-height: 30px;
+    }
+    .fc-segmented button:last-child { border-right: 0; }
+    .fc-segmented button[aria-pressed="true"] {
+      background: var(--fc-accent);
+      color: #ffffff;
+    }
+
+    /* Multi-select chip picker */
+    .fc-chip-box {
+      border: 1px solid var(--fc-control-border);
+      border-radius: 5px;
+      padding: 6px;
+      background: #ffffff;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      min-height: 38px;
+    }
+    .fc-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid #bfdbfe;
+      background: var(--fc-accent-soft);
+      color: var(--fc-accent);
+    }
+    .fc-chip-deny {
+      border-color: #fecaca;
+      background: var(--fc-danger-soft);
+      color: var(--fc-danger);
+    }
+    .fc-chip-conflict {
+      border-color: #f59e0b;
+      background: var(--fc-warning-soft);
+      color: var(--fc-warning);
+    }
+    .fc-chip button {
+      border: 0;
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 14px;
+      line-height: 1;
+      font-weight: 700;
+      border-radius: 99px;
+    }
+    .fc-chip button:hover { background: rgba(0, 0, 0, 0.08); }
+    .fc-chip-select {
+      width: auto !important;
+      min-width: 120px;
+      flex: 1 1 120px;
+      border: 0 !important;
+      min-height: 26px !important;
+      padding: 2px 4px !important;
+      font-size: 12.5px;
+      color: var(--fc-text-muted);
+    }
+
+    .fc-summary-strip {
+      padding: 7px 10px;
+      border-radius: 4px;
+      background: var(--fc-surface-muted);
+      border-inline-start: 3px solid var(--fc-accent);
+      font-size: 12px;
+      color: var(--fc-text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .fc-summary-strip.fc-summary-warn {
+      background: var(--fc-warning-soft);
+      border-inline-start-color: var(--fc-warning-border);
+      color: var(--fc-warning);
+    }
+
+    /* Structured Expression Cards */
+    .fc-expr-list {
+      display: grid;
+      gap: 10px;
+    }
+    .fc-expr-card {
+      border: 1px solid var(--fc-border);
+      border-radius: 5px;
+      background: var(--fc-surface-muted);
+      overflow: hidden;
+    }
+    .fc-expr-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      background: var(--fc-surface-deeper);
+      border-bottom: 1px solid var(--fc-border);
+      flex-wrap: nowrap;
+    }
+    .fc-expr-title {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+      font-weight: 700;
+      font-size: 12.5px;
+      min-width: 0;
+    }
+    .fc-expr-body {
+      padding: 10px;
+      display: grid;
+      gap: 9px;
+      background: #ffffff;
+    }
+    .fc-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    @container (max-width: 540px) {
+      .fc-grid-2 { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    .fc-token-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      align-items: center;
+    }
+    .fc-token-btn {
+      font-family: var(--fc-font-mono);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--fc-border);
+      background: var(--fc-surface-muted);
+      color: var(--fc-accent);
+      cursor: pointer;
+    }
+    .fc-token-btn:hover { background: var(--fc-accent-soft); border-color: #93c5fd; }
+
+    /* Checkbox row */
+    .fc-check-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .fc-check-row input[type="checkbox"] {
+      width: 17px;
+      height: 17px;
+      accent-color: var(--fc-accent);
+      margin: 0;
+    }
+
+    /* Form Behaviours Pipeline */
+    .fc-behaviours-layout {
+      display: grid;
+      gap: 12px;
+    }
+    .fc-behaviour-card {
+      border: 1px solid var(--fc-border);
+      border-radius: var(--fc-radius);
+      background: var(--fc-surface);
+      overflow: hidden;
+    }
+    .fc-behaviour-head {
+      padding: 10px 14px;
+      background: var(--fc-surface-deeper);
+      border-bottom: 1px solid var(--fc-border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .fc-behaviour-head-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .fc-behaviour-body {
+      padding: 12px 14px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .fc-pipeline {
+      display: grid;
+      gap: 0;
+    }
+    .fc-stage {
+      border: 1px solid var(--fc-border);
+      border-radius: 5px;
+      padding: 10px 12px;
+      background: var(--fc-surface);
+      display: grid;
+      gap: 8px;
+    }
+    .fc-stage-when { border-inline-start: 4px solid var(--fc-accent); }
+    .fc-stage-proc { border-inline-start: 4px solid var(--fc-purple); }
+    .fc-stage-act { border-inline-start: 4px solid var(--fc-teal); }
+    .fc-stage-err { border-inline-start: 4px solid var(--fc-danger); background: #fffafa; }
+
+    .fc-stage-connector {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 18px;
+      color: var(--fc-text-muted);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .fc-stage-label {
+      font-size: 11px;
+      font-weight: 750;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .fc-step-item {
+      border: 1px solid var(--fc-border);
+      border-radius: 4px;
+      padding: 8px 10px;
+      background: var(--fc-surface-muted);
+      display: grid;
+      gap: 7px;
+    }
+    .fc-step-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .fc-step-index {
+      display: inline-grid;
+      place-items: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 700;
+      background: var(--fc-surface-deeper);
+      border: 1px solid var(--fc-border);
+    }
+
+    /* Toggle switch */
+    .fc-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .fc-switch input {
+      appearance: none;
+      width: 34px;
+      height: 19px;
+      border-radius: 99px;
+      background: #9ca3af;
+      position: relative;
+      cursor: pointer;
+      transition: background 0.15s;
+      margin: 0;
+    }
+    .fc-switch input::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 15px;
+      height: 15px;
+      border-radius: 99px;
+      background: #ffffff;
+      transition: transform 0.15s;
+    }
+    .fc-switch input:checked { background: var(--fc-success); }
+    .fc-switch input:checked::after { transform: translateX(15px); }
+
+    /* Footer lint bar */
+    .fc-lint {
+      border-top: 1px solid var(--fc-border);
+      padding: 8px 14px;
+      background: var(--fc-surface);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+    }
+
+    .fc-inline-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .fc-muted { color: var(--fc-text-muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="fc-root">
+    <section class="fc-workbench" aria-label="Form Configuration Workbench Mock">
+      <header class="fc-heading">
+        <h1>Form Configuration</h1>
+        <span class="fc-heading-badge">Interactive Usability Mock</span>
+      </header>
+
+      <div class="fc-toolbar">
+        <div class="fc-toolbar-meta">
+          <strong class="fc-code">rdmp-1.0-draft</strong>
+          <span class="fc-tag fc-tag-warn">Override</span>
+          <span class="fc-tag fc-tag-accent" id="fc-dirty-badge" hidden>Unsaved changes</span>
+        </div>
+        <div class="fc-actions">
+          <button type="button" class="fc-btn" id="btn-toggle-json" aria-expanded="false" aria-controls="fc-json-drawer">
+            &lt;/&gt; Live JSON
+          </button>
+          <button type="button" class="fc-btn fc-btn-primary" id="btn-save">Save changes</button>
+        </div>
+      </div>
+
+      <section id="fc-json-drawer" class="fc-source-drawer" hidden aria-label="Generated FormConfig JSON">
+        <div class="fc-source-head">
+          <strong style="font-size: 12.5px;">Generated FormConfig JSON (updates live as you edit)</strong>
+          <button type="button" class="fc-btn fc-btn-sm" id="btn-close-json">Close</button>
+        </div>
+        <pre id="fc-json-output"></pre>
+      </section>
+
+      <div class="fc-tabs" role="tablist" aria-label="Workbench sections">
+        <button type="button" role="tab" id="tab-structure" aria-selected="true" aria-controls="panel-structure">
+          Structure &amp; Fields
+        </button>
+        <button type="button" role="tab" id="tab-behaviours" aria-selected="false" aria-controls="panel-behaviours">
+          Form Behaviours <span class="fc-tab-count" id="behaviours-count">2</span> <span class="fc-tab-new">New</span>
+        </button>
+        <button type="button" role="tab" id="tab-validation" aria-selected="false" aria-controls="panel-validation">
+          Validation &amp; Save Actions
+        </button>
+      </div>
+
+      <!-- TAB 1: STRUCTURE & FIELDS -->
+      <section id="panel-structure" class="fc-panel" role="tabpanel" aria-labelledby="tab-structure">
+        <div class="fc-structure">
+          <aside class="fc-outline-card" aria-label="Form fields">
+            <h2 class="fc-outline-title">Form outline</h2>
+            <div id="fc-outline-list"></div>
+          </aside>
+
+          <div class="fc-inspector" id="fc-inspector"></div>
+        </div>
+      </section>
+
+      <!-- TAB 2: FORM BEHAVIOURS -->
+      <section id="panel-behaviours" class="fc-panel" role="tabpanel" aria-labelledby="tab-behaviours" hidden>
+        <div class="fc-behaviours-layout">
+          <div class="fc-card">
+            <div class="fc-card-head">
+              <div>
+                <h2>Form-level settings</h2>
+                <p class="fc-hint">Top-level runtime behaviour for saves and validation defaults.</p>
+              </div>
+              <div class="fc-inline-row">
+                <label class="fc-field" style="width: 195px;">
+                  <span class="fc-field-label">Server sync on save</span>
+                  <select id="fc-server-sync">
+                    <option value="always">Always sync server metadata</option>
+                    <option value="preserveLocalEdits" selected>Preserve local edits</option>
+                    <option value="never">Never overwrite client state</option>
+                  </select>
+                </label>
+                <label class="fc-check-row" style="margin-top: 18px;">
+                  <input type="checkbox" id="fc-debug-value" /> Debug JSON panel
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="fc-card">
+            <div class="fc-card-head">
+              <div>
+                <h2>Form behaviours (async pipelines)</h2>
+                <p class="fc-hint">Event-driven pipelines that transform values, fetch related records, and update multiple fields.</p>
+              </div>
+              <button type="button" class="fc-btn fc-btn-accent" id="btn-add-behaviour">+ Add behaviour</button>
+            </div>
+            <div id="fc-behaviours-list" class="fc-behaviours-layout"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: VALIDATION & SAVE ACTIONS -->
+      <section id="panel-validation" class="fc-panel" role="tabpanel" aria-labelledby="tab-validation" hidden>
+        <div class="fc-behaviours-layout" id="fc-validation-ops"></div>
+      </section>
+
+      <footer class="fc-lint">
+        <span><strong>Server enforcement lint:</strong> <span id="fc-lint-status" class="fc-tag fc-tag-success">No findings</span></span>
+        <span class="fc-muted" id="fc-live-note">Try toggling roles, editing an expression, or switching to Form Behaviours.</span>
+      </footer>
+    </section>
+  </div>
+
+  <script>
+    const BRAND_ROLES = ['Researcher', 'Librarians', 'Admin', 'Data Steward', 'Guest'];
+    const WORKFLOW_STAGES = [
+      { name: 'draft', label: 'Draft' },
+      { name: 'review', label: 'Under Review' },
+      { name: 'published', label: 'Published' },
+      { name: 'retired', label: 'Retired' },
+    ];
+    const VALIDATION_GROUPS = ['draft', 'submit', 'fair-advisory', 'ethics'];
+    const EXPRESSION_TARGETS = [
+      { value: 'field.visible', label: 'field.visible (Show / hide field)' },
+      { value: 'field.disabled', label: 'field.disabled (Enable / disable field)' },
+      { value: 'model.value', label: 'model.value (Set field value)' },
+      { value: 'model.disabled', label: 'model.disabled (Disable model only)' },
+      { value: 'form.enabledValidationGroups', label: 'form.enabledValidationGroups (Switch validation groups)' },
+      { value: 'component.', label: 'component.* (Component property…)' },
+      { value: 'layout.', label: 'layout.* (Layout property…)' },
+      { value: '', label: 'None (side-effect only)' },
+    ];
+    const REGISTERED_OPERATIONS = ['copyFromTrigger', 'clearFieldValue', 'toggleRequired'];
+
+    const state = {
+      dirty: false,
+      selectedFieldIndex: 0,
+      rawExprOpen: new Set(),
+      config: {
+        name: 'rdmp-1.0-draft',
+        type: 'rdmp',
+        serverSyncOnSave: 'preserveLocalEdits',
+        debugValue: false,
+        componentDefinitions: [
+          {
+            name: 'dependent',
+            label: 'Related Grant Summary',
+            component: { class: 'SimpleInputComponent', config: { label: '@rdmp-grant-summary' } },
+            constraints: {
+              allowModes: ['edit'],
+              authorization: { allowRoles: ['Researcher', 'Librarians'], denyRoles: ['Guest'] },
+            },
+            expressions: [
+              {
+                name: 'event-result',
+                description: 'Sync summary when lookup result changes',
+                config: {
+                  conditionKind: 'jsonpointer',
+                  condition: '/result::field.value.changed',
+                  target: 'model.value',
+                  template: 'formData.result & " / verified"',
+                  runOnFormReady: false,
+                },
+              },
+              {
+                name: 'show-when-embargoed',
+                description: 'Show only when embargo is enabled',
+                config: {
+                  conditionKind: 'jsonata',
+                  condition: 'formData.embargoEnabled = true',
+                  target: 'field.visible',
+                  template: 'true',
+                  runOnFormReady: true,
+                },
+              },
+            ],
+          },
+          {
+            name: 'lookup',
+            label: 'Related Record OID',
+            component: { class: 'SimpleInputComponent', config: { label: '@rdmp-lookup-oid' } },
+            constraints: { allowModes: ['edit', 'view'], authorization: { allowRoles: [], denyRoles: [] } },
+            expressions: [],
+          },
+          {
+            name: 'result',
+            label: 'Lookup Result',
+            component: { class: 'SimpleInputComponent', config: { label: '@rdmp-lookup-result' } },
+            constraints: { allowModes: [], authorization: { allowRoles: [], denyRoles: [] } },
+            expressions: [],
+          },
+          {
+            name: 'submitBtn',
+            label: 'Submit for Review',
+            component: {
+              class: 'SaveButtonComponent',
+              config: { label: 'Submit for Review', operation: 'submitForReview', targetStep: 'review' },
+            },
+            constraints: { allowModes: ['edit'], authorization: { allowRoles: ['Researcher', 'Admin'], denyRoles: [] } },
+            expressions: [],
+          },
+          {
+            name: 'advisorySummary',
+            label: 'FAIR Advisory Summary',
+            component: {
+              class: 'SuggestedValidationSummaryComponent',
+              config: { label: 'Suggested improvements', enabledValidationGroups: ['fair-advisory'] },
+            },
+            constraints: { allowModes: ['edit'], authorization: { allowRoles: [], denyRoles: [] } },
+            expressions: [],
+          },
+        ],
+        behaviours: [
+          {
+            name: 'lookup-related-record',
+            description: 'Fetch related record metadata when OID changes and broadcast result',
+            enabled: true,
+            runOnFormReady: false,
+            debounceMs: 300,
+            conditionKind: 'jsonata',
+            condition: 'event.type = "field.value.changed" and event.fieldId = "/lookup"',
+            processors: [
+              { type: 'jsonataTransform', config: { template: '$trim(formData.lookup)' } },
+              { type: 'fetchMetadata', config: {} },
+              { type: 'jsonataTransform', config: { template: 'value.title & " / fetched"' } },
+            ],
+            actions: [
+              { type: 'setValue', config: { fieldPath: '/result', fieldPathKind: 'componentJsonPointer', valueTemplate: '' } },
+              { type: 'emitEvent', config: { eventType: 'field.value.changed', fieldId: '/result', sourceId: '*' } },
+            ],
+            onError: [
+              { type: 'setValue', config: { fieldPath: '/result', fieldPathKind: 'componentJsonPointer', valueTemplate: '"Lookup failed"' } },
+            ],
+          },
+          {
+            name: 'lock-dependent-on-review',
+            description: 'Disable dependent field when lookup result is populated',
+            enabled: true,
+            runOnFormReady: true,
+            debounceMs: 0,
+            conditionKind: 'jsonpointer',
+            condition: '/result::field.value.changed',
+            processors: [],
+            actions: [
+              {
+                type: 'setUIProperty',
+                config: {
+                  fieldPath: '/dependent',
+                  fieldPathKind: 'componentJsonPointer',
+                  target: 'field.disabled',
+                  valueMode: 'template',
+                  valueTemplate: '$length(formData.result) > 0',
+                },
+              },
+            ],
+            onError: [],
+          },
+        ],
+        validationOperations: {
+          saveDraft: {
+            label: 'Save draft',
+            description: 'Allows saving incomplete work without blocking errors',
+            roles: ['Researcher', 'Librarians', 'Admin'],
+            allowedTargetSteps: ['draft'],
+            blockingMode: 'none',
+            enabledValidationGroups: ['none'],
+          },
+          submitForReview: {
+            label: 'Submit for review',
+            description: 'Requires core submission fields before transitioning to Review',
+            roles: ['Researcher', 'Admin'],
+            allowedTargetSteps: ['review'],
+            blockingMode: 'selected',
+            enabledValidationGroups: ['submit', 'ethics'],
+          },
+        },
+      },
+    };
+
+    const fieldPaths = () => state.config.componentDefinitions.map(d => '/' + d.name);
+
+    function markDirty(note) {
+      state.dirty = true;
+      document.getElementById('fc-dirty-badge').hidden = false;
+      if (note) document.getElementById('fc-live-note').textContent = note;
+      updateJsonDrawer();
+      updateLintBar();
+    }
+
+    function updateJsonDrawer() {
+      const pre = document.getElementById('fc-json-output');
+      pre.textContent = JSON.stringify(state.config, null, 2);
+    }
+
+    function updateLintBar() {
+      const status = document.getElementById('fc-lint-status');
+      const conflicts = state.config.componentDefinitions.filter(def => {
+        const allow = def.constraints?.authorization?.allowRoles || [];
+        const deny = def.constraints?.authorization?.denyRoles || [];
+        return allow.some(r => deny.includes(r));
+      });
+      if (conflicts.length) {
+        status.className = 'fc-tag fc-tag-warn';
+        status.textContent = conflicts.length + ' warning · Role conflict detected';
+      } else {
+        status.className = 'fc-tag fc-tag-success';
+        status.textContent = 'No findings';
+      }
+    }
+
+    function esc(str) {
+      return String(str ?? '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;');
+    }
+
+    /* ---------- TAB SWITCHING ---------- */
+    const tabs = ['structure', 'behaviours', 'validation'];
+    tabs.forEach(id => {
+      document.getElementById('tab-' + id).addEventListener('click', () => {
+        tabs.forEach(t => {
+          document.getElementById('tab-' + t).setAttribute('aria-selected', String(t === id));
+          document.getElementById('panel-' + t).hidden = t !== id;
+        });
+      });
+    });
+
+    const jsonDrawer = document.getElementById('fc-json-drawer');
+    const toggleJsonBtn = document.getElementById('btn-toggle-json');
+    toggleJsonBtn.addEventListener('click', () => {
+      const open = jsonDrawer.hidden;
+      jsonDrawer.hidden = !open;
+      toggleJsonBtn.setAttribute('aria-expanded', String(open));
+      if (open) updateJsonDrawer();
+    });
+    document.getElementById('btn-close-json').addEventListener('click', () => {
+      jsonDrawer.hidden = true;
+      toggleJsonBtn.setAttribute('aria-expanded', 'false');
+    });
+    document.getElementById('btn-save').addEventListener('click', () => {
+      state.dirty = false;
+      document.getElementById('fc-dirty-badge').hidden = true;
+      document.getElementById('fc-live-note').textContent = 'Saved mock configuration snapshot.';
+    });
+
+    /* ---------- TAB 1: OUTLINE & INSPECTOR ---------- */
+    function renderOutline() {
+      const list = document.getElementById('fc-outline-list');
+      list.innerHTML = state.config.componentDefinitions.map((def, i) => `
+        <button type="button" class="fc-tree-item" data-idx="${i}" aria-selected="${i === state.selectedFieldIndex}">
+          <strong>${esc(def.label || def.name)}</strong>
+          <small>/${esc(def.name)} · ${esc(def.component.class.replace('Component', ''))}</small>
+        </button>
+      `).join('');
+      list.querySelectorAll('.fc-tree-item').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.selectedFieldIndex = Number(btn.dataset.idx);
+          renderOutline();
+          renderInspector();
+        });
+      });
+    }
+
+    function renderRoleChipPicker(selectedRoles, otherRoles, kind, onAdd, onRemove) {
+      const available = BRAND_ROLES.filter(r => !selectedRoles.includes(r));
+      const chips = selectedRoles.map(role => {
+        const conflict = otherRoles.includes(role);
+        const cls = conflict ? 'fc-chip fc-chip-conflict' : kind === 'deny' ? 'fc-chip fc-chip-deny' : 'fc-chip';
+        return `<span class="${cls}">${esc(role)}${conflict ? ' ⚠' : ''}<button type="button" data-remove="${esc(role)}" aria-label="Remove ${esc(role)}">×</button></span>`;
+      }).join('');
+      const options = available.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+      const wrap = document.createElement('div');
+      wrap.className = 'fc-chip-box';
+      wrap.innerHTML = `
+        ${chips || '<span class="fc-muted" style="padding-inline:4px;">Any role (no restriction)</span>'}
+        <select class="fc-chip-select" aria-label="Add role">
+          <option value="">+ Add role…</option>
+          ${options}
+        </select>
+      `;
+      wrap.querySelectorAll('button[data-remove]').forEach(btn => {
+        btn.addEventListener('click', () => onRemove(btn.dataset.remove));
+      });
+      wrap.querySelector('select').addEventListener('change', e => {
+        if (e.target.value) onAdd(e.target.value);
+      });
+      return wrap;
+    }
+
+    function renderInspector() {
+      const container = document.getElementById('fc-inspector');
+      const def = state.config.componentDefinitions[state.selectedFieldIndex];
+      const modes = def.constraints?.allowModes || [];
+      const allowRoles = def.constraints?.authorization?.allowRoles || [];
+      const denyRoles = def.constraints?.authorization?.denyRoles || [];
+      const conflicts = allowRoles.filter(r => denyRoles.includes(r));
+
+      const modeSummary = modes.length === 0 || (modes.includes('edit') && modes.includes('view'))
+        ? 'Shown in all modes (Edit & View)'
+        : `Shown in ${modes.map(m => m[0].toUpperCase() + m.slice(1)).join(', ')} mode only`;
+
+      const roleSummary = conflicts.length
+        ? `Conflict: ${conflicts.join(', ')} is in both Allowed and Denied roles (Denied takes precedence).`
+        : `Access: ${allowRoles.length ? allowRoles.join(', ') : 'All roles'}${denyRoles.length ? ' · Hidden from: ' + denyRoles.join(', ') : ''}`;
+
+      container.innerHTML = `
+        <section class="fc-card">
+          <div class="fc-card-head">
+            <div>
+              <h2>${esc(def.label || def.name)}</h2>
+              <span class="fc-code fc-muted">/componentDefinitions/${state.selectedFieldIndex} · ${esc(def.component.class)}</span>
+            </div>
+            <span class="fc-tag">${esc(def.component.class)}</span>
+          </div>
+          ${def.component.class === 'SaveButtonComponent' ? `
+            <div class="fc-grid-2">
+              <label class="fc-field">
+                <span class="fc-field-label">Validation operation</span>
+                <select id="insp-op">
+                  <option value="">Default validation</option>
+                  ${Object.entries(state.config.validationOperations).map(([k, op]) =>
+                    `<option value="${esc(k)}" ${def.component.config.operation === k ? 'selected' : ''}>${esc(op.label)} (${esc(k)})</option>`
+                  ).join('')}
+                </select>
+              </label>
+              <label class="fc-field">
+                <span class="fc-field-label">Target workflow stage <span class="fc-tag fc-tag-accent">Catalog picker</span></span>
+                <select id="insp-target-stage">
+                  <option value="">No stage transition</option>
+                  ${WORKFLOW_STAGES.map(s =>
+                    `<option value="${esc(s.name)}" ${def.component.config.targetStep === s.name ? 'selected' : ''}>${esc(s.label)} (${esc(s.name)})</option>`
+                  ).join('')}
+                </select>
+              </label>
+            </div>
+          ` : ''}
+          ${def.component.class === 'SuggestedValidationSummaryComponent' ? `
+            <div class="fc-field">
+              <span class="fc-field-label">Advisory validation groups <span class="fc-tag fc-tag-accent">Group picker</span></span>
+              <div class="fc-inline-row" id="insp-advisory-groups">
+                ${VALIDATION_GROUPS.map(g => {
+                  const checked = (def.component.config.enabledValidationGroups || []).includes(g);
+                  return `<label class="fc-check-row"><input type="checkbox" value="${esc(g)}" ${checked ? 'checked' : ''} /> <code>${esc(g)}</code></label>`;
+                }).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </section>
+
+        <section class="fc-card">
+          <div class="fc-card-head">
+            <h3>Visibility constraints</h3>
+            <span class="fc-tag fc-tag-accent">Replaces free-text inputs</span>
+          </div>
+
+          <div class="fc-field">
+            <span class="fc-field-label">Allowed modes</span>
+            <div class="fc-inline-row">
+              <div class="fc-segmented" role="group" aria-label="Allowed modes">
+                <button type="button" data-mode="all" aria-pressed="${modes.length === 0 || (modes.includes('edit') && modes.includes('view'))}">All modes</button>
+                <button type="button" data-mode="edit" aria-pressed="${modes.length === 1 && modes[0] === 'edit'}">Edit only</button>
+                <button type="button" data-mode="view" aria-pressed="${modes.length === 1 && modes[0] === 'view'}">View only</button>
+              </div>
+              <span class="fc-muted">${esc(modeSummary)}</span>
+            </div>
+          </div>
+
+          <div class="fc-grid-2">
+            <div class="fc-field">
+              <span class="fc-field-label">Allowed roles</span>
+              <div id="slot-allow-roles"></div>
+            </div>
+            <div class="fc-field">
+              <span class="fc-field-label">Denied roles</span>
+              <div id="slot-deny-roles"></div>
+            </div>
+          </div>
+
+          <div class="fc-summary-strip ${conflicts.length ? 'fc-summary-warn' : ''}">
+            <span>${esc(roleSummary)}</span>
+          </div>
+        </section>
+
+        <section class="fc-card">
+          <div class="fc-card-head">
+            <div>
+              <h3>Expressions (${def.expressions.length})</h3>
+              <p class="fc-hint">Structured rule builder replacing the raw JSONata JSON textarea.</p>
+            </div>
+            <div class="fc-inline-row">
+              <button type="button" class="fc-btn fc-btn-sm" id="btn-toggle-expr-json">
+                ${state.rawExprOpen.has(def.name) ? 'Visual builder' : '{ } Raw JSON'}
+              </button>
+              <button type="button" class="fc-btn fc-btn-sm fc-btn-accent" id="btn-add-expr">+ Add expression</button>
+            </div>
+          </div>
+          <div id="slot-expressions"></div>
+        </section>
+      `;
+
+      // Bind SaveButton / Advisory
+      const opSelect = container.querySelector('#insp-op');
+      if (opSelect) opSelect.addEventListener('change', e => { def.component.config.operation = e.target.value; markDirty('Updated save operation.'); });
+      const stageSelect = container.querySelector('#insp-target-stage');
+      if (stageSelect) stageSelect.addEventListener('change', e => { def.component.config.targetStep = e.target.value; markDirty('Updated target workflow stage.'); });
+      container.querySelectorAll('#insp-advisory-groups input').forEach(cb => {
+        cb.addEventListener('change', () => {
+          const list = new Set(def.component.config.enabledValidationGroups || []);
+          if (cb.checked) list.add(cb.value); else list.delete(cb.value);
+          def.component.config.enabledValidationGroups = [...list];
+          markDirty('Updated advisory validation groups.');
+        });
+      });
+
+      // Bind mode segmented control
+      container.querySelectorAll('[data-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const m = btn.dataset.mode;
+          def.constraints.allowModes = m === 'all' ? ['edit', 'view'] : [m];
+          markDirty('Updated allowed modes.');
+          renderInspector();
+        });
+      });
+
+      // Mount role chip pickers
+      container.querySelector('#slot-allow-roles').appendChild(
+        renderRoleChipPicker(allowRoles, denyRoles, 'allow',
+          role => { def.constraints.authorization.allowRoles.push(role); markDirty('Added allowed role: ' + role); renderInspector(); },
+          role => { def.constraints.authorization.allowRoles = allowRoles.filter(r => r !== role); markDirty('Removed allowed role: ' + role); renderInspector(); }
+        )
+      );
+      container.querySelector('#slot-deny-roles').appendChild(
+        renderRoleChipPicker(denyRoles, allowRoles, 'deny',
+          role => { def.constraints.authorization.denyRoles.push(role); markDirty('Added denied role: ' + role); renderInspector(); },
+          role => { def.constraints.authorization.denyRoles = denyRoles.filter(r => r !== role); markDirty('Removed denied role: ' + role); renderInspector(); }
+        )
+      );
+
+      // Expressions builder or raw JSON
+      container.querySelector('#btn-toggle-expr-json').addEventListener('click', () => {
+        if (state.rawExprOpen.has(def.name)) state.rawExprOpen.delete(def.name);
+        else state.rawExprOpen.add(def.name);
+        renderInspector();
+      });
+      container.querySelector('#btn-add-expr').addEventListener('click', () => {
+        def.expressions.push({
+          name: 'expr-' + (def.expressions.length + 1),
+          description: '',
+          config: {
+            conditionKind: 'jsonpointer',
+            condition: '/lookup::field.value.changed',
+            target: 'field.visible',
+            template: 'true',
+            runOnFormReady: true,
+          },
+        });
+        state.rawExprOpen.delete(def.name);
+        markDirty('Added expression rule.');
+        renderInspector();
+      });
+
+      const exprSlot = container.querySelector('#slot-expressions');
+      if (state.rawExprOpen.has(def.name)) {
+        exprSlot.innerHTML = `<textarea rows="8" aria-label="Raw expressions JSON">${esc(JSON.stringify(def.expressions, null, 2))}</textarea>`;
+      } else if (!def.expressions.length) {
+        exprSlot.innerHTML = `<p class="fc-muted">No expressions configured for this field. Click <strong>+ Add expression</strong> to show/hide, disable, or compute values dynamically.</p>`;
+      } else {
+        const list = document.createElement('div');
+        list.className = 'fc-expr-list';
+        def.expressions.forEach((expr, idx) => {
+          const cfg = expr.config;
+          const isOp = !!cfg.operation && !cfg.template;
+          const card = document.createElement('div');
+          card.className = 'fc-expr-card';
+          card.innerHTML = `
+            <div class="fc-expr-header">
+              <div class="fc-expr-title">
+                <code>${esc(expr.name)}</code>
+                <span class="fc-tag fc-tag-teal">${esc(cfg.target || 'no target')}</span>
+                <span class="fc-tag">${esc(cfg.conditionKind || 'jsonata')}</span>
+                ${cfg.runOnFormReady !== false ? '<span class="fc-tag fc-tag-success">On form ready</span>' : ''}
+              </div>
+              <button type="button" class="fc-btn fc-btn-sm fc-btn-danger" data-del-expr="${idx}">Remove</button>
+            </div>
+            <div class="fc-expr-body">
+              <div class="fc-grid-2">
+                <label class="fc-field">
+                  <span class="fc-field-label">Expression name</span>
+                  <input type="text" class="fc-code" data-expr-prop="name" value="${esc(expr.name)}" />
+                </label>
+                <label class="fc-field">
+                  <span class="fc-field-label">Target property</span>
+                  <select data-cfg-prop="target">
+                    ${EXPRESSION_TARGETS.map(t => `<option value="${esc(t.value)}" ${cfg.target === t.value ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+                  </select>
+                </label>
+              </div>
+              <div class="fc-grid-2">
+                <label class="fc-field">
+                  <span class="fc-field-label">Condition kind</span>
+                  <select data-cfg-prop="conditionKind">
+                    <option value="jsonpointer" ${cfg.conditionKind === 'jsonpointer' ? 'selected' : ''}>JSONPointer (field trigger)</option>
+                    <option value="jsonata" ${cfg.conditionKind === 'jsonata' ? 'selected' : ''}>JSONata (data condition)</option>
+                    <option value="jsonata_query" ${cfg.conditionKind === 'jsonata_query' ? 'selected' : ''}>JSONata Query (multi-field)</option>
+                  </select>
+                </label>
+                ${cfg.conditionKind === 'jsonpointer' ? `
+                  <label class="fc-field">
+                    <span class="fc-field-label">Quick field trigger</span>
+                    <select data-insert-ptr>
+                      <option value="">Pick a field event…</option>
+                      ${fieldPaths().map(p => `<option value="${esc(p)}::field.value.changed">${esc(p)} changed</option>`).join('')}
+                    </select>
+                  </label>
+                ` : '<div></div>'}
+              </div>
+              <label class="fc-field">
+                <span class="fc-field-label">Condition expression</span>
+                <input type="text" class="fc-code" data-cfg-prop="condition" value="${esc(cfg.condition || '')}" />
+              </label>
+              <div class="fc-field">
+                <div class="fc-field-label">
+                  <span>Result evaluation</span>
+                  <div class="fc-segmented">
+                    <button type="button" data-eval-mode="template" aria-pressed="${!isOp}">JSONata template</button>
+                    <button type="button" data-eval-mode="operation" aria-pressed="${isOp}">Registered operation</button>
+                  </div>
+                </div>
+                ${isOp ? `
+                  <select data-cfg-prop="operation">
+                    ${REGISTERED_OPERATIONS.map(op => `<option value="${esc(op)}" ${cfg.operation === op ? 'selected' : ''}>${esc(op)}</option>`).join('')}
+                  </select>
+                ` : `
+                  <textarea rows="2" data-cfg-prop="template" aria-label="JSONata template">${esc(cfg.template || '')}</textarea>
+                  <div class="fc-token-bar">
+                    <span class="fc-muted">Insert:</span>
+                    ${['formData.', 'event.value', 'value', '$trim()', '$exists()'].map(tok =>
+                      `<button type="button" class="fc-token-btn" data-insert-tok="${esc(tok)}">${esc(tok)}</button>`
+                    ).join('')}
+                  </div>
+                `}
+              </div>
+              <label class="fc-check-row">
+                <input type="checkbox" data-cfg-bool="runOnFormReady" ${cfg.runOnFormReady !== false ? 'checked' : ''} />
+                Run automatically when form is ready (<code>runOnFormReady</code>)
+              </label>
+            </div>
+          `;
+
+          card.querySelector('[data-del-expr]').addEventListener('click', () => {
+            def.expressions.splice(idx, 1);
+            markDirty('Removed expression.');
+            renderInspector();
+          });
+          card.querySelector('[data-expr-prop="name"]').addEventListener('input', e => {
+            expr.name = e.target.value;
+            card.querySelector('.fc-expr-title code').textContent = expr.name;
+            markDirty('Renamed expression.');
+          });
+          card.querySelectorAll('[data-cfg-prop]').forEach(el => {
+            const ev = el.tagName === 'SELECT' ? 'change' : 'input';
+            el.addEventListener(ev, e => {
+              cfg[el.dataset.cfgProp] = e.target.value;
+              markDirty('Updated expression ' + el.dataset.cfgProp + '.');
+              if (el.tagName === 'SELECT') renderInspector();
+            });
+          });
+          const ptrPicker = card.querySelector('[data-insert-ptr]');
+          if (ptrPicker) {
+            ptrPicker.addEventListener('change', e => {
+              if (!e.target.value) return;
+              cfg.condition = e.target.value;
+              markDirty('Set JSONPointer trigger.');
+              renderInspector();
+            });
+          }
+          card.querySelectorAll('[data-eval-mode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              if (btn.dataset.evalMode === 'operation') {
+                cfg.operation = cfg.operation || REGISTERED_OPERATIONS[0];
+                delete cfg.template;
+              } else {
+                cfg.template = cfg.template || 'formData.result';
+                delete cfg.operation;
+              }
+              markDirty('Switched expression evaluation mode.');
+              renderInspector();
+            });
+          });
+          card.querySelectorAll('[data-insert-tok]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              cfg.template = (cfg.template || '') + btn.dataset.insertTok;
+              markDirty('Inserted JSONata helper token.');
+              renderInspector();
+            });
+          });
+          card.querySelector('[data-cfg-bool="runOnFormReady"]').addEventListener('change', e => {
+            cfg.runOnFormReady = e.target.checked;
+            markDirty('Updated runOnFormReady.');
+            renderInspector();
+          });
+          list.appendChild(card);
+        });
+        exprSlot.appendChild(list);
+      }
+    }
+
+    /* ---------- TAB 2: FORM BEHAVIOURS ---------- */
+    document.getElementById('fc-server-sync').addEventListener('change', e => {
+      state.config.serverSyncOnSave = e.target.value;
+      markDirty('Updated serverSyncOnSave.');
+    });
+    document.getElementById('fc-debug-value').addEventListener('change', e => {
+      state.config.debugValue = e.target.checked;
+      markDirty('Toggled debugValue.');
+    });
+    document.getElementById('btn-add-behaviour').addEventListener('click', () => {
+      state.config.behaviours.push({
+        name: 'behaviour-' + (state.config.behaviours.length + 1),
+        description: 'New form-level pipeline',
+        enabled: true,
+        runOnFormReady: false,
+        debounceMs: 0,
+        conditionKind: 'jsonpointer',
+        condition: '/lookup::field.value.changed',
+        processors: [],
+        actions: [{ type: 'setValue', config: { fieldPath: '/result', fieldPathKind: 'componentJsonPointer', valueTemplate: 'value' } }],
+        onError: [],
+      });
+      markDirty('Added form behaviour.');
+      renderBehaviours();
+    });
+
+    function renderBehaviours() {
+      document.getElementById('behaviours-count').textContent = String(state.config.behaviours.length);
+      const list = document.getElementById('fc-behaviours-list');
+      list.innerHTML = '';
+
+      state.config.behaviours.forEach((b, bIdx) => {
+        const card = document.createElement('article');
+        card.className = 'fc-behaviour-card';
+        card.innerHTML = `
+          <div class="fc-behaviour-head">
+            <div class="fc-behaviour-head-left">
+              <strong class="fc-code">${esc(b.name)}</strong>
+              <span class="fc-tag fc-tag-purple">${b.processors.length} ${b.processors.length === 1 ? 'processor' : 'processors'}</span>
+              <span class="fc-tag fc-tag-teal">${b.actions.length} ${b.actions.length === 1 ? 'action' : 'actions'}</span>
+              ${b.onError.length ? `<span class="fc-tag fc-tag-danger">${b.onError.length} error handler</span>` : ''}
+            </div>
+            <div class="fc-inline-row">
+              <label class="fc-switch">
+                <input type="checkbox" data-b-enabled ${b.enabled ? 'checked' : ''} />
+                ${b.enabled ? 'Enabled' : 'Disabled'}
+              </label>
+              <button type="button" class="fc-btn fc-btn-sm fc-btn-danger" data-b-del>Remove</button>
+            </div>
+          </div>
+
+          <div class="fc-behaviour-body">
+            <div class="fc-grid-2">
+              <label class="fc-field">
+                <span class="fc-field-label">Behaviour name</span>
+                <input type="text" class="fc-code" data-b-prop="name" value="${esc(b.name)}" />
+              </label>
+              <label class="fc-field">
+                <span class="fc-field-label">Description</span>
+                <input type="text" data-b-prop="description" value="${esc(b.description || '')}" />
+              </label>
+            </div>
+            <div class="fc-inline-row">
+              <label class="fc-check-row">
+                <input type="checkbox" data-b-ready ${b.runOnFormReady ? 'checked' : ''} />
+                Run on form ready
+              </label>
+              <label class="fc-inline-row" style="font-size:12.5px;font-weight:600;">
+                Debounce (ms)
+                <input type="number" min="0" step="50" style="width:90px;" data-b-debounce value="${b.debounceMs ?? 0}" />
+              </label>
+            </div>
+
+            <div class="fc-pipeline">
+              <!-- STAGE 1: WHEN -->
+              <div class="fc-stage fc-stage-when">
+                <span class="fc-stage-label" style="color:var(--fc-accent);">1 · When (Trigger condition)</span>
+                <div class="fc-grid-2">
+                  <label class="fc-field">
+                    <span class="fc-field-label">Condition kind</span>
+                    <select data-b-prop="conditionKind">
+                      <option value="jsonpointer" ${b.conditionKind === 'jsonpointer' ? 'selected' : ''}>JSONPointer</option>
+                      <option value="jsonata" ${b.conditionKind === 'jsonata' ? 'selected' : ''}>JSONata</option>
+                      <option value="jsonata_query" ${b.conditionKind === 'jsonata_query' ? 'selected' : ''}>JSONata Query</option>
+                    </select>
+                  </label>
+                  <label class="fc-field">
+                    <span class="fc-field-label">Quick trigger helper</span>
+                    <select data-b-trigger-helper>
+                      <option value="">Pick a field event…</option>
+                      ${fieldPaths().map(p => `<option value="${esc(p)}">When ${esc(p)} changes</option>`).join('')}
+                    </select>
+                  </label>
+                </div>
+                <input type="text" class="fc-code" data-b-prop="condition" value="${esc(b.condition)}" aria-label="Trigger condition" />
+              </div>
+
+              <div class="fc-stage-connector" aria-hidden="true">↓</div>
+
+              <!-- STAGE 2: PROCESSORS -->
+              <div class="fc-stage fc-stage-proc">
+                <div class="fc-card-head">
+                  <span class="fc-stage-label" style="color:var(--fc-purple);">2 · Process (Optional pipeline)</span>
+                  <div class="fc-inline-row">
+                    <button type="button" class="fc-btn fc-btn-sm" data-add-proc="jsonataTransform">+ JSONata transform</button>
+                    <button type="button" class="fc-btn fc-btn-sm" data-add-proc="fetchMetadata">+ Fetch metadata</button>
+                  </div>
+                </div>
+                ${b.processors.length ? b.processors.map((p, pIdx) => `
+                  <div class="fc-step-item">
+                    <div class="fc-step-head">
+                      <span class="fc-inline-row">
+                        <span class="fc-step-index">${pIdx + 1}</span>
+                        <span class="fc-tag fc-tag-purple">${esc(p.type)}</span>
+                      </span>
+                      <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-del-proc="${pIdx}">Remove</button>
+                    </div>
+                    ${p.type === 'jsonataTransform' ? `
+                      <input type="text" class="fc-code" data-proc-tpl="${pIdx}" value="${esc(p.config?.template || '')}" placeholder="JSONata expression (e.g. $trim(formData.lookup))" />
+                    ` : `
+                      <p class="fc-hint">Fetches record metadata from ReDBox using the current pipeline <code>value</code> as OID.</p>
+                    `}
+                  </div>
+                `).join('') : '<p class="fc-hint">No processors — event payload passes directly to actions.</p>'}
+              </div>
+
+              <div class="fc-stage-connector" aria-hidden="true">↓</div>
+
+              <!-- STAGE 3: ACTIONS -->
+              <div class="fc-stage fc-stage-act">
+                <div class="fc-card-head">
+                  <span class="fc-stage-label" style="color:var(--fc-teal);">3 · Do (Actions)</span>
+                  <select style="width:auto;min-height:28px;font-size:12px;" data-add-action>
+                    <option value="">+ Add action…</option>
+                    <option value="setValue">setValue — Set field value</option>
+                    <option value="setUIProperty">setUIProperty — Toggle visible/disabled/property</option>
+                    <option value="emitEvent">emitEvent — Broadcast field.value.changed</option>
+                    <option value="runTemplate">runTemplate — Run JSONata script</option>
+                  </select>
+                </div>
+                ${b.actions.map((a, aIdx) => `
+                  <div class="fc-step-item">
+                    <div class="fc-step-head">
+                      <span class="fc-inline-row">
+                        <span class="fc-step-index">${aIdx + 1}</span>
+                        <span class="fc-tag fc-tag-teal">${esc(a.type)}</span>
+                      </span>
+                      <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-del-act="${aIdx}">Remove</button>
+                    </div>
+                    ${renderActionFields(a, aIdx)}
+                  </div>
+                `).join('')}
+              </div>
+
+              <!-- STAGE 4: ON ERROR -->
+              <div style="margin-top:8px;" class="fc-stage fc-stage-err">
+                <div class="fc-card-head">
+                  <span class="fc-stage-label" style="color:var(--fc-danger);">On Error (Fallback actions)</span>
+                  <button type="button" class="fc-btn fc-btn-sm" data-add-err>+ Add setValue fallback</button>
+                </div>
+                ${b.onError.length ? b.onError.map((eAct, eIdx) => `
+                  <div class="fc-step-item" style="background:#ffffff;">
+                    <div class="fc-step-head">
+                      <span class="fc-tag fc-tag-danger">${esc(eAct.type)}</span>
+                      <button type="button" class="fc-btn fc-btn-sm fc-btn-ghost" data-del-err="${eIdx}">Remove</button>
+                    </div>
+                    <div class="fc-grid-2">
+                      <label class="fc-field">
+                        <span class="fc-field-label">Target field</span>
+                        <select data-err-path="${eIdx}">
+                          ${fieldPaths().map(fp => `<option value="${esc(fp)}" ${eAct.config.fieldPath === fp ? 'selected' : ''}>${esc(fp)}</option>`).join('')}
+                        </select>
+                      </label>
+                      <label class="fc-field">
+                        <span class="fc-field-label">Fallback value template</span>
+                        <input type="text" class="fc-code" data-err-tpl="${eIdx}" value="${esc(eAct.config.valueTemplate || '')}" />
+                      </label>
+                    </div>
+                  </div>
+                `).join('') : '<p class="fc-hint">No fallback actions configured. (Note: <code>logical</code> field paths are disallowed in <code>onError</code>.)</p>'}
+              </div>
+            </div>
+          </div>
+        `;
+
+        // Wire events
+        card.querySelector('[data-b-enabled]').addEventListener('change', e => { b.enabled = e.target.checked; markDirty('Toggled behaviour enabled state.'); renderBehaviours(); });
+        card.querySelector('[data-b-ready]').addEventListener('change', e => { b.runOnFormReady = e.target.checked; markDirty('Updated behaviour runOnFormReady.'); });
+        card.querySelector('[data-b-debounce]').addEventListener('input', e => { b.debounceMs = Number(e.target.value) || 0; markDirty('Updated debounceMs.'); });
+        card.querySelector('[data-b-del]').addEventListener('click', () => { state.config.behaviours.splice(bIdx, 1); markDirty('Removed behaviour.'); renderBehaviours(); });
+        card.querySelectorAll('[data-b-prop]').forEach(el => {
+          el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', e => {
+            b[el.dataset.bProp] = e.target.value;
+            markDirty('Updated behaviour ' + el.dataset.bProp + '.');
+            if (el.dataset.bProp === 'name') card.querySelector('.fc-behaviour-head-left strong').textContent = b.name;
+          });
+        });
+        card.querySelector('[data-b-trigger-helper]').addEventListener('change', e => {
+          if (!e.target.value) return;
+          b.condition = b.conditionKind === 'jsonpointer'
+            ? `${e.target.value}::field.value.changed`
+            : `event.type = "field.value.changed" and event.fieldId = "${e.target.value}"`;
+          markDirty('Generated trigger condition from field.');
+          renderBehaviours();
+        });
+        card.querySelectorAll('[data-add-proc]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const type = btn.dataset.addProc;
+            b.processors.push(type === 'fetchMetadata' ? { type, config: {} } : { type, config: { template: 'value' } });
+            markDirty('Added processor: ' + type);
+            renderBehaviours();
+          });
+        });
+        card.querySelectorAll('[data-del-proc]').forEach(btn => {
+          btn.addEventListener('click', () => { b.processors.splice(Number(btn.dataset.delProc), 1); markDirty('Removed processor.'); renderBehaviours(); });
+        });
+        card.querySelectorAll('[data-proc-tpl]').forEach(el => {
+          el.addEventListener('input', e => { b.processors[Number(el.dataset.procTpl)].config.template = e.target.value; markDirty('Edited processor JSONata.'); });
+        });
+        card.querySelector('[data-add-action]').addEventListener('change', e => {
+          const type = e.target.value;
+          if (!type) return;
+          if (type === 'setValue') b.actions.push({ type, config: { fieldPath: '/result', fieldPathKind: 'componentJsonPointer', valueTemplate: '' } });
+          if (type === 'setUIProperty') b.actions.push({ type, config: { fieldPath: '/dependent', fieldPathKind: 'componentJsonPointer', target: 'field.visible', valueTemplate: 'true' } });
+          if (type === 'emitEvent') b.actions.push({ type, config: { eventType: 'field.value.changed', fieldId: '/result', sourceId: '*' } });
+          if (type === 'runTemplate') b.actions.push({ type, config: { template: 'value', resultKey: 'computed', applyResults: false } });
+          markDirty('Added action: ' + type);
+          renderBehaviours();
+        });
+        card.querySelectorAll('[data-del-act]').forEach(btn => {
+          btn.addEventListener('click', () => { b.actions.splice(Number(btn.dataset.delAct), 1); markDirty('Removed action.'); renderBehaviours(); });
+        });
+        card.querySelectorAll('[data-act-field]').forEach(el => {
+          const [aIdx, prop] = el.dataset.actField.split(':');
+          el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', e => {
+            b.actions[Number(aIdx)].config[prop] = el.type === 'checkbox' ? el.checked : e.target.value;
+            markDirty('Updated action ' + prop + '.');
+          });
+        });
+        card.querySelector('[data-add-err]').addEventListener('click', () => {
+          b.onError.push({ type: 'setValue', config: { fieldPath: '/result', fieldPathKind: 'componentJsonPointer', valueTemplate: '"Error"' } });
+          markDirty('Added error fallback action.');
+          renderBehaviours();
+        });
+        card.querySelectorAll('[data-del-err]').forEach(btn => {
+          btn.addEventListener('click', () => { b.onError.splice(Number(btn.dataset.delErr), 1); markDirty('Removed fallback action.'); renderBehaviours(); });
+        });
+        card.querySelectorAll('[data-err-path]').forEach(el => {
+          el.addEventListener('change', e => { b.onError[Number(el.dataset.errPath)].config.fieldPath = e.target.value; markDirty('Updated fallback target.'); });
+        });
+        card.querySelectorAll('[data-err-tpl]').forEach(el => {
+          el.addEventListener('input', e => { b.onError[Number(el.dataset.errTpl)].config.valueTemplate = e.target.value; markDirty('Updated fallback value.'); });
+        });
+
+        list.appendChild(card);
+      });
+    }
+
+    function renderActionFields(a, aIdx) {
+      if (a.type === 'setValue') {
+        return `
+          <div class="fc-grid-2">
+            <label class="fc-field">
+              <span class="fc-field-label">Target field</span>
+              <select data-act-field="${aIdx}:fieldPath">
+                ${fieldPaths().map(fp => `<option value="${esc(fp)}" ${a.config.fieldPath === fp ? 'selected' : ''}>${esc(fp)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="fc-field">
+              <span class="fc-field-label">Path resolution</span>
+              <select data-act-field="${aIdx}:fieldPathKind">
+                <option value="componentJsonPointer" ${a.config.fieldPathKind === 'componentJsonPointer' ? 'selected' : ''}>componentJsonPointer (literal)</option>
+                <option value="jsonata" ${a.config.fieldPathKind === 'jsonata' ? 'selected' : ''}>jsonata (dynamic)</option>
+                <option value="logical" ${a.config.fieldPathKind === 'logical' ? 'selected' : ''}>logical (repeatable identity)</option>
+              </select>
+            </label>
+          </div>
+          <label class="fc-field">
+            <span class="fc-field-label">Value template (optional — leave empty to use pipeline value)</span>
+            <input type="text" class="fc-code" data-act-field="${aIdx}:valueTemplate" value="${esc(a.config.valueTemplate || '')}" placeholder="Uses pipeline value by default" />
+          </label>
+        `;
+      }
+      if (a.type === 'setUIProperty') {
+        return `
+          <div class="fc-grid-2">
+            <label class="fc-field">
+              <span class="fc-field-label">Target field</span>
+              <select data-act-field="${aIdx}:fieldPath">
+                ${fieldPaths().map(fp => `<option value="${esc(fp)}" ${a.config.fieldPath === fp ? 'selected' : ''}>${esc(fp)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="fc-field">
+              <span class="fc-field-label">UI property</span>
+              <select data-act-field="${aIdx}:target">
+                ${EXPRESSION_TARGETS.filter(t => t.value).map(t => `<option value="${esc(t.value)}" ${a.config.target === t.value ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}
+              </select>
+            </label>
+          </div>
+          <label class="fc-field">
+            <span class="fc-field-label">Value template (JSONata)</span>
+            <input type="text" class="fc-code" data-act-field="${aIdx}:valueTemplate" value="${esc(a.config.valueTemplate || '')}" />
+          </label>
+        `;
+      }
+      if (a.type === 'emitEvent') {
+        return `
+          <div class="fc-grid-2">
+            <label class="fc-field">
+              <span class="fc-field-label">Field ID to broadcast</span>
+              <select data-act-field="${aIdx}:fieldId">
+                ${fieldPaths().map(fp => `<option value="${esc(fp)}" ${a.config.fieldId === fp ? 'selected' : ''}>${esc(fp)}</option>`).join('')}
+              </select>
+            </label>
+            <label class="fc-field">
+              <span class="fc-field-label">Source ID</span>
+              <input type="text" class="fc-code" data-act-field="${aIdx}:sourceId" value="${esc(a.config.sourceId || '*')}" />
+            </label>
+          </div>
+        `;
+      }
+      return `
+        <div class="fc-grid-2">
+          <label class="fc-field">
+            <span class="fc-field-label">Store in context key (optional)</span>
+            <input type="text" class="fc-code" data-act-field="${aIdx}:resultKey" value="${esc(a.config.resultKey || '')}" placeholder="e.g. fetchedMeta" />
+          </label>
+          <label class="fc-check-row" style="margin-top:20px;">
+            <input type="checkbox" data-act-field="${aIdx}:applyResults" ${a.config.applyResults ? 'checked' : ''} />
+            Apply returned assignment instructions
+          </label>
+        </div>
+        <label class="fc-field">
+          <span class="fc-field-label">JSONata template</span>
+          <textarea rows="2" data-act-field="${aIdx}:template">${esc(a.config.template || '')}</textarea>
+        </label>
+      `;
+    }
+
+    /* ---------- TAB 3: VALIDATION OPERATIONS ---------- */
+    function renderValidationOps() {
+      const root = document.getElementById('fc-validation-ops');
+      root.innerHTML = '';
+      Object.entries(state.config.validationOperations).forEach(([opKey, op]) => {
+        const card = document.createElement('section');
+        card.className = 'fc-card';
+        card.innerHTML = `
+          <div class="fc-card-head">
+            <div>
+              <h2><code>${esc(opKey)}</code> — ${esc(op.label)}</h2>
+              <p class="fc-hint">${esc(op.description)}</p>
+            </div>
+            <span class="fc-tag fc-tag-accent">Structured pickers</span>
+          </div>
+
+          <div class="fc-grid-2">
+            <div class="fc-field">
+              <span class="fc-field-label">Allowed roles</span>
+              <div data-op-roles></div>
+            </div>
+            <div class="fc-field">
+              <span class="fc-field-label">Allowed target workflow stages</span>
+              <div class="fc-chip-box" data-op-stages>
+                ${op.allowedTargetSteps.map(step => {
+                  const st = WORKFLOW_STAGES.find(s => s.name === step);
+                  return `<span class="fc-chip">${esc(st ? st.label : step)} <small>(${esc(step)})</small><button type="button" data-rm-stage="${esc(step)}" aria-label="Remove ${esc(step)}">×</button></span>`;
+                }).join('')}
+                <select class="fc-chip-select" data-add-stage aria-label="Add target stage">
+                  <option value="">+ Add stage…</option>
+                  ${WORKFLOW_STAGES.filter(s => !op.allowedTargetSteps.includes(s.name)).map(s =>
+                    `<option value="${esc(s.name)}">${esc(s.label)} (${esc(s.name)})</option>`
+                  ).join('')}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="fc-field">
+            <span class="fc-field-label">Blocking validation groups</span>
+            <div class="fc-segmented" role="group" aria-label="Blocking validation mode">
+              <button type="button" data-blk-mode="all" aria-pressed="${op.blockingMode === 'all'}">All blocking validators</button>
+              <button type="button" data-blk-mode="none" aria-pressed="${op.blockingMode === 'none'}">None (no blocking)</button>
+              <button type="button" data-blk-mode="selected" aria-pressed="${op.blockingMode === 'selected'}">Selected groups</button>
+            </div>
+            ${op.blockingMode === 'selected' ? `
+              <div class="fc-inline-row" style="margin-top:6px;">
+                ${VALIDATION_GROUPS.map(g => {
+                  const checked = op.enabledValidationGroups.includes(g);
+                  return `<label class="fc-check-row"><input type="checkbox" data-blk-grp="${esc(g)}" ${checked ? 'checked' : ''} /> <code>${esc(g)}</code></label>`;
+                }).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+
+        card.querySelector('[data-op-roles]').appendChild(
+          renderRoleChipPicker(op.roles, [], 'allow',
+            r => { op.roles.push(r); markDirty('Added role to ' + opKey); renderValidationOps(); },
+            r => { op.roles = op.roles.filter(x => x !== r); markDirty('Removed role from ' + opKey); renderValidationOps(); }
+          )
+        );
+        card.querySelectorAll('[data-rm-stage]').forEach(btn => {
+          btn.addEventListener('click', () => { op.allowedTargetSteps = op.allowedTargetSteps.filter(x => x !== btn.dataset.rmStage); markDirty('Removed target stage.'); renderValidationOps(); });
+        });
+        card.querySelector('[data-add-stage]').addEventListener('change', e => {
+          if (e.target.value) { op.allowedTargetSteps.push(e.target.value); markDirty('Added target stage.'); renderValidationOps(); }
+        });
+        card.querySelectorAll('[data-blk-mode]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            op.blockingMode = btn.dataset.blkMode;
+            op.enabledValidationGroups = op.blockingMode === 'all' ? [] : op.blockingMode === 'none' ? ['none'] : ['submit'];
+            markDirty('Changed blocking validation mode for ' + opKey);
+            renderValidationOps();
+          });
+        });
+        card.querySelectorAll('[data-blk-grp]').forEach(cb => {
+          cb.addEventListener('change', () => {
+            const set = new Set(op.enabledValidationGroups.filter(g => g !== 'none'));
+            if (cb.checked) set.add(cb.dataset.blkGrp); else set.delete(cb.dataset.blkGrp);
+            op.enabledValidationGroups = [...set];
+            markDirty('Updated blocking groups for ' + opKey);
+          });
+        });
+        root.appendChild(card);
+      });
+    }
+
+    // Initial render
+    renderOutline();
+    renderInspector();
+    renderBehaviours();
+    renderValidationOps();
+    updateJsonDrawer();
+    updateLintBar();
+  </script>
+</body>
+</html>

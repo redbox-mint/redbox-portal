@@ -1,14 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { NodeStreamableHTTPServerTransport } from '@modelcontextprotocol/node';
-import { reportingSchemaInput, type ReportingApi } from '@researchdatabox/redbox-core';
-import { McpAuthenticator, McpAuthError } from './auth';
-import { metadataUrl, protectedResourceMetadata, type McpConfig } from './config';
-import { createReportingMcpServer } from './server';
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
+import { reportingSchemaInput, type McpAdapter, type ReportingApi } from '@researchdatabox/redbox-core';
+import { McpAuthenticator, McpAuthError } from './auth.js';
+import { metadataUrl, protectedResourceMetadata, type McpConfig } from './config.js';
+import { createReportingMcpServer } from './server.js';
 
-function json(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
 async function body(req: IncomingMessage & { body?: unknown }, maximum: number): Promise<unknown> {
   if (req.body !== undefined) {
     if (Buffer.byteLength(JSON.stringify(req.body)) > maximum) throw new Error('LIMIT');
@@ -26,10 +22,10 @@ async function body(req: IncomingMessage & { body?: unknown }, maximum: number):
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 /** One authenticated principal and MCP server per HTTP request; no identity-bearing session cache. */
-export function reportingMcpHttpHandler(
+export function reportingMcpHandler(
   config: McpConfig,
   reporting: ReportingApi,
-  auth = new McpAuthenticator(config),
+  auth: McpAuthenticator,
   audit: (event: Record<string, unknown>) => void = () => {}
 ) {
   const resource = new URL(config.resourceUrl);
@@ -37,67 +33,64 @@ export function reportingMcpHttpHandler(
   const allowedOrigins = new Set([resource.origin, ...config.allowedOrigins]);
   // SDK v2 also sends body-derived method/name headers during protocol negotiation.
   // This stateless POST endpoint does not support session deletion or SSE resumption.
-  const requestHeaders = ['accept', 'authorization', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name'];
-  return async (req: IncomingMessage & { body?: unknown }, res: ServerResponse): Promise<void> => {
+  const protocolHeaders = ['accept', 'authorization', 'content-type', 'mcp-protocol-version', 'mcp-method', 'mcp-name'];
+  return async (req: Parameters<McpAdapter['handle']>[1], readBody?: () => Promise<unknown>): Promise<Response> => {
+    const headers = new Headers({ 'Cache-Control': 'no-store' });
+    const json = (status: number, value: unknown) => Response.json(value, { status, headers });
     const path = new URL(req.url ?? '/', config.resourceUrl).pathname;
     const isResource = path === resource.pathname;
     const isMetadata = path === metadataPath;
-    if (isResource || isMetadata) {
-      const vary = res.getHeader('Vary');
-      res.setHeader('Vary', vary ? `${Array.isArray(vary) ? vary.join(', ') : vary}, Origin` : 'Origin');
-    }
+    if (isResource || isMetadata) headers.set('Vary', 'Origin');
     if (
       req.headers.host !== resource.host ||
       (req.headers.origin !== undefined && !allowedOrigins.has(req.headers.origin))
     ) {
-      json(res, 403, { error: 'invalid_origin' });
-      return;
+      return json(403, { error: 'invalid_origin' });
     }
     const origin = req.headers.origin;
     if (origin && (isResource || isMetadata)) {
       if (req.method === 'OPTIONS') {
         const method = isResource ? 'POST' : 'GET';
-        const headers = isResource ? requestHeaders : ['accept', 'mcp-protocol-version'];
+        const allowedHeaders = isResource ? protocolHeaders : ['accept', 'mcp-protocol-version'];
         const requestedHeaders = req.headers['access-control-request-headers'];
         if (
           req.headers['access-control-request-method'] !== method ||
           (requestedHeaders !== undefined &&
             (typeof requestedHeaders !== 'string' ||
-              requestedHeaders.split(',').some(header => !headers.includes(header.trim().toLowerCase()))))
+              requestedHeaders.split(',').some(header => !allowedHeaders.includes(header.trim().toLowerCase()))))
         ) {
-          json(res, 403, { error: 'invalid_preflight' });
-          return;
+          return json(403, { error: 'invalid_preflight' });
         }
-        res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Allow-Methods', method);
-        res.setHeader('Access-Control-Allow-Headers', headers.join(', '));
-        res.writeHead(204, { 'Cache-Control': 'no-store' });
-        res.end();
-        return;
+        headers.set('Access-Control-Allow-Origin', origin);
+        headers.set('Access-Control-Allow-Methods', method);
+        headers.set('Access-Control-Allow-Headers', allowedHeaders.join(', '));
+        return new Response(null, { status: 204, headers });
       }
       // Set these before authentication/body/SDK handling so error responses are readable too.
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Access-Control-Expose-Headers', 'WWW-Authenticate, Mcp-Session-Id');
+      headers.set('Access-Control-Allow-Origin', origin);
+      headers.set('Access-Control-Expose-Headers', 'WWW-Authenticate, Mcp-Session-Id');
     }
     if (isMetadata && req.method === 'GET') {
-      json(res, 200, protectedResourceMetadata(config));
-      return;
+      return json(200, protectedResourceMetadata(config));
     }
     if (path !== resource.pathname) {
-      json(res, 404, { error: 'not_found' });
-      return;
+      return json(404, { error: 'not_found' });
     }
     const started = Date.now();
     try {
       const principal = await auth.authenticate(req.headers.authorization);
       if (req.method !== 'POST') {
-        res.setHeader('Allow', 'POST');
-        json(res, 405, { error: 'method_not_allowed' });
-        return;
+        headers.set('Allow', 'POST');
+        return json(405, { error: 'method_not_allowed' });
       }
       let parsed: unknown;
       try {
-        parsed = await body(req, config.maxRequestBytes);
+        if (readBody) parsed = await readBody();
+        else {
+          if (req.body === undefined) throw new Error('BODY');
+          if (Buffer.byteLength(JSON.stringify(req.body)) > config.maxRequestBytes) throw new Error('LIMIT');
+          parsed = req.body;
+        }
       } catch (error) {
         audit({
           event: 'mcp-request',
@@ -107,8 +100,7 @@ export function reportingMcpHttpHandler(
           code: 'invalid_request',
           durationMs: Date.now() - started,
         });
-        json(res, error instanceof Error && error.message === 'LIMIT' ? 413 : 400, { error: 'invalid_request' });
-        return;
+        return json(error instanceof Error && error.message === 'LIMIT' ? 413 : 400, { error: 'invalid_request' });
       }
       let dispatched = false;
       const server = createReportingMcpServer(
@@ -125,7 +117,7 @@ export function reportingMcpHttpHandler(
         async () => principal
       );
       // SDK input validation can reject a call before ReportingService runs. Audit those failures too.
-      res.once('finish', () => {
+      const auditRejection = () => {
         if (dispatched || !parsed || typeof parsed !== 'object' || Reflect.get(parsed, 'method') !== 'tools/call')
           return;
         const params = Reflect.get(parsed, 'params');
@@ -158,30 +150,60 @@ export function reportingMcpHttpHandler(
           success: false,
           code: 'INVALID_QUERY',
         });
-      });
-      const transport = new NodeStreamableHTTPServerTransport({
+      };
+      const transport = new WebStandardStreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
       });
-      res.once('close', () => {
-        void server.close();
-      });
-      await server.connect(transport);
-      await transport.handleRequest(req, res, parsed);
-    } catch (error) {
-      if (error instanceof McpAuthError) {
-        res.setHeader(
-          'WWW-Authenticate',
-          `Bearer resource_metadata="${metadataUrl(config)}", scope="${config.scope}", error="${error.code}"`
+      try {
+        await server.connect(transport);
+        const requestHeaders = new Headers();
+        for (const [name, value] of Object.entries(req.headers)) {
+          if (value !== undefined) requestHeaders.set(name, Array.isArray(value) ? value.join(', ') : value);
+        }
+        const response = await transport.handleRequest(
+          new Request(config.resourceUrl, {
+            method: 'POST',
+            headers: requestHeaders,
+          }),
+          { parsedBody: parsed }
         );
-        json(res, error.code === 'insufficient_scope' ? 403 : 401, { error: error.code });
-      } else if (!res.headersSent) json(res, 503, { error: 'unavailable' });
+        response.headers.forEach((value, name) => headers.set(name, value));
+        return new Response(response.body, { status: response.status, headers });
+      } finally {
+        auditRejection();
+        await server.close();
+      }
+    } catch (error) {
       audit({
         event: 'mcp-auth',
         success: false,
         code: error instanceof McpAuthError ? error.code : 'unavailable',
         durationMs: Date.now() - started,
       });
+      if (error instanceof McpAuthError) {
+        headers.set(
+          'WWW-Authenticate',
+          `Bearer resource_metadata="${metadataUrl(config)}", scope="${config.scope}", error="${error.code}"`
+        );
+        return json(error.code === 'insufficient_scope' ? 403 : 401, { error: error.code });
+      }
+      return json(503, { error: 'unavailable' });
     }
+  };
+}
+
+/** Standalone Node HTTP adapter. The portal uses its own parser and reply lifecycle. */
+export function reportingMcpHttpHandler(...args: Parameters<typeof reportingMcpHandler>) {
+  const handle = reportingMcpHandler(...args);
+  return async (req: IncomingMessage & { body?: unknown }, res: ServerResponse): Promise<void> => {
+    const response = await handle({ method: req.method ?? '', url: req.url ?? '/', headers: req.headers }, () =>
+      body(req, args[0].maxRequestBytes)
+    );
+    const vary = res.getHeader('Vary');
+    if (vary && response.headers.has('Vary'))
+      response.headers.set('Vary', `${String(vary)}, ${response.headers.get('Vary')}`);
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
   };
 }

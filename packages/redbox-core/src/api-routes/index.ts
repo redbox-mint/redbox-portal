@@ -1,51 +1,41 @@
-export * from './types';
-export * from './define';
-export * from './helpers';
-export * from './request-extraction';
-export * from './validation';
-export * from './route-resolution';
-export * from './route-registry';
-export * from './openapi';
-export * from './apib';
-export * from './record-schema-openapi';
-export * from './record-schema-response';
-export * from './schemas/common';
+export * from './types.js';
+export * from './define.js';
+export * from './helpers.js';
+export * from './request-extraction.js';
+export * from './validation.js';
+export * from './route-registry.js';
+export * from './openapi.js';
+export * from './apib.js';
+export * from './record-schema-openapi.js';
+export * from './record-schema-response.js';
+export * from './schemas/common.js';
 
-export * from './groups/records';
-export * from './groups/record-schemas';
-export * from './groups/users';
-export * from './groups/search';
-export * from './groups/forms';
-export * from './groups/harvest-runs';
-export * from './groups/vocabulary';
-export * from './groups/figshare-admin';
-export * from './groups/figshare-vocabulary';
-export * from './groups/figshare-crosswalks';
-export * from './groups/recordtypes';
-export * from './groups/admin';
-export * from './groups/appconfig';
-export * from './groups/branding';
-export * from './groups/dashboard-config';
-export * from './groups/translation';
-export * from './groups/reports';
-export * from './groups/export';
-export * from './groups/notifications';
-export * from './groups/named-query';
-export * from './groups/siem';
-export * from './groups/reporting';
-
-export * from './groups/related-records';
-
-export * from './groups/deleted-records';
-
-export * from './groups/admin-users';
-
-export * from './groups/admin-translation';
-
-export * from './groups/dashboard-records';
-
-export * from './groups/party-import';
-
-export * from './groups/figshare-source-update';
-
-export * from './groups/ai-models';
+export * from './groups/ai-models.js';
+export * from './groups/ai-profiles.js';
+export * from './groups/records.js';
+export * from './groups/deleted-records.js';
+export * from './groups/record-schemas.js';
+export * from './groups/users.js';
+export * from './groups/search.js';
+export * from './groups/forms.js';
+export * from './groups/form-config.js';
+export * from './groups/harvest-runs.js';
+export * from './groups/vocabulary.js';
+export * from './groups/figshare-vocabulary.js';
+export * from './groups/party-import.js';
+export * from './groups/figshare-admin.js';
+export * from './groups/figshare-crosswalks.js';
+export { getRecordTypeRoute, listRecordTypesRoute, recordTypeApiRoutes } from './groups/recordtypes.js';
+export * from './groups/admin.js';
+export * from './groups/admin-users.js';
+export * from './groups/appconfig.js';
+export * from './groups/branding.js';
+export * from './groups/dashboard-config.js';
+export * from './groups/translation.js';
+export * from './groups/admin-translation.js';
+export * from './groups/reporting.js';
+export * from './groups/reports.js';
+export * from './groups/export.js';
+export * from './groups/notifications.js';
+export * from './groups/named-query.js';
+export * from './groups/siem.js';

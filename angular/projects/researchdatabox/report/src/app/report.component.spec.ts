@@ -6,10 +6,23 @@ import { HttpClientTestingModule, HttpTestingController } from '@angular/common/
 import { LOCALE_ID, inject as inject_1, provideAppInitializer } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { APP_BASE_HREF } from '@angular/common';
-import { RedboxPortalCoreServicesModule, RedboxPortalReportsModule, RedboxPortalRecordTableModule, RecordTableComponent, UtilityService, LoggerService, TranslationService, ConfigService, ReportService, getStubConfigService, getStubTranslationService, getStubReportService } from '@researchdatabox/portal-ng-common';
+import {
+  RedboxPortalCoreServicesModule,
+  RedboxPortalReportsModule,
+  RedboxPortalRecordTableModule,
+  RecordTableComponent,
+  UtilityService,
+  LoggerService,
+  TranslationService,
+  ConfigService,
+  ReportService,
+  getStubConfigService,
+  getStubTranslationService,
+  getStubReportService,
+} from '@researchdatabox/portal-ng-common';
 import { ReportFilterDto, ReportDto, ReportResultDto, RecordPropViewMetaDto } from '@researchdatabox/sails-ng-common';
 import { BsDatepickerModule } from 'ngx-bootstrap/datepicker';
-import { FormsModule } from "@angular/forms";
+import { FormsModule } from '@angular/forms';
 import { PaginationModule } from 'ngx-bootstrap/pagination';
 import { ReportComponent } from './report.component';
 
@@ -24,7 +37,7 @@ describe('ReportComponent', () => {
     fixture.detectChanges();
   }
 
-  let configService:any;
+  let configService: any;
   let reportService: any;
   let translationService: any;
   let mockReportData: any;
@@ -37,75 +50,75 @@ describe('ReportComponent', () => {
       name: 'mock-report',
       filter: [
         {
-          "paramName": "dateObjectModifiedRange",
-          "type": "date-range",
-          "property": "date_object_modified",
-          "message": "Filter by date modified"
+          paramName: 'dateObjectModifiedRange',
+          type: 'date-range',
+          property: 'date_object_modified',
+          message: 'Filter by date modified',
         },
         {
-          "paramName": "title",
-          "type": "text",
-          "property": "title",
-          "message": "Filter by title"
-        }
+          paramName: 'title',
+          type: 'text',
+          property: 'title',
+          message: 'Filter by title',
+        },
       ] as ReportFilterDto[],
       columns: [
         {
-          "label": "Chief Investigator",
-          "property": "contributor_ci.text_full_name",
-          "template" : "${ data['contributor_ci.text_full_name'] }"
-        }
-      ] as RecordPropViewMetaDto[]
+          label: 'Chief Investigator',
+          property: 'contributor_ci.text_full_name',
+          template: "${ data['contributor_ci.text_full_name'] }",
+        },
+      ] as RecordPropViewMetaDto[],
     } as ReportDto;
     let pageNum = 1;
     const mockReportResult = {
       records: [
         {
           id: '123',
-          "contributor_ci.text_full_name": "John Doe"
-        }
+          'contributor_ci.text_full_name': 'John Doe',
+        },
       ],
       total: 10,
       pageNum: pageNum,
-      recordsPerPage: 1
+      recordsPerPage: 1,
     } as ReportResultDto;
     mockReportData = {
       reportConfig: mockReportConfigData,
-      reportResult: mockReportResult
+      reportResult: mockReportResult,
     };
     reportService = getStubReportService(mockReportData);
     const testModule = await TestBed.configureTestingModule({
-      declarations: [
-        ReportComponent
-      ],
+      declarations: [ReportComponent],
       imports: [
         RedboxPortalAdminModule,
         HttpClientTestingModule,
         FormsModule,
         BsDatepickerModule,
         PaginationModule,
-        RedboxPortalCoreServicesModule, RedboxPortalReportsModule, RedboxPortalRecordTableModule
+        RedboxPortalCoreServicesModule,
+        RedboxPortalReportsModule,
+        RedboxPortalRecordTableModule,
       ],
       providers: [
         {
           provide: APP_BASE_HREF,
-          useValue: 'base'
+          useValue: 'base',
         },
         LoggerService,
         UtilityService,
         {
           provide: TranslationService,
-          useValue: translationService
+          useValue: translationService,
         },
         {
           provide: ConfigService,
-          useValue: configService
+          useValue: configService,
         },
         {
           provide: ReportService,
-          useValue: reportService
-        }
-      ]
+          useValue: reportService,
+        },
+      ],
     });
     await testModule.compileComponents();
   });
@@ -120,17 +133,28 @@ describe('ReportComponent', () => {
       await component.waitForInit();
       component.tableHeaders = [{ property: 'title', label: 'Title' }] as any;
       component.reportResult = { records: [{ title: 'Original' }], total: 30, pageNum: 1, recordsPerPage: 10 };
-      const realService = new ReportService(TestBed.inject(HttpClient), 'base', TestBed.inject(UtilityService), configService, TestBed.inject(LoggerService));
+      const realService = new ReportService(
+        TestBed.inject(HttpClient),
+        'base',
+        TestBed.inject(UtilityService),
+        configService,
+        TestBed.inject(LoggerService)
+      );
       await realService.waitForInit();
       realService.brandingAndPortalUrl = 'https://portal.example/base/default/rdmp';
       (component as any).reportService = realService;
       const http = TestBed.inject(HttpTestingController);
-      const settle = async () => { for (let i = 0; i < 15; i++) { await Promise.resolve(); } };
+      const settle = async () => {
+        for (let i = 0; i < 15; i++) {
+          await Promise.resolve();
+        }
+      };
       fixture.detectChanges();
       await settleView(fixture);
       fixture.detectChanges();
-      const pageTwo = Array.from(fixture.nativeElement.querySelectorAll('rb-admin-pager button') as NodeListOf<HTMLButtonElement>)
-        .find(link => link.textContent?.trim() === '2')!;
+      const pageTwo = Array.from(
+        fixture.nativeElement.querySelectorAll('rb-admin-pager button') as NodeListOf<HTMLButtonElement>
+      ).find(link => link.textContent?.trim() === '2')!;
       pageTwo.click();
       fixture.detectChanges();
       const page = http.expectOne(req => req.url.includes('getReportResults'));
@@ -216,11 +240,18 @@ describe('ReportComponent', () => {
     fixture.detectChanges();
     await settleView(fixture);
     fixture.detectChanges();
-    const pageLink = (page: number) => Array.from(fixture.nativeElement.querySelectorAll('rb-admin-pager button') as NodeListOf<HTMLButtonElement>)
-      .find(link => link.textContent?.trim() === String(page))!;
-    const activePage = () => fixture.nativeElement.querySelector('rb-admin-pager button[aria-current="page"]')?.textContent.trim();
+    const pageLink = (page: number) =>
+      Array.from(fixture.nativeElement.querySelectorAll('rb-admin-pager button') as NodeListOf<HTMLButtonElement>).find(
+        link => link.textContent?.trim() === String(page)
+      )!;
+    const activePage = () =>
+      fixture.nativeElement.querySelector('rb-admin-pager button[aria-current="page"]')?.textContent.trim();
     let reject!: (reason: unknown) => void;
-    const read = spyOn(reportService, 'getReportResult').and.returnValue(new Promise((_resolve, rejectRequest) => { reject = rejectRequest; }));
+    const read = spyOn(reportService, 'getReportResult').and.returnValue(
+      new Promise((_resolve, rejectRequest) => {
+        reject = rejectRequest;
+      })
+    );
     expect(activePage()).toBe('1');
     pageLink(2).click();
     fixture.detectChanges();
@@ -239,7 +270,11 @@ describe('ReportComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Page one');
     expect(component.loadError).toContain('Unable to load');
     let resolve!: (value: any) => void;
-    read.and.returnValue(new Promise(resolveRequest => { resolve = resolveRequest; }));
+    read.and.returnValue(
+      new Promise(resolveRequest => {
+        resolve = resolveRequest;
+      })
+    );
     (fixture.nativeElement.querySelector('[role="alert"] button') as HTMLButtonElement).click();
     await Promise.resolve();
     await Promise.resolve();
@@ -337,14 +372,27 @@ describe('ReportComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const app = fixture.componentInstance;
-    app.report.columns = [{ property: 'title', label: 'Title', sortable: true }, { property: 'computed', label: 'Computed', sortable: false }] as any;
+    app.report.columns = [
+      { property: 'title', label: 'Title', sortable: true },
+      { property: 'computed', label: 'Computed', sortable: false },
+    ] as any;
     app.appliedFilterParams = { title: 'Applied' };
     app.filterParams = { title: 'Unsubmitted' };
-    const read = spyOn(reportService, 'getReportResult').and.callFake(async () => ({ records: [{ title: 'Server order' }], total: 20, pageNum: 1, recordsPerPage: 10 }));
+    const read = spyOn(reportService, 'getReportResult').and.callFake(async () => ({
+      records: [{ title: 'Server order' }],
+      total: 20,
+      pageNum: 1,
+      recordsPerPage: 10,
+    }));
     for (const sort of ['asc', 'desc']) {
       app.reportResult.pageNum = 2;
       await app.headerSortChanged({ variable: 'title', sort }, {});
-      expect(read).toHaveBeenCalledWith(app.reportName, 1, { title: 'Applied', sortField: 'title', sortDirection: sort }, app.recordsPerPage);
+      expect(read).toHaveBeenCalledWith(
+        app.reportName,
+        1,
+        { title: 'Applied', sortField: 'title', sortDirection: sort },
+        app.recordsPerPage
+      );
       expect(app.reportResult.pageNum).toBe(1);
       expect(app.reportResult.records).toEqual([{ title: 'Server order' }]);
       expect(app.getDownloadCSVUrl()).toContain(`sortField=title&sortDirection=${sort}`);
@@ -357,7 +405,7 @@ describe('ReportComponent', () => {
     expect(app.activeFilters.map(chip => chip.key)).toEqual(['title']);
   });
 
-  it('should create the app, and apply report filters', async function() {
+  it('should create the app, and apply report filters', async function () {
     const fixture = TestBed.createComponent(ReportComponent);
     fixture.debugElement.nativeElement.setAttribute('reportName', mockReportData.reportConfig.name);
     const app = fixture.componentInstance;
@@ -382,8 +430,12 @@ describe('ReportComponent', () => {
     console.log(`Download url: ${downloadUrl}`);
     const expectedQuery = new URLSearchParams({
       name: mockReportData.reportConfig.name,
-      dateObjectModifiedRange_fromDate: app.getLuxonDateFromJs(app.filterParams['dateObjectModifiedRange_fromDate'], app.dateParamTz, 'floor').toISO()!,
-      dateObjectModifiedRange_toDate: app.getLuxonDateFromJs(app.filterParams['dateObjectModifiedRange_toDate'], app.dateParamTz, 'ceil').toISO()!,
+      dateObjectModifiedRange_fromDate: app
+        .getLuxonDateFromJs(app.filterParams['dateObjectModifiedRange_fromDate'], app.dateParamTz, 'floor')
+        .toISO()!,
+      dateObjectModifiedRange_toDate: app
+        .getLuxonDateFromJs(app.filterParams['dateObjectModifiedRange_toDate'], app.dateParamTz, 'ceil')
+        .toISO()!,
       title: 'test',
     });
     const expectedUrl = `base/default/rdmp/admin/downloadReportCSV?${expectedQuery}`;
@@ -418,7 +470,9 @@ describe('ReportComponent', () => {
     expect(csv.pathname).toBe('/base/default/rdmp/admin/downloadReportCSV');
     expect(csv.hash).toBe('');
     const decoded: Record<string, string> = {};
-    csv.searchParams.forEach((value, key) => { decoded[key] = value; });
+    csv.searchParams.forEach((value, key) => {
+      decoded[key] = value;
+    });
     expect(decoded).toEqual({ name: app.reportName, ...params });
   });
 
@@ -431,26 +485,39 @@ describe('ReportComponent', () => {
     it(`uses Sydney calendar bounds for Created/Modified on 2028-${day.month + 1}-${day.day} in both requests and CSV`, async () => {
       const fixture = await readyReport();
       const app = fixture.componentInstance;
-      app.dateParamTzByFilter = { [app.reportName]: { dateObjectCreatedRange: 'Australia/Sydney', dateObjectModifiedRange: 'Australia/Sydney' } };
-      app.report.filter.unshift({ paramName: 'dateObjectCreatedRange', type: 'date-range', property: 'date_object_created', message: 'Created' });
+      app.dateParamTzByFilter = {
+        [app.reportName]: { dateObjectCreatedRange: 'Australia/Sydney', dateObjectModifiedRange: 'Australia/Sydney' },
+      };
+      app.report.filter.unshift({
+        paramName: 'dateObjectCreatedRange',
+        type: 'date-range',
+        property: 'date_object_created',
+        message: 'Created',
+      });
       const from = new Date(2028, day.month, day.day, 23, 30);
       const to = new Date(2028, day.month, day.day, 0, 30);
       const original = [from.getTime(), to.getTime()];
       app.filterParams = {
-        dateObjectCreatedRange_fromDate: from, dateObjectCreatedRange_toDate: to,
-        dateObjectModifiedRange_fromDate: from, dateObjectModifiedRange_toDate: to,
+        dateObjectCreatedRange_fromDate: from,
+        dateObjectCreatedRange_toDate: to,
+        dateObjectModifiedRange_fromDate: from,
+        dateObjectModifiedRange_toDate: to,
       };
       const request = spyOn(reportService, 'getReportResult').and.callThrough();
       await app.filter();
       const params = {
-        dateObjectCreatedRange_fromDate: day.from, dateObjectCreatedRange_toDate: day.to,
-        dateObjectModifiedRange_fromDate: day.from, dateObjectModifiedRange_toDate: day.to,
+        dateObjectCreatedRange_fromDate: day.from,
+        dateObjectCreatedRange_toDate: day.to,
+        dateObjectModifiedRange_fromDate: day.from,
+        dateObjectModifiedRange_toDate: day.to,
       };
       expect(app.dateRangeError).toBeNull();
       expect(request.calls.mostRecent().args[2]).toEqual(params);
       const csv = new URL(app.getDownloadCSVUrl()!, 'https://example.invalid');
       const csvParams: Record<string, string> = {};
-      csv.searchParams.forEach((value, key) => { if (key !== 'name') csvParams[key] = value; });
+      csv.searchParams.forEach((value, key) => {
+        if (key !== 'name') csvParams[key] = value;
+      });
       expect(csvParams).toEqual(params);
       expect(Date.parse(day.to) - Date.parse(day.from) + 1).toBe(day.hours * 3600000);
       expect([from.getTime(), to.getTime()]).toEqual(original);
@@ -460,12 +527,23 @@ describe('ReportComponent', () => {
 
   it('loads filter-specific zones from app config while keeping unconfigured embargo boundaries unchanged', async () => {
     const config = await configService.getConfig();
-    config.app = { ...config.app, report: { ...config.app?.report, dateParamTzByFilter: { 'mock-report': { dateObjectModifiedRange: 'Australia/Sydney' } } } };
+    config.app = {
+      ...config.app,
+      report: {
+        ...config.app?.report,
+        dateParamTzByFilter: { 'mock-report': { dateObjectModifiedRange: 'Australia/Sydney' } },
+      },
+    };
     spyOn(configService, 'getConfig').and.resolveTo(config);
     const fixture = await readyReport();
     const app = fixture.componentInstance;
     expect(app.dateParamTzByFilter).toEqual({ 'mock-report': { dateObjectModifiedRange: 'Australia/Sydney' } });
-    app.report.filter.push({ paramName: 'dateEmbargoedRange', type: 'date-range', property: 'date_embargoed', message: 'Embargo' });
+    app.report.filter.push({
+      paramName: 'dateEmbargoedRange',
+      type: 'date-range',
+      property: 'date_embargoed',
+      message: 'Embargo',
+    });
     const date = new Date(2028, 5, 15, 12);
     app.filterParams = { dateObjectModifiedRange_fromDate: date, dateEmbargoedRange_fromDate: date };
     expect(app.getParams()).toEqual({
@@ -480,8 +558,9 @@ describe('ReportComponent', () => {
     // A different report may reuse this parameter name for Last Login.
     app.reportName = 'user';
     app.filterParams = { dateObjectModifiedRange_fromDate: date };
-    expect(app.getParams().dateObjectModifiedRange_fromDate)
-      .toBe(app.getLuxonDateFromJs(date, app.dateParamTz, 'floor').toISO());
+    expect(app.getParams().dateObjectModifiedRange_fromDate).toBe(
+      app.getLuxonDateFromJs(date, app.dateParamTz, 'floor').toISO()
+    );
   });
 
   it('blocks invalid dates from filter, paging and CSV while preserving the previous result', async () => {
@@ -552,8 +631,9 @@ describe('ReportComponent', () => {
         expect(app.getDownloadCSVUrl()).toBeNull();
         expect(app.reportResult).toBe(previousResult);
         expect(app.initTracker.resultsReturned).toBeTrue();
-        expect(fixture.nativeElement.querySelector('[role="alert"]').textContent)
-          .toContain('date filter time zone is not configured correctly');
+        expect(fixture.nativeElement.querySelector('[role="alert"]').textContent).toContain(
+          'date filter time zone is not configured correctly'
+        );
         expect(translate.calls.allArgs().some(args => args[0] === 'report-filter-invalid-timezone')).toBeTrue();
         const download = fixture.nativeElement.querySelector('a[aria-disabled="true"]');
         expect(download).not.toBeNull();
@@ -609,7 +689,12 @@ describe('ReportComponent', () => {
     const app = fixture.componentInstance;
     app.dateParamTz = 'Invalid/Fallback';
     app.dateParamTzByFilter = { [app.reportName]: { dateObjectModifiedRange: 'Australia/Sydney' } };
-    app.report.filter.push({ paramName: 'otherDate', type: 'date-range', property: 'otherDate', message: 'Other date' });
+    app.report.filter.push({
+      paramName: 'otherDate',
+      type: 'date-range',
+      property: 'otherDate',
+      message: 'Other date',
+    });
     app.filterParams = { dateObjectModifiedRange_fromDate: new Date(2028, 5, 20) };
     const request = spyOn(reportService, 'getReportResult').and.callThrough();
     await app.filter();
@@ -617,8 +702,9 @@ describe('ReportComponent', () => {
     const params = { dateObjectModifiedRange_fromDate: '2028-06-19T14:00:00.000Z' };
     expect(app.dateRangeError).toBeNull();
     expect(request.calls.mostRecent().args[2]).toEqual(params);
-    expect(new URL(app.getDownloadCSVUrl()!, 'https://example.invalid').searchParams.get('dateObjectModifiedRange_fromDate'))
-      .toBe(params.dateObjectModifiedRange_fromDate);
+    expect(
+      new URL(app.getDownloadCSVUrl()!, 'https://example.invalid').searchParams.get('dateObjectModifiedRange_fromDate')
+    ).toBe(params.dateObjectModifiedRange_fromDate);
     expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
   });
 
@@ -630,8 +716,9 @@ describe('ReportComponent', () => {
     app.filterParams['dateObjectModifiedRange_toDate'] = new Date(2028, 5, 10);
     await app.filter();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('[role="alert"]').textContent)
-      .toContain('From date must be on or before the To date');
+    expect(fixture.nativeElement.querySelector('[role="alert"]').textContent).toContain(
+      'From date must be on or before the To date'
+    );
     expect(request).not.toHaveBeenCalled();
     expect(app.getDownloadCSVUrl()).toBeNull();
 
@@ -662,7 +749,10 @@ describe('ReportComponent', () => {
     expect([from.getTime(), to.getTime()]).toEqual(original);
     for (const empty of [null, undefined, '']) {
       app.filterParams['dateObjectModifiedRange_toDate'] = empty;
-      expect(app.getParams()).toEqual({ dateObjectModifiedRange_fromDate: params.dateObjectModifiedRange_fromDate, title: 'test' });
+      expect(app.getParams()).toEqual({
+        dateObjectModifiedRange_fromDate: params.dateObjectModifiedRange_fromDate,
+        title: 'test',
+      });
       app.filterParams['dateObjectModifiedRange_fromDate'] = empty;
       expect(app.getParams()).toEqual({ title: 'test' });
       app.filterParams['dateObjectModifiedRange_fromDate'] = from;
@@ -671,43 +761,102 @@ describe('ReportComponent', () => {
   it('shows empty-state Clear filters only while filters are active', async () => {
     const fixture = TestBed.createComponent(ReportComponent);
     const app = fixture.componentInstance;
-    fixture.detectChanges(); await app.waitForInit(); fixture.detectChanges();
+    fixture.detectChanges();
+    await app.waitForInit();
+    fixture.detectChanges();
     app.reportResult = { records: [], total: 0, pageNum: 1, recordsPerPage: 10 } as any;
     app.initTracker.resultsReturned = true;
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.rb-admin-empty button')).toBeNull();
-    app.filterParams.title = 'Search'; fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+    app.filterParams.title = 'Search';
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
     expect(fixture.nativeElement.querySelector('.rb-admin-empty button')).not.toBeNull();
     fixture.destroy();
   });
 
   it('pages GraphQL results by issued cursors, keeps totals unknown and resets navigation on filtering', async () => {
-    const fixture=TestBed.createComponent(ReportComponent),app=fixture.componentInstance;
-    fixture.autoDetectChanges(true);await app.waitForInit();app.report.querySource='graphql';
-    const pages=[{records:[{oid:'one'}],total:null,pageNum:1,recordsPerPage:1,pagination:{mode:'cursor',start:0,hasNextPage:true,nextCursor:'opaque'}},{records:[{oid:'two'}],total:null,pageNum:1,recordsPerPage:1,pagination:{mode:'cursor',start:1,hasNextPage:false,nextCursor:null}}];
-    reportService.getReportCursorPage=jasmine.createSpy('cursor').and.callFake(async (_name: string,_params: unknown,_rows:number,cursor?:string)=>cursor?pages[1]:pages[0]);
-    await app.gotoPage(1);fixture.detectChanges();
+    const fixture = TestBed.createComponent(ReportComponent),
+      app = fixture.componentInstance;
+    fixture.autoDetectChanges(true);
+    await app.waitForInit();
+    app.report.querySource = 'graphql';
+    const pages = [
+      {
+        records: [{ oid: 'one' }],
+        total: null,
+        pageNum: 1,
+        recordsPerPage: 1,
+        pagination: { mode: 'cursor', start: 0, hasNextPage: true, nextCursor: 'opaque' },
+      },
+      {
+        records: [{ oid: 'two' }],
+        total: null,
+        pageNum: 1,
+        recordsPerPage: 1,
+        pagination: { mode: 'cursor', start: 1, hasNextPage: false, nextCursor: null },
+      },
+    ];
+    reportService.getReportCursorPage = jasmine
+      .createSpy('cursor')
+      .and.callFake(async (_name: string, _params: unknown, _rows: number, cursor?: string) =>
+        cursor ? pages[1] : pages[0]
+      );
+    await app.gotoPage(1);
+    fixture.detectChanges();
     const next = fixture.nativeElement.querySelector('.report-cursor-pager button:last-child') as HTMLButtonElement;
-    next.focus();next.click();await fixture.whenStable();fixture.detectChanges();
-    expect(document.activeElement).toBe(fixture.nativeElement.querySelector('.report-cursor-pager button:first-of-type'));
-    expect(reportService.getReportCursorPage.calls.mostRecent().args[3]).toBe('opaque');expect(app.reportResult.total).toBeNull();expect(app.rangeStart).toBe(2);expect(app.rangeEnd).toBe(2);
+    next.focus();
+    next.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(
+      fixture.nativeElement.querySelector('.report-cursor-pager button:first-of-type')
+    );
+    expect(reportService.getReportCursorPage.calls.mostRecent().args[3]).toBe('opaque');
+    expect(app.reportResult.total).toBeNull();
+    expect(app.rangeStart).toBe(2);
+    expect(app.rangeEnd).toBe(2);
     expect(fixture.nativeElement.querySelector('rb-admin-pager')).toBeNull();
-    await app.cursorPage(-1);expect(app.rangeStart).toBe(1);await app.filter();expect(app.cursorIndex).toBe(0);fixture.destroy();
+    await app.cursorPage(-1);
+    expect(app.rangeStart).toBe(1);
+    await app.filter();
+    expect(app.cursorIndex).toBe(0);
+    fixture.destroy();
   });
   it('shows a wait state and a translated limit error without downloading a partial CSV', async () => {
-    const fixture=TestBed.createComponent(ReportComponent),app=fixture.componentInstance;
-    fixture.detectChanges();await app.waitForInit();app.report.querySource='graphql';app.report.exportMaxRows=10000;
-    let reject!: (error:unknown)=>void;reportService.downloadCSV=jasmine.createSpy('csv').and.returnValue(new Promise((_yes,no)=>{reject=no;}));
-    const createUrl=spyOn(URL,'createObjectURL');const pending=app.downloadCsv();fixture.detectChanges();
-    expect(app.exporting).toBeTrue();expect(fixture.nativeElement.querySelector('#report-export').disabled).toBeTrue();expect(fixture.nativeElement.querySelector('#report-export-status').getAttribute('role')).toBe('status');
-    reject({error:new Blob([JSON.stringify({message:'REPORT_EXPORT_ROW_LIMIT'})],{type:'application/json'})});await pending;fixture.detectChanges();
-    expect(app.exporting).toBeFalse();expect(app.exportError).toBeTrue();expect(createUrl).not.toHaveBeenCalled();fixture.destroy();
+    const fixture = TestBed.createComponent(ReportComponent),
+      app = fixture.componentInstance;
+    fixture.detectChanges();
+    await app.waitForInit();
+    app.report.querySource = 'graphql';
+    app.report.exportMaxRows = 10000;
+    let reject!: (error: unknown) => void;
+    reportService.downloadCSV = jasmine.createSpy('csv').and.returnValue(
+      new Promise((_yes, no) => {
+        reject = no;
+      })
+    );
+    const createUrl = spyOn(URL, 'createObjectURL');
+    const pending = app.downloadCsv();
+    fixture.detectChanges();
+    expect(app.exporting).toBeTrue();
+    expect(fixture.nativeElement.querySelector('#report-export').disabled).toBeTrue();
+    expect(fixture.nativeElement.querySelector('#report-export-status').getAttribute('role')).toBe('status');
+    reject({ error: new Blob([JSON.stringify({ message: 'REPORT_EXPORT_ROW_LIMIT' })], { type: 'application/json' }) });
+    await pending;
+    fixture.detectChanges();
+    expect(app.exporting).toBeFalse();
+    expect(app.exportError).toBeTrue();
+    expect(createUrl).not.toHaveBeenCalled();
+    fixture.destroy();
   });
 
   it('explains a changed query on initial load while retaining retry', async () => {
     mockReportData.reportConfig.querySource = 'graphql';
-    reportService.getReportCursorPage = jasmine.createSpy('cursor').and.rejectWith({error: {message: 'REPORT_QUERY_CHANGED'}});
-    translationService.t = (key: string) => key === 'report-graphql-error-REPORT_QUERY_CHANGED' ? 'Review the changed query.' : key;
+    reportService.getReportCursorPage = jasmine
+      .createSpy('cursor')
+      .and.rejectWith({ error: { message: 'REPORT_QUERY_CHANGED' } });
+    translationService.t = (key: string) =>
+      key === 'report-graphql-error-REPORT_QUERY_CHANGED' ? 'Review the changed query.' : key;
     const fixture = TestBed.createComponent(ReportComponent);
     fixture.detectChanges();
     await expectAsync(fixture.componentInstance.waitForInit()).toBeRejected();
@@ -717,15 +866,24 @@ describe('ReportComponent', () => {
     fixture.destroy();
   });
 
-  for (const code of ['GRAPHQL_LOOKUP_UNSUPPORTED', 'GRAPHQL_REPORT_PAGING_REQUIRED', 'INVALID_GRAPHQL_NAMED_QUERY', 'INVALID_GRAPHQL_PARAMETER', 'UNAVAILABLE']) {
+  for (const code of [
+    'GRAPHQL_LOOKUP_UNSUPPORTED',
+    'GRAPHQL_REPORT_PAGING_REQUIRED',
+    'INVALID_GRAPHQL_NAMED_QUERY',
+    'INVALID_GRAPHQL_PARAMETER',
+    'UNAVAILABLE',
+  ]) {
     it(`shows a translated ${code} CSV failure without downloading a file`, async () => {
       const fixture = TestBed.createComponent(ReportComponent);
       const app = fixture.componentInstance;
       fixture.detectChanges();
       await app.waitForInit();
       app.report.querySource = 'graphql';
-      translationService.t = (key: string) => key === 'report-graphql-error-' + code ? 'Specific translated explanation' : key;
-      reportService.downloadCSV = jasmine.createSpy('csv').and.rejectWith({error: new Blob([JSON.stringify({message: code})], {type: 'application/json'})});
+      translationService.t = (key: string) =>
+        key === 'report-graphql-error-' + code ? 'Specific translated explanation' : key;
+      reportService.downloadCSV = jasmine
+        .createSpy('csv')
+        .and.rejectWith({ error: new Blob([JSON.stringify({ message: code })], { type: 'application/json' }) });
       const createUrl = spyOn(URL, 'createObjectURL');
       await app.downloadCsv();
       expect(app.exportMessage).toBe('Specific translated explanation');
@@ -734,5 +892,4 @@ describe('ReportComponent', () => {
       fixture.destroy();
     });
   }
-
 });

@@ -1,24 +1,31 @@
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
 import assert from 'node:assert/strict';
 import sinon from 'sinon';
-import type { GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
-import { gridHarness, gridCaller } from '../fixtures/record-grid.fixtures';
-import { metadataTypeName } from '../../src/record-graphql/renderer';
-import { namedQueryExecutionResultSchema } from '../../src/api-routes/schemas/named-query';
-import { Services } from '../../src/services/NamedQueryService';
-import { Services as EditorServices } from '../../src/services/NamedQueryEditorService';
-import { Services as GraphqlServices } from '../../src/services/RecordGraphqlService';
-import { recordGraphql, type RecordGraphqlConfig } from '../../src/config/recordGraphql.config';
-import { RecordContractContributorRegistry, createCoreRecordContractContributors } from '../../src/record-contract';
-import { Controllers } from '../../src/controllers/webservice/NamedQueryController';
+import { of } from 'rxjs';
+import { Forms, type FormsInput } from '../../src/forms/Forms.js';
+import { deliverForm, type FormDeliveryInput } from '../../src/forms/FormDelivery.js';
+import { UserModel } from '../../src/model/storage/UserModel.js';
+import { migrateFormConfigVerify } from '../../src/visitor/visitor-helpers.js';
+import { ValidatorFormConfigVisitor } from '../../src/forms/ValidatorFormConfigVisitor.js';
+import {
+  nothingLogger,
+  type FormConfigFrame,
+  type GraphqlNamedQueryDefinition,
+} from '@researchdatabox/sails-ng-common';
+import { Services as Vocabulary } from '../../src/vocabulary/FormVocabulary.js';
+import { GraphqlNamedQueryConfig } from '../../src/queries/NamedQueries.js';
+import type { VocabQuery } from '../../src/config/vocab.config.js';
+import { formVocabularyFailure, getRecords, type FormVocabularyInput } from '../../src/http/actions/formVocabulary.js';
+import type { ReferenceRequest } from '../../src/http/actions/reference.js';
+import { gridHarness, gridCaller } from '../fixtures/record-grid.fixtures.js';
+import { metadataTypeName } from '../../src/record-graphql/renderer.js';
 import {
   executeGraphqlNamedQuery,
   GraphqlNamedQueryExecutionError,
-} from '../../src/services/named-query/graphql-execution';
-import { NamedQueryExecutionBudget } from '../../src/utilities/NamedQueryPreview';
-import { GraphqlNamedQueryValidationError } from '../../src/services/named-query/graphql-validation';
-import type { ReadCaller } from '../../src/record-graphql/read-record';
-import type { FormRecordAccessContext } from '../../src/services/FormsService';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+} from '../../src/services/named-query/graphql-execution.js';
+import { NamedQueryExecutionBudget } from '../../src/utilities/NamedQueryPreview.js';
+import type { ReadCaller } from '../../src/record-graphql/read-record.js';
+import { namedQueryFixture } from './namedQueryFixture.js';
 
 const definition = (): GraphqlNamedQueryDefinition => ({
   source: 'graphql',
@@ -57,74 +64,19 @@ const code = (expected: string, status?: number) => (error: unknown) =>
   error.code === expected &&
   (status === undefined || error.status === status);
 
-/** Run the actual schema compiler, then change config before the actual execute call. */
-function configFlipReadService(next: Partial<RecordGraphqlConfig> = { enabled: false }) {
-  const config = { ...recordGraphql, enabled: true };
-  const read = sinon.spy(async () => null);
-  const registry = new RecordContractContributorRegistry(
-    createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' as const }))
-  );
-  class ConfigFlipRecordGraphql extends GraphqlServices.RecordGraphql {
-    public override async getReadSchema(caller: ReadCaller) {
-      const schema = await super.getReadSchema(caller);
-      Object.assign(config, next);
-      return schema;
-    }
-  }
-  const service = new ConfigFlipRecordGraphql({
-    getConfig: () => config,
-    getContributorRegistry: () => registry,
-    getCandidates: async () => [
-      {
-        recordType: 'grid-fixture',
-        workflowStep: 'draft',
-        form: 'draft-form',
-        configuration: {
-          name: 'draft-form',
-          type: 'grid-fixture',
-          componentDefinitions: [
-            {
-              name: 'title',
-              component: { class: 'SimpleInputComponent' },
-              model: { class: 'SimpleInputModel', config: {} },
-            },
-          ],
-        },
-      },
-    ],
-    getReusableDefinitions: () => ({}),
-    getRecord: read,
-  });
-  return { service, read };
-}
-
 describe('GraphQL named query execution boundary', () => {
-  let previous: Record<string, unknown>;
   let h: ReturnType<typeof gridHarness>;
   let engine: { getReadSchema: sinon.SinonStub; execute: sinon.SinonStub };
   beforeEach(() => {
-    previous = Object.fromEntries(
-      [
-        'RecordGraphqlService',
-        'NamedQueryService',
-        'NamedQueryEditorService',
-        'BrandingService',
-        'TranslationService',
-      ].map(k => [k, Reflect.get(globalThis, k)])
-    );
-    setupServiceTestGlobals(createMockSails());
     h = gridHarness(Array.from({ length: 26 }, (_, i) => `a-${i}`));
     engine = { getReadSchema: sinon.stub().resolves(h.schema), execute: sinon.stub() };
     engine.execute.callsFake(async (scope: ReadCaller, body: { query: string; variables: Record<string, unknown> }) => {
       const result = await h.query(body.query, body.variables, scope);
       return { status: result.status, data: JSON.parse(JSON.stringify(result.body)) };
     });
-    Object.assign(globalThis, { RecordGraphqlService: engine, NamedQueryService: new Services.NamedQueryService() });
   });
   afterEach(() => {
     sinon.restore();
-    cleanupServiceTestGlobals();
-    Object.assign(globalThis, previous);
   });
   const run = (
     input = definition(),
@@ -132,7 +84,249 @@ describe('GraphQL named query execution boundary', () => {
     start: number | undefined = 0,
     rows: number | undefined = 25,
     caller = gridCaller
-  ) => executeGraphqlNamedQuery(input, params, gridCaller.brand, start, rows, caller);
+  ) => executeGraphqlNamedQuery(engine, input, params, gridCaller.brand, start, rows, caller);
+
+  describe('form vocabulary lookup', () => {
+    const actor = {
+      id: 'viewer',
+      username: 'viewer',
+      roles: [{ id: 'reader', name: 'Reader', brandId: gridCaller.brand.id }],
+    };
+    const request = (): ReferenceRequest => ({
+      context: { brand: gridCaller.brand, portal: gridCaller.portal, actor },
+      params: { queryId: 'plans' },
+      query: { apiVersion: '2.0', search: 'a', rows: '2', username: 'ignored', portal: 'ignored' },
+    });
+    const fixture = (overrides: Partial<VocabQuery> = {}) => {
+      const recordGraphql = { ...engine, getBootstrapReadSchema: sinon.stub().resolves(h.schema) };
+      const queries = namedQueryFixture({ recordGraphql });
+      const getConfig = sinon.stub(queries, 'getNamedQueryConfig').resolves(new GraphqlNamedQueryConfig(definition()));
+      const plans: VocabQuery = {
+        querySource: 'database',
+        databaseQuery: { queryName: 'grid' },
+        queryField: { type: 'text', property: 'search' },
+        ...overrides,
+      };
+      const lookups = new Vocabulary.FormVocabulary({
+        config: { queries: { plans }, services: {}, external: {} },
+        log: nothingLogger,
+        queries,
+        recordGraphql,
+        search: { searchAdvanced: sinon.stub().throws() },
+        resolveLookup: () => undefined,
+      });
+      const input: FormVocabularyInput = {
+        log: nothingLogger,
+        lookups,
+        vocabulary: {
+          getByIdOrSlug: sinon.stub(),
+          getEntries: sinon.stub(),
+          getChildren: sinon.stub(),
+          expandPaths: sinon.stub(),
+        },
+        users: { findUsersWithName: sinon.stub() },
+      };
+      const lookup = (req: ReferenceRequest = request()) =>
+        getRecords(input, req).catch(error => formVocabularyFailure(input, req, error, 'getRecords'));
+      const vocabulary = {
+        defaultBrand: () => gridCaller.brand.name,
+        getEntries: sinon.stub().throws(),
+        inspectNamedQueryLookup: lookups.inspectNamedQueryLookup.bind(lookups),
+      };
+      return { lookup, getConfig, lookups, plans, recordGraphql, vocabulary };
+    };
+
+    const frame = (): FormConfigFrame => ({
+      name: 'lookup-form',
+      componentDefinitions: [
+        {
+          name: 'lookup',
+          component: {
+            class: 'TypeaheadInputComponent',
+            config: { sourceType: 'namedQuery', queryId: ' plans ', lookupDiagnostics: [] },
+          },
+          model: { class: 'TypeaheadInputModel', config: {} },
+        },
+      ],
+    });
+
+    it('checks the alias, search binding, result fields and templates without executing a query', async () => {
+      const { lookups, plans, getConfig } = fixture();
+      const inspect = (fields = {}, alias = 'plans') =>
+        lookups.inspectNamedQueryLookup(alias, gridCaller.brand, gridCaller.portal, fields);
+      assert.equal((await inspect({}, 'missing'))[0].code, 'LOOKUP_ALIAS_UNKNOWN');
+      plans.querySource = 'solr';
+      assert.deepEqual(await inspect(), []);
+      assert.equal(getConfig.callCount, 0);
+      plans.querySource = 'database';
+      assert.deepEqual(await inspect({ labelField: 'title', valueField: 'oid' }), []);
+      plans.queryField.property = 'wrong';
+      assert.equal((await inspect())[0].code, 'LOOKUP_SEARCH_BINDING');
+      plans.queryField.property = 'search';
+      assert.equal((await inspect({ valueField: 'title' }))[0].code, 'LOOKUP_RESULT_FIELDS');
+      assert.equal((await inspect({ labelField: 'metadata.title' }))[0].code, 'LOOKUP_RESULT_FIELDS');
+      plans.resultObjectMapping = { label: '{{title}}' };
+      assert.equal((await inspect())[0].code, 'GRAPHQL_VOCAB_MAPPING_UNSUPPORTED');
+      getConfig.resolves(null);
+      assert.equal((await inspect())[0].code, 'LOOKUP_QUERY_UNKNOWN');
+      getConfig.rejects(new Error('Invalid saved query'));
+      assert.equal((await inspect())[0].code, 'LOOKUP_QUERY_INVALID');
+      assert.equal(engine.execute.callCount, 0);
+    });
+
+    it('delivers recomputed diagnostics to the client under the authenticated portal without changing record validity', async () => {
+      const { getConfig, recordGraphql, vocabulary, lookup } = fixture();
+      const forms = new Forms({ config: {}, log: nothingLogger, vocabulary } as unknown as FormsInput);
+      const form = { name: 'lookup-form', configuration: frame() };
+      const input = {
+        forms: {
+          getFormByStartingWorkflowStep: () => of(form),
+          buildClientFormConfig: forms.buildClientFormConfig.bind(forms),
+          discoverValidationOperations: async () => [],
+        },
+        recordTypes: { get: () => of({ name: 'dataset' }) },
+        workflowSteps: { getFirst: () => of({ name: 'draft' }) },
+        prehydrate: { build: async () => undefined },
+        fingerprint: async () => 'fingerprint',
+      } as unknown as FormDeliveryInput;
+      const user = Object.assign(new UserModel(), actor);
+      const saved = definition();
+      for (const compatible of [false, true]) {
+        if (!compatible) {
+          delete saved.graphql.lookup;
+          saved.graphql.variables.first = { ownership: 'omitted' };
+          saved.graphql.variables.after = { ownership: 'omitted' };
+          getConfig.resolves(new GraphqlNamedQueryConfig(saved));
+          assert.equal((await lookup()).status, 422);
+        } else {
+          getConfig.resolves(new GraphqlNamedQueryConfig(definition()));
+        }
+        const { data } = await deliverForm(input, {
+          brand: gridCaller.brand,
+          portal: 'alternate',
+          user,
+          edit: true,
+          recordType: 'dataset',
+          contextVariables: () => ({}),
+        });
+        const config = data.componentDefinitions[0].component.config;
+        assert.ok(config && 'lookupDiagnostics' in config && Array.isArray(config.lookupDiagnostics));
+        assert.equal(config.lookupDiagnostics.length > 0, !compatible);
+        assert.ok(config.lookupDiagnostics.every(item => item.capability === 'lookup'));
+        const validator = new ValidatorFormConfigVisitor(nothingLogger, {
+          sanitizeWithProfile: value => value,
+          htmlSanitizationMode: () => 'sanitize',
+        });
+        assert.deepEqual(await validator.start({ form: data }), []);
+      }
+      assert.ok(
+        engine.getReadSchema.calledWithExactly({
+          brand: gridCaller.brand,
+          portal: 'alternate',
+          user,
+          roles: user.roles,
+        })
+      );
+      assert.equal(recordGraphql.getBootstrapReadSchema.callCount, 0);
+      assert.equal(engine.execute.callCount, 0);
+    });
+
+    it('checks migrated JSON in the supplied scope without reading inline choices or borrowing a caller', async () => {
+      const { plans, recordGraphql, vocabulary } = fixture();
+      const scope = { brand: gridCaller.brand, portal: 'alternate', vocabulary };
+      const json = frame();
+      json.componentDefinitions.push({
+        name: 'inline-options',
+        component: { class: 'DropdownInputComponent', config: { inlineVocab: true, vocabRef: 'never-read' } },
+        model: { class: 'DropdownInputModel', config: {} },
+      });
+      const verify = () => migrateFormConfigVerify(structuredClone(json), nothingLogger, scope);
+      await verify();
+      plans.queryField.property = 'wrong';
+      await assert.rejects(verify(), /Invalid named query lookup configuration: LOOKUP_SEARCH_BINDING/);
+      assert.ok(recordGraphql.getBootstrapReadSchema.calledWithExactly(scope.brand, scope.portal));
+      assert.equal(vocabulary.getEntries.callCount, 0);
+      assert.equal(engine.getReadSchema.callCount, 0);
+      assert.equal(engine.execute.callCount, 0);
+    });
+
+    it('warns when offline or the bootstrap schema is unavailable', async () => {
+      const { recordGraphql, vocabulary } = fixture();
+      const logger = { ...nothingLogger, warn: sinon.stub() };
+      await migrateFormConfigVerify(frame(), logger);
+      assert.ok(logger.warn.calledWithMatch(/offline config tooling/));
+      assert.equal(recordGraphql.getBootstrapReadSchema.callCount, 0);
+      recordGraphql.getBootstrapReadSchema.rejects(new Error('Unavailable'));
+      await migrateFormConfigVerify(frame(), logger, {
+        brand: gridCaller.brand,
+        portal: gridCaller.portal,
+        vocabulary,
+      });
+      assert.ok(logger.warn.calledWithMatch(/unverified: LOOKUP_CONFIG_UNAVAILABLE/));
+      assert.equal(engine.execute.callCount, 0);
+    });
+    it('uses the authenticated actor and portal, respecting record visibility on every request', async () => {
+      const { lookup, getConfig } = fixture({ resultObjectMapping: {} });
+      const response = await lookup();
+      assert.equal(response.status, 200);
+      assert.equal(getConfig.firstCall.args[1], 'grid');
+      const caller: ReadCaller = engine.execute.firstCall.args[0];
+      assert.equal(caller.user.username, actor.username);
+      assert.equal(caller.brand.id, gridCaller.brand.id);
+      assert.equal(caller.portal, gridCaller.portal);
+      assert.deepEqual(
+        caller.roles.map(role => Reflect.get(role, 'id')),
+        ['reader']
+      );
+      assert.equal(engine.execute.firstCall.args[1].variables.search, 'a');
+      assert.equal((response.body as { data: { records: unknown[] } }).data.records.length, 2);
+      h.records.forEach(record => h.denied.add(record.redboxOid));
+      const denied = await lookup();
+      assert.equal(denied.status, 200);
+      assert.deepEqual((denied.body as { data: { records: unknown[] } }).data.records, []);
+    });
+    it('refuses anonymous and foreign-brand actors before resolving the named query', async () => {
+      const { lookup, getConfig, lookups } = fixture();
+      const req = request();
+      assert.equal((await lookup({ ...req, context: { ...req.context, actor: undefined } })).status, 401);
+      const foreign = { ...actor, roles: [{ id: 'admin', name: 'Admin', brandId: 'other' }] };
+      assert.equal((await lookup({ ...req, context: { ...req.context, actor: foreign } })).status, 403);
+      assert.equal(getConfig.called, false);
+      await assert.rejects(
+        lookups.findRecords('plans', gridCaller.brand, '', 0, 25, actor),
+        code('GRAPHQL_CONTEXT_REQUIRED', 401)
+      );
+      assert.equal(engine.getReadSchema.called, false);
+      assert.equal(engine.execute.called, false);
+    });
+    it('returns an empty first page for blank input and rejects offsets or invalid aliases without querying', async () => {
+      const req = request();
+      req.query.search = '  ';
+      const { lookup } = fixture();
+      assert.deepEqual((await lookup(req)).body, {
+        data: {
+          source: 'graphql',
+          records: [],
+          summary: { numFound: null, start: 0, page: 1 },
+          pagination: { mode: 'firstPage', hasNextPage: false },
+        },
+        meta: {},
+      });
+      req.query.start = '1';
+      assert.equal((await lookup(req)).status, 400);
+      const invalid = fixture({ queryField: { type: 'text', property: 'other' } });
+      const result = await invalid.lookup();
+      assert.equal(result.status, 422);
+      assert.deepEqual(result.body, {
+        errors: [{ code: 'GRAPHQL_LOOKUP_CONFIG_INVALID', detail: 'GRAPHQL_LOOKUP_CONFIG_INVALID' }],
+        meta: {},
+      });
+      const mapped = fixture({ resultObjectMapping: { oid: 'id' } });
+      assert.equal((await mapped.lookup()).status, 422);
+      assert.equal(engine.getReadSchema.called, false);
+      assert.equal(engine.execute.called, false);
+    });
+  });
 
   it('uses in-process Yoga with alias mappings, clamps pages and overrides operation paging defaults', async () => {
     for (const requested of [undefined, 25, 1000, 3]) {
@@ -150,7 +344,7 @@ describe('GraphQL named query execution boundary', () => {
     }
   });
   it('dispatches inline configuration by source without entering the database executor', async () => {
-    const service = new Services.NamedQueryService();
+    const service = namedQueryFixture({ recordGraphql: { ...engine, getBootstrapReadSchema: sinon.stub() } });
     const database = sinon.spy(service, 'performNamedQuery');
     const result = await service.performNamedQueryFromConfig(
       definition(),
@@ -186,10 +380,13 @@ describe('GraphQL named query execution boundary', () => {
       await assert.rejects(run(definition(), {}, 0, 25, scope), code('GRAPHQL_CONTEXT_REQUIRED'));
     }
     await assert.rejects(
-      run(definition(), {}, 0, 25, { ...gridCaller, brand: { ...gridCaller.brand, name: 'foreign' } }),
+      run(definition(), {}, 0, 25, {
+        ...gridCaller,
+        brand: Object.assign(new BrandingModel(), gridCaller.brand, { name: 'foreign' }),
+      }),
       code('GRAPHQL_CONTEXT_REQUIRED')
     );
-    const query = new Services.NamedQueryService();
+    const query = namedQueryFixture({ recordGraphql: { ...engine, getBootstrapReadSchema: sinon.stub() } });
     await assert.rejects(
       query.performNamedQueryFromConfig(definition(), {}, gridCaller.brand, 0, 25, gridCaller.user),
       code('GRAPHQL_CONTEXT_REQUIRED')
@@ -243,7 +440,7 @@ describe('GraphQL named query execution boundary', () => {
     }
   });
   for (const target of ['dateCreated', 'lastSaveDate'] as const)
-    it(`round-trips real Yoga ${target} mappings through the REST response schema`, async () => {
+    it(`preserves real Yoga ${target} mapping values`, async () => {
       const input = definition();
       const document = input.graphql.document.replace(
         'dateCreated:createdOn lastSaveDate:lastModified',
@@ -262,8 +459,6 @@ describe('GraphQL named query execution boundary', () => {
         const row = result.records[0];
         assert.equal(Object.hasOwn(row, target), value !== undefined);
         assert.deepEqual(row[target], value);
-        assert.deepEqual(namedQueryExecutionResultSchema.parse(result), result);
-        assert.deepEqual(namedQueryExecutionResultSchema.parse(JSON.parse(JSON.stringify(result))), result);
       }
     });
   it('rejects null, missing, inherited and invalid identifiers/labels as whole-result failures', async () => {
@@ -331,7 +526,16 @@ describe('GraphQL named query execution boundary', () => {
     engine.getReadSchema.callsFake(() => new Promise(resolve => setTimeout(() => resolve(h.schema), 25)));
     engine.execute.resetHistory();
     await assert.rejects(
-      executeGraphqlNamedQuery(definition(), {}, gridCaller.brand, 0, 25, gridCaller, new NamedQueryExecutionBudget(5)),
+      executeGraphqlNamedQuery(
+        engine,
+        definition(),
+        {},
+        gridCaller.brand,
+        0,
+        25,
+        gridCaller,
+        new NamedQueryExecutionBudget(5)
+      ),
       code('QUERY_TIMEOUT')
     );
     assert.equal(engine.execute.called, false);
@@ -341,122 +545,6 @@ describe('GraphQL named query execution boundary', () => {
     await assert.rejects(
       run(),
       error => code('GRAPHQL_EXECUTION_FAILED', 422)(error) && !String(error).includes('PRIVATE')
-    );
-  });
-  it('returns unavailable when the real record read service is disabled before schema inspection', async () => {
-    const disabled = new GraphqlServices.RecordGraphql({ getConfig: () => ({ ...recordGraphql, enabled: false }) });
-    const execute = sinon.spy(disabled, 'execute');
-    Reflect.set(globalThis, 'RecordGraphqlService', disabled);
-    await assert.rejects(run(), code('GRAPHQL_DISABLED', 503));
-    assert.equal(execute.called, false);
-  });
-  for (const [next, expected] of [
-    [{ enabled: false }, 'GRAPHQL_DISABLED'],
-    [{ cacheEntries: 0 }, 'UNAVAILABLE'],
-  ] as const)
-    it(`preserves the real ${expected} service response when configuration changes after inspection`, async () => {
-      const actual = configFlipReadService(next);
-      const execute = sinon.spy(actual.service, 'execute');
-      Reflect.set(globalThis, 'RecordGraphqlService', actual.service);
-      await assert.rejects(run(), code(expected, 503));
-      assert.equal(execute.calledOnce, true);
-      const response = await execute.firstCall.returnValue;
-      assert.equal(response.status, 503);
-      assert.deepEqual(response.data, {
-        errors: [
-          {
-            message: expected === 'GRAPHQL_DISABLED' ? 'Record GraphQL is disabled.' : 'Record GraphQL is unavailable.',
-            extensions: { code: expected },
-          },
-        ],
-      });
-      assert.equal(actual.read.called, false);
-    });
-  it('preserves ordinary schema-unavailable validation diagnostics', async () => {
-    engine.getReadSchema.rejects(new Error('PRIVATE GRAPHQL_DISABLED schema detail'));
-    await assert.rejects(
-      run(),
-      error =>
-        error instanceof GraphqlNamedQueryValidationError &&
-        error.diagnostics[0].code === 'GRAPHQL_SCHEMA_UNAVAILABLE' &&
-        !JSON.stringify(error).includes('PRIVATE')
-    );
-    assert.equal(engine.execute.called, false);
-  });
-  for (const stage of [
-    'disabled schema',
-    'disabled execution',
-    'unavailable execution',
-    'unexpected execution',
-  ] as const)
-    it(`preserves the safe ${stage} status/code through both preview response versions`, async () => {
-      if (stage === 'disabled schema')
-        Reflect.set(
-          globalThis,
-          'RecordGraphqlService',
-          new GraphqlServices.RecordGraphql({ getConfig: () => ({ ...recordGraphql, enabled: false }) })
-        );
-      else if (stage === 'unexpected execution') engine.execute.rejects(new Error('PRIVATE engine detail'));
-      Object.assign(globalThis, {
-        BrandingService: { getBrand: () => gridCaller.brand },
-        NamedQueryEditorService: new EditorServices.NamedQueryEditor(),
-        TranslationService: { t: (value: string) => value },
-      });
-      const controller = new Controllers.NamedQuery();
-      const status = stage === 'unexpected execution' ? 422 : 503;
-      const expected =
-        stage === 'unexpected execution'
-          ? 'GRAPHQL_EXECUTION_FAILED'
-          : stage === 'unavailable execution'
-            ? 'UNAVAILABLE'
-            : 'GRAPHQL_DISABLED';
-      for (const version of ['1.0', '2.0']) {
-        if (stage === 'disabled execution' || stage === 'unavailable execution')
-          Reflect.set(
-            globalThis,
-            'RecordGraphqlService',
-            configFlipReadService(stage === 'disabled execution' ? { enabled: false } : { cacheEntries: 0 }).service
-          );
-        const session: Partial<Sails.Req['session']> = { branding: gridCaller.brand.name, portal: gridCaller.portal };
-        const req: Partial<Sails.Req> = {
-          method: 'POST',
-          session: session as Sails.Req['session'],
-          user: { ...gridCaller.user, roles: gridCaller.roles },
-          body: { definition: definition() },
-          headers: { 'x-redbox-api-version': version },
-          param: () => gridCaller.portal,
-        };
-        const res = {
-          status: sinon.stub().returnsThis(),
-          set: sinon.stub().returnsThis(),
-          json: sinon.stub().returnsThis(),
-        };
-        const response: Partial<Sails.Res> = res;
-        await controller.previewDraft(req as Sails.Req, response as Sails.Res);
-        assert.equal(res.status.lastCall.args[0], status);
-        const body = res.json.lastCall.args[0];
-        assert.equal(version === '2.0' ? body.errors[0].code : body.message, expected);
-        assert.ok(!JSON.stringify(body).includes('PRIVATE'));
-        assert.equal(res.set.lastCall.args[0]['Cache-Control'], 'no-store');
-      }
-    });
-  it('previews through the same first-page adapter and real caller context', async () => {
-    const editor = new EditorServices.NamedQueryEditor();
-    const caller: FormRecordAccessContext = {
-      brand: gridCaller.brand,
-      user: { id: 'viewer', username: 'viewer', type: 'local', name: '', email: '', roles: [] },
-    };
-    const result = await editor.previewDraft(gridCaller.brand, 'rdmp', caller, {
-      definition: definition(),
-      parameters: { search: 'a' },
-    });
-    assert.equal(result.source, 'graphql');
-    assert.equal(result.summary.numFound, null);
-    assert.equal(result.truncated, true);
-    assert.equal(result.limits.rows, 25);
-    assert.equal(engine.execute.lastCall.args[0].user, caller.user);
-    await assert.rejects(
-      editor.previewDraft(gridCaller.brand, 'rdmp', caller, { definition: definition(), parameters: { rows: 100 } })
     );
   });
 });

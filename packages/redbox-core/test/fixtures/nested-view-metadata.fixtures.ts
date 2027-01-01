@@ -1,13 +1,51 @@
-import { FormConfigOutline, nothingLogger, QuestionTreeOutcomeInfoKey } from '@researchdatabox/sails-ng-common';
-import { reusableFormDefinitions } from '../../src/config/reusableFormDefinitions.config';
-import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
-import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor';
+import {
+  type FormConfigFrame,
+  type FormModesConfig,
+  viewMetadataSource,
+  nothingLogger,
+  QuestionTreeOutcomeInfoKey,
+} from '@researchdatabox/sails-ng-common';
+import { reusableFormDefinitions } from '../../src/config/reusableFormDefinitions.config.js';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor.js';
+import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor.js';
+
+/** Describe the paths inspected by tests after dynamically transforming containers. */
+export interface ViewFixtureNode {
+  name: string;
+  component: {
+    class: string;
+    config: {
+      componentDefinitions: ViewFixtureNode[];
+      content?: unknown;
+      elementTemplate: ViewFixtureNode;
+    };
+  };
+  model: { config: { value?: unknown } };
+  constraints?: object;
+  [viewMetadataSource]?: ViewFixtureNode;
+}
+type ViewFixtureForm = { componentDefinitions: ViewFixtureNode[] };
 
 /** Both controller paths and the service use real construction and authorization. */
-export async function buildNestedViewForm(data, formMode, userRoles, record, beforeClient?: (form: FormConfigOutline) => void) {
-  const form = await new ConstructFormConfigVisitor(nothingLogger).start({ data, formMode, record, reusableFormDefs: reusableFormDefinitions });
-  if (typeof beforeClient === 'function') beforeClient(form);
-  return new ClientFormConfigVisitor(nothingLogger).start({ form, formMode, userRoles });
+export async function buildNestedViewForm(
+  data: object,
+  formMode: FormModesConfig,
+  userRoles: string[],
+  record: Record<string, unknown>,
+  beforeClient?: (form: ViewFixtureForm) => void
+) {
+  const form = await new ConstructFormConfigVisitor(nothingLogger).start({
+    data: data as FormConfigFrame,
+    formMode,
+    record,
+    reusableFormDefs: reusableFormDefinitions,
+  });
+  if (typeof beforeClient === 'function') beforeClient(form as unknown as ViewFixtureForm);
+  return new ClientFormConfigVisitor(nothingLogger).start({
+    form,
+    formMode,
+    userRoles,
+  }) as unknown as Promise<ViewFixtureForm>;
 }
 
 export function questionTreeViewFixture(retainContainers = false) {
@@ -21,7 +59,10 @@ export function questionTreeViewFixture(retainContainers = false) {
           label: id,
           answersMin: 1,
           answersMax: 1,
-          answers: [{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }],
+          answers: [
+            { value: 'yes', label: 'Yes' },
+            { value: 'no', label: 'No' },
+          ],
           rules: { op: 'true' },
         })),
       },
@@ -29,39 +70,57 @@ export function questionTreeViewFixture(retainContainers = false) {
     model: { class: 'QuestionTreeModel', config: {} },
   });
   const answers = () => ({
-    question_1: 'yes', question_2: 'no', question_3: 'yes', unknown: 'secret',
+    question_1: 'yes',
+    question_2: 'no',
+    question_3: 'yes',
+    unknown: 'secret',
     [QuestionTreeOutcomeInfoKey]: 'secret',
   });
   const data = {
     name: 'question-tree-authorization',
-    componentDefinitions: [tree(), {
-      name: 'parent',
-      component: { class: 'GroupComponent', config: { componentDefinitions: [tree()] } },
-      model: { class: 'GroupModel', config: {} },
-      ...(retainContainers ? { constraints: { allowModes: ['view', 'edit'] } } : {}),
-    }, {
-      name: 'rows',
-      component: { class: 'RepeatableComponent', config: { elementTemplate: {
-        name: '',
+    componentDefinitions: [
+      tree(),
+      {
+        name: 'parent',
         component: { class: 'GroupComponent', config: { componentDefinitions: [tree()] } },
         model: { class: 'GroupModel', config: {} },
-      } } },
-      model: { class: 'RepeatableModel', config: {} },
-      ...(retainContainers ? { constraints: { allowModes: ['view', 'edit'] } } : {}),
-    }],
+        ...(retainContainers ? { constraints: { allowModes: ['view', 'edit'] } } : {}),
+      },
+      {
+        name: 'rows',
+        component: {
+          class: 'RepeatableComponent',
+          config: {
+            elementTemplate: {
+              name: '',
+              component: { class: 'GroupComponent', config: { componentDefinitions: [tree()] } },
+              model: { class: 'GroupModel', config: {} },
+            },
+          },
+        },
+        model: { class: 'RepeatableModel', config: {} },
+        ...(retainContainers ? { constraints: { allowModes: ['view', 'edit'] } } : {}),
+      },
+    ],
   };
   // The DSL generates the question controls during construction. Apply their
   // constraints before the real client visitor performs authorization.
-  const beforeClient = form => {
-    for (const node of [form.componentDefinitions[0],
+  const beforeClient = (form: ViewFixtureForm) => {
+    for (const node of [
+      form.componentDefinitions[0],
       form.componentDefinitions[1].component.config.componentDefinitions[0],
-      form.componentDefinitions[2].component.config.elementTemplate.component.config.componentDefinitions[0]]) {
+      form.componentDefinitions[2].component.config.elementTemplate.component.config.componentDefinitions[0],
+    ]) {
       const children = node.component.config.componentDefinitions;
-      children.find(child => child.name === 'question_2').constraints = { authorization: { allowRoles: ['Admin'] } };
-      children.find(child => child.name === 'question_3').constraints = { allowModes: ['edit'] };
+      children.find(child => child.name === 'question_2')!.constraints = { authorization: { allowRoles: ['Admin'] } };
+      children.find(child => child.name === 'question_3')!.constraints = { allowModes: ['edit'] };
     }
   };
-  return { data, metadata: { tree: answers(), parent: { tree: answers() }, rows: [{ tree: answers() }] }, beforeClient };
+  return {
+    data,
+    metadata: { tree: answers(), parent: { tree: answers() }, rows: [{ tree: answers() }] },
+    beforeClient,
+  };
 }
 
 export function nestedViewFixture(retainContainers: boolean) {
@@ -76,7 +135,7 @@ export function nestedViewFixture(retainContainers: boolean) {
     leaf('restricted', { constraints: { authorization: { allowRoles: ['Admin'] } } }),
     leaf('editOnly', { constraints: { allowModes: ['edit'] } }),
   ];
-  const group = (name: string, componentDefinitions) => ({
+  const group = (name: string, componentDefinitions: object[]) => ({
     name,
     component: { class: 'GroupComponent', config: { componentDefinitions } },
     model: { class: 'GroupModel', config: {} },
@@ -148,7 +207,7 @@ export function nestedViewFixture(retainContainers: boolean) {
     ],
   };
   const expected = (roles: string[]) => {
-    const allowedRow = value => ({
+    const allowedRow = (value: ReturnType<typeof row>) => ({
       public: value.public,
       ...(roles.includes('Admin') ? { restricted: value.restricted } : {}),
     });

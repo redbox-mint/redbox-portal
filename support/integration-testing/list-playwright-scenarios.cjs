@@ -4,7 +4,10 @@ const catalogue = require('./playwright-catalogue.cjs');
 const base = process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${process.env.RBPORTAL_PLAYWRIGHT_PORT || 1500}`;
 const scenarios = catalogue.scenarios.map(scenario => {
   const names = catalogue.namesForScenario(scenario.id);
-  return { id: scenario.id, description: scenario.description, ...names,
+  return {
+    id: scenario.id,
+    description: scenario.description,
+    ...names,
     editUrl: `${base}/default/rdmp/record/${names.recordType}/edit`,
     viewUrlTemplate: `${base}/default/rdmp/record/view/<oid>`,
     initialMetadata: scenario.initialMetadata,

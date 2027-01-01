@@ -1,13 +1,18 @@
+import { createRequire } from 'node:module';
 import { Command } from 'commander';
-import fs from "fs";
+import fs from 'fs';
 import * as path from 'path';
 import { consoleLogger as migrationLogger } from '@researchdatabox/sails-ng-common';
 import {
-  migrateFormConfigFile, migrateDataClassification,
-  migrateFormConfigVerify, createClientFormConfig,
-  MigrationV4ToV5FormConfigVisitor, createQuestionTreeDiagram
+  migrateFormConfigFile,
+  migrateDataClassification,
+  migrateFormConfigVerify,
+  createClientFormConfig,
+  MigrationV4ToV5FormConfigVisitor,
+  createQuestionTreeDiagram,
 } from '@researchdatabox/redbox-core';
 
+const require = createRequire(import.meta.url);
 
 export function registerMigrateFormConfigCommand(program: Command): void {
   program
@@ -16,12 +21,12 @@ export function registerMigrateFormConfigCommand(program: Command): void {
     .requiredOption('-i, --input <path>', 'Path to the legacy v4 form config JS file')
     .requiredOption('-o, --output <path>', 'Path to write the migrated v5 TypeScript config file')
     .option('--format <name>', "The output format, either 'esm' or 'cjs'")
-    .action(async (options) => {
+    .action(async options => {
       try {
         const globalOptions = program.opts();
         const inputPath = path.resolve(options.input);
         const outputPath = path.resolve(options.output);
-        const outputFormat = options.format || "esm";
+        const outputFormat = options.format || 'esm';
 
         console.log(`\n🛠️  Migrating form config to ${outputFormat} format: ${inputPath} -> ${outputPath}\n`);
 
@@ -54,14 +59,16 @@ export function registerMigrateDataClassificationCommand(program: Command): void
     .requiredOption('-i, --input <path>', 'Path to the legacy v4 JS data classification definition file')
     .requiredOption('-o, --output <path>', 'Path to write the migrated v5 TypeScript question tree config file')
     .option('--format <name>', "The output format, either 'esm' or 'cjs'")
-    .action(async (options) => {
+    .action(async options => {
       try {
         const globalOptions = program.opts();
         const inputPath = path.resolve(options.input);
         const outputPath = path.resolve(options.output);
         const outputFormat = options.format || 'esm';
 
-        console.log(`\n🛠️  Migrating data classification to question tree to ${outputFormat} format: ${inputPath} -> ${outputPath}\n`);
+        console.log(
+          `\n🛠️  Migrating data classification to question tree to ${outputFormat} format: ${inputPath} -> ${outputPath}\n`
+        );
 
         const migrateVisitor = new MigrationV4ToV5FormConfigVisitor(migrationLogger);
         const migrated = migrateDataClassification(migrateVisitor, inputPath, outputFormat);
@@ -88,12 +95,12 @@ export function registerClientFormConfigCommand(program: Command) {
   program
     .command('client-form-config')
     .description('Process a form config to produce the client form config')
-    .requiredOption('-i, --input <path>', 'Path to read the server-side form config TypeScript file')
+    .requiredOption('-i, --input <path>', 'Path to the compiled server-side form config JavaScript file')
     .requiredOption('-o, --output <path>', 'Path to write the client-side form config TypeScript file')
     .option('--formMode <name>', "The form mode, either 'edit' or 'view'")
     .option('--userRoles <name...>', "The user roles, zero or more of 'Admin', 'Librarians', 'Researcher', 'Guest'")
-    .option('-r, --record <path>', "Path to read the data record file")
-    .action(async (options) => {
+    .option('-r, --record <path>', 'Path to read the data record file')
+    .action(async options => {
       try {
         const globalOptions = program.opts();
         const inputPath = path.resolve(options.input);
@@ -107,7 +114,12 @@ export function registerClientFormConfigCommand(program: Command) {
 
         const serverFormConfig = require(inputPath).default;
         const clientFormConfig = await createClientFormConfig(
-          serverFormConfig, migrationLogger, formMode, userRoles, undefined, record
+          serverFormConfig,
+          migrationLogger,
+          formMode,
+          userRoles,
+          undefined,
+          record
         );
 
         const tsContent = `import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
@@ -132,14 +144,13 @@ export default clientFormConfig;`;
     });
 }
 
-
 export function registerQuestionTreeDiagramCommand(program: Command) {
   program
     .command('question-tree-diagram')
     .description('Convert a question tree config to a mermaid diagram text file')
-    .requiredOption('-i, --input <path>', 'Path to read the question tree form config TypeScript file')
+    .requiredOption('-i, --input <path>', 'Path to the compiled question tree form config JavaScript file')
     .requiredOption('-o, --output <path>', 'Path to write the diagram text file')
-    .action(async (options) => {
+    .action(async options => {
       try {
         const globalOptions = program.opts();
         const inputPath = path.resolve(options.input);
@@ -157,7 +168,6 @@ export function registerQuestionTreeDiagramCommand(program: Command) {
           fs.writeFileSync(outputPath, diagram, 'utf8');
           console.log(`✅ Wrote diagram text file: ${outputPath}`);
         }
-
       } catch (error) {
         console.error(`\n❌ Error: `, error);
         process.exit(1);
@@ -203,9 +213,7 @@ function toNumericStatusCodes(value: unknown): number[] {
   if (!Array.isArray(value)) {
     return [408, 429, 500, 502, 503, 504];
   }
-  return value
-    .map((entry) => Number(entry))
-    .filter((entry) => Number.isFinite(entry));
+  return value.map(entry => Number(entry)).filter(entry => Number.isFinite(entry));
 }
 
 function createMigratedFigsharePublishingConfig(
@@ -217,7 +225,7 @@ function createMigratedFigsharePublishingConfig(
   const overrideArtifacts = (figshareApiEnv.overrideArtifacts as Record<string, unknown> | undefined) ?? {};
   const mapping = {
     ...((figshareApi.mapping as Record<string, unknown> | undefined) ?? {}),
-    ...((overrideArtifacts.mapping as Record<string, unknown> | undefined) ?? {})
+    ...((overrideArtifacts.mapping as Record<string, unknown> | undefined) ?? {}),
   };
   const resolvedBaseUrl = String(overrideArtifacts.baseURL ?? figshareApi.baseURL ?? '');
   const resolvedFrontEndUrl = String(overrideArtifacts.frontEndURL ?? figshareApi.frontEndURL ?? '');
@@ -234,22 +242,24 @@ function createMigratedFigsharePublishingConfig(
         metadataMs: 30000,
         uploadInitMs: 30000,
         uploadPartMs: 120000,
-        publishMs: 60000
+        publishMs: 60000,
       },
       retry: {
         maxAttempts: Number((figshareApi.retry as Record<string, unknown> | undefined)?.maxAttempts ?? 3),
         baseDelayMs: Number((figshareApi.retry as Record<string, unknown> | undefined)?.baseDelayMs ?? 500),
         maxDelayMs: Number((figshareApi.retry as Record<string, unknown> | undefined)?.maxDelayMs ?? 4000),
-        retryOnStatusCodes: toNumericStatusCodes((figshareApi.retry as Record<string, unknown> | undefined)?.retryOnStatusCodes),
-        retryOnMethods: ['get', 'put', 'delete']
-      }
+        retryOnStatusCodes: toNumericStatusCodes(
+          (figshareApi.retry as Record<string, unknown> | undefined)?.retryOnStatusCodes
+        ),
+        retryOnMethods: ['get', 'put', 'delete'],
+      },
     },
     article: {
       itemType: mapping.figshareItemType ?? 'dataset',
       groupId: mapping.figshareItemGroupId,
       publishMode: mapping.figshareNeedsPublishAfterFileUpload ? 'afterUploadsComplete' : 'immediate',
       republishOnMetadataChange: true,
-      republishOnAssetChange: true
+      republishOnAssetChange: true,
     },
     record: {
       articleIdPath: mapping.recordFigArticleId ?? 'metadata.figshare_article_id',
@@ -257,42 +267,50 @@ function createMigratedFigsharePublishingConfig(
       statusPath: 'metadata.figshareStatus',
       errorPath: 'metadata.figshareError',
       syncStatePath: 'metadata.figshareSyncState',
-      allFilesUploadedPath: typeof mapping.recordAllFilesUploaded === 'string' ? mapping.recordAllFilesUploaded : ''
+      allFilesUploadedPath: typeof mapping.recordAllFilesUploaded === 'string' ? mapping.recordAllFilesUploaded : '',
     },
     selection: {
       attachmentMode: mapping.figshareOnlyPublishSelectedAttachmentFiles ? 'selectedOnly' : 'all',
       urlMode: mapping.figshareOnlyPublishSelectedLocationURLs ? 'selectedOnly' : 'all',
-      selectedFlagPath: 'selected'
+      selectedFlagPath: 'selected',
     },
     authors: {
       uniqueBy: mapping.recordAuthorUniqueBy ?? 'email',
       externalNameField: mapping.recordAuthorExternalName ?? 'text_full_name',
       maxInlineAuthors: 50,
       contributorPaths: ['metadata.contributor_ci', 'metadata.contributors'],
-      lookup: []
+      lookup: [],
     },
     metadata: {
       title: { kind: 'path', path: 'metadata.title' },
       description: { kind: 'path', path: 'metadata.description' },
       keywords: { kind: 'path', path: 'metadata.finalKeywords', defaultValue: [] },
       funding: { kind: 'path', path: 'metadata.funder' },
-      license: { source: { kind: 'path', path: mapping.recordLicensePath ?? 'metadata.license' }, matchBy: 'urlContains', required: true },
-      categories: { source: { kind: 'path', path: mapping.recordCategoryPath ?? 'metadata.forCodes', defaultValue: [] } },
-      customFields: []
+      license: {
+        source: { kind: 'path', path: mapping.recordLicensePath ?? 'metadata.license' },
+        matchBy: 'urlContains',
+        required: true,
+      },
+      categories: {
+        source: { kind: 'path', path: mapping.recordCategoryPath ?? 'metadata.forCodes', defaultValue: [] },
+      },
+      customFields: [],
     },
     categories: {
-      mappingTable: (((figshareForMapping.FORMapping as Record<string, unknown>[] | undefined) ?? []).map((entry) => ({
-        sourceCode: String(entry.redboxCode ?? entry.sourceCode ?? ''),
-        figshareCategoryId: Number(entry.figshareCategoryId ?? entry.figCode ?? 0)
-      }))).filter((entry) => entry.sourceCode !== ''),
-      allowUnmapped: false
+      mappingTable: ((figshareForMapping.FORMapping as Record<string, unknown>[] | undefined) ?? [])
+        .map(entry => ({
+          sourceCode: String(entry.redboxCode ?? entry.sourceCode ?? ''),
+          figshareCategoryId: Number(entry.figshareCategoryId ?? entry.figCode ?? 0),
+        }))
+        .filter(entry => entry.sourceCode !== ''),
+      allowUnmapped: false,
     },
     assets: {
       enableHostedFiles: true,
       enableLinkFiles: true,
       staging: {
-        cleanupPolicy: 'deleteAfterSuccess'
-      }
+        cleanupPolicy: 'deleteAfterSuccess',
+      },
     },
     embargo: {
       mode: 'recordDriven',
@@ -301,42 +319,90 @@ function createMigratedFigsharePublishingConfig(
         accessRights: { kind: 'path', path: 'metadata.accessRights' },
         embargoType: { kind: 'path', path: 'metadata.embargoType', defaultValue: 'article' },
         fullEmbargoUntil: { kind: 'path', path: 'metadata.embargoUntil' },
-        reason: { kind: 'path', path: 'metadata.embargoReason' }
-      }
+        reason: { kind: 'path', path: 'metadata.embargoReason' },
+      },
     },
     queue: {
-      publishAfterUploadDelay: typeof mapping.schedulePublishAfterUploadJob === 'string' ? mapping.schedulePublishAfterUploadJob : 'in 2 minutes',
-      uploadedFilesCleanupDelay: typeof mapping.scheduleUploadedFilesCleanupJob === 'string' ? mapping.scheduleUploadedFilesCleanupJob : 'in 5 minutes'
+      publishAfterUploadDelay:
+        typeof mapping.schedulePublishAfterUploadJob === 'string'
+          ? mapping.schedulePublishAfterUploadJob
+          : 'in 2 minutes',
+      uploadedFilesCleanupDelay:
+        typeof mapping.scheduleUploadedFilesCleanupJob === 'string'
+          ? mapping.scheduleUploadedFilesCleanupJob
+          : 'in 5 minutes',
     },
     workflow: {
       transitionJob: {
-        enabled: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.enabled ?? 'false') === 'true',
-        namedQuery: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.namedQuery ?? ''),
-        targetStep: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.targetStep ?? ''),
-        paramMap: ((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.paramMap as Record<string, unknown> | undefined) ?? {},
-        figshareTargetFieldKey: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.figshareTargetFieldKey ?? ''),
-        figshareTargetFieldValue: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.figshareTargetFieldValue ?? ''),
-        username: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.username ?? ''),
-        userType: String((mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as Record<string, unknown> | undefined)?.userType ?? '')
-      }
+        enabled:
+          String(
+            (
+              mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as
+                Record<string, unknown> | undefined
+            )?.enabled ?? 'false'
+          ) === 'true',
+        namedQuery: String(
+          (
+            mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as
+              Record<string, unknown> | undefined
+          )?.namedQuery ?? ''
+        ),
+        targetStep: String(
+          (
+            mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as
+              Record<string, unknown> | undefined
+          )?.targetStep ?? ''
+        ),
+        paramMap:
+          ((
+            mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as
+              Record<string, unknown> | undefined
+          )?.paramMap as Record<string, unknown> | undefined) ?? {},
+        figshareTargetFieldKey: String(
+          (
+            mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as
+              Record<string, unknown> | undefined
+          )?.figshareTargetFieldKey ?? ''
+        ),
+        figshareTargetFieldValue: String(
+          (
+            mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as
+              Record<string, unknown> | undefined
+          )?.figshareTargetFieldValue ?? ''
+        ),
+        username: String(
+          (
+            mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as
+              Record<string, unknown> | undefined
+          )?.username ?? ''
+        ),
+        userType: String(
+          (
+            mapping.figshareScheduledTransitionRecordWorkflowFromArticlePropertiesJob as
+              Record<string, unknown> | undefined
+          )?.userType ?? ''
+        ),
+      },
     },
     testing: {
-      mode: figshareApi.testMode ? 'fixture' : 'live'
+      mode: figshareApi.testMode ? 'fixture' : 'live',
     },
     writeBack: {
       articleId: 'metadata.figshare_article_id',
       // The legacy article URL paths are write targets, so they belong to writeBack.
       articleUrls: Array.isArray(mapping.recordFigArticleURL)
         ? mapping.recordFigArticleURL
-        : [typeof mapping.recordFigArticleURL === 'string' && mapping.recordFigArticleURL.trim() !== ''
-          ? mapping.recordFigArticleURL
-          : 'metadata.figshare_article_location'],
-      extraFields: []
+        : [
+            typeof mapping.recordFigArticleURL === 'string' && mapping.recordFigArticleURL.trim() !== ''
+              ? mapping.recordFigArticleURL
+              : 'metadata.figshare_article_location',
+          ],
+      extraFields: [],
     },
     migrationReport: {
       brand,
-      unsupportedLegacyTemplates: collectLegacyTemplates(mapping)
-    }
+      unsupportedLegacyTemplates: collectLegacyTemplates(mapping),
+    },
   };
 }
 
@@ -349,25 +415,36 @@ export function registerMigrateFigshareConfigCommand(program: Command): void {
     .option('--figshare-for-mapping <path>', 'Path to the legacy figshareReDBoxFORMapping config module')
     .requiredOption('-o, --output <path>', 'Directory to write migrated figsharePublishing JSON files')
     .option('-b, --brands <brands...>', 'Brands to generate config for', ['default'])
-    .action(async (options) => {
+    .action(async options => {
       try {
         const globalOptions = program.opts();
         const outputDir = path.resolve(options.output);
         const brands: string[] = options.brands;
-        const figshareApi = pickLegacyExport<Record<string, unknown>>(loadLegacyModule(options.figshareApi), 'figshareAPI');
+        const figshareApi = pickLegacyExport<Record<string, unknown>>(
+          loadLegacyModule(options.figshareApi),
+          'figshareAPI'
+        );
         const figshareApiEnv = options.figshareApiEnv
           ? pickLegacyExport<Record<string, unknown>>(loadLegacyModule(options.figshareApiEnv), 'figshareAPIEnv')
           : {};
         const figshareForMapping = options.figshareForMapping
-          ? pickLegacyExport<Record<string, unknown>>(loadLegacyModule(options.figshareForMapping), 'figshareReDBoxFORMapping')
+          ? pickLegacyExport<Record<string, unknown>>(
+              loadLegacyModule(options.figshareForMapping),
+              'figshareReDBoxFORMapping'
+            )
           : {};
 
         if (!globalOptions.dryRun) {
           fs.mkdirSync(outputDir, { recursive: true });
         }
 
-        const report = brands.map((brand) => {
-          const migrated = createMigratedFigsharePublishingConfig(brand, figshareApi, figshareApiEnv, figshareForMapping);
+        const report = brands.map(brand => {
+          const migrated = createMigratedFigsharePublishingConfig(
+            brand,
+            figshareApi,
+            figshareApiEnv,
+            figshareForMapping
+          );
           const outputPath = path.join(outputDir, `${brand}.figsharePublishing.json`);
           if (!globalOptions.dryRun) {
             fs.writeFileSync(outputPath, JSON.stringify(migrated, null, 2) + '\n', 'utf8');
@@ -375,7 +452,7 @@ export function registerMigrateFigshareConfigCommand(program: Command): void {
           return {
             brand,
             outputPath,
-            unsupportedLegacyTemplates: migrated.migrationReport.unsupportedLegacyTemplates
+            unsupportedLegacyTemplates: migrated.migrationReport.unsupportedLegacyTemplates,
           };
         });
 

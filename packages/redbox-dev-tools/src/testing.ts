@@ -6,13 +6,4 @@ const should = chai.should();
 const { expect, assert } = chai;
 const { firstValueFrom } = rxjs;
 
-export {
-  chai,
-  expect,
-  assert,
-  should,
-  _,
-  _ as lodash,
-  rxjs,
-  firstValueFrom,
-};
+export { chai, expect, assert, should, _, _ as lodash, rxjs, firstValueFrom };

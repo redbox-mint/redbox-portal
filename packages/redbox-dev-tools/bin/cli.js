@@ -1,3 +1,7 @@
 #!/usr/bin/env node
 
-require('../dist/cli.js');
+import '../dist/cli.js';
+
+const api = {};
+export default api;
+export { api as 'module.exports' };

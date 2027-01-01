@@ -1,22 +1,34 @@
 import { expect } from 'chai';
-import { Services } from '../../src/CoreService';
+import { Services } from '../../src/CoreService.js';
 
 class BaseReports extends Services.Core.Service {
   protected override _exportedMethods = ['bootstrapData', 'translate'];
-  public bootstrapData() { return this.translate(); }
-  public translate() { return 'base'; }
+  public bootstrapData() {
+    return this.translate();
+  }
+  public translate() {
+    return 'base';
+  }
 }
 
 class HookReports extends BaseReports {
-  public override translate() { return 'hook'; }
-  public unlistedTestHelper() { return 'helper'; }
-  public get unsafeGetter(): never { throw new Error('Getters must not be evaluated to enumerate test methods'); }
+  public override translate() {
+    return 'hook';
+  }
+  public unlistedTestHelper() {
+    return 'helper';
+  }
+  public get unsafeGetter(): never {
+    throw new Error('Getters must not be evaluated to enumerate test methods');
+  }
 }
 
 describe('CoreService exports for hook subclasses', () => {
   let originalMode: string | undefined;
 
-  beforeEach(() => { originalMode = process.env.sails_redbox__mochaTesting; });
+  beforeEach(() => {
+    originalMode = process.env.sails_redbox__mochaTesting;
+  });
   afterEach(() => {
     if (originalMode === undefined) delete process.env.sails_redbox__mochaTesting;
     else process.env.sails_redbox__mochaTesting = originalMode;
@@ -28,11 +40,11 @@ describe('CoreService exports for hook subclasses', () => {
     return method();
   }
 
-  it('retains inherited bootstrap and the hook override in Mocha mode', () => {
+  it('retains inherited bootstrap and the hook override without exposing unlisted helpers under legacy flags', () => {
     process.env.sails_redbox__mochaTesting = 'true';
     const methods = new HookReports().exports();
     expect(call(methods, 'bootstrapData')).to.equal('hook');
-    expect(call(methods, 'unlistedTestHelper')).to.equal('helper');
+    expect(methods).not.to.have.property('unlistedTestHelper');
     expect(Object.hasOwn(methods, 'hasOwnProperty')).to.equal(false);
     expect(Object.hasOwn(methods, 'constructor')).to.equal(false);
     expect(methods).not.to.have.property('unsafeGetter');

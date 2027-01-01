@@ -15,7 +15,7 @@ import {
   type RecordTypeConfig,
   type RecordModel,
 } from '@researchdatabox/redbox-core';
-import { createReportingMcpServer } from '../src/server';
+import { createReportingMcpServer } from '../src/server.js';
 
 (process.env.REDBOX_REPORTING_MONGO_URL ? describe : describe.skip)(
   'MCP over the real ReportingService and Mongo provider',
@@ -81,6 +81,7 @@ import { createReportingMcpServer } from '../src/server';
         );
       const provider = new MongoReportingProvider(collection, registry);
       const service = new ReportingService.Services.Reporting({
+        log: { info() {} },
         registry,
         provider: () => provider,
         records: {

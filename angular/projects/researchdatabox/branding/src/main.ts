@@ -3,5 +3,6 @@ import { importProvidersFrom, provideZonelessChangeDetection } from '@angular/co
 import { BrandingAdminModule } from './app/branding-admin.module';
 import { BrandingAdminComponent } from './app/branding-admin.component';
 
-bootstrapApplication(BrandingAdminComponent, { providers: [importProvidersFrom(BrandingAdminModule), provideZonelessChangeDetection()] })
-  .catch(err => console.error(err));
+bootstrapApplication(BrandingAdminComponent, {
+  providers: [importProvidersFrom(BrandingAdminModule), provideZonelessChangeDetection()],
+}).catch(err => console.error(err));

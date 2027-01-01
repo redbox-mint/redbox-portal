@@ -1,4 +1,4 @@
-import { z } from '../zod-openapi';
+import { z } from '../zod-openapi.js';
 import {
   normalizeSiemConfiguration,
   normalizeSiemDestination,
@@ -6,7 +6,7 @@ import {
   SIEM_ADAPTER_TYPES,
   SIEM_CATEGORIES,
   SIEM_SEVERITIES,
-} from '../../configmodels/SiemConfiguration';
+} from '../../configmodels/SiemConfiguration.js';
 
 function validateConfiguration(value: unknown, ctx: z.RefinementCtx): void {
   try {
@@ -82,7 +82,7 @@ const configSchema = z
   .superRefine(validateConfiguration);
 const testSchema = z.object({ destination: destinationSchema, redaction: redactionSchema.optional() });
 const isoDate = z.string().datetime({ offset: true });
-import { apiRoute } from '../route-factory';
+import { apiRoute } from '../route-factory.js';
 import {
   apiErrorResponseSchema,
   arrayField,
@@ -90,7 +90,7 @@ import {
   objectField,
   responseField,
   stringField,
-} from '../schemas/common';
+} from '../schemas/common.js';
 
 const errorResponse = responseField(apiErrorResponseSchema, 'Error response');
 const anyObject = objectField({}, [], 'SIEM payload', true);

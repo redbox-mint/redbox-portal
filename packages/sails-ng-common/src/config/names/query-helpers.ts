@@ -17,16 +17,14 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-
 /**
  * Helpers for querying components using JSONata.
  *
  * Note: these functions are intended to be generic and reusable across contexts, i.e. server and client-side. Further specialisation may be required to be more useful in the specific context.
  */
 
-import {LineagePaths} from "./naming-helpers";
-import {jsonataCompileAndEvaluate} from "../../jsonata-helpers";
-
+import { LineagePaths } from './naming-helpers.js';
+import { jsonataCompileAndEvaluate } from '../../jsonata-helpers.js';
 
 /**
  * Entry representing a property in the JSONata query source tree.  This must have no circular references, see: https://docs.jsonata.org/next/embedding-extending#expressionevaluateinput-bindings-callback
@@ -73,19 +71,21 @@ export interface JSONataQuerySource {
  */
 export function decycleObjectForJSONata(obj: any): any {
   const cache = new Set();
-  return JSON.parse(JSON.stringify(obj, (key, value) => {
-    if (typeof value === 'function') {
-      return; // Remove functions
-    }
-    if (typeof value === 'object' && value !== null) {
-      if (cache.has(value)) {
-        // Circular reference found, discard key
-        return;
+  return JSON.parse(
+    JSON.stringify(obj, (key, value) => {
+      if (typeof value === 'function') {
+        return; // Remove functions
       }
-      cache.add(value);
-    }
-    return value;
-  }));
+      if (typeof value === 'object' && value !== null) {
+        if (cache.has(value)) {
+          // Circular reference found, discard key
+          return;
+        }
+        cache.add(value);
+      }
+      return value;
+    })
+  );
 }
 
 /**

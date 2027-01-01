@@ -1,10 +1,10 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { DateTime } from 'luxon';
 import { GraphQLError } from 'graphql';
-import type { RecordModel } from '../model/storage/RecordModel';
-import type { ReadCaller } from './read-record';
-import { hash, isObject } from './renderer';
-import { buildCatalogue, gridError, scopedContracts, type CatalogueSnapshot } from './catalogue';
+import type { RecordModel } from '../model/storage/RecordModel.js';
+import type { ReadCaller } from './read-record.js';
+import { hash, isObject } from './renderer.js';
+import { buildCatalogue, gridError, scopedContracts, type CatalogueSnapshot } from './catalogue.js';
 import {
   COLLECTION_ROW,
   GRID_LIMITS,
@@ -13,8 +13,8 @@ import {
   type GridOperator,
   type GridPosition,
   type GridKey,
-} from './grid-types';
-import type { RecordContract } from '../record-contract';
+} from './grid-types.js';
+import type { RecordContract } from '../record-contract/index.js';
 
 export interface GridPage {
   nodes: RecordModel[];
@@ -228,7 +228,14 @@ export async function readCollection(
     JSON.stringify({
       actor: context.caller.user.id ?? context.caller.user.username,
       username: context.caller.user.username,
-      roles: context.caller.roles.map(role => (isObject(role) ? [role.id, role.name] : [])).sort(),
+      // Keep the original UTF-16 ordering of comma-joined role pairs for existing cursors.
+      roles: context.caller.roles
+        .map(role => (isObject(role) ? [role.id, role.name] : []))
+        .sort((a, b) => {
+          const left = a.join(',');
+          const right = b.join(',');
+          return left < right ? -1 : left > right ? 1 : 0;
+        }),
       brandRoles: context.caller.brand.roles.map(role => [role.id, role.name]),
       brand: context.caller.brand.id,
       portal: context.caller.portal,

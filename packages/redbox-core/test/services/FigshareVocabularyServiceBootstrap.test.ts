@@ -1,19 +1,23 @@
+import { createRequire } from 'node:module';
+import { figshareVocabularyInput } from '../helpers/figshareVocabularyInput.js';
+import { createDomainFixture } from './testHelper.js';
+const require = createRequire(import.meta.url);
+
+let environment: any;
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { stubVocabularyPersistence } from '../fixtures/vocabulary-stubs.js';
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 
-const MODEL_GLOBALS = [
-  'FigshareVocabularySource',
-  'FigshareVocabularySyncRun',
-  'FigshareVocabularyCrosswalk'
-] as const;
+const MODEL_GLOBALS = ['FigshareVocabularySource', 'FigshareVocabularySyncRun', 'FigshareVocabularyCrosswalk'] as const;
 
 /**
  * Covers the declarative Figshare import driven by
  * `bootstrap-data/vocabularies/figshare-imports.json`.
  *
  * The contract this suite protects: a bootstrap importer must never be able to fail the
- * Sails lift, must be idempotent across restarts, and must leave behind an *approved*
+ * application initialization, must be idempotent across restarts, and must leave behind an *approved*
  * crosswalk - a draft one is useless to publishing, which refuses any crosswalk without an
  * approved revision.
  */
@@ -33,26 +37,25 @@ describe('FigshareVocabularyService bootstrap data', function () {
   let readFile: sinon.SinonStub;
   let logError: sinon.SinonStub;
 
-  const savedGlobals = new Map<string, unknown>();
+  const savedFixtures = new Map<string, unknown>();
   let savedVocabConfig: unknown;
   let savedBootstrapConfig: unknown;
   let savedServices: unknown;
   let savedLog: any;
-  /** True when this suite created the sails global and must therefore remove it. */
-  let createdSailsGlobal = false;
+  let createdEnvironment = false;
 
   const IMPORT_ITEM = {
     scope: 'public',
     taxonomyId: '100',
     localCloneName: 'Figshare Categories (FOR)',
-    localCloneSlug: 'figshare-categories-for'
+    localCloneSlug: 'figshare-categories-for',
   };
 
   /** Two preselected identity proposals plus one that must not be auto-approved. */
   const RUN_PROPOSALS = [
     { proposalId: 'clone:100.1', preselected: true },
     { proposalId: 'clone:100.2', preselected: true },
-    { proposalId: 'label:100.3', preselected: false }
+    { proposalId: 'label:100.3', preselected: false },
   ];
 
   function writeManifest(imports: unknown): void {
@@ -60,8 +63,9 @@ describe('FigshareVocabularyService bootstrap data', function () {
   }
 
   beforeEach(function () {
+    stubVocabularyPersistence();
     for (const name of MODEL_GLOBALS) {
-      savedGlobals.set(name, (global as any)[name]);
+      savedFixtures.set(name, repositoryFixtures[name]);
     }
 
     sourceFindOne = sinon.stub().resolves(null);
@@ -70,80 +74,63 @@ describe('FigshareVocabularyService bootstrap data', function () {
     crosswalkSet = sinon.stub().resolves(undefined);
     crosswalkUpdateOne = sinon.stub().returns({ set: crosswalkSet });
 
-    (global as any).FigshareVocabularySource = { findOne: sourceFindOne };
-    (global as any).FigshareVocabularySyncRun = { findOne: syncRunFindOne };
-    (global as any).FigshareVocabularyCrosswalk = {
+    repositoryFixtures.FigshareVocabularySource = { findOne: sourceFindOne };
+    repositoryFixtures.FigshareVocabularySyncRun = { findOne: syncRunFindOne };
+    repositoryFixtures.FigshareVocabularyCrosswalk = {
       findOne: crosswalkFindOne,
-      updateOne: crosswalkUpdateOne
+      updateOne: crosswalkUpdateOne,
     };
 
-    // Don't depend on another spec file having installed the sails global first —
-    // suite ordering left this undefined when the whole suite runs.
-    createdSailsGlobal = (global as any).sails == null;
-    if (createdSailsGlobal) {
-      const { createMockSails } = require('./testHelper');
-      (global as any).sails = createMockSails();
-    }
+    // Each suite constructs its own explicit domain environment.
+    environment = createDomainFixture();
 
-    const sails = (global as any).sails;
-    savedVocabConfig = sails.config.vocab;
-    savedBootstrapConfig = sails.config.bootstrap;
-    savedServices = sails.services;
-    savedLog = sails.log;
+    savedVocabConfig = environment.config.vocab;
+    savedBootstrapConfig = environment.config.bootstrap;
+    savedServices = environment.collaborators;
+    savedLog = environment.log;
 
-    sails.config.vocab = {};
-    sails.config.bootstrap = { bootstrapDataPath: '/app/bootstrap-data' };
-    sails.services = { brandingservice: { getDefault: () => ({ id: BRAND, name: 'default' }) } };
+    environment.config.vocab = {};
+    environment.config.bootstrap = { bootstrapDataPath: '/app/bootstrap-data' };
+    environment.collaborators = { brandingservice: { getDefault: () => ({ id: BRAND, name: 'default' }) } };
     logError = sinon.stub();
-    sails.log = { ...savedLog, error: logError };
+    environment.log = { ...savedLog, error: logError };
 
     // The service calls resolveFigshareVocabularyConfig() at call time via the module
     // object, so stubbing the cached module reaches it without re-requiring.
     configModule = require('../../src/services/figshare-v2/config');
-    sinon.stub(configModule, 'resolveFigshareVocabularyConfig').returns({
+    environment.configuration = sinon.stub().returns({
       connection: { baseUrl: 'https://api.figshare.com/v2', token: 'tok' },
-      runtime: { mode: 'fixture' }
+      runtime: { mode: 'fixture' },
     });
 
     delete require.cache[require.resolve('../../src/services/FigshareVocabularyService')];
     const { Services } = require('../../src/services/FigshareVocabularyService');
-    service = new Services.FigshareVocabularyService();
+    service = new Services.FigshareVocabularyService(figshareVocabularyInput(environment));
 
     readFile = sinon.stub().resolves(JSON.stringify({ imports: [IMPORT_ITEM] }));
     sinon.stub(service, 'getBootstrapFileOps').returns({ readFile });
 
     createPreview = sinon.stub(service, 'createPreview').resolves({
       runId: 'run-1',
-      remoteHash: 'hash-1'
+      remoteHash: 'hash-1',
     });
     applyPreview = sinon.stub(service, 'applyPreview').resolves({
       crosswalkId: 'crosswalk-1',
-      crosswalkRevision: 1
+      crosswalkRevision: 1,
     });
     approveCrosswalk = sinon.stub(service, 'approveCrosswalk').resolves({ id: 'crosswalk-1' });
   });
 
   afterEach(function () {
     for (const name of MODEL_GLOBALS) {
-      const previous = savedGlobals.get(name);
+      const previous = savedFixtures.get(name);
       if (previous === undefined) {
-        delete (global as any)[name];
+        delete repositoryFixtures[name];
       } else {
-        (global as any)[name] = previous;
+        repositoryFixtures[name] = previous;
       }
     }
-    savedGlobals.clear();
-
-    if (createdSailsGlobal) {
-      delete (global as any).sails;
-      createdSailsGlobal = false;
-    } else {
-      const sails = (global as any).sails;
-      sails.config.vocab = savedVocabConfig;
-      sails.config.bootstrap = savedBootstrapConfig;
-      sails.services = savedServices;
-      sails.log = savedLog;
-    }
+    savedFixtures.clear();
 
     sinon.restore();
   });
@@ -157,7 +144,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
       taxonomyId: '100',
       createLocalClone: true,
       localCloneName: 'Figshare Categories (FOR)',
-      localCloneSlug: 'figshare-categories-for'
+      localCloneSlug: 'figshare-categories-for',
     });
     expect(createPreview.firstCall.args[1]).to.deep.equal({ brandId: BRAND, userId: 'bootstrap-data' });
 
@@ -176,10 +163,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
   it('approves only the preselected identity proposals', async function () {
     await service.bootstrapData();
 
-    expect(applyPreview.firstCall.args[1].approvedProposalIds).to.deep.equal([
-      'clone:100.1',
-      'clone:100.2'
-    ]);
+    expect(applyPreview.firstCall.args[1].approvedProposalIds).to.deep.equal(['clone:100.1', 'clone:100.2']);
   });
 
   it('renames the crosswalk when the manifest supplies a name', async function () {
@@ -190,7 +174,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
     expect(crosswalkUpdateOne.calledOnceWith({ id: 'crosswalk-1' })).to.equal(true);
     expect(crosswalkSet.firstCall.args[0]).to.deep.equal({
       name: 'ANZSRC FOR → Figshare',
-      updatedBy: 'bootstrap-data'
+      updatedBy: 'bootstrap-data',
     });
   });
 
@@ -220,7 +204,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
   });
 
   it('does nothing when bootstrapFigshareImports is disabled', async function () {
-    (global as any).sails.config.vocab = { bootstrapFigshareImports: false };
+    environment.config.vocab = { bootstrapFigshareImports: false };
 
     await service.bootstrapData();
 
@@ -229,7 +213,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
   });
 
   it('skips quietly when Figshare is not configured for the default brand', async function () {
-    configModule.resolveFigshareVocabularyConfig.returns(null);
+    environment.configuration.returns(null);
 
     await service.bootstrapData();
 
@@ -270,7 +254,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
     writeManifest([
       { ...IMPORT_ITEM, scope: 'private' },
       { ...IMPORT_ITEM, taxonomyId: '' },
-      { ...IMPORT_ITEM, localCloneName: '' }
+      { ...IMPORT_ITEM, localCloneName: '' },
     ]);
 
     await service.bootstrapData();
@@ -282,7 +266,7 @@ describe('FigshareVocabularyService bootstrap data', function () {
   it('does not let one failing import abort the remaining items', async function () {
     writeManifest([
       { ...IMPORT_ITEM, taxonomyId: '100' },
-      { ...IMPORT_ITEM, taxonomyId: '200' }
+      { ...IMPORT_ITEM, taxonomyId: '200' },
     ]);
     createPreview.onFirstCall().rejects(new Error('figshare unreachable'));
 

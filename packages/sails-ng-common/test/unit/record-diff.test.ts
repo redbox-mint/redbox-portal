@@ -8,7 +8,7 @@ import {
   normalizeConcurrencyPath,
   rebaseRecordValues,
   recordValuePathsOverlap,
-} from '../../src/record-diff';
+} from '../../src/record-diff.js';
 
 describe('record diff and concurrency rebase', () => {
   describe('compatible structural diff', () => {

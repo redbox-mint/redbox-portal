@@ -1,4 +1,4 @@
-import type { FormRecordAccessRole, FormRecordAccessUser } from './FormsService';
+import type { FormRecordAccessRole, FormRecordAccessUser } from '../forms/Forms.js';
 
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

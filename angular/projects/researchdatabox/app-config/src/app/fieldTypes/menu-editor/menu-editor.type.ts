@@ -8,7 +8,7 @@
  * - Live preview
  * - Keyboard-accessible row actions
  */
-import { Component, OnInit, ChangeDetectorRef, ElementRef, ViewChild, AfterViewInit, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
 
 import { FieldType, FieldTypeConfig } from '@ngx-formly/core';
 import { TranslationService } from '@researchdatabox/portal-ng-common';
@@ -19,7 +19,7 @@ import { MenuItem } from './menu-item.interface';
   templateUrl: './menu-editor.type.html',
   styleUrls: ['./menu-editor.type.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implements OnInit {
   readonly previewInitiallyOpen = typeof window !== 'undefined' && window.matchMedia('(min-width: 1200px)').matches;
@@ -45,10 +45,13 @@ export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implemen
     mode: 'add',
     parentIndex: -1,
     childIndex: -1,
-    item: {}
+    item: {},
   };
 
-  constructor(private cdr: ChangeDetectorRef, private translationService: TranslationService) {
+  constructor(
+    private cdr: ChangeDetectorRef,
+    private translationService: TranslationService
+  ) {
     super();
   }
 
@@ -87,7 +90,9 @@ export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implemen
     }
   }
 
-  toggleItem(index: number): void { this.selectParent(index); }
+  toggleItem(index: number): void {
+    this.selectParent(index);
+  }
 
   isExpanded(index: number): boolean {
     return this.expandedItems.has(index);
@@ -99,7 +104,7 @@ export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implemen
       labelKey: 'new-menu-item',
       href: '/',
       requiresAuth: true,
-      children: []
+      children: [],
     };
     const items = [...this.items, newItem];
     this.formControl.setValue(items);
@@ -117,7 +122,9 @@ export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implemen
       if (i < index) newExpanded.add(i);
       else if (i > index) newExpanded.add(i - 1);
     });
-    this.expandedItems = newExpanded.size ? newExpanded : new Set(items.length ? [Math.min(index, items.length - 1)] : []);
+    this.expandedItems = newExpanded.size
+      ? newExpanded
+      : new Set(items.length ? [Math.min(index, items.length - 1)] : []);
     this.formControl.markAsDirty();
   }
 
@@ -128,7 +135,7 @@ export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implemen
     if (item.children) {
       item.children = item.children.map((child: MenuItem) => ({
         ...child,
-        id: child.id ? `${child.id}${suffix}` : undefined
+        id: child.id ? `${child.id}${suffix}` : undefined,
       }));
     }
     const items = [...this.items];
@@ -204,14 +211,15 @@ export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implemen
       mode: isEdit ? 'edit' : 'add',
       parentIndex,
       childIndex,
-      item: isEdit && parent.children
-        ? { ...parent.children[childIndex] }
-        : {
-            id: `${parent.id}-child-${Date.now()}`,
-            labelKey: '',
-            href: '',
-            requiresAuth: true
-          }
+      item:
+        isEdit && parent.children
+          ? { ...parent.children[childIndex] }
+          : {
+              id: `${parent.id}-child-${Date.now()}`,
+              labelKey: '',
+              href: '',
+              requiresAuth: true,
+            },
     };
     this.cdr.detectChanges();
   }
@@ -277,15 +285,11 @@ export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implemen
   }
 
   getAuthenticatedItems(): MenuItem[] {
-    return this.items.filter(item =>
-      item.requiresAuth !== false && !item.hideWhenAuth
-    );
+    return this.items.filter(item => item.requiresAuth !== false && !item.hideWhenAuth);
   }
 
   getAnonymousItems(): MenuItem[] {
-    return this.items.filter(item =>
-      item.requiresAuth === false
-    );
+    return this.items.filter(item => item.requiresAuth === false);
   }
 
   trackByIndex(index: number): number {
@@ -298,7 +302,9 @@ export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implemen
 
   previewSignedIn = true;
 
-  selectParent(index: number): void { this.expandedItems = new Set([index]); }
+  selectParent(index: number): void {
+    this.expandedItems = new Set([index]);
+  }
 
   jumpTo(index: number): void {
     this.selectParent(index);
@@ -310,7 +316,10 @@ export class MenuEditorTypeComponent extends FieldType<FieldTypeConfig> implemen
     if (action === 'up' || action === 'down') this.moveItem(index, action);
     else if (action === 'duplicate') this.duplicateItem(index);
     else if (action === 'remove') this.removeItem(index);
-    else if (action === 'add') { this.selectParent(index); this.openChildEditor(index); }
+    else if (action === 'add') {
+      this.selectParent(index);
+      this.openChildEditor(index);
+    }
   }
 
   childAction(parentIndex: number, childIndex: number, action: string): void {

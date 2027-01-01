@@ -1,26 +1,25 @@
-import type { RecordTypeReportingConfig } from '../reporting/types';
 /**
  * Record Type Config Interface
- * (sails.config.recordtype)
+ * (configuration.recordtype)
  *
  * Record type definitions with hooks and permissions.
  */
 
-import type { ActionExecutionPolicy } from '../action-execution/types';
+import type { ActionExecutionPolicy } from '../action-execution/types.js';
 import type {
   RecordConcurrentModificationConfig,
   ValidationMode,
   ValidationOperationOverride,
 } from '@researchdatabox/sails-ng-common';
 
-// Re-exported for configuration authors typing `sails.config.recordtype`.
+// Re-exported for configuration authors typing `configuration.recordtype`.
 // The runtime guards live on the package index, beside the other shared
 // record-save contracts.
 export type {
   RecordConcurrentModificationConfig,
   RecordConcurrentModificationMode,
 } from '@researchdatabox/sails-ng-common';
-import type { RecordTypeRecordSchemaConfig } from './recordSchema.config';
+import type { RecordTypeRecordSchemaConfig } from './recordSchema.config.js';
 
 export interface RecordHookOptions {
   [key: string]: unknown;
@@ -56,7 +55,7 @@ export interface RecordHooksConfig {
 export interface RecordRelation {
   /** Lodash property path for object reference identifiers. */
   oidProperty?: string;
-  resolution?: import('../related-records/types').RelatedRelationResolutionConfig;
+  resolution?: import('../related-records/types.js').RelatedRelationResolutionConfig;
   id?: string;
   label?: string;
   recordType: string;
@@ -218,9 +217,9 @@ export interface RecordTypeWorkflowGuards {
   /** Allowed stages for a first save. */
   initialStages?: string[];
   /** Allowed transitions keyed by source and destination stage. */
-  transitions?: Record<string, Record<string, import('./workflow.config').WorkflowTransitionRule | true>>;
+  transitions?: Record<string, Record<string, import('./workflow.config.js').WorkflowTransitionRule | true>>;
   /** Rules on ordinary edits, keyed by current stage. */
-  saves?: Record<string, import('./workflow.config').WorkflowTransitionRule>;
+  saves?: Record<string, import('./workflow.config.js').WorkflowTransitionRule>;
   /** Replace these role names with the target stage ACL, preserving other grants. */
   managedRoles?: string[];
 }
@@ -232,9 +231,7 @@ export interface RecordTypeIntegrationStatusConfig {
 }
 
 export interface RecordTypeDefinition {
-  /** Apply the authoritative forms' metadataWritePolicy at save time. */
   enforceFormWritePolicy?: boolean;
-  reporting?: RecordTypeReportingConfig;
   packageType: string;
   packageName?: string;
   searchable?: boolean;
@@ -247,11 +244,10 @@ export interface RecordTypeDefinition {
   recordValidation?: RecordTypeValidationConfig;
   concurrentModification?: RecordConcurrentModificationConfig;
   recordSchema?: RecordTypeRecordSchemaConfig;
-  /** Brand-scoped role names allowed to delete records of this type (in addition to edit access). */
   deleteRoles?: string[];
-  /** Brand-scoped role names allowed to read integration status summaries for records of this type (in addition to view access). */
-  integrationStatus?: RecordTypeIntegrationStatusConfig;
   workflowGuards?: RecordTypeWorkflowGuards;
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
+  reporting?: import('./recordTypeReporting.js').RecordTypeReportingConfig;
 }
 
 export interface RecordTypeConfig {
@@ -263,7 +259,7 @@ export interface RecordTypeConfig {
  *
  * The demo record types (rdmp, dataRecord, dataPublication, existing-locations,
  * party) now live in the redbox-hook-dev package and are merged into
- * sails.config.recordtype by the loader when that hook is installed. Core ships
+ * configuration.recordtype by extension composition when that hook is installed. Core ships
  * pristine so client instances are not forced to remove framework demo entries.
  */
 export const recordtype: RecordTypeConfig = {};

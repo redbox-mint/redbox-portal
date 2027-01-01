@@ -20,8 +20,23 @@
 import { Component, Inject, ElementRef, ViewChild, inject, ChangeDetectionStrategy, signal } from '@angular/core';
 import { AdminDateService } from '@researchdatabox/portal-ng-common';
 
-import { ConfigService, LoggerService, TranslationService, RecordService, BaseComponent, RecordSource, RecordResponseTable, RecordActionResult, RecordTableComponent } from '@researchdatabox/portal-ng-common';
-import { RecordPropViewMetaDto, ReportResultDto, RecordPageDto, ReportFilterDto } from '@researchdatabox/sails-ng-common';
+import {
+  ConfigService,
+  LoggerService,
+  TranslationService,
+  RecordService,
+  BaseComponent,
+  RecordSource,
+  RecordResponseTable,
+  RecordActionResult,
+  RecordTableComponent,
+} from '@researchdatabox/portal-ng-common';
+import {
+  RecordPropViewMetaDto,
+  ReportResultDto,
+  RecordPageDto,
+  ReportFilterDto,
+} from '@researchdatabox/sails-ng-common';
 import { isEmpty as _isEmpty, set as _set, get as _get, isUndefined as _isUndefined } from 'lodash-es';
 import { HttpErrorResponse } from '@angular/common/http';
 
@@ -33,11 +48,11 @@ interface DeletedRecordTableHeader extends RecordPropViewMetaDto {
  * Restore deleted records Component
  */
 @Component({
-    selector: 'deleted-records',
-    changeDetection: ChangeDetectionStrategy.OnPush,
-    templateUrl: './deleted-records.component.html',
-    styleUrls: ['./deleted-records.component.scss'],
-    standalone: false
+  selector: 'deleted-records',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './deleted-records.component.html',
+  styleUrls: ['./deleted-records.component.scss'],
+  standalone: false,
 })
 export class DeletedRecordsComponent extends BaseComponent implements RecordSource {
   readonly adminDates = inject(AdminDateService);
@@ -51,7 +66,7 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
   private pendingCriteria: { params: any; sort: string | undefined } | undefined;
   private appliedSort: string | undefined;
   @ViewChild(RecordTableComponent) private recordTable?: RecordTableComponent;
-  initTracker: any = {resultsReturned: false};
+  initTracker: any = { resultsReturned: false };
 
   // Record filter properties
   recordsPerPage: number = 10;
@@ -59,24 +74,28 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
   currentPageNumber: number = 1;
   filters: ReportFilterDto[] = [
     {
-      paramName: "title",
-      type: "text",
-      message: "Filter by title",
-      property: "title",
+      paramName: 'title',
+      type: 'text',
+      message: 'Filter by title',
+      property: 'title',
     },
     {
-      paramName: "recordType",
+      paramName: 'recordType',
       type: 'drop-down',
-      message: "Filter by record type",
+      message: 'Filter by record type',
       property: '',
     },
     { paramName: 'deletedWithin', type: 'drop-down', message: 'admin-deleted-within', property: '' },
     { paramName: 'deletedBy', type: 'text', message: 'admin-deleted-by', property: '' },
   ];
   sort: string | undefined;
-  dropDownProperties: { [key: string]: { title: string, value: string }[] } = {
-    'deletedWithin': [{ title: 'admin-deleted-any-time', value: '' }, { title: 'admin-deleted-last-7', value: '7' }, { title: 'admin-deleted-last-30', value: '30' }],
-    'recordType': [{title: 'admin-all-record-types', value: ''}]
+  dropDownProperties: { [key: string]: { title: string; value: string }[] } = {
+    deletedWithin: [
+      { title: 'admin-deleted-any-time', value: '' },
+      { title: 'admin-deleted-last-7', value: '7' },
+      { title: 'admin-deleted-last-30', value: '30' },
+    ],
+    recordType: [{ title: 'admin-all-record-types', value: '' }],
   };
 
   // Filter values entered by user
@@ -85,63 +104,93 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
   // Record table properties
   tableHeaders: DeletedRecordTableHeader[] = [
     {
-      label: "deleted-records-results-table-header-title",
-      property: "title",
-      sortProperty: "deletedRecordMetadata.metadata.title",
-      template: "",
+      label: 'deleted-records-results-table-header-title',
+      property: 'title',
+      sortProperty: 'deletedRecordMetadata.metadata.title',
+      template: '',
       hide: false,
-      multivalue: false
-    },
-    { label: 'export-record-type', property: 'recordType', sortProperty: '', template: '', hide: false, multivalue: false, sortable: false },
-    {
-      label: "admin-deleted-created",
-      property: "dateCreatedDisplay",
-      sortProperty: "deletedRecordMetadata.dateCreated",
-      template: "",
-      hide: false,
-      multivalue: false
+      multivalue: false,
     },
     {
-      label: "admin-deleted-modified",
-      property: "dateModifiedDisplay",
-      sortProperty: "deletedRecordMetadata.lastSaveDate",
-      template: "",
+      label: 'export-record-type',
+      property: 'recordType',
+      sortProperty: '',
+      template: '',
       hide: false,
-      multivalue: false
+      multivalue: false,
+      sortable: false,
     },
     {
-      label: "admin-deleted-deleted",
-      property: "dateDeletedDisplay",
-      sortProperty: "dateDeleted",
-      template: "",
+      label: 'admin-deleted-created',
+      property: 'dateCreatedDisplay',
+      sortProperty: 'deletedRecordMetadata.dateCreated',
+      template: '',
       hide: false,
-      multivalue: false
+      multivalue: false,
     },
-    { label: 'admin-deleted-by', property: 'deletedBy', sortProperty: '', template: '', hide: false, multivalue: false, sortable: false },
+    {
+      label: 'admin-deleted-modified',
+      property: 'dateModifiedDisplay',
+      sortProperty: 'deletedRecordMetadata.lastSaveDate',
+      template: '',
+      hide: false,
+      multivalue: false,
+    },
+    {
+      label: 'admin-deleted-deleted',
+      property: 'dateDeletedDisplay',
+      sortProperty: 'dateDeleted',
+      template: '',
+      hide: false,
+      multivalue: false,
+    },
+    {
+      label: 'admin-deleted-by',
+      property: 'deletedBy',
+      sortProperty: '',
+      template: '',
+      hide: false,
+      multivalue: false,
+      sortable: false,
+    },
   ];
   optTemplateData: any = {};
   showActions = [
-    {name: 'restore', classes: 'btn-outline-secondary', label: 'action-restore'},
-    {name: 'destroy', classes: 'btn-danger', label: 'action-destroy'},
-  ]
+    { name: 'restore', classes: 'btn-outline-secondary', label: 'action-restore' },
+    { name: 'destroy', classes: 'btn-danger', label: 'action-destroy' },
+  ];
 
   // Record list data
   private readonly deletedResults = signal<ReportResultDto>(null as any);
-  get deletedRecordsResult(): ReportResultDto { return this.deletedResults(); }
-  set deletedRecordsResult(value: ReportResultDto) { this.deletedResults.set(value); }
+  get deletedRecordsResult(): ReportResultDto {
+    return this.deletedResults();
+  }
+  set deletedRecordsResult(value: ReportResultDto) {
+    this.deletedResults.set(value);
+  }
 
   selectedRecords = new Map<string, { oid: string; revision: number }>();
   bulkDestroy = false;
   bulkResults: { oid: string; status: string; reason: string }[] = [];
   get selectionDisabled(): boolean {
-    return this.actionPending || this.actionNeedsRefresh || this.pageLoadPending || this.loadPending || this.isDestroyRecordModalShown;
+    return (
+      this.actionPending ||
+      this.actionNeedsRefresh ||
+      this.pageLoadPending ||
+      this.loadPending ||
+      this.isDestroyRecordModalShown
+    );
   }
   get allSelected(): boolean {
-    return !!this.deletedRecordsResult?.records.length && this.deletedRecordsResult.records.every((row: any) => this.selectedRecords.has(row.oid));
+    return (
+      !!this.deletedRecordsResult?.records.length &&
+      this.deletedRecordsResult.records.every((row: any) => this.selectedRecords.has(row.oid))
+    );
   }
   toggleRecord(row: any, checked: boolean): void {
     if (this.selectionDisabled) return;
-    if (checked && this.selectedRecords.size < 100) this.selectedRecords.set(row.oid, { oid: row.oid, revision: row.revision });
+    if (checked && this.selectedRecords.size < 100)
+      this.selectedRecords.set(row.oid, { oid: row.oid, revision: row.revision });
     else this.selectedRecords.delete(row.oid);
   }
   togglePage(checked: boolean): void {
@@ -156,7 +205,14 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
     this.showDestroyRecordModal();
   }
   async runBulk(action: 'restore' | 'destroy'): Promise<void> {
-    if (this.actionPending || this.actionNeedsRefresh || this.pageLoadPending || this.loadPending || !this.selectedRecords.size) return;
+    if (
+      this.actionPending ||
+      this.actionNeedsRefresh ||
+      this.pageLoadPending ||
+      this.loadPending ||
+      !this.selectedRecords.size
+    )
+      return;
     this.actionPending = true;
     this.bulkResults = [];
     this.actionMessage = '';
@@ -243,7 +299,12 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
 
   // Only resolves after a fresh read. Navigation's retained-page fallback and
   // queued criteria must never certify a successful post-mutation refresh.
-  private async loadPage(pageNum: number, params = this.getParams(), sort = this.sort, recoverLastPage = false): Promise<RecordPageDto> {
+  private async loadPage(
+    pageNum: number,
+    params = this.getParams(),
+    sort = this.sort,
+    recoverLastPage = false
+  ): Promise<RecordPageDto> {
     if (this.pageLoadPending) {
       throw new Error('A page read is already pending.');
     }
@@ -280,7 +341,8 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
     // Retained rows must retain their sort indicator after a failed read.
     this.recordTable?.headerSortItems?.forEach(header => {
       const [variable, direction] = this.appliedSort?.split(':') ?? [];
-      const sortProperty = this.tableHeaders.find(column => column.property === header.variable)?.sortProperty ?? header.variable;
+      const sortProperty =
+        this.tableHeaders.find(column => column.property === header.variable)?.sortProperty ?? header.variable;
       header.sort = sortProperty === variable ? (direction === '-1' ? 'desc' : 'asc') : '';
     });
   }
@@ -305,7 +367,7 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
   }
 
   get hasFilters(): boolean {
-    return Object.values(this.filterParams).some(value => String(value ?? '').trim().length > 0);
+    return Object.values<string | null>(this.filterParams).some(value => String(value ?? '').trim().length > 0);
   }
 
   public async clearFilters(): Promise<void> {
@@ -323,7 +385,13 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
   }
 
   public async recordTableAction(event: any, data: any, actionName: string) {
-    if (this.actionPending || this.actionNeedsRefresh || this.pageLoadPending || this.loadPending || this.isDestroyRecordModalShown) {
+    if (
+      this.actionPending ||
+      this.actionNeedsRefresh ||
+      this.pageLoadPending ||
+      this.loadPending ||
+      this.isDestroyRecordModalShown
+    ) {
       return;
     }
     this.actionMessage = '';
@@ -365,7 +433,9 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
     const trigger = this.modalTrigger;
     this.modalTrigger = null;
     setTimeout(() => {
-      const target = trigger?.isConnected ? trigger : this.elementRef.nativeElement.querySelector('form button[type="submit"]');
+      const target = trigger?.isConnected
+        ? trigger
+        : this.elementRef.nativeElement.querySelector('form button[type="submit"]');
       target?.focus();
     }, 0);
   }
@@ -373,7 +443,11 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
   public async confirmDestroyRecordModal(event: any) {
     if (this.bulkDestroy) return this.runBulk('destroy');
     if (!_isUndefined(this.currentDestroyRecordModalOid)) {
-      await this.mutateDeletedRecord('destroy', this.currentDestroyRecordModalOid, this.currentDestroyRecordModalRevision);
+      await this.mutateDeletedRecord(
+        'destroy',
+        this.currentDestroyRecordModalOid,
+        this.currentDestroyRecordModalRevision
+      );
     }
   }
 
@@ -399,9 +473,10 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
     try {
       let result: RecordActionResult;
       try {
-        result = action === 'restore'
-          ? await this.recordService.restoreDeletedRecord(oid, revision ?? {})
-          : await this.recordService.destroyDeletedRecord(oid, revision ?? {});
+        result =
+          action === 'restore'
+            ? await this.recordService.restoreDeletedRecord(oid, revision ?? {})
+            : await this.recordService.destroyDeletedRecord(oid, revision ?? {});
       } catch (error) {
         // Auth/CSRF policies reject before mutation. Server/transport failures
         // can happen after a write; never interpret them as a rollback.
@@ -458,8 +533,13 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
     // from displayErrors. Do not serialize arbitrary errors, HTML response bodies,
     // nested objects or raw exception messages. The template interpolates text.
     const body = error.error;
-    if (!body || typeof body !== 'object' || Array.isArray(body)
-        || typeof body.message !== 'string' || typeof body.details !== 'string') {
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body) ||
+      typeof body.message !== 'string' ||
+      typeof body.details !== 'string'
+    ) {
       return '';
     }
     const message = body.message.slice(0, 500).trim();
@@ -511,9 +591,9 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
       name: string;
       packageType: string;
       searchFilters: [];
-      searchable: boolean
+      searchable: boolean;
     }[] = await this.recordService.getAllTypes();
-    this.dropDownProperties['recordType'] = [{title: 'admin-all-record-types', value: ''}];
+    this.dropDownProperties['recordType'] = [{ title: 'admin-all-record-types', value: '' }];
     recordTypes.forEach(recordType => {
       this.dropDownProperties['recordType'].push({
         title: recordType.name,
@@ -526,7 +606,11 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
     this.loggerService.debug(`'${this.appName}' ready!`);
   }
 
-  private async getDeletedRecords(pageNum: number, params = this.getParams(), sort = this.sort): Promise<ReportResultDto> {
+  private async getDeletedRecords(
+    pageNum: number,
+    params = this.getParams(),
+    sort = this.sort
+  ): Promise<ReportResultDto> {
     const paramText: string = _get(params, 'title', '')?.toString().trim();
     const paramRecordType: string = _get(params, 'recordType', '');
 
@@ -539,7 +623,18 @@ export class DeletedRecordsComponent extends BaseComponent implements RecordSour
     const filterFields = 'deletedRecordMetadata.metadata.title';
 
     const records: RecordResponseTable = await this.recordService.getDeletedRecords(
-      recordType, workflowState, pageNum, packageType, sort, filterFields, filterString, filterMode, this.recordsPerPage, _get(params, 'deletedWithin', ''), _get(params, 'deletedBy', ''));
+      recordType,
+      workflowState,
+      pageNum,
+      packageType,
+      sort,
+      filterFields,
+      filterString,
+      filterMode,
+      this.recordsPerPage,
+      _get(params, 'deletedWithin', ''),
+      _get(params, 'deletedBy', '')
+    );
 
     return {
       recordsPerPage: this.recordsPerPage,

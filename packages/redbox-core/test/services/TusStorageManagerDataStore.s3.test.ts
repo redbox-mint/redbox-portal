@@ -10,12 +10,12 @@ import {
   DeleteObjectCommand,
   DeleteObjectsCommand,
 } from '@aws-sdk/client-s3';
-import { Upload, ERRORS } from '@tus/server';
+import { Upload, ERRORS } from '@tus/utils';
 
-const testRequire = createRequire(__filename);
+const testRequire = createRequire(import.meta.filename);
 const { TusStorageManagerDataStore } = testRequire(
   '../../src/storage/TusStorageManagerDataStore'
-) as typeof import('../../src/storage/TusStorageManagerDataStore');
+) as typeof import('../../src/storage/TusStorageManagerDataStore.js');
 let expect: Chai.ExpectStatic;
 
 // Exercise the installed Flydrive Disk/S3Driver with simulated S3 command

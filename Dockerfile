@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:87999aa3d42bdc6bea60565083ee17e86d1f3339802f543c0d03998580f9cb89
 
-FROM node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS base
+ARG REDBOX_BUILD_PLATFORM=$TARGETPLATFORM
+FROM --platform=$REDBOX_BUILD_PLATFORM node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d51d42b0d301dff7f88 AS base
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -23,129 +24,81 @@ RUN bash -lc "curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/inst
 WORKDIR /opt/redbox-portal
 SHELL ["bash", "-o", "pipefail", "-c"]
 
-FROM base AS manifests
+# Install from the pinned manifests before copying application source. Runtime
+# fixes must not invalidate the complete strict dependency tree during qualification.
+FROM base AS dependencies
+COPY package*.json .npmrc ./
+COPY --parents packages/*/package.json ./
+# npm links workspace binaries during installation, so copy their wrappers too.
+COPY --parents packages/redbox-dev-tools/bin/*.js ./
 
-# Local file dependencies need their manifests before dependency installation.
-COPY package.json package-lock.json ./
-COPY packages/agenda-sqs-backend/package.json packages/agenda-sqs-backend/package-lock.json ./packages/agenda-sqs-backend/
-COPY packages/sails-ng-common/package.json packages/sails-ng-common/package-lock.json ./packages/sails-ng-common/
-COPY packages/raido/package.json packages/raido/package-lock.json ./packages/raido/
-COPY packages/rva-registry/package.json packages/rva-registry/package-lock.json ./packages/rva-registry/
-COPY packages/redbox-core/package.json packages/redbox-core/package-lock.json ./packages/redbox-core/
-COPY packages/redbox-mcp/package.json packages/redbox-mcp/package-lock.json ./packages/redbox-mcp/
-COPY packages/sails-hook-redbox-storage-mongo/package.json packages/sails-hook-redbox-storage-mongo/package-lock.json ./packages/sails-hook-redbox-storage-mongo/
-COPY packages/redbox-dev-tools/package.json packages/redbox-dev-tools/package-lock.json ./packages/redbox-dev-tools/
-COPY packages/redbox-hook-dev/package.json packages/redbox-hook-dev/package-lock.json ./packages/redbox-hook-dev/
-COPY packages/sails-hook-redbox-pdfgen/package.json packages/sails-hook-redbox-pdfgen/package-lock.json ./packages/sails-hook-redbox-pdfgen/
+# The explicit build below owns compilation and Prisma generation.
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --ignore-scripts --strict-peer-deps --legacy-peer-deps=false --no-audit
 
-FROM manifests AS prod-deps
-# A clean production graph, independent of compilation and its dev dependencies.
-# npm configuration is an install input too; mount it without copying source.
-RUN --mount=type=bind,source=.npmrc,target=/opt/redbox-portal/.npmrc npm ci --omit=dev --no-audit \
- && find packages -mindepth 2 -maxdepth 2 -type f -delete
-
-FROM manifests AS dev-deps
-RUN --mount=type=bind,source=.npmrc,target=/opt/redbox-portal/.npmrc npm ci --no-audit \
- && (cd packages/agenda-sqs-backend && npm ci --no-audit) \
- && (cd packages/sails-ng-common && npm ci --no-audit) \
- && (cd packages/raido && npm ci --no-audit) \
- && (cd packages/rva-registry && npm ci --no-audit) \
- && (cd packages/redbox-core && npm install --no-save --no-audit) \
- && (cd packages/redbox-mcp && npm ci --include=dev --ignore-scripts --strict-peer-deps --no-audit) \
- && (cd packages/sails-hook-redbox-storage-mongo && npm ci --no-audit) \
- && (cd packages/redbox-dev-tools && npm install --include=dev --no-save --ignore-scripts --strict-peer-deps --no-audit) \
- && (cd packages/redbox-hook-dev && npm install --no-save --ignore-scripts --no-audit) \
- && (cd packages/sails-hook-redbox-pdfgen && npm install --include=dev --no-save --ignore-scripts --legacy-peer-deps --no-audit)
-
-# Compile the only shared package imported by Angular and the asset wrapper.
-FROM dev-deps AS shared-builder
-COPY packages/sails-ng-common/package*.json ./packages/sails-ng-common/
-COPY packages/redbox-dev-tools/config/tsconfig.base.json ./packages/redbox-dev-tools/config/
-COPY packages/sails-ng-common/tsconfig*.json ./packages/sails-ng-common/
-RUN --mount=type=bind,source=.npmrc,target=/opt/redbox-portal/.npmrc cd packages/sails-ng-common && npm ci --no-audit
-COPY packages/sails-ng-common/src ./packages/sails-ng-common/src
-COPY packages/sails-ng-common/scripts ./packages/sails-ng-common/scripts
-RUN cd packages/sails-ng-common && npm run compile
-# No redbox-core/backend source enters this stage's cache key.
-FROM shared-builder AS angular-builder
+# Keep the shared workspace, its browser finalizer and Angular independent
+# of unrelated server and database sources.
+FROM dependencies AS angular_builder
+COPY --parents tsconfig.build.json \
+    support/build/clean-backend-build.cjs support/build/write-commonjs-type-entries.cjs \
+    packages/redbox-dev-tools/config/tsconfig.base.json \
+    packages/sails-ng-common/tsconfig*.json \
+    packages/sails-ng-common/src \
+    packages/sails-ng-common/scripts ./
+RUN --network=none npm run compile --workspace packages/sails-ng-common
 COPY angular ./angular
 COPY support/build/compileProductionAngular.sh support/build/angular-bundle-stats.cjs ./support/build/
-RUN bash support/build/compileProductionAngular.sh
+RUN --mount=type=cache,target=/root/.npm bash support/build/compileProductionAngular.sh
 
-# Related-record browser tests use Angular's component inspection API to control
-# refreshes and delayed setters. Keep that API in the test image's form bundle.
-FROM angular-builder AS angular-test-builder
-RUN cd angular && node_modules/.bin/ng build @researchdatabox/form --configuration development
+# Only the Playwright image needs Angular's component inspection API for
+# related-record refresh and dirty-state checks.
+FROM angular_builder AS angular_test_builder
+RUN cd angular && . "$NVM_DIR/nvm.sh" && nvm use \
+ && node_modules/.bin/ng build @researchdatabox/form --configuration development
 
-# The existing wrapper supports loading these hook/config sources with ts-node.
-# Keep its exact webpack behavior while excluding unrelated backend sources.
-FROM shared-builder AS assets-builder
-COPY tsconfig.json ./
-COPY packages/redbox-core/tsconfig.json ./packages/redbox-core/
-COPY packages/redbox-core/src/config/webpack.config.ts ./packages/redbox-core/src/config/
-COPY packages/redbox-core/src/hooks/webpack.ts ./packages/redbox-core/src/hooks/
-COPY packages/redbox-core/src/sails.ts ./packages/redbox-core/src/
-COPY packages/redbox-core/browser ./packages/redbox-core/browser
-COPY packages/redbox-dev-tools/bin/wrapper-webpack.js ./packages/redbox-dev-tools/bin/
-COPY assets ./assets
-COPY typescript/assets ./typescript/assets
-COPY typescript/styles.d.ts ./typescript/
-RUN npx tsc --project tsconfig.json
-# The original webpack ran after Angular npm ci updated this shared graph.
-RUN rm -rf packages/sails-ng-common/node_modules
-COPY --from=angular-builder /opt/redbox-portal/packages/sails-ng-common/node_modules ./packages/sails-ng-common/node_modules
-COPY --from=angular-builder /opt/redbox-portal/assets/angular ./assets/angular
+# Build the server from the original strict workspace install. The Angular
+# install uses its own lock and may change the linked workspace dependencies.
+FROM dependencies AS builder
+COPY . .
+
+RUN --network=none npm run check:prisma && npm run compile:server
+
+COPY --from=angular_builder /opt/redbox-portal/assets/angular ./assets/angular
 RUN npm run webpack
 
-FROM dev-deps AS builder
-COPY . .
-COPY --from=dev-deps /opt/redbox-portal/packages/agenda-sqs-backend/package-lock.json ./packages/agenda-sqs-backend/package-lock.json
-COPY --from=dev-deps /opt/redbox-portal/packages/sails-ng-common/package-lock.json ./packages/sails-ng-common/package-lock.json
-COPY --from=dev-deps /opt/redbox-portal/packages/raido/package-lock.json ./packages/raido/package-lock.json
-COPY --from=dev-deps /opt/redbox-portal/packages/rva-registry/package-lock.json ./packages/rva-registry/package-lock.json
-COPY --from=dev-deps /opt/redbox-portal/packages/redbox-core/package-lock.json ./packages/redbox-core/package-lock.json
-COPY --from=dev-deps /opt/redbox-portal/packages/redbox-mcp/package-lock.json ./packages/redbox-mcp/package-lock.json
-COPY --from=dev-deps /opt/redbox-portal/packages/sails-hook-redbox-storage-mongo/package-lock.json ./packages/sails-hook-redbox-storage-mongo/package-lock.json
-COPY --from=dev-deps /opt/redbox-portal/packages/redbox-dev-tools/package-lock.json ./packages/redbox-dev-tools/package-lock.json
-COPY --from=dev-deps /opt/redbox-portal/packages/redbox-hook-dev/package-lock.json ./packages/redbox-hook-dev/package-lock.json
-COPY --from=dev-deps /opt/redbox-portal/packages/sails-hook-redbox-pdfgen/package-lock.json ./packages/sails-hook-redbox-pdfgen/package-lock.json
+RUN chmod +x support/build/api-descriptors/generateAPIDescriptors.sh \
+ && support/build/api-descriptors/generateAPIDescriptors.sh
 
-# npm skips local-package bin links while only their manifests exist. Re-link
-# after source arrives, without lifecycle scripts or a second dependency install.
-RUN npm rebuild --ignore-scripts \
- && (cd packages/redbox-hook-dev && npm rebuild --ignore-scripts) \
- && (cd packages/sails-hook-redbox-pdfgen && npm rebuild --ignore-scripts)
+# Install native dependencies for the target even when the portable application
+# outputs were compiled on the worker's architecture. npm validates the full
+# workspace lock before pruning, so include every manifest. Copy compiled
+# artifacts for the pristine runtime workspaces only.
+FROM node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d51d42b0d301dff7f88 AS production_dependencies
+WORKDIR /opt/redbox-portal
+COPY package*.json .npmrc ./
+COPY --parents packages/*/package.json ./
+# Cache the target-platform install before copying any compiled application files.
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --no-audit
+COPY --parents --from=builder \
+    /opt/redbox-portal/./packages/agenda-sqs-backend/dist \
+    /opt/redbox-portal/./packages/raido/dist \
+    /opt/redbox-portal/./packages/redbox-core/dist \
+    /opt/redbox-portal/./packages/redbox-mcp/dist \
+    /opt/redbox-portal/./packages/redbox-prisma-postgres/dist \
+    /opt/redbox-portal/./packages/redbox-core/types \
+    /opt/redbox-portal/./packages/redbox-core/bin \
+    /opt/redbox-portal/./packages/redbox-core/logfmt-transport.cjs \
+    /opt/redbox-portal/./packages/rva-registry/dist \
+    /opt/redbox-portal/./packages/sails-hook-redbox-storage-mongo/dist \
+    /opt/redbox-portal/./packages/sails-ng-common/dist/src \
+    /opt/redbox-portal/./packages/sails-ng-common/dist/node \
+    /opt/redbox-portal/./packages/sails-ng-common/dist/esm \
+    ./
+# Audit the assembled runtime tree, including the compiled workspaces.
+RUN --mount=type=bind,source=support/tooling/fastify-retirement,target=/tmp/runtime-tools \
+    node /tmp/runtime-tools/prune-runtime.cjs
 
-RUN cd packages/agenda-sqs-backend && npm run build
-RUN cd packages/raido && npm run build
-RUN cd packages/rva-registry && npm run build
-RUN cd packages/sails-ng-common && npm run compile
-RUN cd packages/redbox-core && npx tsc -p tsconfig.json
-RUN cd packages/redbox-mcp && npm run build
-RUN cd packages/redbox-dev-tools && npm run build
-RUN cd packages/sails-hook-redbox-storage-mongo && npm run compile
-# redbox-hook-dev is a devDependency that supplies the demo record types/forms.
-# Build its dist so the optional `test` image (below) can load it. It is pruned
-# from node_modules for the pristine runtime image.
-RUN cd packages/redbox-hook-dev && npm run build
-# Build the optional PDF hook from this checkout. The pdfgen runtime target
-# installs this local package, so it does not depend on a separately released
-# portal-core-compatible npm version.
-RUN cd packages/sails-hook-redbox-pdfgen && npm run compile
-
-RUN npx tsc --project tsconfig.json
-
-
-COPY --from=assets-builder /opt/redbox-portal/assets ./assets
-COPY --from=assets-builder /opt/redbox-portal/.tmp/public ./.tmp/public
-RUN bash support/build/api-descriptors/generateAPIDescriptors.sh
-
-FROM builder AS runtime-files
-# Drop per-package dev dependencies without snapshotting them into another layer.
-RUN find packages -type d -name node_modules -prune -exec rm -rf '{}' +
-COPY --from=prod-deps /opt/redbox-portal/packages ./packages
-
-FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS runtime
+FROM node:26.12.1-bookworm-slim@sha256:28147155d47dc31abe0a46e0d12b59b2fb3d0a2dcc5dc65fce76a074180b16fe AS runtime
 
 ENV NODE_ENV=production
 ENV TZ=Australia/Brisbane
@@ -161,33 +114,29 @@ RUN apt-get update \
  && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
  && echo $TZ > /etc/timezone
 
-COPY --from=builder --chown=node:node /opt/redbox-portal/package*.json ./
-COPY --from=builder --chown=node:node /opt/redbox-portal/app.js ./app.js
-COPY --from=builder --chown=node:node /opt/redbox-portal/api ./api
+COPY --from=production_dependencies --chown=node:node /opt/redbox-portal/package*.json ./
+COPY --from=builder --chown=node:node /opt/redbox-portal/app.mjs ./app.mjs
 COPY --from=builder --chown=node:node /opt/redbox-portal/assets ./assets
 COPY --from=builder --chown=node:node /opt/redbox-portal/.tmp/public ./.tmp/public
-COPY --from=builder --chown=node:node /opt/redbox-portal/config ./config
 COPY --from=builder --chown=node:node /opt/redbox-portal/bootstrap-data ./bootstrap-data
 COPY --from=builder --chown=node:node /opt/redbox-portal/language-defaults ./language-defaults
-COPY --from=runtime-files --chown=node:node /opt/redbox-portal/packages ./packages
-RUN rm -rf packages/redbox-hook-dev packages/sails-hook-redbox-pdfgen
+COPY --from=production_dependencies --chown=node:node /opt/redbox-portal/packages ./packages
 COPY --from=builder --chown=node:node /opt/redbox-portal/views ./views
-COPY --from=prod-deps --chown=node:node /opt/redbox-portal/node_modules ./node_modules
+COPY --from=production_dependencies --chown=node:node /opt/redbox-portal/node_modules ./node_modules
 
-EXPOSE 1337
+EXPOSE 1500
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \
-  CMD ["sh", "-c", "curl -fsS \"http://localhost:${PORT:-1337}/\" >/dev/null"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=5 \
+  CMD ["sh", "-c", "curl -fsS --max-time 4 \"http://localhost:${REDBOX_PORT:-1500}/readyz\" >/dev/null"]
 
 USER node
 
-# Repair links in the assembled production graph, independently of the builder.
-# Development-only CLI packages are intentionally omitted from this graph.
-RUN npm rebuild --ignore-scripts
+RUN node --input-type=module -e "import assert from 'node:assert/strict'; import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); for (const id of ['@researchdatabox/redbox-core', '@researchdatabox/redbox-core/portal', '@researchdatabox/sails-hook-redbox-storage-mongo']) assert.equal((await import(id)).default, require(id), id); createRequire(require.resolve('@researchdatabox/redbox-core'))('@uppy/companion')"
 
-RUN node -e "const { createRequire } = require('module'); const corePath = require.resolve('@researchdatabox/redbox-core'); require(corePath); createRequire(corePath)('@uppy/companion')"
+# Core loads the optional reporting adapter lazily after portal initialization.
+RUN node --input-type=module -e "import assert from 'node:assert/strict'; import { createMcpAdapter } from '@researchdatabox/redbox-mcp'; assert.equal(typeof createMcpAdapter, 'function')"
 
-CMD ["node", "app.js"]
+CMD ["node", "app.mjs"]
 
 FROM runtime AS runtime_puppeteer_base
 USER root
@@ -241,47 +190,53 @@ ENV PUPPETEER_SKIP_DOWNLOAD=1
 USER node
 
 FROM runtime_puppeteer_base AS runtime_pdfgen
-COPY --from=runtime-files --chown=node:node /opt/redbox-portal/packages/sails-hook-redbox-pdfgen ./packages/sails-hook-redbox-pdfgen
-RUN npm install --omit=dev --ignore-scripts --save --package-lock=true --no-audit \
-    ./packages/sails-hook-redbox-pdfgen
-RUN node -e "require('@researchdatabox/redbox-core'); require('@researchdatabox/sails-hook-redbox-pdfgen')"
+COPY --parents --from=builder --chown=node:node \
+    /opt/redbox-portal/./packages/sails-hook-redbox-pdfgen/package.json \
+    /opt/redbox-portal/./packages/sails-hook-redbox-pdfgen/dist \
+    ./
+RUN --mount=type=bind,source=support/tooling/fastify-retirement,target=/tmp/runtime-tools \
+    npm install --omit=dev --ignore-scripts --save --package-lock=true --strict-peer-deps --legacy-peer-deps=false --no-audit \
+    ./packages/sails-hook-redbox-pdfgen \
+ && node /tmp/runtime-tools/prune-runtime.cjs
+RUN node --input-type=module -e "import assert from 'node:assert/strict'; import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); for (const id of ['@researchdatabox/sails-hook-redbox-pdfgen', '@researchdatabox/sails-hook-redbox-pdfgen/extension']) assert.equal((await import(id)).default, require(id), id)"
 USER root
 RUN apt-get purge -y --auto-remove git \
  && rm -rf /var/lib/apt/lists/*
 USER node
 
-# Optional test/demo image: layers the development hook (redbox-hook-dev: demo
-# record types, workflows, dashboards and forms) on top of the otherwise pristine
-# runtime. Built with `--target test` and used by the integration test suites.
-# The vanilla runtime image never includes it, so published/client images stay
-# pristine. Restore the compiled hook and development dependencies directly
-# from the unpruned builder, then link the hook for redbox-loader discovery.
-FROM runtime AS test
-USER root
-# Mounted regression preparation uses the pinned Angular build Node.
-COPY --from=angular-builder /root/.nvm/versions/node /opt/redbox-build-node
+# Local upgrade-rehearsal artifact: the bundled development forms act as the
+# institution stand-in, installed in the production graph with the PDF hook.
+# It intentionally retains the runtime dependency tree, never the builder's dev tree.
+FROM runtime_pdfgen AS rehearsal
+COPY --parents --from=builder --chown=node:node \
+    /opt/redbox-portal/./packages/redbox-hook-dev/package.json \
+    /opt/redbox-portal/./packages/redbox-hook-dev/dist \
+    ./
+RUN --mount=type=bind,source=support/tooling/fastify-retirement,target=/tmp/runtime-tools \
+    npm install --omit=dev --ignore-scripts --save-prod --strict-peer-deps --legacy-peer-deps=false --no-audit \
+    ./packages/redbox-hook-dev \
+ && node /tmp/runtime-tools/prune-runtime.cjs
+RUN node --input-type=module -e "import assert from 'node:assert/strict'; import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); for (const id of ['redbox-hook-dev', 'redbox-hook-dev/extension', '@researchdatabox/sails-hook-redbox-pdfgen/extension']) assert.equal((await import(id)).default, require(id), id)"
+
+# Development/test artifact. Reuse the clean builder's dependency layers instead
+# of copying and chowning the complete development graph into a second tree.
+# This target includes build tools and runs as root for the existing mounted CI
+# workflows; release qualification separately exercises the node-user runtime.
+FROM builder AS test
+# Replace both copies so hashed production chunks cannot mask the test bundle.
 RUN rm -rf assets/angular/form .tmp/public/angular/form
-COPY --from=angular-test-builder --chown=node:node /opt/redbox-portal/assets/angular/form ./assets/angular/form
-COPY --from=angular-test-builder --chown=node:node /opt/redbox-portal/assets/angular/form ./.tmp/public/angular/form
-COPY --from=runtime-files --chown=node:node /opt/redbox-portal/packages/redbox-hook-dev ./packages/redbox-hook-dev
-COPY --from=builder --chown=node:node /opt/redbox-portal/node_modules ./node_modules
-COPY --from=builder --chown=node:node /opt/redbox-portal/packages/agenda-sqs-backend/node_modules ./packages/agenda-sqs-backend/node_modules
-# Angular npm ci owns the final shared-package dev graph (its lockfile differs
-# from the standalone package lock), matching the pre-refactor test snapshot.
-COPY --from=angular-builder --chown=node:node /opt/redbox-portal/packages/sails-ng-common/node_modules ./packages/sails-ng-common/node_modules
-COPY --from=builder --chown=node:node /opt/redbox-portal/packages/raido/node_modules ./packages/raido/node_modules
-COPY --from=builder --chown=node:node /opt/redbox-portal/packages/rva-registry/node_modules ./packages/rva-registry/node_modules
-# Keep standalone build dependencies wherever the test image needs them, with
-# MongoDB and BSON supplied by the portal's root install.
-COPY --from=builder --chown=node:node --exclude=mongodb --exclude=bson /opt/redbox-portal/packages/redbox-core/node_modules ./packages/redbox-core/node_modules
-COPY --from=builder --chown=node:node --exclude=mongodb --exclude=bson /opt/redbox-portal/packages/redbox-mcp/node_modules ./packages/redbox-mcp/node_modules
-COPY --from=builder --chown=node:node --exclude=mongodb --exclude=bson /opt/redbox-portal/packages/sails-hook-redbox-storage-mongo/node_modules ./packages/sails-hook-redbox-storage-mongo/node_modules
-COPY --from=builder --chown=node:node /opt/redbox-portal/packages/redbox-dev-tools/node_modules ./packages/redbox-dev-tools/node_modules
-COPY --from=builder --chown=node:node /opt/redbox-portal/packages/redbox-hook-dev/node_modules ./packages/redbox-hook-dev/node_modules
-COPY --from=builder --chown=node:node /opt/redbox-portal/packages/sails-hook-redbox-pdfgen/node_modules ./packages/sails-hook-redbox-pdfgen/node_modules
-RUN ln -sfn ../packages/redbox-hook-dev node_modules/redbox-hook-dev \
- && chown -h node:node node_modules/redbox-hook-dev
-USER node
+COPY --from=angular_test_builder /opt/redbox-portal/assets/angular/form ./assets/angular/form
+COPY --from=angular_test_builder /opt/redbox-portal/assets/angular/form ./.tmp/public/angular/form
+# Keep Angular tools in the test image for the mounted Playwright workflows.
+COPY --from=angular_builder /root/.nvm/versions/node /root/.nvm/versions/node
+COPY --from=angular_builder /opt/redbox-portal/angular ./angular
+ENV NODE_ENV=development
+ENV TZ=Australia/Brisbane
+RUN ln -s /root/.nvm/versions/node /opt/redbox-build-node
+EXPOSE 1500
+HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=5 \
+  CMD ["sh", "-c", "curl -fsS --max-time 4 \"http://localhost:${REDBOX_PORT:-1500}/readyz\" >/dev/null"]
+CMD ["node", "app.mjs"]
 
 # Keep the vanilla (pristine) runtime image as the default build target.
 FROM runtime

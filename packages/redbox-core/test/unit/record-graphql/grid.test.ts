@@ -1,12 +1,13 @@
+import { BrandingModel } from '../../../src/model/storage/BrandingModel.js';
 import assert from 'node:assert/strict';
 import { createCipheriv, createHash, randomBytes } from 'node:crypto';
 import sinon from 'sinon';
-import { createRecordYoga } from '../../../src/record-graphql/schema';
-import { metadataTypeName } from '../../../src/record-graphql/renderer';
-import { GRID_LIMITS } from '../../../src/record-graphql/grid-types';
-import { buildCatalogue } from '../../../src/record-graphql/catalogue';
-import { queryPlan } from '../../../src/record-graphql/collection';
-import { gridHarness, gridCaller, gridEnvironment, gridContracts, object } from '../../fixtures/record-grid.fixtures';
+import { createRecordYoga } from '../../../src/record-graphql/schema.js';
+import { metadataTypeName } from '../../../src/record-graphql/renderer.js';
+import { GRID_LIMITS } from '../../../src/record-graphql/grid-types.js';
+import { buildCatalogue } from '../../../src/record-graphql/catalogue.js';
+import { queryPlan } from '../../../src/record-graphql/collection.js';
+import { gridHarness, gridCaller, gridEnvironment, gridContracts } from '../../fixtures/record-grid.fixtures.js';
 
 const pageQuery = `query($after: String, $first: Int = 2, $stages: [String!]) { records(recordType: "grid-fixture", workflowStages: $stages, first: $first, after: $after) { nodes { oid workflowStep } hasNextPage endCursor } }`;
 
@@ -545,7 +546,7 @@ describe('Record grid catalogue and pagination', () => {
     for (const caller of [
       { ...gridCaller, portal: 'other' },
       { ...gridCaller, user: { username: 'other' } },
-      { ...gridCaller, brand: { ...gridCaller.brand, id: 'other' } },
+      { ...gridCaller, brand: Object.assign(new BrandingModel(), gridCaller.brand, { id: 'other' }) },
     ]) {
       assert.equal(
         (await h.query(pageQuery, { after: cursor }, caller)).body.errors?.[0].extensions.code,
@@ -686,12 +687,12 @@ describe('Typed grid search planning', () => {
   it('normalizes typed values while keeping text literal and adding the OID tie break', () => {
     const result = plan(
       [
-        { field: 'metadata:/title', eq: { text: '$x \" OR *:*' } },
+        { field: 'metadata:/title', eq: { text: '$x " OR *:*' } },
         { field: 'metadata:/eventDate', gt: { dateTime: '2026-01-01T12:00:00+12:00' } },
       ],
       [{ field: 'metadata:/amount', direction: 'ASC' }]
     );
-    assert.deepEqual(result.filters[0].values, ['$x \" OR *:*']);
+    assert.deepEqual(result.filters[0].values, ['$x " OR *:*']);
     assert.deepEqual(result.filters[1].values, [Date.parse('2026-01-01T00:00:00Z')]);
     assert.deepEqual(result.sort, [
       { field: 'metadata:/amount', direction: 1 },

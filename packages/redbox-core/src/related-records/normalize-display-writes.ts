@@ -1,17 +1,18 @@
-import { cloneDeep, get, has, isEqual, set, unset } from 'lodash';
+import lodash from 'lodash';
+import type { RecordPipelineInput } from '../records/Records.js';
 import { firstValueFrom } from 'rxjs';
 import { relatedDisplayPointerTokens, type RelatedFormDescriptors } from '@researchdatabox/sails-ng-common';
-import type { RecordRelation } from '../config/recordtype.config';
-import { formatRecordFormFingerprint } from '../RecordFormFingerprint';
+import type { RecordRelation } from '../config/recordtype.config.js';
+import { formatRecordFormFingerprint } from '../RecordFormFingerprint.js';
 import {
   cachedRelatedDisplayDeclarations,
   bindRelatedDisplayContract,
   relatedFormDescriptors,
-} from './display-descriptors';
-import { normalizeRelatedReferences } from './references';
-import { RBValidationError } from '../model/RBValidationError';
-import type { FormAttributes } from '../waterline-models/Form';
-import type { BrandingModel } from '../model/storage/BrandingModel';
+} from './display-descriptors.js';
+import { normalizeRelatedReferences } from './references.js';
+import { RBValidationError } from '../model/RBValidationError.js';
+import type { FormAttributes } from '../persistence/rows/index.js';
+import type { BrandingModel } from '../model/storage/BrandingModel.js';
 
 export class RelatedDisplayWriteError extends RBValidationError {
   constructor(public readonly code = 'related-display-field-not-writable') {
@@ -26,7 +27,7 @@ export class RelatedDisplayWriteError extends RBValidationError {
 function selected(metadata: unknown, contract: RelatedFormDescriptors, relationId: string, validate = true): boolean {
   const relation = contract.relations.find(item => item.relationId === relationId);
   if (!relation) throw new RelatedDisplayWriteError('related-display-contract-invalid');
-  const references = normalizeRelatedReferences(get(metadata, relation.referenceTokens), relation.oidTokens);
+  const references = normalizeRelatedReferences(lodash.get(metadata, relation.referenceTokens), relation.oidTokens);
   if (validate && references.invalidIndices.length) throw new RelatedDisplayWriteError('related-reference-invalid');
   return references.values.length > 0 || references.invalidIndices.length > 0;
 }
@@ -45,23 +46,25 @@ export function normalizeDisplayWrites(options: {
   localInput?: Record<string, unknown>;
 }): void {
   const { metadata, stored, input, contract, targetContract, transitioning } = options;
-  const sourceContracts = [contract, ...(options.additionalSourceContracts ?? [])]
-    .filter((item): item is RelatedFormDescriptors => !!item);
+  const sourceContracts = [contract, ...(options.additionalSourceContracts ?? [])].filter(
+    (item): item is RelatedFormDescriptors => !!item
+  );
   const contracts = [...sourceContracts, targetContract].filter((item): item is RelatedFormDescriptors => !!item);
   // Validate every opted-in reference, including sources without display targets.
   for (const current of contracts)
     for (const relation of current.relations) selected(metadata, current, relation.relationId);
   if (transitioning) {
-    for (const source of sourceContracts) for (const target of source.displayTargets) {
-      if (
-        selected(metadata, source, target.relationId) &&
-        !targetContract?.displayTargets.some(
-          other => other.metadataPointer === target.metadataPointer && other.relationId === target.relationId
-        )
-      ) {
-        throw new RelatedDisplayWriteError('related-display-contract-invalid');
+    for (const source of sourceContracts)
+      for (const target of source.displayTargets) {
+        if (
+          selected(metadata, source, target.relationId) &&
+          !targetContract?.displayTargets.some(
+            other => other.metadataPointer === target.metadataPointer && other.relationId === target.relationId
+          )
+        ) {
+          throw new RelatedDisplayWriteError('related-display-contract-invalid');
+        }
       }
-    }
   }
   // Evaluate activation before changing any metadata (including overlapping targets).
   const targets = new Map<string, { active: boolean; wasActive: boolean }>();
@@ -76,13 +79,16 @@ export function normalizeDisplayWrites(options: {
   for (const [pointer, state] of targets) {
     const path = relatedDisplayPointerTokens(pointer);
     if (state.active) {
-      if (has(input, path) && (!has(stored, path) || !isEqual(get(input, path), get(stored, path))))
+      if (
+        lodash.has(input, path) &&
+        (!lodash.has(stored, path) || !lodash.isEqual(lodash.get(input, path), lodash.get(stored, path)))
+      )
         throw new RelatedDisplayWriteError();
-      unset(input, path);
-      if (has(stored, path)) set(metadata, path, cloneDeep(get(stored, path)));
-      else unset(metadata, path);
-    } else if (state.wasActive && !has(options.localInput ?? input, path)) {
-      unset(metadata, path);
+      lodash.unset(input, path);
+      if (lodash.has(stored, path)) lodash.set(metadata, path, lodash.cloneDeep(lodash.get(stored, path)));
+      else lodash.unset(metadata, path);
+    } else if (state.wasActive && !lodash.has(options.localInput ?? input, path)) {
+      lodash.unset(metadata, path);
     }
   }
 }
@@ -113,6 +119,7 @@ export async function loadRelatedDisplayContract(
   recordType: DisplayRecordType | null | undefined,
   brandId: string,
   formName: string,
+  input: RecordPipelineInput,
   sourceForm?: FormAttributes | null
 ): Promise<RelatedFormDescriptors | undefined> {
   if (!recordType?.relatedTo?.some(relation => relation.resolution)) return undefined;
@@ -120,9 +127,9 @@ export async function loadRelatedDisplayContract(
   if (!formName || formName === 'generated-view-only') return undefined;
   if (!brandId) throw new RelatedDisplayWriteError('related-display-contract-invalid');
   const form =
-    sourceForm === undefined ? await firstValueFrom(FormsService.getFormByName(formName, true, brandId)) : sourceForm;
+    sourceForm === undefined ? await firstValueFrom(input.forms.getFormByName(formName, true, brandId)) : sourceForm;
   if (!form) throw new RelatedDisplayWriteError('related-display-contract-invalid');
-  const reusable = sails.config.reusableFormDefinitions ?? {};
+  const reusable = input.config.reusableFormDefinitions ?? {};
   const digest = formatRecordFormFingerprint({ form: form.configuration, reusable });
   if (!digest) throw new RelatedDisplayWriteError('related-display-contract-invalid');
   const declarations = cachedRelatedDisplayDeclarations(digest, form.configuration!, reusable);
@@ -135,60 +142,54 @@ export async function loadRelatedDisplayContract(
 /** Preflight the complete batch, before audit, identity claims or insertions.
  * Batch has no form-validation pipeline: active declarations cannot use that bypass.
  */
-export async function assertRelatedDisplayBatchAllowed(type: unknown, data?: unknown): Promise<void> {
+export async function assertRelatedDisplayBatchAllowed(
+  input: RecordPipelineInput,
+  type: unknown,
+  data?: unknown
+): Promise<void> {
   const rows = Array.isArray(type) ? type : Array.isArray(data) ? data : [];
   const contracts = new Map<string, RelatedFormDescriptors[]>();
   for (const row of rows) {
-    const recordTypeName = typeof type === 'string' ? type : get(row, 'metaMetadata.type');
+    const recordTypeName = typeof type === 'string' ? type : lodash.get(row, 'metaMetadata.type');
     if (!recordTypeName) continue;
-    const brandId = String(
-      get(row, 'metaMetadata.brandId') ??
-        (typeof BrandingService !== 'undefined' ? BrandingService.getDefault()?.id : '') ??
-        ''
-    );
+    const brandId = String(lodash.get(row, 'metaMetadata.brandId') ?? input.branding.getDefault()?.id ?? '');
     const key = JSON.stringify([brandId, recordTypeName]);
     let forms = contracts.get(key);
     if (!forms) {
-      // Bare adapter tests and legacy bootstrap callers can lack model services.
-      // Configured resolvable types must still fail closed in that environment.
-      if (typeof RecordTypesService === 'undefined') {
-        const configured = sails.config.recordtype?.[recordTypeName];
-        if (configured?.relatedTo?.some(relation => relation.resolution))
-          throw new RelatedDisplayWriteError('related-display-contract-invalid');
-        continue;
-      }
-      const recordType = await firstValueFrom(RecordTypesService.get({ id: brandId } as BrandingModel, recordTypeName));
-      if (!recordType && sails.config.recordtype?.[recordTypeName]?.relatedTo?.some(relation => relation.resolution)) {
+      const recordType = await firstValueFrom(input.recordTypes.get({ id: brandId } as BrandingModel, recordTypeName));
+      if (!recordType && input.config.recordtype?.[recordTypeName]?.relatedTo?.some(relation => relation.resolution)) {
         throw new RelatedDisplayWriteError('related-display-contract-invalid');
       }
       if (!recordType?.relatedTo?.some(relation => relation.resolution)) {
         contracts.set(key, []);
         continue;
       }
-      const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordType(recordType));
-      const names = new Set(steps.map(step => String(get(step, 'config.form', ''))));
+      const steps = await firstValueFrom(input.workflows.getAllForRecordType(recordType));
+      const names = new Set(steps.map(step => String(lodash.get(step, 'config.form', ''))));
       for (const candidate of rows) {
-        const candidateType = typeof type === 'string' ? type : get(candidate, 'metaMetadata.type');
+        const candidateType = typeof type === 'string' ? type : lodash.get(candidate, 'metaMetadata.type');
         const candidateBrand = String(
-          get(candidate, 'metaMetadata.brandId') ??
-            (typeof BrandingService !== 'undefined' ? BrandingService.getDefault()?.id : '') ??
-            ''
+          lodash.get(candidate, 'metaMetadata.brandId') ?? input.branding.getDefault()?.id ?? ''
         );
-        if (candidateType === recordTypeName && candidateBrand === brandId && get(candidate, 'metaMetadata.form')) {
-          names.add(get(candidate, 'metaMetadata.form'));
+        if (
+          candidateType === recordTypeName &&
+          candidateBrand === brandId &&
+          lodash.get(candidate, 'metaMetadata.form')
+        ) {
+          names.add(lodash.get(candidate, 'metaMetadata.form'));
         }
       }
       if (!names.size) throw new RelatedDisplayWriteError('related-display-contract-invalid');
       forms = [];
       for (const name of names) {
-        const contract = await loadRelatedDisplayContract(recordType, brandId, name);
+        const contract = await loadRelatedDisplayContract(recordType, brandId, name, input);
         if (contract) forms.push(contract);
       }
       contracts.set(key, forms);
     }
     for (const contract of forms)
       for (const target of contract.displayTargets) {
-        if (selected(get(row, 'metadata', {}), contract, target.relationId))
+        if (selected(lodash.get(row, 'metadata', {}), contract, target.relationId))
           throw new RelatedDisplayWriteError('related-display-batch-not-supported');
       }
   }

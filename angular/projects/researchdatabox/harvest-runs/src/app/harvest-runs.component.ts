@@ -1,9 +1,24 @@
-import { Component, ElementRef, Inject, ViewChild, inject, afterNextRender, Injector, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  ElementRef,
+  Inject,
+  ViewChild,
+  inject,
+  afterNextRender,
+  Injector,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { AdminDateService } from '@researchdatabox/portal-ng-common';
 
 import { PageChangedEvent } from 'ngx-bootstrap/pagination';
 import { BsDatepickerConfig } from 'ngx-bootstrap/datepicker';
-import { BaseComponent, ConfigService, RecordService, LoggerService, TranslationService } from '@researchdatabox/portal-ng-common';
+import {
+  BaseComponent,
+  ConfigService,
+  RecordService,
+  LoggerService,
+  TranslationService,
+} from '@researchdatabox/portal-ng-common';
 import {
   HarvestRunApiService,
   HarvestRunDetail,
@@ -27,10 +42,18 @@ type StatusOption = {
   templateUrl: './harvest-runs.component.html',
   styleUrls: ['./harvest-runs.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class HarvestRunsComponent extends BaseComponent {
-  earlyHeader?: { title: string; description: string; adminLabel: string; breadcrumbLabel: string; section: string; refresh: string; adminUrl: string };
+  earlyHeader?: {
+    title: string;
+    description: string;
+    adminLabel: string;
+    breadcrumbLabel: string;
+    section: string;
+    refresh: string;
+    adminUrl: string;
+  };
   readonly adminDates = inject(AdminDateService);
   recordTypes: string[] = [];
   dateFrom: Date | string | null = null;
@@ -110,7 +133,7 @@ export class HarvestRunsComponent extends BaseComponent {
       Promise.resolve(this.recordService.getAllTypes()).then(types => {
         this.recordTypes = types.map((type: { name: string }) => type.name);
       }),
-      this.loadRuns(1)
+      this.loadRuns(1),
     ]);
   }
 
@@ -119,8 +142,18 @@ export class HarvestRunsComponent extends BaseComponent {
   }
 
   get showStatistics(): boolean {
-    return this.loadingStatistics || this.loadingRuns || this.listResponse.records.length > 0 ||
-      !!(this.statistics && (this.statistics.runsLast7Days || this.statistics.runningNow || this.statistics.failedLast7Days || this.statistics.lastSuccessfulRun));
+    return (
+      this.loadingStatistics ||
+      this.loadingRuns ||
+      this.listResponse.records.length > 0 ||
+      !!(
+        this.statistics &&
+        (this.statistics.runsLast7Days ||
+          this.statistics.runningNow ||
+          this.statistics.failedLast7Days ||
+          this.statistics.lastSuccessfulRun)
+      )
+    );
   }
 
   public get hasFilters(): boolean {
@@ -129,7 +162,9 @@ export class HarvestRunsComponent extends BaseComponent {
 
   public async refreshRuns(): Promise<void> {
     await this.loadRuns(this.loadedRunPage || 1);
-    if (this.selectedRunId) { await this.selectRun(this.selectedRunId, true); }
+    if (this.selectedRunId) {
+      await this.selectRun(this.selectedRunId, true);
+    }
   }
 
   public async applyFilters(event?: Event): Promise<void> {
@@ -137,7 +172,9 @@ export class HarvestRunsComponent extends BaseComponent {
     const from = this.filterDate(this.dateFrom, false);
     const to = this.filterDate(this.dateTo, true);
     if (from === undefined || to === undefined || (from && to && from > to)) {
-      this.listError = this.translationService.t(from === undefined || to === undefined ? 'export-invalid-date' : 'export-invalid-date-order');
+      this.listError = this.translationService.t(
+        from === undefined || to === undefined ? 'export-invalid-date' : 'export-invalid-date-order'
+      );
       return;
     }
     this.filters.dateFrom = from;
@@ -146,8 +183,12 @@ export class HarvestRunsComponent extends BaseComponent {
   }
 
   private filterDate(value: Date | string | null, end: boolean): string | undefined {
-    if (!value) { return ''; }
-    if (!(value instanceof Date) || !Number.isFinite(value.getTime())) { return undefined; }
+    if (!value) {
+      return '';
+    }
+    if (!(value instanceof Date) || !Number.isFinite(value.getTime())) {
+      return undefined;
+    }
     const date = new Date(value);
     date.setHours(end ? 23 : 0, end ? 59 : 0, end ? 59 : 0, end ? 999 : 0);
     return date.toISOString();
@@ -192,12 +233,12 @@ export class HarvestRunsComponent extends BaseComponent {
       this.loadedChunkPage = 1;
       this.chunkResponse = {
         summary: { numFound: detail.chunksTotal, page: 1, start: 0 },
-        records: detail.chunks
+        records: detail.chunks,
       };
       this.loadedEventPage = 1;
       this.eventResponse = {
         summary: { numFound: detail.eventsTotal, page: 1, start: 0 },
-        records: detail.events
+        records: detail.events,
       };
     } catch (error) {
       if (requestId !== this.detailRequestId) {
@@ -260,9 +301,12 @@ export class HarvestRunsComponent extends BaseComponent {
       return;
     }
     const filters = { outcome: this.eventFilters.outcome, harvestId: this.eventFilters.harvestId.trim() };
-    if (!this.detailError && filters.outcome === this.appliedEventFilters.outcome
-      && filters.harvestId === this.appliedEventFilters.harvestId
-      && (this.selectedChunk?.id ?? '') === this.appliedChunkId) {
+    if (
+      !this.detailError &&
+      filters.outcome === this.appliedEventFilters.outcome &&
+      filters.harvestId === this.appliedEventFilters.harvestId &&
+      (this.selectedChunk?.id ?? '') === this.appliedChunkId
+    ) {
       return;
     }
     this.appliedEventFilters = filters;
@@ -328,7 +372,7 @@ export class HarvestRunsComponent extends BaseComponent {
         ...this.appliedEventFilters,
         ...(this.appliedChunkId ? { chunkId: this.appliedChunkId } : {}),
         page,
-        pageSize: this.eventPageSize
+        pageSize: this.eventPageSize,
       });
       if (requestId !== this.detailRequestId) {
         return;
@@ -458,13 +502,13 @@ export class HarvestRunsComponent extends BaseComponent {
     const run = this.selectedRun.run;
     const counts = this.selectedRun.aggregateCounts;
     return (
-      run.totalProcessed !== counts.totalProcessed
-      || run.created !== counts.created
-      || run.updated !== counts.updated
-      || run.deleted !== counts.deleted
-      || run.unchanged !== counts.unchanged
-      || run.failed !== counts.failed
-      || run.chunksProcessed !== counts.chunksProcessed
+      run.totalProcessed !== counts.totalProcessed ||
+      run.created !== counts.created ||
+      run.updated !== counts.updated ||
+      run.deleted !== counts.deleted ||
+      run.unchanged !== counts.unchanged ||
+      run.failed !== counts.failed ||
+      run.chunksProcessed !== counts.chunksProcessed
     );
   }
 
@@ -481,17 +525,30 @@ export class HarvestRunsComponent extends BaseComponent {
       { labelKey: 'harvest-runs-col-updated', value: counts.updated, outcome: 'updated' },
       { labelKey: 'harvest-runs-col-unchanged', value: counts.unchanged, outcome: 'unchanged' },
       { labelKey: 'harvest-runs-col-deleted', value: counts.deleted, outcome: 'deleted' },
-      { labelKey: 'harvest-runs-col-failed', value: counts.failed, outcome: 'failed' }
+      { labelKey: 'harvest-runs-col-failed', value: counts.failed, outcome: 'failed' },
     ];
   }
 
   public getLastSuccessRelativeTime(): string {
     const timestamp = this.statistics?.lastSuccessfulRun?.completedAt;
-    if (!timestamp || !Number.isFinite(Date.parse(timestamp))) { return '—'; }
+    if (!timestamp || !Number.isFinite(Date.parse(timestamp))) {
+      return '—';
+    }
     const seconds = (Date.parse(timestamp) - Date.now()) / 1000;
-    const formatter = new Intl.RelativeTimeFormat(this.translationService.getCurrentLanguage(), { numeric: 'auto', style: 'short' });
-    for (const [unit, size] of [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]] as const) {
-      if (Math.abs(seconds) >= size) { return formatter.format(Math.round(seconds / size), unit); }
+    const formatter = new Intl.RelativeTimeFormat(this.translationService.getCurrentLanguage(), {
+      numeric: 'auto',
+      style: 'short',
+    });
+    for (const [unit, size] of [
+      ['year', 31536000],
+      ['month', 2592000],
+      ['day', 86400],
+      ['hour', 3600],
+      ['minute', 60],
+    ] as const) {
+      if (Math.abs(seconds) >= size) {
+        return formatter.format(Math.round(seconds / size), unit);
+      }
     }
     return formatter.format(0, 'second');
   }
@@ -502,14 +559,18 @@ export class HarvestRunsComponent extends BaseComponent {
     this.statisticsError = '';
     try {
       const statistics = await this.harvestRunApiService.getStatistics();
-      if (requestId === this.statisticsRequestId) { this.statistics = statistics; }
+      if (requestId === this.statisticsRequestId) {
+        this.statistics = statistics;
+      }
     } catch {
       if (requestId === this.statisticsRequestId) {
         this.statistics = null;
         this.statisticsError = this.translationService.t('harvest-runs-statistics-error');
       }
     } finally {
-      if (requestId === this.statisticsRequestId) { this.loadingStatistics = false; }
+      if (requestId === this.statisticsRequestId) {
+        this.loadingStatistics = false;
+      }
     }
   }
 
@@ -526,7 +587,7 @@ export class HarvestRunsComponent extends BaseComponent {
         dateFrom: this.filters.dateFrom,
         dateTo: this.filters.dateTo,
         page,
-        pageSize: this.runPageSize
+        pageSize: this.runPageSize,
       });
 
       if (requestId !== this.runRequestId) {
@@ -549,7 +610,6 @@ export class HarvestRunsComponent extends BaseComponent {
         this.selectedRun = null;
         this.eventResponse = this.emptyListResponse<HarvestRunEvent>();
       }
-
     } catch (error) {
       if (requestId !== this.runRequestId) {
         return;
@@ -571,7 +631,9 @@ export class HarvestRunsComponent extends BaseComponent {
   }
 
   private getStatusTranslationKey(status?: string): string {
-    const normalizedStatus = String(status ?? '').trim().replaceAll('_', '-');
+    const normalizedStatus = String(status ?? '')
+      .trim()
+      .replaceAll('_', '-');
     return normalizedStatus ? `harvest-runs-status-${normalizedStatus}` : '';
   }
 
@@ -602,7 +664,7 @@ export class HarvestRunsComponent extends BaseComponent {
       recordType: '',
       sourceName: '',
       dateFrom: '',
-      dateTo: ''
+      dateTo: '',
     };
   }
 
@@ -611,9 +673,9 @@ export class HarvestRunsComponent extends BaseComponent {
       summary: {
         numFound: 0,
         page: 1,
-        start: 0
+        start: 0,
       },
-      records: []
+      records: [],
     };
   }
 }

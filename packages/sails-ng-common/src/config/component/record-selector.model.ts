@@ -1,15 +1,15 @@
-import { FieldModelConfig, FieldModelDefinition } from '../field-model.model';
-import { FormComponentDefinition } from '../form-component.model';
-import { FormConfigVisitorOutline } from '../visitor/base.outline';
+import { FieldModelConfig, FieldModelDefinition } from '../field-model.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
   FieldComponentConfigKind,
   FieldComponentDefinitionKind,
   FieldModelConfigKind,
   FieldModelDefinitionKind,
   FormComponentDefinitionKind,
-} from '../shared.outline';
-import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model';
-import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline';
+} from '../shared.outline.js';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
 import {
   RecordSelectorComponentName,
   RecordSelectorFieldComponentConfigOutline,
@@ -19,7 +19,7 @@ import {
   RecordSelectorFormComponentDefinitionOutline,
   RecordSelectorModelName,
   RecordSelectorModelValueType,
-} from './record-selector.outline';
+} from './record-selector.outline.js';
 
 export class RecordSelectorFieldComponentConfig
   extends FieldComponentConfig
@@ -76,7 +76,11 @@ export class RecordSelectorFormComponentDefinition
 
 export const RecordSelectorMap = [
   { kind: FieldComponentConfigKind, def: RecordSelectorFieldComponentConfig },
-  { kind: FieldComponentDefinitionKind, def: RecordSelectorFieldComponentDefinition, class: RecordSelectorComponentName },
+  {
+    kind: FieldComponentDefinitionKind,
+    def: RecordSelectorFieldComponentDefinition,
+    class: RecordSelectorComponentName,
+  },
   { kind: FieldModelConfigKind, def: RecordSelectorFieldModelConfig },
   { kind: FieldModelDefinitionKind, def: RecordSelectorFieldModelDefinition, class: RecordSelectorModelName },
   { kind: FormComponentDefinitionKind, def: RecordSelectorFormComponentDefinition, class: RecordSelectorComponentName },

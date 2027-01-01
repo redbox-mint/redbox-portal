@@ -1,6 +1,6 @@
-import { z } from '../zod-openapi';
+import { z } from '../zod-openapi.js';
 
-import { apiRoute } from '../route-factory';
+import { apiRoute } from '../route-factory.js';
 import {
   RECORD_SCHEMA_CREATE_ROUTE_PATH,
   RECORD_SCHEMA_ETAG_RESPONSE_HEADER,
@@ -11,9 +11,9 @@ import {
   RECORD_SCHEMA_RESPONSE_MEDIA_TYPE,
   RECORD_SCHEMA_RESPONSE_VARY,
   RECORD_SCHEMA_UPDATE_ROUTE_PATH,
-} from '../record-schema-response';
-import { objectField, recordOperationQuery, stringField } from '../schemas/common';
-import type { ApiResponseDefinition, ApiSchemaField } from '../types';
+} from '../record-schema-response.js';
+import { objectField, recordOperationQuery, stringField } from '../schemas/common.js';
+import type { ApiResponseDefinition, ApiSchemaField } from '../types.js';
 
 const RECORD_SCHEMA_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 const RECORD_SCHEMA_ETAG_PATTERN = /^"sha256:[0-9a-f]{64}"$/;

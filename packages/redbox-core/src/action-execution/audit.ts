@@ -3,11 +3,10 @@ import type {
   ActionExecutionOperation,
   ActionExecutionPhase,
   ActionExecutionReport,
-  ActionExecutionResult,
   ActionExecutionStatus,
   ActionFailureKind,
   ActionSkippedReason,
-} from './types';
+} from './types.js';
 
 export type DetachedAuditFinalization = 'complete' | 'grace-expired';
 
@@ -81,7 +80,7 @@ function totalCounts(
   return totals;
 }
 
-type ProjectableAction = ActionExecutionReport['actions'][number] | ActionExecutionResult;
+type ProjectableAction = ActionExecutionReport['actions'][number];
 
 /**
  * Detached dispatch and terminal reports have the same action identity. Keep

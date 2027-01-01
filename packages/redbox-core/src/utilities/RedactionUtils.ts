@@ -25,7 +25,7 @@ export function redactObject(value: unknown, visited: WeakSet<object> = new Weak
       return '[Circular]';
     }
     visited.add(value);
-    return value.map((entry) => redactObject(entry, visited));
+    return value.map(entry => redactObject(entry, visited));
   }
   if (value != null && typeof value === 'object') {
     if (visited.has(value)) {

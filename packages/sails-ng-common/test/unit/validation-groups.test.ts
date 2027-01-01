@@ -1,5 +1,5 @@
-import { calculateValidationGroups, ValidatorsSupport } from '../../src';
-import { validationGroupCalculationFixtures } from '../../src/testing';
+import { calculateValidationGroups, ValidatorsSupport } from '../../src/index.js';
+import { validationGroupCalculationFixtures } from '../../src/testing.js';
 
 describe('validation-group calculation', function () {
   let expect: Chai.ExpectStatic;

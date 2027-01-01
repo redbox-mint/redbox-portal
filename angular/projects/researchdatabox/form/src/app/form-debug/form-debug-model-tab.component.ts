@@ -7,7 +7,7 @@ import { FormDebugStateService } from './form-debug-state.service';
   templateUrl: './form-debug-model-tab.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule],
-  standalone: true
+  standalone: true,
 })
 export class FormDebugModelTabComponent {
   constructor(public readonly debugState: FormDebugStateService) {}

@@ -84,13 +84,14 @@ export function boundedJsonBytes(value: unknown, limit: number): number {
   return Math.min(bytes, limit + 1);
 }
 
-/** These execution paths use Waterline/populate or hooks with no cancellable database deadline. */
+/** Only native record queries have provider deadline support. */
 export function previewDeadlineIssue(definition: Record<string, unknown>): string | undefined {
   if (definition.collectionName !== 'record')
     return 'Preview requires native record queries; this collection cannot guarantee a database deadline.';
   if (definition.expandRelations === true) return 'Relation expansion cannot guarantee a database deadline in preview.';
   if (Array.isArray(definition.relatedRecordFilters) && definition.relatedRecordFilters.length)
     return 'Related-filter reads cannot guarantee a database deadline in preview.';
+  return undefined;
 }
 
 export class NamedQueryAssistanceError extends Error {

@@ -84,12 +84,6 @@ rewriteJsonFile('package.json', (pkg) => {
   };
 });
 
-rewriteJsonFile('package-lock.json', (lockfile) => {
-  lockfile.version = version;
-  if (lockfile.packages && lockfile.packages['']) {
-    lockfile.packages[''].version = version;
-  }
-});
 NODE
 }
 
@@ -100,6 +94,7 @@ publish_package() {
   set_package_version "$version"
 
   log "Compiling package."
+  node ../../support/build/clean-backend-build.cjs
   npm run compile
 
   log "Publishing package with dist-tag $DIST_TAG."

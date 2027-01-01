@@ -1,3 +1,5 @@
+const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
+import { fixtureRows, fixtureRemove, fixtureRow, fixtureCreate, fixtureCount } from '../../helpers/persistenceFixtures';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import * as path from 'node:path';
@@ -8,20 +10,17 @@ describe('Vocabulary bootstrap data integration', function () {
   let originalBootstrapRvaImports: boolean | undefined;
 
   const getVocabularyService = (): { bootstrapData: () => Promise<void> } => {
-    return sails.services.vocabularyservice as { bootstrapData: () => Promise<void> };
+    return fixture.services.VocabularyService as { bootstrapData: () => Promise<void> };
   };
 
   const cleanupBootstrapVocabularies = async (): Promise<void> => {
-    const existing = await Vocabulary.find({
-      or: [
-        { slug: 'anzsrc-toa' },
-        { source: 'rva', sourceId: ['316', '317'] }
-      ]
+    const existing = await fixtureRows('Vocabulary', {
+      or: [{ slug: 'anzsrc-toa' }, { source: 'rva', sourceId: ['316', '317'] }],
     });
     const ids = existing.map((vocabulary: { id: string }) => vocabulary.id);
     if (ids.length > 0) {
-      await VocabularyEntry.destroy({ vocabulary: ids });
-      await Vocabulary.destroy({ id: ids });
+      await fixtureRemove('VocabularyEntry', { vocabulary: ids });
+      await fixtureRemove('Vocabulary', { id: ids });
     }
   };
 
@@ -29,39 +28,39 @@ describe('Vocabulary bootstrap data integration', function () {
     this.timeout(60000);
     await cleanupBootstrapVocabularies();
 
-    // The service reads sails.config.bootstrap.bootstrapDataPath and appends 'vocabularies'
-    // itself; the previous sails.config.vocab.bootstrapDataPath override was never consulted.
-    originalBootstrapPath = sails.config.bootstrap?.bootstrapDataPath;
-    originalBootstrapRvaImports = sails.config.vocab.bootstrapRvaImports;
-    sails.config.bootstrap = {
-      ...(sails.config.bootstrap ?? {}),
-      bootstrapDataPath: path.resolve(process.cwd(), 'bootstrap-data')
+    // The service reads fixture.config.bootstrap.bootstrapDataPath and appends 'vocabularies'
+    // itself; the previous fixture.config.vocab.bootstrapDataPath override was never consulted.
+    originalBootstrapPath = fixture.config.bootstrap?.bootstrapDataPath;
+    originalBootstrapRvaImports = fixture.config.vocab.bootstrapRvaImports;
+    fixture.config.bootstrap = {
+      ...(fixture.config.bootstrap ?? {}),
+      bootstrapDataPath: path.resolve(process.cwd(), 'bootstrap-data'),
     };
-    sails.config.vocab.bootstrapRvaImports = true;
+    fixture.config.vocab.bootstrapRvaImports = true;
 
-    importStub = sinon.stub(sails.services.rvaimportservice, 'importRvaVocabulary').callsFake(
-      async (rvaId: string, versionId?: string, branding?: string) => {
-        const existing = await Vocabulary.findOne({ source: 'rva', sourceId: rvaId });
+    importStub = sinon
+      .stub(fixture.services.RvaImportService, 'importRvaVocabulary')
+      .callsFake(async (rvaId: string, versionId?: string, branding?: string) => {
+        const existing = await fixtureRow('Vocabulary', { source: 'rva', sourceId: rvaId });
         if (existing) {
           return existing;
         }
 
-        return await Vocabulary.create({
+        return await fixtureCreate('Vocabulary', {
           name: `RVA ${rvaId}`,
           slug: `rva-${rvaId}`,
           source: 'rva',
           sourceId: rvaId,
           sourceVersionId: versionId || 'test-version',
-          branding: branding || sails.services.brandingservice.getDefault()
-        }).fetch();
-      }
-    );
+          branding: branding || fixture.services.BrandingService.getDefault(),
+        });
+      });
   });
 
   after(async function () {
     importStub.restore();
-    sails.config.bootstrap.bootstrapDataPath = originalBootstrapPath;
-    sails.config.vocab.bootstrapRvaImports = originalBootstrapRvaImports;
+    fixture.config.bootstrap.bootstrapDataPath = originalBootstrapPath;
+    fixture.config.vocab.bootstrapRvaImports = originalBootstrapRvaImports;
     await cleanupBootstrapVocabularies();
   });
 
@@ -70,13 +69,13 @@ describe('Vocabulary bootstrap data integration', function () {
 
     await getVocabularyService().bootstrapData();
 
-    const local = await Vocabulary.findOne({ slug: 'anzsrc-toa' });
+    const local = await fixtureRow('Vocabulary', { slug: 'anzsrc-toa' });
     expect(local).to.exist;
 
-    const entryCount = await VocabularyEntry.count({ vocabulary: local?.id });
+    const entryCount = await fixtureCount('VocabularyEntry', { vocabulary: local?.id });
     expect(entryCount).to.equal(4);
 
-    const importedCount = await Vocabulary.count({ source: 'rva', sourceId: ['316', '317'] });
+    const importedCount = await fixtureCount('Vocabulary', { source: 'rva', sourceId: ['316', '317'] });
     expect(importedCount).to.equal(2);
     expect(importStub.callCount).to.equal(2);
   });
@@ -86,8 +85,8 @@ describe('Vocabulary bootstrap data integration', function () {
 
     await getVocabularyService().bootstrapData();
 
-    const localCount = await Vocabulary.count({ slug: 'anzsrc-toa' });
-    const importedCount = await Vocabulary.count({ source: 'rva', sourceId: ['316', '317'] });
+    const localCount = await fixtureCount('Vocabulary', { slug: 'anzsrc-toa' });
+    const importedCount = await fixtureCount('Vocabulary', { source: 'rva', sourceId: ['316', '317'] });
 
     expect(localCount).to.equal(1);
     expect(importedCount).to.equal(2);

@@ -8,9 +8,9 @@
 
   @if (debugState.debugShowTranslatedConfig()) {
     <h6>Initial translated config snapshot</h6>
-    <pre class="rb-form-debug-pre" [textContent]="debugState.debugTranslatedFormConfigInitial() | json"></pre>
+    <pre class="rb-form-debug-pre" tabindex="0" role="region" aria-label="Initial translated config snapshot" [textContent]="debugState.debugTranslatedFormConfigInitial() | json"></pre>
 
     <h6>Current translated config snapshot</h6>
-    <pre class="rb-form-debug-pre" [textContent]="debugState.debugTranslatedFormConfigCurrent() | json"></pre>
+    <pre class="rb-form-debug-pre" tabindex="0" role="region" aria-label="Current translated config snapshot" [textContent]="debugState.debugTranslatedFormConfigCurrent() | json"></pre>
   }
 </section>

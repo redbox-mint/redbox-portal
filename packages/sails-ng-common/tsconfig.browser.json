@@ -10,5 +10,6 @@
     "incremental": false,
     "inlineSourceMap": false,
     "sourceMap": false
-  }
+  },
+  "exclude": ["node_modules/**", "test/**", "src/node-entry.ts"]
 }

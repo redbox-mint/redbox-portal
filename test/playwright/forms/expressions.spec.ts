@@ -27,8 +27,16 @@ test('F03 expression conditions match ready and changed inputs independently', a
   await expect(field(adminPage, 'Unrelated')).toHaveValue('changed independently');
 });
 
-test('F04 expression chaining updates two derived fields and visibility before saving', async ({ adminPage, records }) => {
-  const owned = await records.create('e2e-expression-chaining', { title: 'Ready', visibility: 'show', editable: 'yes', controlled: 'retained' });
+test('F04 expression chaining updates two derived fields and visibility before saving', async ({
+  adminPage,
+  records,
+}) => {
+  const owned = await records.create('e2e-expression-chaining', {
+    title: 'Ready',
+    visibility: 'show',
+    editable: 'yes',
+    controlled: 'retained',
+  });
   await adminPage.goto(`/default/rdmp/record/edit/${owned.oid}`);
   const title = field(adminPage, 'Title');
   await expect(field(adminPage, 'First derived')).toHaveValue('Ready / first');
@@ -49,11 +57,18 @@ test('F04 expression chaining updates two derived fields and visibility before s
   await expect(title).toHaveValue('Changed');
   await expect(field(adminPage, 'Second derived')).toHaveValue('Changed / first / second');
   const persisted = await records.read(owned.oid);
-  expect(persisted.body).toMatchObject({ first: 'Changed / first', second: 'Changed / first / second', controlled: 'retained' });
+  expect(persisted.body).toMatchObject({
+    first: 'Changed / first',
+    second: 'Changed / first / second',
+    controlled: 'retained',
+  });
 });
 
 test('F05 expression repeatables preserve the surviving row after removal', async ({ adminPage, records }) => {
-  const owned = await records.create('e2e-expression-repeatables', { title: 'Rows', rows: [{ source: 'Alpha' }, { source: 'Beta' }] });
+  const owned = await records.create('e2e-expression-repeatables', {
+    title: 'Rows',
+    rows: [{ source: 'Alpha' }, { source: 'Beta' }],
+  });
   await adminPage.goto(`/default/rdmp/record/edit/${owned.oid}`);
   const rows = adminPage.locator('redbox-form-repeatable .rb-form-repeatable-item');
   await expect(rows).toHaveCount(2);
@@ -62,7 +77,10 @@ test('F05 expression repeatables preserve the surviving row after removal', asyn
   await field(rows.nth(1), 'Row source').fill('Beta changed');
   await expect(field(rows.nth(1), 'Row result')).toHaveValue('Beta changed / row');
   await expect(field(rows.nth(0), 'Row result')).toHaveValue('Alpha / row');
-  await rows.nth(0).getByRole('button', { name: /remove/i }).click();
+  await rows
+    .nth(0)
+    .getByRole('button', { name: /remove/i })
+    .click();
   await expect(rows).toHaveCount(1);
   await field(rows.nth(0), 'Row source').fill('Beta survives');
   await expect(field(rows.nth(0), 'Row result')).toHaveValue('Beta survives / row');

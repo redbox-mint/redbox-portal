@@ -6,7 +6,9 @@ import { GenerationApiService } from './generation-api.service';
 
 @Pipe({ name: 'i18next', standalone: false })
 class TestTranslationPipe implements PipeTransform {
-  transform(value: string): string { return value; }
+  transform(value: string): string {
+    return value;
+  }
 }
 
 describe('GenerationProvenanceBadgeComponent', () => {
@@ -27,12 +29,22 @@ describe('GenerationProvenanceBadgeComponent', () => {
 
   it('keeps rationale and evidence visible when a pending generated value is edited', () => {
     store.setPending({
-      runId: 'run-1', candidateDigest: 'digest', baseTargetDigest: 'base',
-      items: [{
-        fieldId: 'summary', metadataPointer: '/summary', value: 'Generated', operation: 'fill', valueHash: 'hash',
-        groundingState: 'sourceBacked', reviewRequired: true, rationale: 'Uses the research title.',
-        evidence: [{ id: 'record:title', kind: 'source', label: 'Research title' }],
-      }],
+      runId: 'run-1',
+      candidateDigest: 'digest',
+      baseTargetDigest: 'base',
+      items: [
+        {
+          fieldId: 'summary',
+          metadataPointer: '/summary',
+          value: 'Generated',
+          operation: 'fill',
+          valueHash: 'hash',
+          groundingState: 'sourceBacked',
+          reviewRequired: true,
+          rationale: 'Uses the research title.',
+          evidence: [{ id: 'record:title', kind: 'source', label: 'Research title' }],
+        },
+      ],
     });
     store.markEdited('/summary', 'Researcher revised text');
     fixture.detectChanges();
@@ -45,9 +57,16 @@ describe('GenerationProvenanceBadgeComponent', () => {
 
   it('displays saved edited provenance after reload and hides removed values', async () => {
     const field = {
-      id: 'saved-1', runId: 'run-1', profileFieldId: 'summary', metadataPointer: '/summary',
-      displayState: 'edited' as const, groundingState: 'sourceBacked' as const, reviewRequired: true,
-      rationale: 'Uses the research title.', evidence: [], generatedAt: new Date(0).toISOString(),
+      id: 'saved-1',
+      runId: 'run-1',
+      profileFieldId: 'summary',
+      metadataPointer: '/summary',
+      displayState: 'edited' as const,
+      groundingState: 'sourceBacked' as const,
+      reviewRequired: true,
+      rationale: 'Uses the research title.',
+      evidence: [],
+      generatedAt: new Date(0).toISOString(),
     };
     api.provenance.and.resolveTo({ recordOid: 'record-1', fields: [field] });
     await store.load('record-1');
@@ -63,9 +82,16 @@ describe('GenerationProvenanceBadgeComponent', () => {
   });
   it('shows review failure without accepting the review and clears the error when retry succeeds', async () => {
     const field = {
-      id: 'saved-review', runId: 'run-1', profileFieldId: 'summary', metadataPointer: '/summary',
-      displayState: 'generated' as const, groundingState: 'requiresReview' as const, reviewRequired: true,
-      rationale: 'Review the recommendation.', evidence: [], generatedAt: new Date(0).toISOString(),
+      id: 'saved-review',
+      runId: 'run-1',
+      profileFieldId: 'summary',
+      metadataPointer: '/summary',
+      displayState: 'generated' as const,
+      groundingState: 'requiresReview' as const,
+      reviewRequired: true,
+      rationale: 'Review the recommendation.',
+      evidence: [],
+      generatedAt: new Date(0).toISOString(),
     };
     api.provenance.and.resolveTo({ recordOid: 'record-1', fields: [field] });
     await store.load('record-1');
@@ -87,16 +113,30 @@ describe('GenerationProvenanceBadgeComponent', () => {
 
   it('does not show an old failed review against replacement field provenance', async () => {
     const field = {
-      id: 'old-field', runId: 'old-run', profileFieldId: 'summary', metadataPointer: '/summary',
-      displayState: 'generated' as const, groundingState: 'requiresReview' as const, reviewRequired: true,
-      rationale: 'Old record', evidence: [], generatedAt: new Date(0).toISOString(),
+      id: 'old-field',
+      runId: 'old-run',
+      profileFieldId: 'summary',
+      metadataPointer: '/summary',
+      displayState: 'generated' as const,
+      groundingState: 'requiresReview' as const,
+      reviewRequired: true,
+      rationale: 'Old record',
+      evidence: [],
+      generatedAt: new Date(0).toISOString(),
     };
     api.provenance.and.resolveTo({ recordOid: 'old-record', fields: [field] });
     await store.load('old-record');
     let reject = (_error: Error) => {};
-    api.review.and.returnValue(new Promise((_resolve, rejectReview) => { reject = rejectReview; }));
+    api.review.and.returnValue(
+      new Promise((_resolve, rejectReview) => {
+        reject = rejectReview;
+      })
+    );
     const reviewing = fixture.componentInstance.markReviewed();
-    api.provenance.and.resolveTo({ recordOid: 'new-record', fields: [{ ...field, id: 'new-field', runId: 'new-run' }] });
+    api.provenance.and.resolveTo({
+      recordOid: 'new-record',
+      fields: [{ ...field, id: 'new-field', runId: 'new-run' }],
+    });
     await store.load('new-record');
     reject(new Error('Old review failure'));
     await expectAsync(reviewing).toBeResolved();
@@ -106,5 +146,4 @@ describe('GenerationProvenanceBadgeComponent', () => {
     expect(store.byPointer()['/summary'].id).toBe('new-field');
     expect(store.byPointer()['/summary'].reviewRequired).toBeTrue();
   });
-
 });

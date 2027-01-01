@@ -1,4 +1,4 @@
-import { z } from '../../api-routes/zod-openapi';
+import { z } from '../../api-routes/zod-openapi.js';
 import type {
   GraphqlNamedQueryOperation,
   NamedQueryDefinition,
@@ -123,7 +123,11 @@ export const graphqlNamedQueryOperationSchema: z.ZodType<GraphqlNamedQueryOperat
       .strict()
       .optional(),
     provenance: z
-      .object({ explorerId: z.string().optional(), explorerRevision: z.number().int().positive().optional(), explorerPortal: z.string().min(1).max(120).optional() })
+      .object({
+        explorerId: z.string().optional(),
+        explorerRevision: z.number().int().positive().optional(),
+        explorerPortal: z.string().min(1).max(120).optional(),
+      })
       .strict()
       .optional(),
   })
@@ -142,7 +146,7 @@ export function assertNamedQueryDefinition(value: unknown): asserts value is Nam
   // Preserve the established database validation/coercion rules and bootstrap array shapes.
 }
 
-/** Database-only adapters remain closed to GraphQL; T05 owns authenticated dispatch. */
+/** Offset accumulation and other database-only adapters must reject GraphQL definitions. */
 export function requireDatabaseNamedQuery(value: unknown): void {
   if (assertNamedQuerySourceFields(value) === 'graphql') {
     throw new Error(

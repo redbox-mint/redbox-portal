@@ -1,13 +1,14 @@
 import { Readable } from 'node:stream';
 import { createRequire } from 'node:module';
 import * as sinon from 'sinon';
-import { Server, Upload, ERRORS, StreamLimiter } from '@tus/server';
+import { Server } from '@tus/server';
+import { Upload, ERRORS, StreamLimiter } from '@tus/utils';
 
-const testRequire = createRequire(__filename);
+const testRequire = createRequire(import.meta.filename);
 const { TusStorageManagerDataStore } = testRequire(
   '../../src/storage/TusStorageManagerDataStore'
-) as typeof import('../../src/storage/TusStorageManagerDataStore');
-const { createSinonStubLogger } = testRequire('../logger.test') as typeof import('../logger.test');
+) as typeof import('../../src/storage/TusStorageManagerDataStore.js');
+const { createSinonStubLogger } = testRequire('../logger.test') as typeof import('../logger.test.js');
 
 let expect: Chai.ExpectStatic;
 
@@ -166,12 +167,15 @@ describe('TusStorageManagerDataStore', function () {
       const { store, disk } = createStore({ maxSize: 100, maxChunkSize: 8 });
       await store.create(createUpload('bounded', size));
       let produced = 0;
-      const body = Readable.from((async function* () {
-        for (let index = 0; index < 100; index += 1) {
-          produced += 1;
-          yield Buffer.alloc(1);
-        }
-      })(), { highWaterMark: 1 });
+      const body = Readable.from(
+        (async function* () {
+          for (let index = 0; index < 100; index += 1) {
+            produced += 1;
+            yield Buffer.alloc(1);
+          }
+        })(),
+        { highWaterMark: 1 }
+      );
 
       let failure: unknown;
       try {
@@ -217,12 +221,15 @@ describe('TusStorageManagerDataStore', function () {
     const { store, disk } = createStore();
     await store.create(createUpload('streamed', partSize * 2));
     let produced = 0;
-    const body = Readable.from((async function* () {
-      for (let index = 0; index < 256; index += 1) {
-        produced += 1;
-        yield Buffer.alloc(64 * 1024, index);
-      }
-    })(), { highWaterMark: 1 });
+    const body = Readable.from(
+      (async function* () {
+        for (let index = 0; index < 256; index += 1) {
+          produced += 1;
+          yield Buffer.alloc(64 * 1024, index);
+        }
+      })(),
+      { highWaterMark: 1 }
+    );
     const originalPut = disk.put.bind(disk);
     const put = sinon.stub(disk, 'put').callsFake(async (key, contents) => {
       if (key.includes('/parts/')) {
@@ -243,8 +250,9 @@ describe('TusStorageManagerDataStore', function () {
     const bytes = disk.bytes('streamed');
     expect(bytes.length).to.equal(partSize * 2);
     for (let index = 0; index < 256; index += 1) {
-      expect(bytes.subarray(index * 64 * 1024, (index + 1) * 64 * 1024)
-        .equals(Buffer.alloc(64 * 1024, index))).to.equal(true);
+      expect(
+        bytes.subarray(index * 64 * 1024, (index + 1) * 64 * 1024).equals(Buffer.alloc(64 * 1024, index))
+      ).to.equal(true);
     }
   });
 
@@ -252,9 +260,13 @@ describe('TusStorageManagerDataStore', function () {
     const { store, disk } = createStore({ maxSize: 10, maxChunkSize: 4 });
     const server = new Server({ path: '/attach', datastore: store, maxSize: 10 });
     const request = (method: string, path: string, headers: Record<string, string>, body?: string) =>
-      server.handleWeb(new Request(`http://localhost/attach${path}`, {
-        method, headers: { 'Tus-Resumable': '1.0.0', ...headers }, body,
-      }));
+      server.handleWeb(
+        new Request(`http://localhost/attach${path}`, {
+          method,
+          headers: { 'Tus-Resumable': '1.0.0', ...headers },
+          body,
+        })
+      );
 
     expect((await request('POST', '', { 'Upload-Length': '11' })).status).to.equal(413);
     const creationHeaders: Record<string, string>[] = [{ 'Upload-Length': '10' }, { 'Upload-Defer-Length': '1' }];
@@ -268,8 +280,11 @@ describe('TusStorageManagerDataStore', function () {
       expect((await request('PATCH', path, patchHeaders, '12345')).status).to.equal(413);
       expect((await store.getUpload(id)).offset).to.equal(0);
       expect((await request('PATCH', path, patchHeaders, '1234')).status).to.equal(204);
-      const finishHeaders = { ...patchHeaders, 'Upload-Offset': '4',
-        ...(headers['Upload-Defer-Length'] ? { 'Upload-Length': '8' } : {}) };
+      const finishHeaders = {
+        ...patchHeaders,
+        'Upload-Offset': '4',
+        ...(headers['Upload-Defer-Length'] ? { 'Upload-Length': '8' } : {}),
+      };
       expect((await request('PATCH', path, finishHeaders, '5678')).status).to.equal(204);
       if (headers['Upload-Defer-Length']) {
         expect(disk.bytes(id).toString()).to.equal('12345678');
@@ -278,8 +293,16 @@ describe('TusStorageManagerDataStore', function () {
         expect(disk.bytes(id).toString()).to.equal('1234567890');
       }
     }
-    expect((await request('POST', '', { 'Upload-Defer-Length': '1',
-      'Content-Type': 'application/offset+octet-stream' }, '12345')).status).to.equal(413);
+    expect(
+      (
+        await request(
+          'POST',
+          '',
+          { 'Upload-Defer-Length': '1', 'Content-Type': 'application/offset+octet-stream' },
+          '12345'
+        )
+      ).status
+    ).to.equal(413);
   });
 
   it('preserves TUS 413 when the dependency detects fixed or deferred overflow without Content-Length', async function () {
@@ -288,12 +311,17 @@ describe('TusStorageManagerDataStore', function () {
     for (const size of [undefined, 4]) {
       const uploadId = size === undefined ? 'deferred-overflow' : 'fixed-overflow';
       await store.create(createUpload(uploadId, size));
-      const response = await server.handleWeb(new Request(`http://localhost/attach/${uploadId}`, {
-        method: 'PATCH',
-        headers: { 'Tus-Resumable': '1.0.0', 'Upload-Offset': '0',
-          'Content-Type': 'application/offset+octet-stream' },
-        body: '123456',
-      }));
+      const response = await server.handleWeb(
+        new Request(`http://localhost/attach/${uploadId}`, {
+          method: 'PATCH',
+          headers: {
+            'Tus-Resumable': '1.0.0',
+            'Upload-Offset': '0',
+            'Content-Type': 'application/offset+octet-stream',
+          },
+          body: '123456',
+        })
+      );
       expect(response.status).to.equal(413);
       expect((await store.getUpload(uploadId)).offset).to.equal(0);
     }
@@ -308,10 +336,12 @@ describe('TusStorageManagerDataStore', function () {
     for (const inputError of [limiterError, new Error('source interrupted')]) {
       const { store } = createStore();
       await store.create(createUpload('input-error'));
-      const body = Readable.from((async function* () {
-        yield Buffer.from('partial');
-        throw inputError;
-      })());
+      const body = Readable.from(
+        (async function* () {
+          yield Buffer.from('partial');
+          throw inputError;
+        })()
+      );
       let failure: unknown;
       try {
         await store.write(body, 'input-error', 0);
@@ -334,7 +364,9 @@ describe('TusStorageManagerDataStore', function () {
     }
     expect(failure).to.equal(ERRORS.ERR_MAX_SIZE_EXCEEDED);
     expect(await store.write(Readable.from(['€']), 'utf8', 0)).to.equal(3);
-    expect(await store.write(Readable.from([new Uint8Array([1]), Buffer.from([2]), Buffer.from([3])]), 'utf8', 3)).to.equal(6);
+    expect(
+      await store.write(Readable.from([new Uint8Array([1]), Buffer.from([2]), Buffer.from([3])]), 'utf8', 3)
+    ).to.equal(6);
     expect(disk.bytes('utf8')).to.deep.equal(Buffer.concat([Buffer.from('€'), Buffer.from([1, 2, 3])]));
   });
 
@@ -388,9 +420,12 @@ describe('TusStorageManagerDataStore', function () {
     infoPut.withArgs(`.tus/${id}/info.json`).rejects(new Error('metadata unavailable'));
     const server = new Server({ path: '/attach', datastore: store });
     const compose = sinon.stub(disk, 'putStream').callsFake(async () => {
-      const head = await server.handleWeb(new Request(`http://localhost/attach/${id}`, {
-        method: 'HEAD', headers: { 'Tus-Resumable': '1.0.0' },
-      }));
+      const head = await server.handleWeb(
+        new Request(`http://localhost/attach/${id}`, {
+          method: 'HEAD',
+          headers: { 'Tus-Resumable': '1.0.0' },
+        })
+      );
       expect(head.status).to.equal(200);
       expect(head.headers.get('Upload-Offset')).to.equal('2');
       expect(disk.has(id)).to.equal(false);
@@ -448,7 +483,11 @@ describe('TusStorageManagerDataStore', function () {
           expect(disk.bytes(id).toString()).to.equal('abcd');
           expect(await restarted.write(Readable.from([]), id, size)).to.equal(size);
         } else {
-          await restarted.write(Readable.from([(complete ? 'abcd' : 'abcdef').slice(upload.offset)]), id, upload.offset);
+          await restarted.write(
+            Readable.from([(complete ? 'abcd' : 'abcdef').slice(upload.offset)]),
+            id,
+            upload.offset
+          );
         }
         expect(disk.bytes(id).toString()).to.equal(complete ? 'abcd' : 'abcdef');
       });
@@ -498,8 +537,12 @@ describe('TusStorageManagerDataStore', function () {
     await store.create(createUpload(id));
     let started!: () => void;
     let release!: () => void;
-    const writing = new Promise<void>(resolve => { started = resolve; });
-    const released = new Promise<void>(resolve => { release = resolve; });
+    const writing = new Promise<void>(resolve => {
+      started = resolve;
+    });
+    const released = new Promise<void>(resolve => {
+      release = resolve;
+    });
     const originalPut = disk.put.bind(disk);
     sinon.stub(disk, 'put').callsFake(async (key, contents) => {
       if (key.includes('/parts/')) {
@@ -564,7 +607,11 @@ describe('TusStorageManagerDataStore', function () {
       }
     });
     let failure: unknown;
-    try { await store.write(Readable.from(['ok']), id, 0); } catch (error) { failure = error; }
+    try {
+      await store.write(Readable.from(['ok']), id, 0);
+    } catch (error) {
+      failure = error;
+    }
     expect(failure).to.be.instanceOf(Error);
     expect(active).to.equal(0);
     expect(completed).to.equal(8);
@@ -580,12 +627,20 @@ describe('TusStorageManagerDataStore', function () {
     const id = 'part-read-failure';
     await store.create(createUpload(id, 4));
     await store.write(Readable.from(['ab']), id, 0);
-    const read = sinon.stub(disk, 'getStream').callsFake(async () => Readable.from((async function* () {
-      yield Buffer.from('a');
-      throw new Error('part read interrupted');
-    })()));
+    const read = sinon.stub(disk, 'getStream').callsFake(async () =>
+      Readable.from(
+        (async function* () {
+          yield Buffer.from('a');
+          throw new Error('part read interrupted');
+        })()
+      )
+    );
     let failure: unknown;
-    try { await store.write(Readable.from(['cd']), id, 2); } catch (error) { failure = error; }
+    try {
+      await store.write(Readable.from(['cd']), id, 2);
+    } catch (error) {
+      failure = error;
+    }
     expect(failure).to.equal(ERRORS.FILE_WRITE_ERROR);
     expect((await store.getUpload(id)).offset).to.equal(2);
     expect(disk.has(id)).to.equal(false);
@@ -601,6 +656,23 @@ describe('TusStorageManagerDataStore', function () {
     expect(await store.write(Readable.from([]), 'empty', 0)).to.equal(0);
     expect(disk.bytes('empty').length).to.equal(0);
     expect(Array.from((await disk.listAll('.tus/empty/parts/')).objects)).to.have.length(0);
+  });
+
+  it('bounds storage write failures and retains the resumable offset', async function () {
+    const { store, disk, logger } = createStore();
+    await store.create(createUpload('failed-upload', 5));
+    const secret = 'private-tus-storage-credential';
+    sinon.stub(disk, 'put').rejects(Object.assign(new Error(secret), { credentials: secret }));
+    let caught: unknown;
+    try {
+      await store.write(Readable.from([Buffer.from('hello')]), 'failed-upload', 0);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).to.equal(ERRORS.FILE_WRITE_ERROR);
+    expect((await store.getUpload('failed-upload')).offset).to.equal(0);
+    expect(logger.error.calledOnce).to.equal(true);
+    expect(JSON.stringify(logger.error.args)).not.to.include(secret);
   });
 
   it('creates upload metadata and returns a storage-manager upload', async function () {

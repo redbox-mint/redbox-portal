@@ -2,7 +2,7 @@ import { Component, EventEmitter, Input, Output, ChangeDetectionStrategy } from 
 import {
   FigshareLocalVocabulary,
   FigshareScope,
-  FigshareTaxonomySummary
+  FigshareTaxonomySummary,
 } from '../services/figshare-vocabulary-api.service';
 
 export interface FigshareImportRequest {
@@ -24,7 +24,7 @@ export interface FigshareImportRequest {
   selector: 'figshare-import-wizard',
   templateUrl: './figshare-import-wizard.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class FigshareImportWizardComponent {
   @Input() taxonomies: FigshareTaxonomySummary[] = [];
@@ -46,7 +46,7 @@ export class FigshareImportWizardComponent {
   public cloneSlug = '';
 
   get selectedTaxonomy(): FigshareTaxonomySummary | undefined {
-    return this.taxonomies.find((taxonomy) => taxonomy.taxonomyId === this.taxonomyId);
+    return this.taxonomies.find(taxonomy => taxonomy.taxonomyId === this.taxonomyId);
   }
 
   get canDiscover(): boolean {
@@ -98,7 +98,7 @@ export class FigshareImportWizardComponent {
       createLocalClone: this.targetMode === 'clone',
       localVocabularyId: this.targetMode === 'existing' ? this.localVocabularyId : undefined,
       localCloneName: this.targetMode === 'clone' ? this.cloneName.trim() : undefined,
-      localCloneSlug: this.targetMode === 'clone' && this.cloneSlug.trim() ? this.cloneSlug.trim() : undefined
+      localCloneSlug: this.targetMode === 'clone' && this.cloneSlug.trim() ? this.cloneSlug.trim() : undefined,
     });
   }
 }

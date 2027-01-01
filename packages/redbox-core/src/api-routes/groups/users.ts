@@ -1,6 +1,6 @@
-import { z } from '../zod-openapi';
+import { z } from '../zod-openapi.js';
 
-import { apiRoute } from '../route-factory';
+import { apiRoute } from '../route-factory.js';
 import {
   arrayField,
   apiActionResponseSchema,
@@ -18,7 +18,7 @@ import {
   userAuditResponseSchema,
   userLinkResponseSchema,
   userSearchQuery,
-} from '../schemas/common';
+} from '../schemas/common.js';
 
 const userRoleSelectionSchema = z.union([
   stringField('Role name'),

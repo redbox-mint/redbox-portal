@@ -8,7 +8,7 @@ import { FormDebugStateService } from './form-debug-state.service';
   styleUrls: ['./form-debug-events-tab.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [CommonModule],
-  standalone: true
+  standalone: true,
 })
 export class FormDebugEventsTabComponent implements AfterViewInit {
   @ViewChild('debugEventListContainer', { read: ElementRef, static: false })

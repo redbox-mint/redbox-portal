@@ -30,8 +30,10 @@ describe('CsrfInterceptor', () => {
   let httpClient: any;
   beforeEach(function () {
     configService = {
-      isInitializing: function() { return false; },
-      csrfToken: 'very-secure-token'
+      isInitializing: function () {
+        return false;
+      },
+      csrfToken: 'very-secure-token',
     };
 
     TestBed.configureTestingModule({
@@ -40,14 +42,14 @@ describe('CsrfInterceptor', () => {
         CsrfInterceptor,
         {
           provide: ConfigService,
-          useValue: configService
+          useValue: configService,
         },
         {
           provide: HTTP_INTERCEPTORS,
           useClass: CsrfInterceptor,
-          multi: true
-        }
-      ]
+          multi: true,
+        },
+      ],
     });
     httpTestingController = TestBed.inject(HttpTestingController);
     interceptor = TestBed.inject(CsrfInterceptor);
@@ -61,9 +63,11 @@ describe('CsrfInterceptor', () => {
   it('when CSRF Token is set, should insert the csrf header, etc.', () => {
     const httpContext = new HttpContext();
     httpContext.set(RB_HTTP_INTERCEPTOR_AUTH_CSRF, configService.csrfToken);
-    httpClient.get('/any-url', {context: httpContext}).subscribe(() => {
-    }, () => {});
-    
+    httpClient.get('/any-url', { context: httpContext }).subscribe(
+      () => {},
+      () => {}
+    );
+
     const req = httpTestingController.expectOne('/any-url');
     expect(req.request.headers.get('X-CSRF-Token')).toBe(configService.csrfToken);
     expect(req.request.headers.get('X-Source')).toBe('jsclient');
@@ -81,9 +85,11 @@ describe('CsrfInterceptor', () => {
 
   it('when CSRF Token is not set, should not insert the csrf header, but insert the rest', () => {
     const httpContext = new HttpContext();
-    httpClient.get('/any-url', {context: httpContext}).subscribe(() => {
-    }, () => {});
-    
+    httpClient.get('/any-url', { context: httpContext }).subscribe(
+      () => {},
+      () => {}
+    );
+
     const req = httpTestingController.expectOne('/any-url');
     expect(req.request.headers.get('X-CSRF-Token')).toBeNull();
     expect(req.request.headers.get('X-Source')).toBe('jsclient');
@@ -94,6 +100,4 @@ describe('CsrfInterceptor', () => {
     // After every test, assert that there are no more pending requests.
     httpTestingController.verify();
   });
-
 });
-

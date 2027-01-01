@@ -1,9 +1,9 @@
-import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model';
-import { FieldModelConfig, FieldModelDefinition } from '../field-model.model';
-import { FormComponentDefinition } from '../form-component.model';
-import { FieldLayoutConfig, FieldLayoutDefinition } from '../field-layout.model';
-import { ActionRowFieldLayoutConfig } from './action-row-layout.model';
-import { FormConfigVisitorOutline } from '../visitor/base.outline';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { FieldModelConfig, FieldModelDefinition } from '../field-model.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { FieldLayoutDefinition } from '../field-layout.model.js';
+import { ActionRowFieldLayoutConfig } from './action-row-layout.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
   FieldComponentConfigKind,
   FieldComponentDefinitionKind,
@@ -12,7 +12,7 @@ import {
   FieldModelConfigKind,
   FieldModelDefinitionKind,
   FormComponentDefinitionKind,
-} from '../shared.outline';
+} from '../shared.outline.js';
 import {
   RepeatableComponentName,
   RepeatableElementFieldLayoutConfigOutline,
@@ -25,11 +25,11 @@ import {
   RepeatableFormComponentDefinitionOutline,
   RepeatableModelName,
   RepeatableModelValueType,
-} from './repeatable.outline';
+} from './repeatable.outline.js';
 import {
   AvailableFieldLayoutDefinitionOutlines,
   AvailableFormComponentDefinitionOutlines,
-} from '../dictionary.outline';
+} from '../dictionary.outline.js';
 
 /* Repeatable Component */
 export class RepeatableFieldComponentConfig

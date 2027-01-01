@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, type Page, type Locator } from '@playwright/test';
-import { loginWithCsrf } from './fixtures/auth';
+import { csrfToken, loginWithCsrf } from './fixtures/auth';
 import { installExternalAssetStubs } from './fixtures/stubs';
 import { MongoClient } from 'mongodb';
 import { Readable } from 'node:stream';
@@ -11,7 +11,6 @@ test.beforeEach(async ({ page }) => {
   await installExternalAssetStubs(page.context());
   await loginWithCsrf(page);
 });
-
 
 const api = '/default/rdmp/api';
 const queryPage = '/default/rdmp/admin/named-query';
@@ -24,10 +23,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: path.join(screenshotDir, `${name}.png`), fullPage: true });
 }
 async function token(page: Page) {
-  const response = await page.request.get('/csrfToken?branding=default&portal=rdmp');
-  expect(response.ok()).toBeTruthy();
-  const { _csrf } = await response.json();
-  return { 'X-CSRF-Token': _csrf ?? '', 'X-Source': 'jsclient', Accept: 'application/json' };
+  return { 'X-CSRF-Token': await csrfToken(page.context()), 'X-Source': 'jsclient', Accept: 'application/json' };
 }
 function readCsv(csv: string): Promise<Record<string, string>[]> {
   return new Promise((resolve, reject) => {
@@ -63,52 +59,48 @@ async function noHorizontalOverflow(page: Page) {
 }
 
 test.describe('schema-assisted editor release workflows', () => {
-  let fixtureClient: MongoClient;
-  let fixtureForms: any;
-  let fixtureForm: any;
-  let fixtureOriginal: any;
-  test.beforeAll(async () => {
-    if (!process.env.SCHEMA_ASSIST_MONGO_URL)
-      throw new Error('SCHEMA_ASSIST_MONGO_URL must point to the disposable Playwright portal database.');
-    fixtureClient = new MongoClient(process.env.SCHEMA_ASSIST_MONGO_URL!);
-    await fixtureClient.connect();
-    fixtureForms = fixtureClient.db('redbox-portal').collection('form');
-    fixtureForm = await fixtureForms.findOne({ name: 'default-1.0-draft' });
-    expect(fixtureForm, 'Default development rdmp edit form').toBeTruthy();
-    fixtureOriginal = fixtureForm!.configuration;
-    const configuration = structuredClone(fixtureOriginal);
-    const delivered = JSON.parse(
-      await fs.readFile('packages/redbox-core/test/fixtures/email-rdmp-effective-form.json', 'utf8')
-    );
-    function leaf(value: any): any {
-      if (!value || typeof value !== 'object') return;
-      if (value.component?.class === 'SimpleInputComponent' && value.model?.class === 'SimpleInputModel') return value;
-      for (const child of Object.values(value)) {
-        const found = leaf(child);
-        if (found) return found;
-      }
-    }
-    const sample = leaf(delivered);
-    expect(sample).toBeTruthy();
-    // Delivered client models contain values; source form definitions require defaults.
-    sample.model.config.defaultValue = sample.model.config.value;
-    delete sample.model.config.value;
-    const scu = JSON.parse(
-      await fs.readFile('packages/redbox-core/test/fixtures/email-scu-namespaced-form.json', 'utf8')
-    );
+  const fieldName = 'dc:coverage_vivo:DateTimeInterval_vivo:start';
+  let client: MongoClient;
+  let restore: (() => Promise<void>) | undefined;
 
-    const titleField = { ...structuredClone(sample), name: 'title' };
-    titleField.layout.config.label = 'Title';
-    configuration.componentDefinitions.push(titleField, { ...structuredClone(sample), name: 'contributors' });
-    configuration.componentDefinitions.push(
-      ...scu.configuration.fields.map((field: any) => ({ ...structuredClone(sample), name: field.name }))
-    );
-    await fixtureForms.updateOne({ _id: fixtureForm!._id }, { $set: { configuration } });
+  test.beforeAll(async () => {
+    client = new MongoClient(process.env.SCHEMA_ASSIST_MONGO_URL ?? 'mongodb://mongodb:27017');
+    await client.connect();
+    const db = client.db('redbox-portal');
+    const brand = await db.collection('brandingconfig').findOne({ name: 'default' });
+    const forms = db.collection('form');
+    if (!brand) throw new Error('The Playwright portal must have a default brand.');
+    const { _id: branding } = brand;
+    const form = await forms.findOne({ name: 'default-1.0-draft', branding });
+    if (!form || !Array.isArray(form.configuration?.componentDefinitions)) {
+      throw new Error('Missing default RDMP edit form in the disposable Playwright portal.');
+    }
+    const { _id } = form;
+    // Keep only the fields exercised by the editor journeys, including one namespaced SCU path.
+    const fields = ['title', 'contributors', fieldName].map(name => ({
+      name,
+      component: { class: 'SimpleInputComponent', config: { type: 'text' } },
+      model: { class: 'SimpleInputModel', config: { defaultValue: '' } },
+      layout: { class: 'DefaultLayout', config: { label: name === 'title' ? 'Title' : name } },
+    }));
+    const configuration = {
+      ...form.configuration,
+      componentDefinitions: [...form.configuration.componentDefinitions, ...fields],
+    };
+    const updated = await forms.updateOne({ _id, configuration: form.configuration }, { $set: { configuration } });
+    expect(updated.matchedCount).toBe(1);
+    restore = async () => {
+      const restored = await forms.updateOne({ _id, configuration }, { $set: { configuration: form.configuration } });
+      expect(restored.matchedCount, 'Restore the untouched Playwright form fixture').toBe(1);
+    };
   });
+
   test.afterAll(async () => {
-    if (fixtureForm)
-      await fixtureForms.updateOne({ _id: fixtureForm._id }, { $set: { configuration: fixtureOriginal } });
-    if (fixtureClient) await fixtureClient.close();
+    try {
+      await restore?.();
+    } finally {
+      await client?.close();
+    }
   });
 
   test('creates a query and report with correct paths, date bindings and live display/CSV parity', async ({ page }) => {
@@ -129,7 +121,10 @@ test.describe('schema-assisted editor release workflows', () => {
     try {
       await page.goto(queryPage);
       await page.locator('#named-query-create').click();
-      await page.locator('nq-saved-query-chooser').getByRole('radio', { name: /^Database query/ }).check();
+      await page
+        .locator('nq-saved-query-chooser')
+        .getByRole('radio', { name: /^Database query/ })
+        .check();
       await page.locator('nq-saved-query-chooser').getByRole('button', { name: 'Continue', exact: true }).click();
       await expect(page.locator('#named-query-workspace-title')).toBeFocused();
       await page.locator('#nq-name').fill(name);
@@ -194,7 +189,13 @@ test.describe('schema-assisted editor release workflows', () => {
       await page.locator('#report-columns-open').click();
       const picker = page.locator('rb-explorer-columns');
       for (const field of ['metadata.projectTitle', 'metadata.people']) {
-        await picker.locator('.grid-field').filter({ has: page.locator('code').filter({ hasText: new RegExp(`^${field.replaceAll('.', '\\.')}\\s*$`) }) }).getByRole('checkbox').check();
+        await picker
+          .locator('.grid-field')
+          .filter({
+            has: page.locator('code').filter({ hasText: new RegExp(`^${field.replaceAll('.', '\\.')}\\s*$`) }),
+          })
+          .getByRole('checkbox')
+          .check();
       }
       await picker.getByRole('button', { name: 'Apply', exact: true }).click();
       await expect(page.locator('[data-column]')).toHaveCount(2);
@@ -217,7 +218,10 @@ test.describe('schema-assisted editor release workflows', () => {
       // Keep custom paths, array rendering and templates editable through the side panel.
       await page.locator('[data-edit-column="1"]').click();
       await page.locator('#report-column-heading').fill('People');
-      await page.locator('rb-admin-side-panel').getByRole('checkbox', { name: 'When there are several values, show each on its own line', exact: true }).check();
+      await page
+        .locator('rb-admin-side-panel')
+        .getByRole('checkbox', { name: 'When there are several values, show each on its own line', exact: true })
+        .check();
       await page.locator('#report-column-advanced > summary').click();
       await page.locator('#report-column-path').fill('metadata.people');
       await page.locator('#report-display-template').fill('{{recordTableMeta.val}}');
@@ -242,10 +246,16 @@ test.describe('schema-assisted editor release workflows', () => {
       await shot(page, '03-report-narrow');
       // Unsaved change rejection keeps the full draft and current focusable controls.
       page.once('dialog', dialog => dialog.dismiss());
-      await page.locator('report-config .rb-admin-save-bar').getByRole('button', { name: 'Cancel', exact: true }).click();
+      await page
+        .locator('report-config .rb-admin-save-bar')
+        .getByRole('button', { name: 'Cancel', exact: true })
+        .click();
       await expect(page.locator('#report-title')).toHaveValue('Schema-assisted browser report');
       await page.setViewportSize({ width: 1440, height: 960 });
-      await page.locator('report-config .rb-admin-save-bar').getByRole('button', { name: 'Save report', exact: true }).click();
+      await page
+        .locator('report-config .rb-admin-save-bar')
+        .getByRole('button', { name: 'Save report', exact: true })
+        .click();
       await expect(page.locator('.report-workspace')).toHaveCount(0);
       const savedReportResponse = await page.request.get(`${api}/report-config/${name}`);
       const savedReport = await savedReportResponse.json();
@@ -264,8 +274,10 @@ test.describe('schema-assisted editor release workflows', () => {
       const csv = await csvResponse.text();
       const csvRows = await readCsv(csv);
       expect(csvRows).toHaveLength(1);
-      expect(Object.keys(csvRows[0])).toEqual(savedReport.columns.map(column => column.label));
-      expect(Object.values(csvRows[0])).toEqual(reportPreview.renderedRows[0].cells.map(cell => cell.export));
+      expect(Object.keys(csvRows[0])).toEqual(savedReport.columns.map((column: { label: string }) => column.label));
+      expect(Object.values(csvRows[0])).toEqual(
+        reportPreview.renderedRows[0].cells.map((cell: { export: string }) => cell.export)
+      );
       await page.goto(`/default/rdmp/admin/report/${name}`);
       await expect(page.locator('record-table tbody')).toContainText(title);
       await page.locator('#created_fromDate').fill('01/01/2000');
@@ -299,8 +311,11 @@ test.describe('schema-assisted editor release workflows', () => {
     const headers = await token(page);
     await page.goto(queryPage);
     await page.locator('#named-query-create').click();
-      await page.locator('nq-saved-query-chooser').getByRole('radio', { name: /^Database query/ }).check();
-      await page.locator('nq-saved-query-chooser').getByRole('button', { name: 'Continue', exact: true }).click();
+    await page
+      .locator('nq-saved-query-chooser')
+      .getByRole('radio', { name: /^Database query/ })
+      .check();
+    await page.locator('nq-saved-query-chooser').getByRole('button', { name: 'Continue', exact: true }).click();
     await page.locator('#nq-name').fill(name);
     await page.locator('#nq-collection').selectOption('user');
     await expect(page.locator('#nq-field-panel rb-schema-target-selector')).toHaveCount(0);
@@ -343,12 +358,14 @@ test.describe('schema-assisted editor release workflows', () => {
     }
   });
 
-  test('uses partial guidance with the bundled SCU namespaced fixture and keyboard completion', async ({ page }) => {
-    const fieldName = 'dc:coverage_vivo:DateTimeInterval_vivo:start';
+  test('uses partial guidance with an SCU namespaced field and keyboard completion', async ({ page }) => {
     try {
       await page.goto(queryPage);
       await page.locator('#named-query-create').click();
-      await page.locator('nq-saved-query-chooser').getByRole('radio', { name: /^Database query/ }).check();
+      await page
+        .locator('nq-saved-query-chooser')
+        .getByRole('radio', { name: /^Database query/ })
+        .check();
       await page.locator('nq-saved-query-chooser').getByRole('button', { name: 'Continue', exact: true }).click();
       await page.locator('#nq-name').fill(`scu_fixture_${Date.now()}`);
       await page.locator('#nq-collection').selectOption('record');

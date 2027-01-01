@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mock 1 — Visual Canvas Studio | ReDBox Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      /* Authentic ReDBox Portal + Admin tokens */
+      --rb-crimson: #b1101a;
+      --rb-maroon: #500005;
+      --rb-maroon-hover: #700007;
+      --rb-header-bg: #f4f4f4;
+      --rb-link: #337ab7;
+      --rb-link-hover: #23527c;
+      --dc-border: #e5e7eb;
+      --dc-border-strong: #d1d5db;
+      --dc-surface: #ffffff;
+      --dc-surface-muted: #f9fafb;
+      --dc-surface-deeper: #f3f4f6;
+      --dc-text: #1f2937;
+      --dc-text-muted: #4b5563;
+      --dc-text-subtle: #6b7280;
+      --dc-accent: #2563eb;
+      --dc-accent-soft: #eff6ff;
+      --dc-accent-strong: #1d4ed8;
+      --dc-warning-soft: #fffbeb;
+      --dc-warning: #b45309;
+      --dc-success-soft: #f0fdf4;
+      --dc-success: #15803d;
+      --dc-danger-soft: #fef2f2;
+      --dc-danger: #b91c1c;
+      --font-brand: 'Titillium Web', 'Helvetica Neue', Arial, sans-serif;
+      --font-sans: 'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: var(--font-sans); background: #fff; color: var(--dc-text); font-size: 14px; line-height: 1.5; }
+    :focus-visible { outline: 2.5px solid var(--dc-accent); outline-offset: 2px; }
+
+    .skip-link {
+      position: absolute; left: -9999px; top: 8px; z-index: 100;
+      background: var(--rb-maroon); color: #fff; padding: 8px 14px; border-radius: 4px; font-weight: 600; text-decoration: none;
+    }
+    .skip-link:focus { left: 12px; }
+
+    /* ReDBox Portal Chrome */
+    .header-area { background: var(--rb-header-bg); border-bottom: 1px solid #e5e5e5; font-size: 13px; color: #333; }
+    .rb-container { max-width: 1380px; margin: 0 auto; padding: 0 20px; }
+    .header-inner { display: flex; justify-content: space-between; align-items: center; height: 36px; }
+    .header-inner a { color: #222; text-decoration: none; margin-left: 12px; }
+    .header-inner a:hover { text-decoration: underline; }
+
+    .site-branding-area { background: var(--rb-crimson); color: #fff; }
+    .branding-inner { display: flex; align-items: center; gap: 14px; height: 64px; }
+    .rb-logo-box {
+      width: 38px; height: 38px; border-radius: 4px; background: rgba(255,255,255,0.16); border: 1.5px solid rgba(255,255,255,0.5);
+      display: grid; place-items: center; font-family: var(--font-brand); font-weight: 700; font-size: 17px; color: #fff;
+    }
+    .rb-wordmark { font-family: var(--font-brand); font-size: 26px; font-weight: 700; letter-spacing: 0.01em; margin: 0; line-height: 1; }
+    .rb-tagline { font-size: 12px; opacity: 0.88; }
+
+    .mainmenu-area { background: var(--rb-maroon); font-family: var(--font-brand); }
+    .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; }
+    .nav-list a {
+      display: block; padding: 11px 18px; color: #fff; text-decoration: none;
+      font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em;
+    }
+    .nav-list a:hover { background: #fff; color: #555; }
+    .nav-list a.active { background: var(--rb-crimson); color: #fff; }
+
+    /* Admin Two-Column Layout */
+    .admin-layout {
+      max-width: 1380px; margin: 0 auto; padding: 20px;
+      display: grid; grid-template-columns: 205px minmax(0, 1fr); gap: 20px; align-items: start;
+    }
+    .admin-sidebar {
+      border: 1px solid var(--dc-border); border-radius: 6px; background: var(--dc-surface-muted); overflow: hidden;
+    }
+    .admin-sidebar-header {
+      background: #222; color: #fff; padding: 10px 14px; font-weight: 700; font-size: 13.5px;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .admin-sidebar-section-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 9px 14px; background: var(--dc-surface-deeper); border-top: 1px solid var(--dc-border);
+      font-size: 12.5px; font-weight: 700; color: var(--dc-text);
+    }
+    .admin-sidebar-links { padding: 6px 0; background: #fff; }
+    .admin-sidebar-link a {
+      display: block; padding: 6px 14px 6px 18px; font-size: 13px; color: var(--dc-text-muted); text-decoration: none;
+      border-left: 3px solid transparent;
+    }
+    .admin-sidebar-link a:hover { background: var(--dc-surface-muted); color: var(--dc-text); }
+    .admin-sidebar-link a.active {
+      background: #fdf2f2; color: var(--rb-crimson); font-weight: 700; border-left-color: var(--rb-crimson);
+    }
+
+    /* ReDBox Panel Wrapper */
+    .panel {
+      border: 1px solid #ddd; border-radius: 4px; background: #fff;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04); overflow: hidden;
+    }
+    .panel-heading {
+      background: var(--rb-crimson); color: #fff; padding: 11px 16px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .panel-title { font-family: var(--font-brand); font-size: 18px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 10px; }
+    .panel-badge { font-family: var(--font-mono); font-size: 12px; background: rgba(255,255,255,0.2); padding: 2px 8px; border-radius: 4px; font-weight: 500; }
+
+    /* Sub-toolbar inside panel */
+    .app-toolbar {
+      padding: 10px 16px; background: var(--dc-surface-muted); border-bottom: 1px solid var(--dc-border);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .toolbar-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .form-select, .form-control {
+      padding: 5px 10px; border: 1px solid var(--dc-border-strong); border-radius: 4px;
+      background: #fff; color: var(--dc-text); font-family: inherit; font-size: 13px;
+    }
+    .btn {
+      font-family: inherit; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 4px;
+      border: 1px solid var(--dc-border-strong); background: #fff; color: var(--dc-text); cursor: pointer;
+    }
+    .btn:hover { background: var(--dc-surface-deeper); }
+    .btn-primary { background: #337ab7; border-color: #2e6da4; color: #fff; }
+    .btn-primary:hover { background: #286090; }
+    .btn-seg { padding: 5px 10px; font-size: 12.5px; }
+    .btn-seg[aria-pressed="true"] { background: #337ab7; border-color: #2e6da4; color: #fff; }
+
+    /* Mock 1: 3-Pane Visual Canvas Studio inside Panel */
+    .studio-grid {
+      display: grid; grid-template-columns: 215px minmax(0, 1fr) 290px;
+      min-height: 620px;
+    }
+
+    /* Left Palette */
+    .palette-pane { border-right: 1px solid var(--dc-border); background: var(--dc-surface-muted); display: flex; flex-direction: column; }
+    .pane-tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--dc-border); background: #fff; }
+    .pane-tab {
+      border: none; background: transparent; padding: 9px 6px; font-family: inherit; font-size: 12.5px;
+      font-weight: 600; color: var(--dc-text-muted); cursor: pointer; border-bottom: 2px solid transparent;
+    }
+    .pane-tab[aria-selected="true"] { color: var(--rb-crimson); border-bottom-color: var(--rb-crimson); }
+    .palette-body { padding: 12px; }
+    .pal-group { font-size: 11.5px; font-weight: 700; color: var(--dc-text-subtle); margin: 10px 0 6px; }
+    .pal-group:first-child { margin-top: 0; }
+    .comp-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .comp-btn {
+      padding: 7px 8px; border: 1px solid var(--dc-border); border-radius: 4px; background: #fff;
+      text-align: left; cursor: pointer; font-family: inherit; display: flex; flex-direction: column; gap: 1px;
+    }
+    .comp-btn:hover { border-color: var(--dc-accent); background: var(--dc-accent-soft); }
+    .comp-btn strong { font-size: 12px; color: var(--dc-text); }
+    .comp-btn span { font-family: var(--font-mono); font-size: 10px; color: var(--dc-text-subtle); }
+
+    /* Center Canvas */
+    .canvas-pane { padding: 18px 20px; background: #f6f7f9; }
+    .canvas-sheet {
+      background: #fff; border: 1px solid var(--dc-border-strong); border-radius: 4px; overflow: hidden;
+    }
+    .bs-tabs { display: flex; border-bottom: 1px solid #ddd; background: var(--dc-surface-muted); padding: 8px 14px 0; gap: 4px; }
+    .bs-tab {
+      border: 1px solid transparent; border-bottom: none; background: transparent; padding: 7px 13px;
+      font-family: inherit; font-size: 13px; font-weight: 600; color: var(--rb-link); cursor: pointer; border-radius: 4px 4px 0 0;
+    }
+    .bs-tab.active { background: #fff; color: var(--dc-text); border-color: #ddd; margin-bottom: -1px; padding-bottom: 8px; }
+
+    .sheet-fields { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .field-card {
+      position: relative; padding: 12px 14px; border: 1.5px solid var(--dc-border); border-radius: 4px;
+      background: #fff; cursor: pointer;
+    }
+    .field-card:hover { border-color: var(--dc-border-strong); }
+    .field-card.selected { border-color: var(--dc-accent); box-shadow: 0 0 0 3px rgba(37,99,235,0.12); background: #fcfdff; }
+    .field-card.dimmed { opacity: 0.45; border-style: dashed; }
+
+    .field-bar {
+      display: none; position: absolute; top: -12px; right: 10px;
+      background: #1f2937; color: #fff; border-radius: 4px; padding: 2px 4px; gap: 2px;
+    }
+    .field-card.selected .field-bar { display: flex; }
+    .mini-btn { border: none; background: transparent; color: #fff; font-size: 11px; font-weight: 600; padding: 3px 6px; cursor: pointer; border-radius: 3px; }
+    .mini-btn:hover { background: rgba(255,255,255,0.18); }
+
+    .f-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+    .f-label { font-weight: 700; font-size: 13.5px; }
+    .req { color: var(--rb-crimson); margin-left: 2px; }
+    .pills { display: flex; gap: 5px; flex-wrap: wrap; }
+    .pill { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 3px; background: var(--dc-surface-deeper); color: var(--dc-text-muted); border: 1px solid var(--dc-border); }
+    .pill.ok { background: var(--dc-success-soft); color: var(--dc-success); border-color: #bbf7d0; }
+    .pill.warn { background: var(--dc-warning-soft); color: var(--dc-warning); border-color: #fde68a; }
+    .pill.info { background: var(--dc-accent-soft); color: var(--dc-accent-strong); border-color: #bfdbfe; }
+
+    .mock-input { padding: 7px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; color: var(--dc-text-subtle); background: #fff; }
+    .f-foot { margin-top: 5px; display: flex; justify-content: space-between; font-size: 11.5px; color: var(--dc-text-subtle); }
+    .f-foot code { font-family: var(--font-mono); color: var(--dc-text-muted); }
+
+    .insert-btn {
+      width: 100%; padding: 8px; border: 1.5px dashed var(--dc-border-strong); border-radius: 4px;
+      background: transparent; color: var(--rb-link); font-weight: 600; font-size: 12.5px; cursor: pointer;
+    }
+    .insert-btn:hover { background: var(--dc-accent-soft); border-color: var(--dc-accent); }
+
+    /* Right Inspector */
+    .insp-pane { border-left: 1px solid var(--dc-border); background: #fff; display: flex; flex-direction: column; }
+    .insp-head { padding: 12px 14px; border-bottom: 1px solid var(--dc-border); background: var(--dc-surface-muted); }
+    .insp-class { font-family: var(--font-mono); font-size: 11px; color: var(--rb-crimson); font-weight: 600; }
+    .insp-name { font-size: 15px; font-weight: 700; margin: 2px 0 0; }
+    .insp-tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--dc-border); }
+    .insp-tab {
+      border: none; background: #fff; padding: 8px 4px; font-size: 12px; font-weight: 600;
+      color: var(--dc-text-muted); cursor: pointer; border-bottom: 2px solid transparent;
+    }
+    .insp-tab[aria-selected="true"] { color: var(--dc-accent); border-bottom-color: var(--dc-accent); }
+    .insp-body { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+    .prop { display: flex; flex-direction: column; gap: 4px; }
+    .prop label { font-size: 12px; font-weight: 700; color: var(--dc-text); }
+    .prop input, .prop select { width: 100%; padding: 6px 8px; border: 1px solid var(--dc-border-strong); border-radius: 4px; font-size: 12.5px; }
+    .prop input.mono { font-family: var(--font-mono); font-size: 12px; }
+    .prop small { font-size: 11.5px; color: var(--dc-text-subtle); }
+    .check-row { display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; background: var(--dc-surface-muted); border: 1px solid var(--dc-border); border-radius: 4px; font-size: 12.5px; font-weight: 600; }
+    .alert-box { padding: 9px 11px; background: var(--dc-warning-soft); border: 1px solid #fde68a; border-radius: 4px; font-size: 12px; color: #78350f; }
+
+    @media (max-width: 1120px) {
+      .admin-layout { grid-template-columns: 1fr; }
+      .studio-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <a href="#canvas-main" class="skip-link">Skip to Form Configuration canvas</a>
+
+  <!-- ReDBox Portal Header -->
+  <div class="header-area">
+    <div class="rb-container header-inner">
+      <div>Welcome <strong>Admin User</strong> <a href="#logout">Logout</a></div>
+      <div>English ▾</div>
+    </div>
+  </div>
+  <div class="site-branding-area">
+    <div class="rb-container branding-inner">
+      <div class="rb-logo-box" aria-hidden="true">RB</div>
+      <div>
+        <div class="rb-wordmark">ReDBox</div>
+        <div class="rb-tagline">Research Data Management Portal</div>
+      </div>
+    </div>
+  </div>
+  <nav class="mainmenu-area" aria-label="Main portal navigation">
+    <div class="rb-container">
+      <ul class="nav-list">
+        <li><a href="#home">Home</a></li>
+        <li><a href="#plan">Plan</a></li>
+        <li><a href="#organise">Organise</a></li>
+        <li><a href="#manage">Manage</a></li>
+        <li><a href="#publish">Publish</a></li>
+        <li><a href="#admin" class="active" aria-current="page">Admin</a></li>
+      </ul>
+    </div>
+  </nav>
+
+  <!-- ReDBox Admin Shell -->
+  <div class="admin-layout">
+    <aside class="admin-sidebar" aria-label="Admin navigation">
+      <div class="admin-sidebar-header">⚙ Admin Console</div>
+      <div class="admin-sidebar-section-header"><span>Configuration</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#app">App Config</a></div>
+        <div class="admin-sidebar-link"><a href="#dash">Dashboard Config</a></div>
+        <div class="admin-sidebar-link"><a href="#forms" class="active" aria-current="page">Form Configuration</a></div>
+        <div class="admin-sidebar-link"><a href="#brand">Branding</a></div>
+        <div class="admin-sidebar-link"><a href="#i18n">Translations</a></div>
+        <div class="admin-sidebar-link"><a href="#vocab">Vocabularies</a></div>
+      </div>
+      <div class="admin-sidebar-section-header"><span>Users &amp; Access</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#users">Manage Users</a></div>
+        <div class="admin-sidebar-link"><a href="#roles">Manage Roles</a></div>
+      </div>
+    </aside>
+
+    <main id="canvas-main">
+      <section class="panel" aria-labelledby="panel-heading-title">
+        <div class="panel-heading">
+          <h1 id="panel-heading-title" class="panel-title">
+            Form Configuration — Visual Canvas Studio
+            <span class="panel-badge">rdmp-1.0-draft</span>
+          </h1>
+          <span style="font-size:12.5px; opacity:0.92;">Mock 1 of 5 · WYSIWYG + Inspector</span>
+        </div>
+
+        <div class="app-toolbar">
+          <div class="toolbar-group">
+            <label for="form-pick" style="font-size:12.5px; font-weight:700;">Form:</label>
+            <select id="form-pick" class="form-select">
+              <option selected>rdmp-1.0-draft (RDMP · Draft)</option>
+              <option>rdmp-1.0-review (RDMP · Review)</option>
+              <option>dataRecord-1.0-draft (Data Record)</option>
+            </select>
+            <button class="btn btn-seg" id="btn-edit" aria-pressed="true" type="button">Edit mode</button>
+            <button class="btn btn-seg" id="btn-view" aria-pressed="false" type="button">View mode</button>
+            <select class="form-select" aria-label="Simulate role">
+              <option>Role: Researcher</option>
+              <option>Role: Librarian</option>
+              <option>Role: Admin</option>
+            </select>
+          </div>
+          <div class="toolbar-group">
+            <button class="btn" type="button">Export TS / JSON</button>
+            <button class="btn btn-primary" type="button">Save form config</button>
+          </div>
+        </div>
+
+        <div class="studio-grid">
+          <!-- Left Palette -->
+          <div class="palette-pane">
+            <div class="pane-tabs" role="tablist">
+              <button class="pane-tab" role="tab" aria-selected="true" type="button">Components</button>
+              <button class="pane-tab" role="tab" aria-selected="false" type="button">Outline (14)</button>
+            </div>
+            <div class="palette-body">
+              <div class="pal-group">Inputs</div>
+              <div class="comp-list">
+                <button class="comp-btn" type="button"><strong>Short text</strong><span>SimpleInput</span></button>
+                <button class="comp-btn" type="button"><strong>Long text</strong><span>TextArea</span></button>
+                <button class="comp-btn" type="button"><strong>Rich text</strong><span>RichTextEditor</span></button>
+                <button class="comp-btn" type="button"><strong>Vocabulary</strong><span>TypeaheadInput</span></button>
+                <button class="comp-btn" type="button"><strong>Dropdown</strong><span>DropdownInput</span></button>
+                <button class="comp-btn" type="button"><strong>Date</strong><span>DateInput</span></button>
+              </div>
+              <div class="pal-group">Containers &amp; Logic</div>
+              <div class="comp-list">
+                <button class="comp-btn" type="button"><strong>Repeatable</strong><span>Repeatable</span></button>
+                <button class="comp-btn" type="button"><strong>Question tree</strong><span>QuestionTree</span></button>
+                <button class="comp-btn" type="button"><strong>Group</strong><span>Group</span></button>
+                <button class="comp-btn" type="button"><strong>Reusable</strong><span>Reusable</span></button>
+              </div>
+              <div class="pal-group">Actions</div>
+              <div class="comp-list">
+                <button class="comp-btn" type="button"><strong>Save button</strong><span>SaveButton</span></button>
+                <button class="comp-btn" type="button"><strong>Val summary</strong><span>ValidationSummary</span></button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Center Live Canvas -->
+          <div class="canvas-pane">
+            <div class="canvas-sheet">
+              <div class="bs-tabs" role="tablist" aria-label="Form tabs">
+                <button class="bs-tab active" role="tab" aria-selected="true" type="button">About Project</button>
+                <button class="bs-tab" role="tab" aria-selected="false" type="button">Data &amp; Storage</button>
+                <button class="bs-tab" role="tab" aria-selected="false" type="button">Sharing &amp; Access</button>
+                <button class="bs-tab" role="tab" aria-selected="false" type="button">+ Tab</button>
+              </div>
+              <div class="sheet-fields">
+                <div class="field-card" tabindex="0" data-field="title" data-class="SimpleInputComponent" data-locale="@rdmp-title-label" data-groups="minimumCreate, submit">
+                  <div class="field-bar"><button class="mini-btn" type="button">↑</button><button class="mini-btn" type="button">↓</button><button class="mini-btn" type="button">Copy</button><button class="mini-btn" type="button">Delete</button></div>
+                  <div class="f-head">
+                    <span class="f-label">Project title<span class="req">*</span></span>
+                    <div class="pills"><span class="pill ok">minimumCreate, submit</span><span class="pill">SimpleInput</span></div>
+                  </div>
+                  <div class="mock-input">Longitudinal Coral Bleaching Telemetry (GBR)</div>
+                  <div class="f-foot"><span>Keyboard move: Alt+↑/↓</span><code>@rdmp-title-label</code></div>
+                </div>
+
+                <div class="field-card selected" tabindex="0" data-field="foR_codes" data-class="TypeaheadInputComponent" data-locale="@rdmp-for-codes-label" data-groups="submit, advisory">
+                  <div class="field-bar"><button class="mini-btn" type="button">↑</button><button class="mini-btn" type="button">↓</button><button class="mini-btn" type="button">Copy</button><button class="mini-btn" type="button">Delete</button></div>
+                  <div class="f-head">
+                    <span class="f-label">Fields of Research (ANZSRC 2020)<span class="req">*</span></span>
+                    <div class="pills"><span class="pill ok">submit</span><span class="pill warn">anzsrc-2020-for</span><span class="pill">TypeaheadInput</span></div>
+                  </div>
+                  <div class="mock-input">310302 — Marine Ecology × &nbsp; 410102 — Climate Change Processes ×</div>
+                  <div class="f-foot"><span>Prehydrated vocabulary · Max 3 selections</span><code>@rdmp-for-codes-label</code></div>
+                </div>
+
+                <div class="field-card" tabindex="0" data-field="contributors" data-class="RepeatableComponent" data-locale="@rdmp-contributors-label" data-groups="submit">
+                  <div class="field-bar"><button class="mini-btn" type="button">↑</button><button class="mini-btn" type="button">↓</button><button class="mini-btn" type="button">Copy</button><button class="mini-btn" type="button">Delete</button></div>
+                  <div class="f-head">
+                    <span class="f-label">Project team &amp; ORCID contributors</span>
+                    <div class="pills"><span class="pill ok">aggregateMaxLength: 250</span><span class="pill">Repeatable</span></div>
+                  </div>
+                  <div class="mock-input">Dr. Priya Nair (0000-0002-1825-0097) · Chief Investigator</div>
+                  <div class="f-foot"><span>Nested GroupComponent in elementTemplate</span><code>@rdmp-contributors-label</code></div>
+                </div>
+
+                <div class="field-card" id="ethics-card" tabindex="0" data-field="ethics_clearance" data-class="QuestionTreeComponent" data-locale="@rdmp-ethics-label" data-groups="submit">
+                  <div class="field-bar"><button class="mini-btn" type="button">↑</button><button class="mini-btn" type="button">↓</button><button class="mini-btn" type="button">Copy</button><button class="mini-btn" type="button">Delete</button></div>
+                  <div class="f-head">
+                    <span class="f-label">Human or animal ethics required?</span>
+                    <div class="pills"><span class="pill info">Edit mode only</span><span class="pill warn">2 branches</span><span class="pill">QuestionTree</span></div>
+                  </div>
+                  <div class="mock-input">◯ Yes (reveal HREC protocol) &nbsp;&nbsp; ◉ No</div>
+                  <div class="f-foot"><span>Authoritative formReady expression</span><code>@rdmp-ethics-label</code></div>
+                </div>
+
+                <button class="insert-btn" type="button">+ Insert field into “About Project”</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Inspector -->
+          <div class="insp-pane">
+            <div class="insp-head">
+              <div class="insp-class" id="i-class">TypeaheadInputComponent</div>
+              <h2 class="insp-name" id="i-name">foR_codes</h2>
+            </div>
+            <div class="insp-tabs" role="tablist">
+              <button class="insp-tab" role="tab" aria-selected="true" type="button">Field</button>
+              <button class="insp-tab" role="tab" aria-selected="false" type="button">Validate</button>
+              <button class="insp-tab" role="tab" aria-selected="false" type="button">Logic</button>
+              <button class="insp-tab" role="tab" aria-selected="false" type="button">Access</button>
+            </div>
+            <div class="insp-body">
+              <div class="prop">
+                <label for="p-key">Field key (JSON path)</label>
+                <input id="p-key" class="mono" value="foR_codes" />
+              </div>
+              <div class="prop">
+                <label for="p-loc">Localization key</label>
+                <input id="p-loc" class="mono" value="@rdmp-for-codes-label" />
+                <small>en: “Fields of Research (ANZSRC 2020)”</small>
+              </div>
+              <div class="prop">
+                <label for="p-voc">Vocabulary source</label>
+                <select id="p-voc">
+                  <option selected>anzsrc-2020-for (Prehydrated)</option>
+                  <option>anzsrc-2020-seo</option>
+                  <option>orcid-researchers</option>
+                </select>
+              </div>
+              <div class="prop">
+                <label for="p-grp">Validation groups</label>
+                <input id="p-grp" class="mono" value="submit, advisory" />
+              </div>
+              <label class="check-row"><span>Required in active groups</span><input type="checkbox" checked /></label>
+              <label class="check-row"><span>Show in View mode</span><input type="checkbox" checked /></label>
+              <div class="alert-box">
+                <strong>Server-safe expression</strong><br />
+                Runs on <code>formReady</code> over candidate <code>formData</code>.
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const cards = document.querySelectorAll('.field-card');
+    cards.forEach(c => {
+      c.addEventListener('click', () => {
+        cards.forEach(x => x.classList.remove('selected'));
+        c.classList.add('selected');
+        document.getElementById('i-class').textContent = c.dataset.class;
+        document.getElementById('i-name').textContent = c.dataset.field;
+        document.getElementById('p-key').value = c.dataset.field;
+        document.getElementById('p-loc').value = c.dataset.locale;
+        document.getElementById('p-grp').value = c.dataset.groups;
+      });
+    });
+    const bEdit = document.getElementById('btn-edit');
+    const bView = document.getElementById('btn-view');
+    const ethics = document.getElementById('ethics-card');
+    bEdit.addEventListener('click', () => { bEdit.setAttribute('aria-pressed','true'); bView.setAttribute('aria-pressed','false'); ethics.classList.remove('dimmed'); });
+    bView.addEventListener('click', () => { bEdit.setAttribute('aria-pressed','false'); bView.setAttribute('aria-pressed','true'); ethics.classList.add('dimmed'); });
+  </script>
+</body>
+</html>

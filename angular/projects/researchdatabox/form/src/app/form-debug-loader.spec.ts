@@ -7,11 +7,13 @@ import { createFormAndWaitForReady, createTestbedModule } from './helpers.spec';
 
 const config: FormConfigFrame = {
   name: 'deferred-debug-panel',
-  componentDefinitions: [{
-    name: 'title',
-    component: { class: 'SimpleInputComponent' },
-    model: { class: 'SimpleInputModel', config: { value: 'Saved title' } },
-  }],
+  componentDefinitions: [
+    {
+      name: 'title',
+      component: { class: 'SimpleInputComponent' },
+      model: { class: 'SimpleInputModel', config: { value: 'Saved title' } },
+    },
+  ],
 };
 
 describe('Deferred form debug panel', () => {
@@ -21,7 +23,7 @@ describe('Deferred form debug panel', () => {
 
   it('releases its pending task on destruction before a stalled download finishes', async () => {
     let release!: (component: Type<unknown>) => void;
-    const deferred = new Promise<Type<unknown>>(resolve => release = resolve);
+    const deferred = new Promise<Type<unknown>>(resolve => (release = resolve));
     const loader = spyOn<any>(FormComponent.prototype, 'loadDebugPanel').and.returnValue(deferred);
     const { fixture, formComponent } = await createFormAndWaitForReady(config);
     const tasks = TestBed.inject(PendingTasks);

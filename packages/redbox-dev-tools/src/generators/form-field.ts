@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { Generator, GeneratorOptions } from '../utils/generator';
+import { Generator, GeneratorOptions } from '../utils/generator.js';
 
 export interface FormFieldGeneratorOptions extends GeneratorOptions {
   name: string;
@@ -41,14 +41,12 @@ export class FormFieldGenerator extends Generator {
   }
 
   private escapeForComment(value: string): string {
-    return value
-      .replace(/\*\//g, '*\\/')
-      .replace(/\/\*/g, '/\\*');
+    return value.replace(/\*\//g, '*\\/').replace(/\/\*/g, '/\\*');
   }
 
   private generateFormContent(): string {
-     const escapedName = this.escapeJsString(this.name);
-     const commentName = this.escapeForComment(escapedName);
+    const escapedName = this.escapeJsString(this.name);
+    const commentName = this.escapeForComment(escapedName);
     const escapedType = this.escapeJsString(this.type);
 
     return `/**

@@ -1,29 +1,32 @@
 /**
  * Built-in Log Configuration
- * (sails.config.log)
+ * (configuration.log)
  *
  * Configure the log level for your app, as well as the transport.
  *
  * Using pino for namespace logging and different formats to different transports.
  */
 
-import * as _ from 'lodash';
-const pino = require('pino');
+import _ = require('lodash');
+import { fileURLToPath } from 'node:url';
+import pino from 'pino';
 import type { Logger, LoggerOptions, DestinationStream } from 'pino';
-import { AvailableLogLevels, ILogger, isLogger } from '@researchdatabox/sails-ng-common';
-import { isPinoLogger } from '../utilities/PinoLoggerUtils';
-import { defaultRequestChronicleSettings, RequestChronicleSettings } from '../utilities/RequestChronicleSettings';
+import { coreModuleUrl } from '../utilities/modulePaths.mjs';
+import { type AvailableLogLevels, type ILogger, isLogger } from '@researchdatabox/sails-ng-common';
+import { isPinoLogger, rememberPinoLoggerDestination } from '../utilities/PinoLoggerUtils.js';
+import {
+  defaultRequestChronicleSettings,
+  type RequestChronicleSettings,
+} from '../utilities/RequestChronicleSettings.js';
+import { cachePersistenceFailureForLog } from '../persistence/cache/errors.js';
 
-export { isPinoLogger } from '../utilities/PinoLoggerUtils';
-
-// Declare global sails type for namespace logger
-declare const sails: Sails.Application;
+export { isPinoLogger } from '../utilities/PinoLoggerUtils.js';
 
 /**
- * The sails log levels.
+ * The application log levels.
  * Retained for compatibility; equivalent to {@link AvailableLogLevels}.
  */
-export type SailsLogLevel = AvailableLogLevels;
+export type ApplicationLogLevel = AvailableLogLevels;
 
 const initialLogLevel = 'verbose' as const;
 
@@ -43,7 +46,7 @@ const customLevelMap: Record<'blank' | 'crit' | 'log' | 'verbose' | 'silly', num
 export interface LogConfig {
   custom: ILogger; // Use ILogger instead of custom interface
   inspect: boolean;
-  level: SailsLogLevel;
+  level: ApplicationLogLevel;
   customLogger: ILogger;
   createNamespaceLogger: typeof createNamespaceLogger;
   createPinoLogger: typeof createPinoLogger;
@@ -55,7 +58,7 @@ export interface LogConfig {
 }
 
 /** The default transport is shipped as CommonJS so Pino workers can load it without a TypeScript loader. */
-export const logfmtTransportTarget = require.resolve('../../logfmt-transport.cjs');
+export const logfmtTransportTarget = fileURLToPath(new URL('../logfmt-transport.cjs', coreModuleUrl));
 /** The options for the default logfmt transport. */
 export const logfmtTransportOptions = Object.freeze({
   formatTime: true,
@@ -73,6 +76,10 @@ function createPinoLogger(level?: AvailableLogLevels, destination?: DestinationS
     },
     customLevels: customLevelMap,
     level: level ?? initialLogLevel,
+    serializers: {
+      // Keep retained cache-persistence failures safe in all logger paths.
+      err: error => cachePersistenceFailureForLog(error) ?? pino.stdSerializers.err(error),
+    },
     hooks: {
       logMethod(inputArgs: unknown[], method: (...args: unknown[]) => void, level: number) {
         if (level === customLevelBlank) {
@@ -94,20 +101,20 @@ function createPinoLogger(level?: AvailableLogLevels, destination?: DestinationS
     },
   };
 
-  let logger: Logger;
-  if (destination) {
-    logger = pino(options, destination);
-  } else {
-    options.transport = {
+  // Retain the concrete, public destination for optional Fastify observation.
+  // No listeners, wrapping, recovery or logger settings change for Express.
+  const stream =
+    destination ||
+    pino.transport({
       target: logfmtTransportTarget,
       options: { ...logfmtTransportOptions },
-    };
-    logger = pino(options);
-  }
+    });
+  const logger: Logger = pino(options, stream);
 
   if (!isLogger(logger)) {
     throw new Error(`Pino logger does not have all the log level functions expected.`);
   }
+  rememberPinoLoggerDestination(logger, stream);
   return logger;
 }
 
@@ -129,10 +136,7 @@ function createNamespaceLogger(
     );
   }
 
-  let calcLevel: string | null = level ?? null;
-  if (!calcLevel && typeof sails !== 'undefined') {
-    calcLevel = sails.config?.lognamespace?.[name] ?? calcLevel;
-  }
+  const calcLevel: string | null = level ?? null;
 
   const bindings = { name: name };
   const options: Record<string, unknown> = {};

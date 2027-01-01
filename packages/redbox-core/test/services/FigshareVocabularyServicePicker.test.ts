@@ -1,5 +1,13 @@
+import { createRequire } from 'node:module';
+import { figshareVocabularyInput } from '../helpers/figshareVocabularyInput.js';
+import { createDomainFixture } from './testHelper.js';
+const require = createRequire(import.meta.url);
+
+let environment: any;
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { stubVocabularyPersistence } from '../fixtures/vocabulary-stubs.js';
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 
 const MODEL_GLOBALS = [
@@ -7,7 +15,7 @@ const MODEL_GLOBALS = [
   'FigshareVocabularySource',
   'FigshareVocabularyCrosswalkMapping',
   'FigshareVocabularyCategory',
-  'VocabularyEntry'
+  'VocabularyEntry',
 ] as const;
 
 /**
@@ -28,31 +36,39 @@ describe('FigshareVocabularyService mapping picker reads', function () {
   let mappingFind: sinon.SinonStub;
   let categoryFind: sinon.SinonStub;
 
-  const savedGlobals = new Map<string, unknown>();
-  let createdSailsGlobal = false;
+  const savedFixtures = new Map<string, unknown>();
+  let createdEnvironment = false;
 
   /** Two live categories plus one retired upstream. */
   const CATEGORIES = [
-    { id: 'cat-2', categoryId: 23818, sourceId: '300101', entry: 'mirror-entry-2', historical: false, selectable: true },
+    {
+      id: 'cat-2',
+      categoryId: 23818,
+      sourceId: '300101',
+      entry: 'mirror-entry-2',
+      historical: false,
+      selectable: true,
+    },
     { id: 'cat-1', categoryId: 23815, sourceId: '3001', entry: 'mirror-entry-1', historical: false, selectable: true },
-    { id: 'cat-3', categoryId: 999, sourceId: '300199', entry: 'mirror-entry-3', historical: true, selectable: true }
+    { id: 'cat-3', categoryId: 999, sourceId: '300199', entry: 'mirror-entry-3', historical: true, selectable: true },
   ];
 
   const MIRROR_ENTRIES = [
     { id: 'mirror-entry-1', label: 'Agricultural biotechnology' },
     { id: 'mirror-entry-2', label: 'Agricultural biotechnology diagnostics' },
-    { id: 'mirror-entry-3', label: 'Retired term' }
+    { id: 'mirror-entry-3', label: 'Retired term' },
   ];
 
   const LOCAL_ENTRIES = [
     { id: 'entry-1', vocabulary: LOCAL_VOCAB, value: '3001', label: 'Agricultural biotechnology', historical: false },
     { id: 'entry-2', vocabulary: LOCAL_VOCAB, value: '300101', label: 'Agricultural diagnostics', historical: false },
-    { id: 'entry-3', vocabulary: LOCAL_VOCAB, value: '300102', label: 'Marine biotechnology', historical: false }
+    { id: 'entry-3', vocabulary: LOCAL_VOCAB, value: '300102', label: 'Marine biotechnology', historical: false },
   ];
 
   beforeEach(function () {
+    stubVocabularyPersistence();
     for (const name of MODEL_GLOBALS) {
-      savedGlobals.set(name, (global as any)[name]);
+      savedFixtures.set(name, repositoryFixtures[name]);
     }
 
     crosswalkFindOne = sinon.stub().resolves({
@@ -62,7 +78,7 @@ describe('FigshareVocabularyService mapping picker reads', function () {
       workingRevision: 2,
       approvedRevision: 1,
       localVocabulary: LOCAL_VOCAB,
-      figshareSource: 'source-1'
+      figshareSource: 'source-1',
     });
     sourceFindOne = sinon.stub().resolves({ id: 'source-1', branding: BRAND, archived: false });
     entryFind = sinon.stub().callsFake(async (criteria: Record<string, unknown>) => {
@@ -70,47 +86,42 @@ describe('FigshareVocabularyService mapping picker reads', function () {
         return LOCAL_ENTRIES;
       }
       const ids = (criteria.id as string[]) ?? [];
-      return MIRROR_ENTRIES.filter((entry) => ids.includes(entry.id));
+      return MIRROR_ENTRIES.filter(entry => ids.includes(entry.id));
     });
     mappingFind = sinon.stub().resolves([
       { localEntry: 'entry-1', figshareCategory: 'cat-1', revision: 2 },
-      { localEntry: 'entry-1', figshareCategory: 'cat-2', revision: 2 }
+      { localEntry: 'entry-1', figshareCategory: 'cat-2', revision: 2 },
     ]);
-    categoryFind = sinon.stub().callsFake(async (criteria: Record<string, unknown>) =>
-      CATEGORIES.filter((category) => criteria.historical === false ? category.historical === false : true));
+    categoryFind = sinon
+      .stub()
+      .callsFake(async (criteria: Record<string, unknown>) =>
+        CATEGORIES.filter(category => (criteria.historical === false ? category.historical === false : true))
+      );
 
-    (global as any).FigshareVocabularyCrosswalk = { findOne: crosswalkFindOne };
-    (global as any).FigshareVocabularySource = { findOne: sourceFindOne };
-    (global as any).FigshareVocabularyCrosswalkMapping = { find: mappingFind };
-    (global as any).FigshareVocabularyCategory = { find: categoryFind };
-    (global as any).VocabularyEntry = { find: entryFind };
+    repositoryFixtures.FigshareVocabularyCrosswalk = { findOne: crosswalkFindOne };
+    repositoryFixtures.FigshareVocabularySource = { findOne: sourceFindOne };
+    repositoryFixtures.FigshareVocabularyCrosswalkMapping = { find: mappingFind };
+    repositoryFixtures.FigshareVocabularyCategory = { find: categoryFind };
+    repositoryFixtures.VocabularyEntry = { find: entryFind };
 
-    createdSailsGlobal = (global as any).sails == null;
-    if (createdSailsGlobal) {
-      const { createMockSails } = require('./testHelper');
-      (global as any).sails = createMockSails();
-    }
+    environment = createDomainFixture();
 
     delete require.cache[require.resolve('../../src/services/FigshareVocabularyService')];
     const { Services } = require('../../src/services/FigshareVocabularyService');
-    service = new Services.FigshareVocabularyService();
+    service = new Services.FigshareVocabularyService(figshareVocabularyInput(environment));
   });
 
   afterEach(function () {
     for (const name of MODEL_GLOBALS) {
-      const previous = savedGlobals.get(name);
+      const previous = savedFixtures.get(name);
       if (previous === undefined) {
-        delete (global as any)[name];
+        delete repositoryFixtures[name];
       } else {
-        (global as any)[name] = previous;
+        repositoryFixtures[name] = previous;
       }
     }
-    savedGlobals.clear();
+    savedFixtures.clear();
 
-    if (createdSailsGlobal) {
-      delete (global as any).sails;
-      createdSailsGlobal = false;
-    }
     sinon.restore();
   });
 

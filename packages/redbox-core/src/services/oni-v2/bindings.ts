@@ -1,9 +1,9 @@
 import * as Effect from 'effect/Effect';
-import type { OniValueBinding } from '../../configmodels/OniPublishing';
-import type { AnyRecord } from './types';
-import { validateSafeHandlebarsTemplate } from '../integration-v2/bindings';
-import { OniTemplatingLive, OniTemplatingServiceTag } from './templating';
-import { runEffectProgram } from '../integration-v2/runtime';
+import type { OniValueBinding } from '../../configmodels/OniPublishing.js';
+import type { AnyRecord } from './types.js';
+import { validateSafeHandlebarsTemplate } from '../integration-v2/bindings.js';
+import { OniTemplatingLive, OniTemplatingServiceTag } from './templating.js';
+import { runEffectProgram } from '../integration-v2/runtime.js';
 
 export function validateHandlebarsTemplate(template: string): void {
   validateSafeHandlebarsTemplate(template, 'Oni');

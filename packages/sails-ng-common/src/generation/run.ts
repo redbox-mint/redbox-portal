@@ -1,7 +1,7 @@
-import { GenerationCandidatePatch } from './candidate-patch';
-import { GenerationRuntimeInitialValue } from './form-runtime-meta';
-import { GenerationQuestion } from './question';
-import { GenerationDocument, GenerationDocumentPolicy } from './document';
+import { GenerationCandidatePatch } from './candidate-patch.js';
+import { GenerationRuntimeInitialValue } from './form-runtime-meta.js';
+import { GenerationQuestion } from './question.js';
+import { GenerationDocument, GenerationDocumentPolicy } from './document.js';
 
 export const GENERATION_RUN_STATUSES = [
   'draft',
@@ -22,11 +22,7 @@ export type GenerationRunStatus = (typeof GENERATION_RUN_STATUSES)[number];
 export const GENERATION_RUN_PHASES = ['context', 'provider', 'validation', 'population', 'saveCommit'] as const;
 export type GenerationRunPhase = (typeof GENERATION_RUN_PHASES)[number];
 
-export const GENERATION_TERMINAL_STATUSES: ReadonlyArray<GenerationRunStatus> = [
-  'committed',
-  'cancelled',
-  'expired',
-];
+export const GENERATION_TERMINAL_STATUSES: ReadonlyArray<GenerationRunStatus> = ['committed', 'cancelled', 'expired'];
 
 export interface GenerationSafeError {
   code: string;

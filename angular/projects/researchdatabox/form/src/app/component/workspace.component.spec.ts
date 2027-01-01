@@ -1,11 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { WorkspaceTypeService } from '@researchdatabox/portal-ng-common';
 import { WorkspaceTypeDefinition } from '@researchdatabox/sails-ng-common';
-import {
-  FormComponentEventBus,
-  createFormSaveFailureEvent,
-  createFormSaveSuccessEvent,
-} from '../form-state';
+import { FormComponentEventBus, createFormSaveFailureEvent, createFormSaveSuccessEvent } from '../form-state';
 import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec';
 import { WorkspaceSelectorComponent } from './workspace.component';
 
@@ -21,11 +17,9 @@ describe('WorkspaceSelectorComponent', () => {
   };
 
   beforeEach(async () => {
-    workspaceTypeService = jasmine.createSpyObj<WorkspaceTypeService>(
-      'WorkspaceTypeService',
-      ['getWorkspaceTypes'],
-      { brandingAndPortalUrl: '/default/default' }
-    );
+    workspaceTypeService = jasmine.createSpyObj<WorkspaceTypeService>('WorkspaceTypeService', ['getWorkspaceTypes'], {
+      brandingAndPortalUrl: '/default/default',
+    });
     workspaceTypeService.getWorkspaceTypes.and.resolveTo({ status: true, workspaceTypes: [] });
 
     await createTestbedModule({
@@ -48,15 +42,24 @@ describe('WorkspaceSelectorComponent', () => {
   });
 
   it('renders the selector field label as plain text', async () => {
-    const { fixture } = await createFormAndWaitForReady({
-      name: 'workspace-label',
-      componentDefinitions: [{
-        name: 'workspace',
-        component: { class: 'WorkspaceSelectorComponent', config: {
-          label: '<a href="/help">Research &amp; partners</a>', defaultSelection: [configured],
-        } },
-      }],
-    }, { editMode: true });
+    const { fixture } = await createFormAndWaitForReady(
+      {
+        name: 'workspace-label',
+        componentDefinitions: [
+          {
+            name: 'workspace',
+            component: {
+              class: 'WorkspaceSelectorComponent',
+              config: {
+                label: '<a href="/help">Research &amp; partners</a>',
+                defaultSelection: [configured],
+              },
+            },
+          },
+        ],
+      },
+      { editMode: true }
+    );
     const label = (fixture.nativeElement as HTMLElement).querySelector('label');
     expect(label?.textContent).toBe('Research & partners');
     expect(label?.querySelector('a')).toBeNull();

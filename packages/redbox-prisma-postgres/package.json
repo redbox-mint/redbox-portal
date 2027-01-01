@@ -1,0 +1,29 @@
+{
+  "name": "@researchdatabox/redbox-prisma-postgres",
+  "version": "0.0.1",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "migrations/*.sql"
+  ],
+  "scripts": {
+    "build": "npm run generate && tsc -b && node scripts/contract.cjs copy",
+    "generate": "node scripts/contract.cjs generate",
+    "check:contract": "node scripts/contract.cjs check"
+  },
+  "dependencies": {
+    "@prisma/orm-postgres": "8.0.0-rc.19"
+  },
+  "devDependencies": {
+    "@types/node": "24.12.4",
+    "@types/pg": "8.20.4",
+    "prisma": "8.0.0-rc.25",
+    "typescript": "5.9.3"
+  }
+}

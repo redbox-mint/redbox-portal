@@ -1,6 +1,6 @@
 # ReDBox MongoDB Storage Plugin
 
-This package provides the MongoDB-backed storage service, models, and config registrations for ReDBox Portal.
+This package provides the MongoDB-backed Prisma storage service and config registrations for ReDBox Portal.
 
 ## Monorepo workflow
 
@@ -16,13 +16,33 @@ This package provides the MongoDB-backed storage service, models, and config reg
 ## Runtime integration
 
 - The package builds from `src/` to `dist/`
-- The `@researchdatabox/redbox-core` loader consumes `registerRedboxModels()`, `registerRedboxServices()`, and `registerRedboxConfig()` from the built entrypoint
-- Service/model names remain `MongoStorageService`, `Record`, `DeletedRecord`, and `RecordAudit`
+- The public `/extension` entry exports `registerRedboxExtension()`. The host selects its named storage module and binds its explicit dependencies before initialization.
+- `MongoStorageService` uses the declared core storage Prisma contract; model globals and registration are removed.
 
 ## Configuration
 
-- The storage models use the Sails datastore named `redboxStorage`
-- Datastore connection details still live in the host portal’s Sails config
+- Storage uses the logical datastore named `redboxStorage`
+- Set `datastores.redboxStorage` in the host's explicit v6 configuration module; select it with `REDBOX_APPLICATION_CONFIG`.
+
+## Prisma persistence
+
+All storage operations use Prisma. Remove `persistence.groups.storage.backend`,
+`RBPORTAL_STORAGE_BACKEND` and equivalent Sails environment settings, including
+explicit `prisma` values: startup rejects obsolete selectors. Keep connection
+settings under `datastores.redboxStorage`; remove ORM adapter/migrate settings.
+See [institution migration](../../support/wiki/Persistence-Migration.md) for
+retired model registrations, mapping overrides and safe shim cleanup.
+
+Prisma owns Record/DeletedRecord, permanent recordidentity, CAS/lifecycle/source
+intents, authorization/U participation, Counter atomic allocation, attachment
+metadata/OID rebind, schemas and audits. GridFS bytes remain on the driver under
+ADR 0004, borrowing app-owned pools. Multi-step write order and partial failures
+remain; no transactions are introduced.
+
+Stop writers and run `npm run persistence:indexes -- --inspect`, review reports,
+explicitly `--ensure`, then inspect before restarting. S requires 35 scopes,
+including Counter global-name uniqueness; duplicates block preparation without
+cleanup. See [storage persistence](../../support/wiki/Staged-Storage-Persistence.md).
 
 ## Record revision migration
 
@@ -33,10 +53,10 @@ the revision plus `deleted` lifecycle state on legacy tombstones. It does not
 touch record metadata, workflow, authorization, `lastSaveDate`, or search
 documents.
 
-Run an upgrade with exactly one lifting portal instance, let migrations finish,
+Run an upgrade with exactly one initializing portal instance, let migrations finish,
 and only then start the remaining instances. The repository migration runner
 has no distributed migration lock. Back up the database first; do not use
-`REDBOX_SKIP_MIGRATIONS=true` for a strict-concurrency rollout.
+any migration-skip override; v6 has no such startup mode.
 
 ## Storage concurrency capability
 
@@ -58,7 +78,7 @@ Every existing signature keeps its optional concurrency options last for source
 compatibility. A supplied `expectedRevision` must always be honored. A
 certified no-match returns `not-applied` with a bounded
 `nonApplicationReason`; a thrown or unrecognized fact after dispatch returns
-`unknown`. Adapters must never fall back to an OID-only Waterline success path
+`unknown`. Adapters must never fall back to an OID-only success path
 after advertising strict capability.
 
 Hook-provided adapters must verify these guarantees against their real
@@ -84,45 +104,3 @@ MONGO_TEST_URL=mongodb://mongodb:27017 npm test -- --timeout 30000
 
 Without `MONGO_TEST_URL`, the Mongo integration tests are skipped. The tests
 remove only the uniquely named database they create.
-
-## Optional record query controls
-
-`getRecords()` accepts a trailing `RecordQueryOptions` object. Omitting it keeps
-existing filters, role handling, sort, offset and total-count behavior. These
-controls are available to any storage caller:
-
-- `anyOf`: up to 20 `{ field, value, match }` predicates, ORed together and ANDed
-  with all existing filters, brand and ACL restrictions. `match: 'contains'`
-  performs a literal case-insensitive substring match; `match: 'exact'` uses
-  equality. Values are limited to 1,024 characters and field paths are validated.
-- `afterOid`: an exclusive OID cursor; use `null` for the first batch. It selects
-  binary `redboxOid` ascending order, requires a zero offset and 1–100 rows,
-  excludes Mongo `_id`, and applies a five-second database-query limit.
-- `count: false`: skips counting matches; `totalItems` remains zero and does not
-  represent a calculated total. Counts remain enabled by default.
-- `authorization: 'record-view'`: resolves canonical brand role IDs and supports
-  legacy flattened ACLs consistently with `RecordsService.hasViewAccess`,
-  including edit grants that imply view. Legacy authorization stays the default.
-
-Email-template preview search uses these options on the existing storage API
-for literal title substrings or exact `redboxOid`, without consulting Solr.
-Core rechecks record-view access before visible page offsets and the single
-lookahead used for `hasMore`. Deploy the rebuilt core and storage packages
-together; custom storage adapters used for this endpoint must honor the options.
-Other record searches retain their defaults.
-
-The configured compound index `{ 'metaMetadata.brandId': 1, redboxOid: 1 }` is
-created by normal storage initialization, including `migrate: safe` deployments.
-It bounds scans to one brand and supports OID ordering. Arbitrary title
-substrings cannot use a normal title index, so broad title searches still scan
-that brand's candidates.
-
-The real-Mongo regression suite exercises core, authorization, and this adapter
-with Solr unavailable/stale, including permission-filtered pagination. After
-building core, run it using the same isolated-database convention as the other
-Mongo integration tests:
-
-```bash
-cd packages/sails-hook-redbox-storage-mongo
-MONGO_TEST_URL=mongodb://127.0.0.1:27017 npm test -- --node-option no-experimental-strip-types --timeout 30000
-```

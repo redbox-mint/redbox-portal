@@ -9,7 +9,7 @@ import {
   recordContractPointer,
   recordContractPointerFromTokens,
   recordContractPointerTokens,
-} from '../../../src';
+} from '../../../src/index.js';
 
 describe('record-contract JSON Pointer utilities', function () {
   it('matches RFC 6901 escaping and round-trips root, empty, slash, tilde, and numeric-looking keys', function () {

@@ -1,28 +1,32 @@
-import type { OniMetadataConfig } from '../../configmodels/OniPublishing';
-import { RBValidationError } from '../../model/RBValidationError';
-import type { OniAttachment } from './types';
+import type { OniMetadataConfig } from '../../configmodels/OniPublishing.js';
+import { RBValidationError } from '../../model/RBValidationError.js';
+import type { OniAttachment } from './types.js';
 
 export const CANONICAL_JSONLD_FILENAME = 'ro-crate-metadata.json';
 export const LEGACY_JSONLD_FILENAME = 'ro-crate-metadata.jsonld';
 
-function invalidPath(path: string, conflict?: string): never {
-  const message = conflict === undefined
-    ? "Invalid Oni output path '" + path + "'"
-    : "Oni output path '" + path + "' conflicts with '" + conflict + "'";
+function invalidPath(input: unknown, conflict?: string): never {
+  const path = String(input);
+  const message =
+    conflict === undefined
+      ? "Invalid Oni output path '" + path + "'"
+      : "Oni output path '" + path + "' conflicts with '" + conflict + "'";
   throw new RBValidationError({
     message,
-    displayErrors: [{
-      code: conflict === undefined ? 'oni-output-path-invalid' : 'oni-output-path-collision',
-      title: 'Invalid Oni publication output',
-      detail: message,
-      meta: { path, conflict },
-    }],
+    displayErrors: [
+      {
+        code: conflict === undefined ? 'oni-output-path-invalid' : 'oni-output-path-collision',
+        title: 'Invalid Oni publication output',
+        detail: message,
+        meta: { path, conflict },
+      },
+    ],
   });
 }
 
 function optionalPath(value: unknown): string | undefined {
   if (value == null) return undefined;
-  if (typeof value !== 'string') invalidPath(String(value));
+  if (typeof value !== 'string') invalidPath(value);
   return value.trim() || undefined;
 }
 

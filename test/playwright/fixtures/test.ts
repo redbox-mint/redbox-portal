@@ -39,9 +39,7 @@ export const test = base.extend<Fixtures>({
     },
     { auto: true },
   ],
-  adminPage: async ({ page, diagnostics, adminCsrfToken }, use) => {
-    void diagnostics;
-    void adminCsrfToken;
+  adminPage: async ({ page, diagnostics: _diagnostics, adminCsrfToken: _adminCsrfToken }, use) => {
     await assertAuthenticated(page);
     await use(page);
   },
@@ -55,27 +53,44 @@ export const test = base.extend<Fixtures>({
       await resources.cleanup();
     } catch (error) {
       await fs.mkdir('.tmp/playwright', { recursive: true });
-      await fs.writeFile('.tmp/playwright/cleanup-failed.json', JSON.stringify({ testId: testInfo.testId, resources: resources.snapshot() }, null, 2));
+      await fs.writeFile(
+        '.tmp/playwright/cleanup-failed.json',
+        JSON.stringify({ testId: testInfo.testId, resources: resources.snapshot() }, null, 2)
+      );
       throw error;
     } finally {
-      await testInfo.attach('owned-resources.json', { body: JSON.stringify(resources.snapshot(), null, 2), contentType: 'application/json' });
+      await testInfo.attach('owned-resources.json', {
+        body: JSON.stringify(resources.snapshot(), null, 2),
+        contentType: 'application/json',
+      });
     }
   },
-  stubs: [async ({ page }, use, testInfo) => {
-    if (await fs.access('.tmp/playwright/cleanup-failed.json').then(() => true, () => false))
-      throw new Error('A fixture cleanup failed. Reset the disposable Playwright stack before running another test.');
-    const stubs = new PlaywrightStubs(page.context().request);
-    await stubs.reset();
-    try {
-      await use(stubs);
-    } finally {
-      const requests = await stubs.requests();
-      await testInfo.attach('stub-requests.json', { body: JSON.stringify(requests, null, 2), contentType: 'application/json' });
+  stubs: [
+    async ({ page }, use, testInfo) => {
+      if (
+        await fs.access('.tmp/playwright/cleanup-failed.json').then(
+          () => true,
+          () => false
+        )
+      )
+        throw new Error('A fixture cleanup failed. Reset the disposable Playwright stack before running another test.');
+      const stubs = new PlaywrightStubs(page.context().request);
       await stubs.reset();
-      const unexpected = requests.filter(request => !request.matched || !request.completed);
-      if (unexpected.length) throw new Error(`Unexpected or unfinished stub requests: ${JSON.stringify(unexpected)}`);
-    }
-  }, { auto: true }],
+      try {
+        await use(stubs);
+      } finally {
+        const requests = await stubs.requests();
+        await testInfo.attach('stub-requests.json', {
+          body: JSON.stringify(requests, null, 2),
+          contentType: 'application/json',
+        });
+        await stubs.reset();
+        const unexpected = requests.filter(request => !request.matched || !request.completed);
+        if (unexpected.length) throw new Error(`Unexpected or unfinished stub requests: ${JSON.stringify(unexpected)}`);
+      }
+    },
+    { auto: true },
+  ],
   settings: async ({ page, adminCsrfToken }, use) => {
     const request = page.context().request;
     await use({

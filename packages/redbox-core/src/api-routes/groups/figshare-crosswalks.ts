@@ -1,4 +1,4 @@
-import { apiRoute } from '../route-factory';
+import { apiRoute } from '../route-factory.js';
 import {
   arrayField,
   booleanField,
@@ -8,7 +8,7 @@ import {
   objectField,
   responseField,
   stringField,
-} from '../schemas/common';
+} from '../schemas/common.js';
 
 const crosswalkSchema = objectField(
   {
@@ -106,10 +106,11 @@ export const createFigshareCrosswalkRoute = apiRoute(
       required: true,
       content: {
         'application/json': {
-          schema: objectField(
-            { name: stringField(), localVocabularyId: stringField(), sourceId: stringField() },
-            ['name', 'localVocabularyId', 'sourceId']
-          ),
+          schema: objectField({ name: stringField(), localVocabularyId: stringField(), sourceId: stringField() }, [
+            'name',
+            'localVocabularyId',
+            'sourceId',
+          ]),
         },
       },
     },

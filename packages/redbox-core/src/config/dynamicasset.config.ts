@@ -4,21 +4,21 @@
  */
 
 export interface DynamicAssetDefinition {
-    view: string;
-    type: string;
+  view: string;
+  type: string;
 }
 
 export interface DynamicAssetConfig {
-    [assetName: string]: DynamicAssetDefinition;
+  [assetName: string]: DynamicAssetDefinition;
 }
 
 export const dynamicasset: DynamicAssetConfig = {
-    apiClientConfig: {
-        view: "apiClientConfig",
-        type: "application/json"
-    },
-    dynamicScriptAsset: {
-        view: "dynamicScriptAsset",
-        type: "text/javascript",
-    },
+  apiClientConfig: {
+    view: 'apiClientConfig',
+    type: 'application/json',
+  },
+  dynamicScriptAsset: {
+    view: 'dynamicScriptAsset',
+    type: 'text/javascript',
+  },
 };

@@ -4,17 +4,28 @@ import { generationReducer } from './generation.reducer';
 import { generationInitialState } from './generation.state';
 
 const candidate: GenerationCandidatePatch = {
-  runId: 'run-1', candidateDigest: 'digest', baseTargetDigest: 'base', items: [],
+  runId: 'run-1',
+  candidateDigest: 'digest',
+  baseTargetDigest: 'base',
+  items: [],
 };
 
 describe('generationReducer', () => {
   it('configures runtime actions and auto-opens an injected session', () => {
     const action = {
-      id: 'generate', bindingKey: 'binding', kind: 'generation.launch' as const, labelKey: 'generate', order: 1,
+      id: 'generate',
+      bindingKey: 'binding',
+      kind: 'generation.launch' as const,
+      labelKey: 'generate',
+      order: 1,
     };
-    const state = generationReducer(generationInitialState, GenerationActions.configure({
-      actions: [action], session: { runId: 'run-1', bindingKey: 'binding', autoOpen: true, initialValues: [] },
-    }));
+    const state = generationReducer(
+      generationInitialState,
+      GenerationActions.configure({
+        actions: [action],
+        session: { runId: 'run-1', bindingKey: 'binding', autoOpen: true, initialValues: [] },
+      })
+    );
 
     expect(state.actions).toEqual([action]);
     expect(state.panelOpen).toBeTrue();

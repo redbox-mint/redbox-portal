@@ -1,7 +1,8 @@
 /** WOFF2 container inspection plus isolated, deadline-bounded genuine decoding. */
 import zlib from 'zlib';
 import { Worker } from 'node:worker_threads';
-import type { BrandingTypefaceInspection } from '../model/BrandingTypeface';
+import { coreModuleUrl, requireFromCore } from '../utilities/modulePaths.mjs';
+import type { BrandingTypefaceInspection } from '../model/BrandingTypeface.js';
 
 export const WOFF2_SIGNATURE = 0x774f4632;
 const WOFF2_HEADER_SIZE = 48;
@@ -338,71 +339,11 @@ export async function inspectWoff2Buffer(input: Buffer): Promise<Woff2InspectRes
   let shutdown: (() => Promise<number>) | undefined;
   try {
     const embedded = await new Promise<BrandingTypefaceInspection>((resolve, reject) => {
-      const worker = new Worker(
-        `
-        const { parentPort, workerData } = require('node:worker_threads');
-        // The pinned Emscripten decoder grows its exported memory through this
-        // JS method. Bound linear memory separately from the worker's V8 heap.
-        const grow = WebAssembly.Memory.prototype.grow;
-        WebAssembly.Memory.prototype.grow = function(pages) {
-          if (this.buffer.byteLength + pages * 65536 > 64 * 1024 * 1024) throw new RangeError('Decoder memory budget');
-          return grow.call(this, pages);
-        };
-        require(workerData.decoder)(workerData.bytes).then(raw => {
-          const font = Buffer.from(raw);
-          if (font.length < 12) throw new Error('Missing sfnt header');
-          const count = font.readUInt16BE(4);
-          if (!count || 12 + count * 16 > font.length) throw new Error('Invalid sfnt directory');
-          const tables = new Map();
-          for (let i = 0; i < count; i++) {
-            const entry = 12 + i * 16;
-            const tag = font.toString('ascii', entry, entry + 4);
-            const offset = font.readUInt32BE(entry + 8), length = font.readUInt32BE(entry + 12);
-            if (tables.has(tag) || offset < 12 + count * 16 || offset + length > font.length) throw new Error('Invalid sfnt table');
-            tables.set(tag, font.subarray(offset, offset + length));
-          }
-          for (const [tag, minimum] of [['head',54], ['hhea',36], ['maxp',6], ['hmtx',4], ['cmap',4], ['name',6], ['OS/2',78], ['post',32]]) {
-            if (!tables.has(tag) || tables.get(tag).length < minimum) throw new Error('Missing or truncated ' + tag);
-          }
-          if (tables.get('head').readUInt32BE(12) !== 0x5f0f3cf5) throw new Error('Invalid head magic');
-          if (!tables.has('glyf') && !tables.has('CFF ') && !tables.has('CFF2')) throw new Error('Missing outlines');
-          const inspection = {};
-          const os2 = tables.get('OS/2'), head = tables.get('head');
-          const weight = os2.readUInt16BE(4);
-          if (weight >= 1 && weight <= 1000) inspection.embeddedWeight = weight;
-          const selection = os2.readUInt16BE(62);
-          inspection.embeddedStyle = (selection & 1) || (selection & 512) || (head.readUInt16BE(44) & 2) ? 'italic' : 'normal';
-          const names = tables.get('name');
-          const storage = names.readUInt16BE(4);
-          const choices = new Map();
-          // Advisory extraction: cap record scanning and each decoded string.
-          for (let i = 0; i < Math.min(names.readUInt16BE(2), 512); i++) {
-            const at = 6 + i * 12;
-            if (at + 12 > names.length) break;
-            const platform = names.readUInt16BE(at), encoding = names.readUInt16BE(at + 2), language = names.readUInt16BE(at + 4);
-            const id = names.readUInt16BE(at + 6), length = names.readUInt16BE(at + 8);
-            const offset = storage + names.readUInt16BE(at + 10);
-            if (![1,2,16,17].includes(id) || ![0,3].includes(platform) || offset + length > names.length) continue;
-            if (platform === 3 && ![0,1,10].includes(encoding)) continue;
-            const bytes = names.subarray(offset, offset + Math.min(length, 512));
-            let value = '';
-            for (let j = 0; j + 1 < bytes.length; j += 2) value += String.fromCharCode(bytes.readUInt16BE(j));
-            value = value.replace(/[\\x00-\\x1f\\x7f]/g, '').trim().slice(0, 256);
-            const field = id === 1 || id === 16 ? 'family' : 'subfamily';
-            const score = (id >= 16 ? 4 : 0) + (language === 0x409 ? 2 : 0) + (platform === 3 ? 1 : 0);
-            if (value && (!choices.has(field) || score > choices.get(field).score)) choices.set(field, { value, score });
-          }
-          for (const [field, choice] of choices) inspection[field] = choice.value;
-          parentPort.postMessage(inspection);
-        }).catch(() => parentPort.postMessage(false));
-      `,
-        {
-          eval: true,
-          execArgv: [],
-          workerData: { decoder: require.resolve('wawoff2/decompress'), bytes: input },
-          resourceLimits: { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 2 },
-        }
-      );
+      const worker = new Worker(new URL('services/brandingWoff2Worker.mjs', coreModuleUrl), {
+        execArgv: [],
+        workerData: { decoder: requireFromCore.resolve('wawoff2/decompress'), bytes: input },
+        resourceLimits: { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 2 },
+      });
       shutdown = () => worker.terminate();
       const fail = () =>
         reject(new Woff2InspectError('DECODE_FAILED', 'Invalid font data or decoder resource budget exceeded'));

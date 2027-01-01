@@ -25,7 +25,7 @@ export interface RecordBaseUrlConfig {
 }
 
 export interface RecordAPIEndpoint {
-  method: 'get' | 'post' | 'put' | 'patch' | 'delete';
+  method: 'get' | 'post' | 'put' | 'patch' | 'delete' | 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   url: string;
   readTimeout?: number;
 }
@@ -39,19 +39,13 @@ export interface RecordContextVariableConfig {
 }
 
 export interface RecordExportConfig {
+  background?: {
+    diskName?: string;
+    retentionHours?: number;
+    maxRunMinutes?: number;
+    maxQueueMinutes?: number;
+  };
   maxRecords: number;
-  background?: RecordExportBackgroundConfig;
-}
-
-export interface RecordExportBackgroundConfig {
-  /** Name of a private disk from storage.disks. */
-  diskName?: string;
-  /** Download availability, measured from successful completion. */
-  retentionHours?: number;
-  /** Maximum time spent preparing a CSV after a worker claims it. */
-  maxRunMinutes?: number;
-  /** Maximum acknowledged queue wait before failing a request, independently of worker execution. */
-  maxQueueMinutes?: number;
 }
 
 export interface RecordTransferConfig {
@@ -67,8 +61,8 @@ export interface RecordAttachmentsConfig {
   path: string;
   /**
    * Maximum body bytes per TUS PATCH or creation-with-upload request, across all
-   * internal storage parts (buffered at up to 8 MiB each). Defaults to
-   * record.maxUploadSize. Must be a positive safe integer.
+   * internal storage parts (buffered at up to 8 MiB each). The HTTP default
+   * is 32 MiB. Must be a positive safe integer. The total upload limit also applies.
    */
   maxChunkSize?: number;
   store?: 'file' | 's3';
@@ -92,10 +86,11 @@ export interface RecordAttachmentsConfig {
 export interface RecordFormConfig {
   htmlSanitizationMode: 'sanitize' | 'reject';
   returnMetadataOnSave: boolean;
+  /** Maximum SVG source bytes accepted by the DOM sanitizer. */
+  svgMaxBytes?: number;
 }
 
 export interface RecordConfig {
-  /** Time zone used when converting timestamps to calendar dates. */
   calendarTimeZone?: string;
   auditing: RecordAuditingConfig;
   baseUrl: RecordBaseUrlConfig;
@@ -193,13 +188,8 @@ export const record: RecordConfig = {
     },
   },
   export: {
+    background: { diskName: 'exports', retentionHours: 24, maxRunMinutes: 60, maxQueueMinutes: 1440 },
     maxRecords: 20,
-    background: {
-      diskName: 'exports',
-      retentionHours: 24,
-      maxRunMinutes: 60,
-      maxQueueMinutes: 24 * 60,
-    },
   },
   transfer: {
     maxRecordsPerPage: 1000000,

@@ -32,7 +32,7 @@ export class ConfirmationDialogService {
       visible: true,
     });
 
-    return new Promise<boolean>((resolve) => {
+    return new Promise<boolean>(resolve => {
       this.resolver = resolve;
     });
   }

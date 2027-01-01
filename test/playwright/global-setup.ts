@@ -29,17 +29,33 @@ async function globalSetup(config: FullConfig): Promise<void> {
   // preflight; fixtures acquire a fresh CSRF/session pair when needed.
   const require = createRequire(__filename);
   const metadataPath = '.tmp/playwright/logs/run-metadata.json';
-  const prepared = await fs.readFile(metadataPath, 'utf8').then(JSON.parse).catch(() => ({}));
+  const prepared = await fs
+    .readFile(metadataPath, 'utf8')
+    .then(JSON.parse)
+    .catch(() => ({}));
   const runId = process.env.PLAYWRIGHT_RUN_ID ?? `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
   process.env.PLAYWRIGHT_RUN_ID = runId;
-  await fs.writeFile(metadataPath, JSON.stringify({
-    ...prepared, runId, browserStartedAt: new Date().toISOString(), baseURL,
-    runnerNodeVersion: process.version,
-    angularVersion: JSON.parse(await fs.readFile('angular/package.json', 'utf8')).dependencies['@angular/core'],
-    playwrightVersion: require('@playwright/test/package.json').version,
-    browser: config.projects[0].use.browserName, locale: config.projects[0].use.locale,
-    timezoneId: config.projects[0].use.timezoneId, workers: config.workers, retries: config.projects[0].retries,
-  }, null, 2));
+  await fs.writeFile(
+    metadataPath,
+    JSON.stringify(
+      {
+        ...prepared,
+        runId,
+        browserStartedAt: new Date().toISOString(),
+        baseURL,
+        runnerNodeVersion: process.version,
+        angularVersion: JSON.parse(await fs.readFile('angular/package.json', 'utf8')).dependencies['@angular/core'],
+        playwrightVersion: require('@playwright/test/package.json').version,
+        browser: config.projects[0].use.browserName,
+        locale: config.projects[0].use.locale,
+        timezoneId: config.projects[0].use.timezoneId,
+        workers: config.workers,
+        retries: config.projects[0].retries,
+      },
+      null,
+      2
+    )
+  );
 }
 
 export default globalSetup;

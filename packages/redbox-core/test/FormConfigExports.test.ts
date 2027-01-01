@@ -1,16 +1,17 @@
 import { buildKeyString, handlebarsTemplate, type DynamicScriptResponse } from '@researchdatabox/sails-ng-common';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { render } from 'ejs';
+import { sourcePath } from './support/source-paths.js';
+import ejs from 'ejs';
 import * as sinon from 'sinon';
-import { createSinonStubLogger } from './logger.test';
-import { ConstructFormConfigVisitor } from '../src/visitor/construct.visitor';
-import { TemplateFormConfigVisitor } from '../src/visitor/template.visitor';
-import { Services as TemplateServices } from '../src/services/TemplateService';
-import generatedViewOnly from '../src/form-config/generated-view-only';
+import { createSinonStubLogger } from './logger.test.js';
+import { ConstructFormConfigVisitor } from '../src/visitor/construct.visitor.js';
+import { TemplateFormConfigVisitor } from '../src/visitor/template.visitor.js';
+import { Services as TemplateServices } from '../src/pages/Templates.js';
+import generatedViewOnly from '../src/form-config/generated-view-only.js';
+import { reusableFormDefinitions } from '../src/config/reusableFormDefinitions.config.js';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
-import { FormConfigExports, reusableFormDefinitions } from '../src';
+import { FormConfigExports } from '../src/index.js';
 
 describe('FormConfigExports', function () {
   it('should expose default form config', function () {
@@ -35,12 +36,12 @@ describe('Generated related-record heading', () => {
       );
       const key = ['componentDefinitions', headingIndex, 'component', 'config', 'template'];
       expect(inputs.some(input => buildKeyString(input.key) === buildKeyString(key))).to.equal(true);
-      const service = new TemplateServices.Template();
+      const service = new TemplateServices.Template(logger);
       const entries = service
         .buildClientMapping(inputs)
         .map(entry => ({ key: buildKeyString(entry.key), value: entry.value }));
-      const template = await readFile(resolve(__dirname, '../../../views/dynamicScriptAsset.ejs'), 'utf8');
-      const source = render(template, { entries });
+      const template = await readFile(sourcePath(import.meta.dirname, '../../../views/dynamicScriptAsset.ejs'), 'utf8');
+      const source = ejs.render(template, { entries });
       const module: DynamicScriptResponse = await import(
         `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
       );

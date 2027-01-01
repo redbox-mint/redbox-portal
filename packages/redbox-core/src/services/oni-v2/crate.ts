@@ -9,19 +9,19 @@ import type {
   OniCrateBuildResult,
   OniRecordModel,
   OniUserModel,
-} from './types';
-import type { OniPublishingConfigData } from '../../configmodels/OniPublishing';
-import { resolveBrandId } from './config';
-import { isHttpUrl } from './links';
-import { planOniOutputs, validateOutputPath } from './outputPaths';
-import { RBValidationError } from '../../model/RBValidationError';
+} from './types.js';
+import type { OniPublishingConfigData } from '../../configmodels/OniPublishing.js';
+import { resolveBrandId } from '../../integrations/oni/config.js';
+import { isHttpUrl } from './links.js';
+import { planOniOutputs, validateOutputPath } from './outputPaths.js';
+import { RBValidationError } from '../../model/RBValidationError.js';
 import {
   applyDatasetLink,
   buildMappingContext,
   mapDatasetFields,
   mapGraphEntities,
   validateMappedDataset,
-} from './mapping';
+} from './mapping.js';
 
 type WktParserHelperModule = {
   default?: WktParserHelperApi;
@@ -108,12 +108,7 @@ function sanitizePathSegment(value: string): string {
 
 function validateAttachmentFileId(fileId: string): string {
   const trimmed = fileId.trim();
-  if (
-    trimmed === '' ||
-    trimmed === '.' ||
-    trimmed === '..' ||
-    /[/\\\p{Cc}]/u.test(fileId)
-  ) {
+  if (trimmed === '' || trimmed === '.' || trimmed === '..' || /[/\\\p{Cc}]/u.test(fileId)) {
     const message = `Invalid Oni attachment file ID '${fileId}'`;
     throw new RBValidationError({
       message,

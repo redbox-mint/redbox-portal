@@ -1,4 +1,4 @@
-import type { DashboardFilterField } from './dashboardtype.config';
+import type { DashboardFilterField } from './dashboardtype.config.js';
 
 export interface AdminDashboardAction {
   labelKey: string;
@@ -52,13 +52,19 @@ export const adminDashboard: AdminDashboardConfig = {
     descriptionKey: 'admin-parties-description',
     addAction: { labelKey: 'admin-parties-add', path: '/record/party/edit?returnTo=parties' },
     importAction: {
-      labelKey: 'admin-parties-import-title', path: '/admin/parties?import=csv',
-      component: 'party-csv-import', backLabelKey: 'admin-parties-back', backPath: '/admin/parties',
+      labelKey: 'admin-parties-import-title',
+      path: '/admin/parties?import=csv',
+      component: 'party-csv-import',
+      backLabelKey: 'admin-parties-back',
+      backPath: '/admin/parties',
     },
     presentation: {
-      recordsKey: 'admin-parties-records', countItem: 'party',
+      recordsKey: 'admin-parties-records',
+      countItem: 'party',
       searchPlaceholderKey: 'admin-parties-search-placeholder',
-      emptyTitleKey: 'admin-parties-empty-title', emptyHelpKey: 'admin-parties-empty-help', emptyIcon: 'fa-users',
+      emptyTitleKey: 'admin-parties-empty-title',
+      emptyHelpKey: 'admin-parties-empty-help',
+      emptyIcon: 'fa-users',
       recordLinkColumn: 'metadata.fullName',
       textFilters: [
         { name: 'admin-parties-all-fields', path: 'metadata.fullName,metadata.email', mode: 'any' },

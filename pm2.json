@@ -1,19 +1,19 @@
 {
-  "apps" : [
-      {
-        "name": "redboxportal",
-        "script": "./app.js",
-        "watch": false,
-        "env": {
-          "NODE_ENV": "development"
-        },
-        "env_test": {
-          "NODE_ENV": "test",
-          "sails_ng2__force_bundle": 1
-        },
-        "env_production": {
-          "NODE_ENV": "production"
-        }
+  "apps": [
+    {
+      "name": "redboxportal",
+      "script": "./app.mjs",
+      "watch": false,
+      "kill_timeout": 45000,
+      "env": {
+        "NODE_ENV": "development"
+      },
+      "env_test": {
+        "NODE_ENV": "test"
+      },
+      "env_production": {
+        "NODE_ENV": "production"
       }
+    }
   ]
 }

@@ -1,3 +1,4 @@
+import { loadHandlebarsFixture } from '../../test/handlebars-fixture.spec';
 import HttpApi from 'i18next-http-backend';
 import { createInstance } from 'i18next';
 import { handlebarsInstance, handlebarsPrecompile, handlebarsTemplate } from '@researchdatabox/sails-ng-common';
@@ -5,9 +6,10 @@ import { handlebarsInstance, handlebarsPrecompile, handlebarsTemplate } from '@r
 describe('Shared browser dependency security', () => {
   it('precompiles hostile script text without creating an inline script boundary', () => {
     const input = 'safe</script><script>window.injected=true</script><script>';
-    const source = String(handlebarsPrecompile(input));
+    const source = handlebarsPrecompile(input);
+    if (typeof source !== 'string') throw new Error('Expected precompiled Handlebars source');
     expect(source).not.toMatch(/<\/script/i);
-    const specification = new Function(`return (${source})`)();
+    const specification = loadHandlebarsFixture(source);
     expect(handlebarsTemplate(specification)({})).toBe(input);
   });
 
@@ -15,7 +17,7 @@ describe('Shared browser dependency security', () => {
     const handlebars = handlebarsInstance();
     const ast = handlebars.parse('{{#if ok}}yes{{/if}}');
     Object.defineProperty(Reflect.get(ast.body[0], 'program'), 'blockParams', {
-      value: { length: '(window.__redboxDependencyInjected = true)' }
+      value: { length: '(window.__redboxDependencyInjected = true)' },
     });
     expect(() => handlebars.precompile(ast)).toThrow();
     expect(() => handlebars.compile(ast)({ ok: true })).toThrow();
@@ -29,7 +31,7 @@ describe('Shared browser dependency security', () => {
       request: (_options, url, _payload, callback) => {
         urls.push(String(url));
         callback(null, { status: 200, data: '{"title":"Record"}' });
-      }
+      },
     });
     const i18n = createInstance();
     await i18n.use(backend).init({ lng: 'en', fallbackLng: false, ns: ['translation'] });
@@ -47,9 +49,11 @@ describe('Shared browser dependency security', () => {
       request: (_options, url, _payload, callback) => {
         urls.push(String(url));
         callback(null, { status: 200, data: '{}' });
-      }
+      },
     });
-    await createInstance().use(backend).init({ lng: 'en', fallbackLng: false, ns: ['translation'] });
+    await createInstance()
+      .use(backend)
+      .init({ lng: 'en', fallbackLng: false, ns: ['translation'] });
     const error = await new Promise(resolve => backend.read('en&admin=true', 'translation', resolve));
     expect(error).toBeTruthy();
     expect(urls.length).toBe(1);

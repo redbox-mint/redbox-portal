@@ -1,7 +1,7 @@
 meta {
   name: AI Generation 1 - Reject invalid launch
   type: http
-  seq: 60
+  seq: 62
 }
 
 post {
@@ -26,6 +26,7 @@ body:json {
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
+  await bruHelper.csrf({bru, req});
 }
 
 tests {

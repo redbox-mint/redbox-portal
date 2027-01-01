@@ -33,7 +33,7 @@ import {
 import { FormValidationGroupsChangeInitial } from './form-state';
 import { VocabTreeService } from './service/vocab-tree.service';
 import { setUpDynamicAssets } from './helpers.spec';
-import { FormControl } from '@angular/forms';
+import { FormControl, FormGroup } from '@angular/forms';
 import { parseFormLoadConcurrency } from './form-concurrency-state';
 
 describe('The FormService', () => {
@@ -100,9 +100,9 @@ describe('The FormService', () => {
 
   it('forwards only a valid generation run identifier to the form request', async () => {
     const promise = (service as any).getFormConfig('', 'rdmp', true, null, {
-      generationRunId: 'run_12345678'
+      generationRunId: 'run_12345678',
     });
-    const request = httpTesting.expectOne((req) => req.url.includes('/record/form/rdmp'));
+    const request = httpTesting.expectOne(req => req.url.includes('/record/form/rdmp'));
     expect(request.request.url).toContain('generationRunId=run_12345678');
     expect(request.request.url).not.toContain('unrelated');
     request.flush({ data: { type: 'rdmp', componentDefinitions: [] }, meta: {} });
@@ -111,9 +111,9 @@ describe('The FormService', () => {
 
   it('omits invalid generation context without changing the ordinary form URL shape', async () => {
     const promise = (service as any).getFormConfig('', 'rdmp', false, null, {
-      generationRunId: '../unsafe?secret=true'
+      generationRunId: '../unsafe?secret=true',
     });
-    const request = httpTesting.expectOne((req) => req.url.includes('/record/form/rdmp'));
+    const request = httpTesting.expectOne(req => req.url.includes('/record/form/rdmp'));
     expect(request.request.url).not.toContain('generationRunId');
     expect(request.request.url).toContain('edit=false');
     request.flush({ data: { type: 'rdmp', componentDefinitions: [] }, meta: {} });
@@ -146,6 +146,97 @@ describe('The FormService', () => {
     expect(entries.length).toBe(2);
     expect(entries[0].componentClass?.name).toBe('AccordionComponent');
     expect(entries[1].componentClass?.name).toBe('AccordionPanelComponent');
+  });
+
+  it('rebinds conditional Required to stored source controls across changes, groups and rebuilds', async () => {
+    const componentDefinitions = [
+      {
+        name: 'material.code',
+        component: { class: 'CheckboxInputComponent' },
+        model: { class: 'CheckboxInputModel' },
+      },
+      {
+        name: 'details',
+        component: { class: 'SimpleInputComponent' },
+        model: {
+          class: 'SimpleInputModel',
+          config: {
+            validators: [
+              {
+                class: 'required',
+                groups: { include: ['submit'] },
+                requiredWhen: {
+                  sourcePath: ['material.code'],
+                  operator: 'includes',
+                  valueKind: 'code-list',
+                  value: 'other',
+                },
+              },
+            ],
+          },
+        },
+      },
+    ] as FormConfigFrame['componentDefinitions'];
+    const availableGroups: FormValidationGroups = {
+      submit: { description: 'Submission', initialMembership: 'none' },
+      none: { description: 'None', initialMembership: 'none' },
+    };
+    let groups = ['submit'];
+    const build = async (initial: string[]) => {
+      const lineage = service.buildLineagePaths({
+        formConfig: ['componentDefinitions'],
+        dataModel: [],
+        angularComponents: [],
+        layout: [],
+      });
+      const form: FormConfigFrame = {
+        name: 'conditions',
+        componentDefinitions,
+        validationGroups: availableGroups,
+        enabledValidationGroups: groups,
+      };
+      const { components } = await service.createFormComponentsMap(form, lineage);
+      const [source, target] = components;
+      const sourceControl = source.model!.formControl!;
+      const targetControl = target.model!.formControl!;
+      sourceControl.setValue(initial);
+      const formGroup = new FormGroup({ 'material.code': sourceControl, details: targetControl });
+      const changed = jasmine.createSpy('conditional change');
+      const binding = (await service.bindRequiredConditions(
+        formGroup,
+        components,
+        () => groups,
+        availableGroups,
+        changed
+      ))!;
+      return { sourceControl, target, targetControl, binding, changed };
+    };
+    const first = await build([]);
+    expect(first.target.model!.blockingValidators()?.length).toBe(0);
+    expect(first.targetControl.hasError('required')).toBeFalse();
+    first.sourceControl.setValue(['other']);
+    await waitForAsyncValidation();
+    expect(first.target.model!.blockingValidators()?.length).toBe(1);
+    expect(first.targetControl.invalid).toBeTrue();
+    first.sourceControl.setValue([]);
+    await waitForAsyncValidation();
+    expect(first.targetControl.valid).toBeTrue();
+    first.sourceControl.disable();
+    await waitForAsyncValidation();
+    expect(first.targetControl.invalid).toBeTrue();
+    groups = ['none'];
+    service.updateValidators(first.target, groups, availableGroups);
+    expect(first.target.model!.blockingValidators()?.length).toBe(0);
+    first.binding.unsubscribe();
+    first.changed.calls.reset();
+    first.sourceControl.enable();
+    await waitForAsyncValidation();
+    expect(first.changed).not.toHaveBeenCalled();
+
+    groups = ['submit'];
+    const rebuilt = await build(['other']);
+    expect(rebuilt.target.model!.blockingValidators()?.length).toBe(1);
+    rebuilt.binding.unsubscribe();
   });
 
   describe('JSONata helpers', () => {
@@ -370,6 +461,20 @@ describe('The FormService', () => {
   describe('getDynamicImportFormCompiledItems', () => {
     beforeEach(() => {
       (service as any).brandingAndPortalUrl = 'http://localhost/default/rdmp';
+    });
+
+    it('loads compiled items from the same draft snapshot in both form modes', async () => {
+      const utilityService = TestBed.inject(UtilityService);
+      const load = spyOn(utilityService, 'getDynamicImport').and.resolveTo({ evaluate: () => '' });
+      service.setDraftPreviewToken('snapshot');
+      await service.getDynamicImportFormCompiledItems('rdmp', undefined, 'edit');
+      await service.getDynamicImportFormCompiledItems('rdmp', undefined, 'view');
+      expect(load.calls.allArgs()).toEqual(
+        Array(2).fill([
+          'http://localhost/default/rdmp',
+          ['admin', 'form-config', 'draft-preview', 'snapshot', 'compiled'],
+        ])
+      );
     });
 
     it('should use the provided recordType when building the dynamic asset path', async () => {

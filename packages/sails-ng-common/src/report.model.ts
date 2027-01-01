@@ -1,6 +1,6 @@
-import { RecordPageDto, RecordPropViewMetaDto } from './record.model';
-import type { FieldDescription, EditorDiagnostic } from './schema-assist.model';
-import type { NamedQueryDescription } from './named-query-assist.model';
+import { RecordPageDto, RecordPropViewMetaDto } from './record.model.js';
+import type { FieldDescription, EditorDiagnostic } from './schema-assist.model.js';
+import type { NamedQueryDescription } from './named-query-assist.model.js';
 
 export interface ReportFilterDto {
   type: string;

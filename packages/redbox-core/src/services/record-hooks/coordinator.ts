@@ -1,13 +1,13 @@
 import { isRecordRevision } from '@researchdatabox/sails-ng-common';
 import * as Effect from 'effect/Effect';
-import { cloneDeep, get } from 'lodash';
+import lodash from 'lodash';
 import {
   createPhaseContext,
   dispatchDetachedActionPlan,
   runSequentialActionPlan,
-} from '../../action-execution/executor';
-import { legacyHookToEffect } from '../../action-execution/legacy-result';
-import { resolveActionId, validateActionExecutionPolicy } from '../../action-execution/policy';
+} from '../../action-execution/executor.js';
+import { legacyHookToEffect } from '../../action-execution/legacy-result.js';
+import { resolveActionId, validateActionExecutionPolicy } from '../../action-execution/policy.js';
 import type {
   ActionExecutionAction,
   ActionExecutionContext,
@@ -16,8 +16,8 @@ import type {
   ActionExecutionOperation,
   ActionExecutionPhase,
   ActionExecutionReport,
-} from '../../action-execution/types';
-import type { RecordHookDefinition } from '../../config/recordtype.config';
+} from '../../action-execution/types.js';
+import type { RecordHookDefinition } from '../../config/recordtype.config.js';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -75,12 +75,12 @@ function invalidConfiguration(mode: string, phase: string): never {
 }
 
 function hookOptions(hook: unknown): AnyRecord {
-  const options = get(hook, 'options') as unknown;
+  const options = lodash.get(hook, 'options') as unknown;
   return options && typeof options === 'object' && !Array.isArray(options) ? (options as AnyRecord) : {};
 }
 
 function configuredDefinitions(recordType: unknown, mode: string, phase: string): RecordHookDefinition[] {
-  const configured = get(recordType, `hooks.${mode}.${phase}`) as unknown;
+  const configured = lodash.get(recordType, `hooks.${mode}.${phase}`) as unknown;
   if (configured === undefined) {
     return [];
   }
@@ -101,16 +101,34 @@ function parseHookDefinition(
   if (!hook || typeof hook !== 'object' || Array.isArray(hook)) {
     invalidConfiguration(mode, phase);
   }
-  const expression = String(get(hook, 'function') ?? '').trim();
+  const expression = String(lodash.get(hook, 'function') ?? '').trim();
   if (!expression) {
     invalidConfiguration(mode, phase);
   }
-  const actionId = resolveActionId(get(hook, 'id'), mode, phase, index, expression);
+  const actionId = resolveActionId(lodash.get(hook, 'id'), mode, phase, index, expression);
   if (seenIds.has(actionId)) {
     throw new RecordHookConfigurationError(`Duplicate ${phase} hook id '${actionId}' for ${mode}.`);
   }
   validateActionExecutionPolicy(hook.execution);
   resolveHook(hook, mode, phase);
+  // Validate explicit nested declarations before invoking any parent operation
+  // (notably sending email or enqueueing a trigger).
+  for (const key of ['hooks', 'onNotifySuccess'] as const) {
+    const nested = hook.options?.[key];
+    if (nested === undefined) continue;
+    if (!Array.isArray(nested)) invalidConfiguration(mode, phase);
+    const nestedIds = new Set<string>();
+    nested.forEach((child, childIndex) => parseHookDefinition(child, mode, phase, childIndex, nestedIds, resolveHook));
+  }
+  if (hook.options?.triggerConfiguration !== undefined)
+    parseHookDefinition(
+      hook.options.triggerConfiguration as RecordHookDefinition,
+      mode,
+      phase,
+      0,
+      new Set(),
+      resolveHook
+    );
   seenIds.add(actionId);
   return { hook, actionId, index };
 }
@@ -214,7 +232,13 @@ export class RecordHookCoordinator {
       index,
       policy: hook.execution,
       cooperativeCancellation: () => cancellation.value,
-      invoke: () => legacyHookToEffect(() => invoke(hook, index), cancellation),
+      invoke: () =>
+        legacyHookToEffect(() => invoke(hook, index), cancellation, {
+          runWork: this.dependencies.runLegacyWork
+            ? operation => this.dependencies.runLegacyWork!(operation)
+            : undefined,
+          retain: work => this.dependencies.supervisor?.track?.(work),
+        }),
     };
   }
 
@@ -229,17 +253,18 @@ export class RecordHookCoordinator {
     recordType: unknown,
     mode: string,
     invoke: (hook: RecordHookDefinition, index: number) => unknown,
-    include: (hook: RecordHookDefinition) => boolean = () => true
+    include: (hook: RecordHookDefinition) => boolean = () => true,
+    recovering = false
   ): ActionExecutionAction[] {
-    const configured = get(recordType, `hooks.${mode}.post`) as unknown;
+    const configured = lodash.get(recordType, `hooks.${mode}.post`) as unknown;
     if (!Array.isArray(configured)) {
       return [];
     }
     const seenIds = new Set<string>();
     const actions: ActionExecutionAction[] = [];
     configured.forEach((hook, index) => {
-      if (!include(hook)) return;
       try {
+        if (!include(hook)) return;
         const parsed = parseHookDefinition(
           hook as RecordHookDefinition,
           mode,
@@ -249,7 +274,9 @@ export class RecordHookCoordinator {
           this.options.resolveHook
         );
         actions.push(this.action(parsed.hook, parsed.actionId, mode, 'post', parsed.index, invoke));
-      } catch (_error) {
+      } catch (error) {
+        // A missing operation must not acknowledge a durable intent during startup or deployment.
+        if (recovering) throw error;
         const fields: Record<string, unknown> = {
           execution_id: this.options.operation.executionId,
           hook_mode: mode,
@@ -317,7 +344,7 @@ export class RecordHookCoordinator {
       const fn = this.options.resolveHook(hook, mode, 'postSync');
       let hookInput = hookInputs.get(index);
       if (hookInput === undefined) {
-        hookInput = cloneDeep(response) as AnyRecord;
+        hookInput = lodash.cloneDeep(response) as AnyRecord;
         hookInputs.set(index, hookInput);
       }
       return fn(oid, currentRecord, hookOptions(hook), user, hookInput);
@@ -338,12 +365,12 @@ export class RecordHookCoordinator {
           (committedRevision === undefined || currentRecord.revision > committedRevision)
         ) {
           committedRevision = currentRecord.revision;
-          committedRecord = cloneDeep(currentRecord);
+          committedRecord = lodash.cloneDeep(currentRecord);
         } else if (committedRecord) {
           // Match the save boundary's top-level replacement semantics without
           // changing currentRecord or the input passed to the next hook.
           for (const [key, value] of Object.entries(currentRecord)) {
-            committedRecord[key] = cloneDeep(value);
+            committedRecord[key] = lodash.cloneDeep(value);
           }
         }
         if (committedRecord) committedRecord.revision = committedRevision;
@@ -367,11 +394,26 @@ export class RecordHookCoordinator {
   }
 
   async recoverSavedRevisionPost(
-    oid: string, record: AnyRecord, recordType: unknown, mode: string, user: unknown, revision: number
+    oid: string,
+    record: AnyRecord,
+    recordType: unknown,
+    mode: string,
+    user: unknown,
+    revision: number
   ): Promise<void> {
-    const actions = this.detachedActions(recordType, mode, hook =>
-      this.options.resolveHook(hook, mode, 'post')(oid, this.normalizeRecord(record), hookOptions(hook), user, revision),
-      hook => hookOptions(hook).includeSavedRevision === true
+    const actions = this.detachedActions(
+      recordType,
+      mode,
+      hook =>
+        this.options.resolveHook(hook, mode, 'post')(
+          oid,
+          this.normalizeRecord(record),
+          hookOptions(hook),
+          user,
+          revision
+        ),
+      hook => hookOptions(hook).includeSavedRevision === true,
+      true
     );
     const outcome = await Effect.runPromise(
       runSequentialActionPlan(actions, this.phaseContext(mode, 'post'), this.dependencies, () => {})
@@ -391,13 +433,18 @@ export class RecordHookCoordinator {
     excludeSavedRevisionHooks = false
   ): RecordHookDispatchResult {
     const normalizedRecord = this.normalizeRecord(record);
-    const actions = this.detachedActions(recordType, mode, hook => {
-      const fn = this.options.resolveHook(hook, mode, 'post');
-      const options = hookOptions(hook);
-      return get(options, 'includeSavedRevision') === true
-        ? fn(oid, normalizedRecord, options, user, savedRevision)
-        : fn(oid, normalizedRecord, options, user);
-    }, hook => !excludeSavedRevisionHooks || hookOptions(hook).includeSavedRevision !== true);
+    const actions = this.detachedActions(
+      recordType,
+      mode,
+      hook => {
+        const fn = this.options.resolveHook(hook, mode, 'post');
+        const options = hookOptions(hook);
+        return lodash.get(options, 'includeSavedRevision') === true
+          ? fn(oid, normalizedRecord, options, user, savedRevision)
+          : fn(oid, normalizedRecord, options, user);
+      },
+      hook => !excludeSavedRevisionHooks || hookOptions(hook).includeSavedRevision !== true
+    );
     const context = this.phaseContext(mode, 'post');
     const operation = this.options.operation;
     operation.detachedPending = (operation.detachedPending ?? 0) + actions.length;

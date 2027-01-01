@@ -41,21 +41,27 @@ describe('FormServerSyncService', () => {
       );
 
       expect(contributor.getRawValue()).toEqual({
-        name: serverName, email: 'researcher@example.test', orcid: null, ID: null,
+        name: serverName,
+        email: 'researcher@example.test',
+        orcid: null,
+        ID: null,
       });
       expect(form.pristine).toBeTrue();
-      expect(result).toEqual(serverName === 'Researcher'
-        ? { patched: [], skipped: [{ name: 'contributor', reason: 'unchanged' }] }
-        : { patched: ['contributor'], skipped: [] });
+      expect(result).toEqual(
+        serverName === 'Researcher'
+          ? { patched: [], skipped: [{ name: 'contributor', reason: 'unchanged' }] }
+          : { patched: ['contributor'], skipped: [] }
+      );
     });
   }
 
   it('applies an explicit server clear in a sparse group and protects another group edited during the save', async () => {
-    const contributorGroup = () => new FormGroup({
-      name: new FormControl('Researcher'),
-      orcid: new FormControl('0000-0002-1825-0097'),
-      ID: new FormControl<string | null>(null),
-    });
+    const contributorGroup = () =>
+      new FormGroup({
+        name: new FormControl('Researcher'),
+        orcid: new FormControl('0000-0002-1825-0097'),
+        ID: new FormControl<string | null>(null),
+      });
     const chiefInvestigator = contributorGroup();
     const creator = contributorGroup();
     const form = new FormGroup({ chiefInvestigator, creator });
@@ -67,7 +73,11 @@ describe('FormServerSyncService', () => {
     creator.controls.name.markAsDirty();
     const response = { name: 'Researcher', orcid: null };
     const result = await service.applyServerMetadata(
-      sent, { chiefInvestigator: response, creator: response }, formDefMap, form, 'preserveLocalEdits'
+      sent,
+      { chiefInvestigator: response, creator: response },
+      formDefMap,
+      form,
+      'preserveLocalEdits'
     );
 
     expect(chiefInvestigator.getRawValue()).toEqual({ ...response, ID: null });
@@ -78,22 +88,34 @@ describe('FormServerSyncService', () => {
 
   it('retains silent source refreshes while an earlier setter is awaiting', async () => {
     let release!: () => void;
-    const gate = new Promise<void>(resolve => release = resolve);
+    const gate = new Promise<void>(resolve => (release = resolve));
     const notes = new FormControl('before') as FormControl & {
       setCustomValue(value: unknown, options?: { emitEvent?: boolean }): Promise<void>;
     };
-    notes.setCustomValue = async (value, options) => { await gate; notes.setValue(value, options); };
+    notes.setCustomValue = async (value, options) => {
+      await gate;
+      notes.setValue(value, options);
+    };
     const title = new FormControl('old source');
     const reference = new FormControl('a');
     const form = new FormGroup({ notes, reference, title });
-    const formDefMap = new FormComponentsMap([], { name: 'related-sync', componentDefinitions: [], relatedRecords: {
-      displayTargets: [{ metadataPointer: '/title', relationId: 'activity' }],
-      relations: [{ relationId: 'activity', referenceTokens: ['reference'] }], sources: [],
-    } } as FormConfigFrame);
+    const formDefMap = new FormComponentsMap([], {
+      name: 'related-sync',
+      componentDefinitions: [],
+      relatedRecords: {
+        displayTargets: [{ metadataPointer: '/title', relationId: 'activity' }],
+        relations: [{ relationId: 'activity', referenceTokens: ['reference'] }],
+        sources: [],
+      },
+    } as FormConfigFrame);
     formDefMap.withFormControl = { notes, reference, title };
     const sync = service.applyServerMetadata(
       { notes: 'before', reference: 'a' },
-      { notes: 'after', reference: 'a', title: 'stored copy' }, formDefMap, form, 'always');
+      { notes: 'after', reference: 'a', title: 'stored copy' },
+      formDefMap,
+      form,
+      'always'
+    );
     await Promise.resolve();
     title.setValue('fresh source', { emitEvent: false });
     release();
@@ -132,13 +154,22 @@ describe('FormServerSyncService', () => {
   });
 
   it('normalizes an ISO server date before passing it to the datepicker control', async () => {
-    const model = new DateInputModel({ class: 'DateInputModel', config: { value: new Date('2026-10-03T00:00:00.000Z') } });
+    const model = new DateInputModel({
+      class: 'DateInputModel',
+      config: { value: new Date('2026-10-03T00:00:00.000Z') },
+    });
     const date = model.formControl!;
     if (!(date instanceof FormControl)) throw new Error('DateInputModel must create a scalar form control.');
     const form = new FormGroup({ date });
     const map = new FormComponentsMap([], {} as FormConfigFrame);
     map.withFormControl = { date };
-    const result = await service.applyServerMetadata({ date: new Date('2026-10-03T00:00:00.000Z') }, { date: '2026-10-04T00:00:00.000Z' }, map, form, 'preserveLocalEdits');
+    const result = await service.applyServerMetadata(
+      { date: new Date('2026-10-03T00:00:00.000Z') },
+      { date: '2026-10-04T00:00:00.000Z' },
+      map,
+      form,
+      'preserveLocalEdits'
+    );
     expect(result).toEqual({ patched: ['date'], skipped: [] });
     expect(date.value).toEqual(new Date('2026-10-04T00:00:00.000Z'));
     expect(date.pristine).toBeTrue();

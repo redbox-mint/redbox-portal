@@ -1,17 +1,17 @@
-import { cloneDeep, get } from 'lodash';
+import lodash from 'lodash';
 import type {
   RelatedMetadata,
   RelatedMetadataEntry,
   RelatedMetadataRequest,
   RelatedMetadataRecord,
 } from '@researchdatabox/sails-ng-common';
-import type { RecordModel } from '../model';
-import type { RecordRelationQueryResult, StorageService } from '../StorageService';
-import { normalizeRecordRelations, type RecordRelation } from '../config/recordtype.config';
-import type { RelatedRecordReadContext } from './types';
-import { normalizeRelatedReferences } from './references';
-import { projectRelatedMetadata, projectionTokens, selectRelatedMetadata } from './projection';
-import { relatedOutputBytes } from './output-size';
+import type { RecordModel } from '../model/storage/RecordModel.js';
+import type { RecordRelationQueryResult, StorageService } from '../StorageService.js';
+import { normalizeRecordRelations, type RecordRelation } from '../config/recordtype.config.js';
+import type { RelatedRecordReadContext } from './types.js';
+import { normalizeRelatedReferences } from './references.js';
+import { projectRelatedMetadata, projectionTokens, selectRelatedMetadata } from './projection.js';
+import { relatedOutputBytes } from './output-size.js';
 
 export const RELATED_RESOLUTION_LIMITS = Object.freeze({
   relations: 8,
@@ -117,10 +117,12 @@ export async function resolveRelatedMetadata(
   // Reserve a safe limit result for every relation, even after the payload budget is spent.
   const limited = failure('limit-exceeded');
   const fallbackBytes = relatedOutputBytes(limited, RELATED_RESOLUTION_LIMITS.outputBytes);
-  let remainingBytes = RELATED_RESOLUTION_LIMITS.outputBytes - relatedOutputBytes(
-    Object.fromEntries(request.relations.map(selection => [selection.relationId, limited])),
-    RELATED_RESOLUTION_LIMITS.outputBytes
-  );
+  let remainingBytes =
+    RELATED_RESOLUTION_LIMITS.outputBytes -
+    relatedOutputBytes(
+      Object.fromEntries(request.relations.map(selection => [selection.relationId, limited])),
+      RELATED_RESOLUTION_LIMITS.outputBytes
+    );
   let projectedBytes = 0;
   const publishEntry = (relationId: string, entry: RelatedMetadataEntry) => {
     // Include status/issue overhead as well as records in the exact response budget.
@@ -180,7 +182,7 @@ export async function resolveRelatedMetadata(
           publishEntry(selection.relationId, failure('configuration-error'));
           continue;
         }
-        const raw = get(root, relation.localField);
+        const raw = lodash.get(root, relation.localField);
         if (Buffer.byteLength(JSON.stringify(raw) ?? '') > RELATED_RESOLUTION_LIMITS.referenceBytes) {
           entry = failure('limit-exceeded');
         } else {
@@ -203,7 +205,7 @@ export async function resolveRelatedMetadata(
               const unavailableIndices: number[] = [];
               if (direct) {
                 // Six workers share one deduplicated operation cache, including across distinct relation IDs.
-                const ordered: (RecordModel | null)[] = new Array(references.values.length);
+                const ordered: (RecordModel | null)[] = Array.from({ length: references.values.length }, () => null);
                 let next = 0;
                 const workers = await Promise.allSettled(
                   Array.from(
@@ -270,13 +272,16 @@ export async function resolveRelatedMetadata(
                     projected.set(
                       key,
                       bounded(async () => {
-                        const available = Math.min(RELATED_RESOLUTION_LIMITS.perSourceBytes,
-                          RELATED_RESOLUTION_LIMITS.outputBytes - projectedBytes, remainingBytes - relationBytes);
+                        const available = Math.min(
+                          RELATED_RESOLUTION_LIMITS.perSourceBytes,
+                          RELATED_RESOLUTION_LIMITS.outputBytes - projectedBytes,
+                          remainingBytes - relationBytes
+                        );
                         if (available <= 0) throw new RangeError('Related output limit');
                         // Inspect declared values before copying the source or running browser preparation.
                         relatedOutputBytes(selectRelatedMetadata(record.metadata, fields).metadata, available);
                         check();
-                        const prepared = await dependencies.sourceMetadata(cloneDeep(record), fields);
+                        const prepared = await dependencies.sourceMetadata(lodash.cloneDeep(record), fields);
                         check();
                         const projection = projectRelatedMetadata(prepared, fields, available);
                         const source: RelatedMetadataRecord = {
@@ -294,7 +299,7 @@ export async function resolveRelatedMetadata(
                   relationBytes += projection.bytes;
                   if (relationBytes > remainingBytes) throw new RangeError('Related output limit');
                   const recordIndex = entry.records.length;
-                  entry.records.push(cloneDeep(projection.source));
+                  entry.records.push(lodash.cloneDeep(projection.source));
                   for (const fieldPointer of projection.absent)
                     entry.issues.push({ code: 'field-absent', recordIndex, fieldPointer });
                 }

@@ -4,13 +4,13 @@ import {
   type FormConfigOutline,
   type ValidationMode,
 } from '@researchdatabox/sails-ng-common';
-import type { FormAttributes } from '../../src/waterline-models/Form';
+import type { FormAttributes } from '../../src/persistence/rows/index.js';
 import type {
   RecordValidationCandidate,
   RecordValidationRequest,
   RecordValidationResult,
   RecordValidationServiceDependencies,
-} from '../../src/services/RecordValidationService';
+} from '../../src/services/RecordValidationService.js';
 
 type ResolvedRecordValidationResult = Extract<RecordValidationResult, { status: 'resolved' }>;
 

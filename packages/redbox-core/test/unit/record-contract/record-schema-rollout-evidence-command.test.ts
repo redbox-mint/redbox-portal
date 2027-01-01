@@ -5,7 +5,7 @@ import {
   generateRecordSchemaRolloutEvidence,
   RecordSchemaRolloutEvidenceError,
   runRecordSchemaRolloutEvidence,
-} from '../../../scripts/verify-record-schema-rollout';
+} from '../../../scripts/verify-record-schema-rollout.js';
 
 function form(name: string, components: readonly unknown[]): FormConfigFrame {
   return {
@@ -28,7 +28,6 @@ describe('record-schema shadow-rollout evidence command', function () {
       enforcement: 'shadow',
       unknownProperties: 'allow',
     });
-    // Includes the checkbox details, research activity and RDMP generation demo forms.
     expect(report.summary).to.deep.include({
       formsChecked: 13,
       schemasChecked: 26,

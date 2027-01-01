@@ -4,8 +4,8 @@ import {
   RecordContractContributorRegistry,
   RecordContractContributorRegistrationError,
   RECORD_CONTRACT_REGISTRATION_CODES,
-} from '../../../src';
-import type { RecordContractComponentContributor, RecordContractContributorRegistration } from '../../../src';
+} from '../../../src/index.js';
+import type { RecordContractComponentContributor, RecordContractContributorRegistration } from '../../../src/index.js';
 
 function component(
   key: string,

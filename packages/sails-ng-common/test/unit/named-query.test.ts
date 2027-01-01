@@ -8,7 +8,7 @@ import type {
   NamedQuerySourceDescription,
   NamedQuerySourcePreview,
   NamedQueryCatalogueEntry,
-} from '../../src';
+} from '../../src/index.js';
 
 /** These consumers compile against shared DTOs alone, without server or Angular imports. */
 function total(result: NamedQueryExecutionResult): number | null {
@@ -31,7 +31,12 @@ describe('shared named query contracts', () => {
     };
     assert.equal(total(database), 9);
     assert.equal(total(graphql), null);
-    const lookup: NamedQueryLookupResult<string> = { source: 'graphql', options: ['one'], summary: graphql.summary, pagination: graphql.pagination };
+    const lookup: NamedQueryLookupResult<string> = {
+      source: 'graphql',
+      options: ['one'],
+      summary: graphql.summary,
+      pagination: graphql.pagination,
+    };
     // An array adapter can keep its established return type while a new method carries metadata.
     const legacy: string[] = lookup.options;
     assert.deepEqual(legacy, ['one']);
@@ -41,13 +46,12 @@ describe('shared named query contracts', () => {
 });
 
 // Negative compilation assertions protect source narrowing and numeric report contracts.
-function contractsOnly(description: NamedQuerySourceDescription, preview: NamedQuerySourcePreview): void {
+function _contractsOnly(description: NamedQuerySourceDescription, preview: NamedQuerySourcePreview): void {
   if (description.source === 'graphql') description.parameters.forEach(binding => binding.variable);
   if (preview.source === 'graphql') {
-    const unknownTotal: null = preview.summary.numFound;
-    void unknownTotal;
+    const _unknownTotal: null = preview.summary.numFound;
   }
-  const wrong: GraphqlNamedQueryResult = {
+  const _wrong: GraphqlNamedQueryResult = {
     source: 'graphql',
     records: [],
     // @ts-expect-error An exact numeric total cannot represent GraphQL's unknown total.
@@ -55,25 +59,19 @@ function contractsOnly(description: NamedQuerySourceDescription, preview: NamedQ
     pagination: { mode: 'firstPage', hasNextPage: false },
   };
   // @ts-expect-error Database execution fields are forbidden in GraphQL definitions.
-  const contradictory: NamedQueryDefinition = {
+  const _contradictory: NamedQueryDefinition = {
     source: 'graphql',
     collectionName: 'record',
     graphql: { document: 'query { record }', variables: {}, resultPath: [] },
   };
-  void wrong;
-  void contradictory;
 }
-void contractsOnly;
 
-function catalogueOnly(entry: NamedQueryCatalogueEntry): NamedQueryDefinition | undefined {
+function _catalogueOnly(entry: NamedQueryCatalogueEntry): NamedQueryDefinition | undefined {
   if (entry.valid === false) {
-    const rawSource: unknown = entry.source;
+    const _rawSource: unknown = entry.source;
     // @ts-expect-error A damaged catalogue entry must never become an executable definition.
-    const definition: NamedQueryDefinition = entry;
-    void rawSource;
-    void definition;
+    const _definition: NamedQueryDefinition = entry;
     return undefined;
   }
   return entry;
 }
-void catalogueOnly;

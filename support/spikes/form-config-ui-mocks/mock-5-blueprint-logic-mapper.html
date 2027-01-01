@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mock 5 — Modular Blueprint &amp; Logic Mapper | ReDBox Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --rb-crimson: #b1101a;
+      --rb-maroon: #500005;
+      --rb-header-bg: #f4f4f4;
+      --dc-border: #e5e7eb;
+      --dc-border-strong: #d1d5db;
+      --dc-surface-muted: #f9fafb;
+      --dc-surface-deeper: #f3f4f6;
+      --dc-text: #1f2937;
+      --dc-text-muted: #4b5563;
+      --dc-text-subtle: #6b7280;
+      --dc-accent: #2563eb;
+      --dc-accent-soft: #eff6ff;
+      --dc-success-soft: #f0fdf4;
+      --dc-success: #15803d;
+      --dc-warning-soft: #fffbeb;
+      --dc-warning: #b45309;
+      --font-brand: 'Titillium Web', 'Helvetica Neue', Arial, sans-serif;
+      --font-sans: 'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: var(--font-sans); background: #fff; color: var(--dc-text); font-size: 14px; line-height: 1.5; }
+    :focus-visible { outline: 2.5px solid var(--dc-accent); outline-offset: 2px; }
+    .skip-link { position: absolute; left: -9999px; top: 8px; z-index: 100; background: var(--rb-maroon); color: #fff; padding: 8px 14px; border-radius: 4px; font-weight: 600; text-decoration: none; }
+    .skip-link:focus { left: 12px; }
+
+    /* Authentic ReDBox Chrome */
+    .header-area { background: var(--rb-header-bg); border-bottom: 1px solid #e5e5e5; font-size: 13px; color: #333; }
+    .rb-container { max-width: 1380px; margin: 0 auto; padding: 0 20px; }
+    .header-inner { display: flex; justify-content: space-between; align-items: center; height: 36px; }
+    .header-inner a { color: #222; text-decoration: none; margin-left: 12px; }
+    .site-branding-area { background: var(--rb-crimson); color: #fff; }
+    .branding-inner { display: flex; align-items: center; gap: 14px; height: 64px; }
+    .rb-logo-box { width: 38px; height: 38px; border-radius: 4px; background: rgba(255,255,255,0.16); border: 1.5px solid rgba(255,255,255,0.5); display: grid; place-items: center; font-family: var(--font-brand); font-weight: 700; font-size: 17px; }
+    .rb-wordmark { font-family: var(--font-brand); font-size: 26px; font-weight: 700; line-height: 1; }
+    .rb-tagline { font-size: 12px; opacity: 0.88; }
+    .mainmenu-area { background: var(--rb-maroon); font-family: var(--font-brand); }
+    .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; }
+    .nav-list a { display: block; padding: 11px 18px; color: #fff; text-decoration: none; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+    .nav-list a.active { background: var(--rb-crimson); }
+
+    .admin-layout { max-width: 1380px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 205px minmax(0, 1fr); gap: 20px; align-items: start; }
+    .admin-sidebar { border: 1px solid var(--dc-border); border-radius: 6px; background: var(--dc-surface-muted); overflow: hidden; }
+    .admin-sidebar-header { background: #222; color: #fff; padding: 10px 14px; font-weight: 700; font-size: 13.5px; }
+    .admin-sidebar-section-header { display: flex; justify-content: space-between; padding: 9px 14px; background: var(--dc-surface-deeper); border-top: 1px solid var(--dc-border); font-size: 12.5px; font-weight: 700; }
+    .admin-sidebar-links { padding: 6px 0; background: #fff; }
+    .admin-sidebar-link a { display: block; padding: 6px 14px 6px 18px; font-size: 13px; color: var(--dc-text-muted); text-decoration: none; border-left: 3px solid transparent; }
+    .admin-sidebar-link a.active { background: #fdf2f2; color: var(--rb-crimson); font-weight: 700; border-left-color: var(--rb-crimson); }
+
+    .panel { border: 1px solid #ddd; border-radius: 4px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.04); overflow: hidden; }
+    .panel-heading { background: var(--rb-crimson); color: #fff; padding: 11px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .panel-title { font-family: var(--font-brand); font-size: 18px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 10px; }
+    .panel-badge { font-family: var(--font-mono); font-size: 12px; background: rgba(255,255,255,0.2); padding: 2px 8px; border-radius: 4px; font-weight: 500; }
+
+    /* Workflow Stage Bar + Lens Controls */
+    .wf-bar {
+      padding: 10px 16px; background: #222; color: #fff;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .wf-stages { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .wf-pill {
+      padding: 4px 11px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.22);
+      background: rgba(255,255,255,0.08); color: #e5e7eb; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .wf-pill.active { background: var(--rb-crimson); border-color: var(--rb-crimson); color: #fff; }
+    .wf-pill code { font-family: var(--font-mono); font-size: 11px; opacity: 0.9; }
+
+    .lens-bar {
+      padding: 10px 16px; background: var(--dc-surface-muted); border-bottom: 1px solid var(--dc-border);
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .btn { font-family: inherit; font-size: 12.5px; font-weight: 600; padding: 5px 11px; border-radius: 4px; border: 1px solid var(--dc-border-strong); background: #fff; color: var(--dc-text); cursor: pointer; }
+    .btn[aria-pressed="true"] { background: #fdf2f2; border-color: var(--rb-crimson); color: var(--rb-crimson); }
+    .btn-primary { background: #337ab7; border-color: #2e6da4; color: #fff; }
+
+    /* Blueprint Columns inside Panel Body */
+    .bp-body { padding: 16px; background: #f6f7f9; }
+    .lens-banner {
+      display: none; margin-bottom: 14px; padding: 10px 14px; border-radius: 4px;
+      background: #fdf2f2; border: 1px solid #f5c2c7; color: #7a0b12; font-size: 12.5px;
+      justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    }
+    .lens-banner.active { display: flex; }
+
+    .cols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; }
+    .col { background: #fff; border: 1px solid var(--dc-border-strong); border-radius: 4px; overflow: hidden; }
+    .col-head { padding: 10px 12px; background: var(--dc-surface-muted); border-bottom: 1px solid var(--dc-border); display: flex; justify-content: space-between; align-items: center; }
+    .col-head h2 { margin: 0; font-family: var(--font-brand); font-size: 15.5px; font-weight: 700; }
+    .col-sub { font-family: var(--font-mono); font-size: 11px; color: var(--dc-text-subtle); }
+    .col-cards { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+
+    .bcard { border: 1.5px solid var(--dc-border); border-radius: 4px; padding: 10px 11px; background: #fff; }
+    body.lens-logic .bcard.has-rule { border-color: var(--rb-crimson); background: #fffafa; }
+    body.lens-logic .bcard.has-facet { border-color: var(--dc-accent); background: #f8fbff; }
+    body.lens-logic .bcard:not(.has-rule):not(.has-facet) { opacity: 0.52; }
+
+    .bt { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; margin-bottom: 2px; }
+    .bn { font-weight: 700; font-size: 13px; }
+    .bc { font-family: var(--font-mono); font-size: 10.5px; color: var(--dc-text-subtle); }
+    .bk { font-family: var(--font-mono); font-size: 11px; color: var(--dc-text-muted); margin-bottom: 6px; }
+    .pills { display: flex; gap: 4px; flex-wrap: wrap; }
+    .pill { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 3px; background: var(--dc-surface-deeper); color: var(--dc-text-muted); }
+    .pill.rule { background: #fdf2f2; color: var(--rb-crimson); border: 1px solid #f5c2c7; }
+    .pill.facet { background: var(--dc-accent-soft); color: var(--dc-accent); border: 1px solid #bfdbfe; }
+    .pill.reuse { background: var(--dc-success-soft); color: var(--dc-success); border: 1px solid #bbf7d0; }
+
+    .wire { display: none; margin-top: 7px; padding-top: 6px; border-top: 1px dashed #e5b4b8; font-size: 11.5px; color: #7a0b12; }
+    body.lens-logic .bcard.has-rule .wire { display: block; }
+    body.lens-logic .bcard.has-facet .wire { display: block; border-top-color: #bfdbfe; color: var(--dc-accent); }
+
+    .add-col { width: 100%; padding: 7px; border: 1.5px dashed var(--dc-border-strong); border-radius: 4px; background: transparent; color: #337ab7; font-size: 12px; font-weight: 600; cursor: pointer; }
+
+    /* Bottom Reusable Dock */
+    .reuse-dock { margin-top: 14px; background: #fff; border: 1px solid var(--dc-border-strong); border-radius: 4px; padding: 12px 14px; }
+    .reuse-dock h3 { margin: 0 0 8px; font-size: 13.5px; font-weight: 700; }
+    .dock-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .rchip { padding: 8px 10px; border: 1px solid #bbf7d0; background: var(--dc-success-soft); border-radius: 4px; font-size: 12px; }
+    .rchip strong { display: block; color: #14532d; }
+    .rchip span { font-family: var(--font-mono); font-size: 10.5px; color: var(--dc-success); }
+
+    @media (max-width: 1080px) {
+      .admin-layout, .cols { grid-template-columns: 1fr; }
+      .dock-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body class="lens-logic">
+  <a href="#bp-main" class="skip-link">Skip to Form Blueprint</a>
+
+  <div class="header-area"><div class="rb-container header-inner"><div>Welcome <strong>Admin User</strong> <a href="#logout">Logout</a></div><div>English ▾</div></div></div>
+  <div class="site-branding-area"><div class="rb-container branding-inner"><div class="rb-logo-box" aria-hidden="true">RB</div><div><div class="rb-wordmark">ReDBox</div><div class="rb-tagline">Research Data Management Portal</div></div></div></div>
+  <nav class="mainmenu-area" aria-label="Main portal navigation"><div class="rb-container"><ul class="nav-list"><li><a href="#home">Home</a></li><li><a href="#plan">Plan</a></li><li><a href="#organise">Organise</a></li><li><a href="#manage">Manage</a></li><li><a href="#publish">Publish</a></li><li><a href="#admin" class="active" aria-current="page">Admin</a></li></ul></div></nav>
+
+  <div class="admin-layout">
+    <aside class="admin-sidebar" aria-label="Admin navigation">
+      <div class="admin-sidebar-header">⚙ Admin Console</div>
+      <div class="admin-sidebar-section-header"><span>Configuration</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#app">App Config</a></div>
+        <div class="admin-sidebar-link"><a href="#dash">Dashboard Config</a></div>
+        <div class="admin-sidebar-link"><a href="#forms" class="active" aria-current="page">Form Configuration</a></div>
+        <div class="admin-sidebar-link"><a href="#brand">Branding</a></div>
+        <div class="admin-sidebar-link"><a href="#i18n">Translations</a></div>
+        <div class="admin-sidebar-link"><a href="#vocab">Vocabularies</a></div>
+      </div>
+      <div class="admin-sidebar-section-header"><span>Users &amp; Access</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#users">Manage Users</a></div>
+        <div class="admin-sidebar-link"><a href="#roles">Manage Roles</a></div>
+      </div>
+    </aside>
+
+    <main id="bp-main">
+      <section class="panel" aria-labelledby="p5-title">
+        <div class="panel-heading">
+          <h1 id="p5-title" class="panel-title">
+            Form Configuration — Modular Blueprint &amp; Logic Mapper
+            <span class="panel-badge">rdmp</span>
+          </h1>
+          <span style="font-size:12.5px; opacity:0.92;">Mock 5 of 5 · Workflow + Cross-Tab Logic</span>
+        </div>
+
+        <div class="wf-bar">
+          <div class="wf-stages" role="navigation" aria-label="Workflow stages">
+            <span style="font-size:12px; color:#9ca3af; margin-right:4px;">Workflow stages:</span>
+            <button class="wf-pill active" type="button">Draft <code>rdmp-1.0-draft</code></button>
+            <span aria-hidden="true">→</span>
+            <button class="wf-pill" type="button">Review <code>rdmp-1.0-review</code></button>
+            <span aria-hidden="true">→</span>
+            <button class="wf-pill" type="button">Published <code>rdmp-1.0-pub</code></button>
+          </div>
+        </div>
+
+        <div class="lens-bar">
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <span style="font-size:12px; font-weight:700; color:var(--dc-text-muted);">Lens:</span>
+            <button class="btn" id="l-all" aria-pressed="false" type="button">Structure overview</button>
+            <button class="btn" id="l-logic" aria-pressed="true" type="button">Logic &amp; Data-Flow (4 links)</button>
+            <button class="btn" id="l-roles" aria-pressed="false" type="button">Roles &amp; Modes</button>
+          </div>
+          <button class="btn btn-primary" type="button">Validate &amp; save blueprint</button>
+        </div>
+
+        <div class="bp-body">
+          <div id="l-banner" class="lens-banner active" role="status">
+            <span><strong>Logic &amp; Data-Flow Lens:</strong> Crimson = Conditional rule / validation operation · Blue = Solr search facet binding</span>
+          </div>
+
+          <div class="cols">
+            <section class="col">
+              <div class="col-head"><div><h2>Tab 1: About Project</h2><div class="col-sub">@rdmp-tab-about</div></div><span class="pill">All roles</span></div>
+              <div class="col-cards">
+                <article class="bcard has-facet" tabindex="0">
+                  <div class="bt"><span class="bn">Project title</span><span class="bc">SimpleInput</span></div>
+                  <div class="bk">title · @rdmp-title-label</div>
+                  <div class="pills"><span class="pill">minimumCreate</span><span class="pill facet">Solr: text_title</span></div>
+                  <div class="wire">Indexed for exact search filter <code>text_title</code>.</div>
+                </article>
+                <article class="bcard has-facet" tabindex="0">
+                  <div class="bt"><span class="bn">Fields of Research</span><span class="bc">TypeaheadInput</span></div>
+                  <div class="bk">foR_codes · anzsrc-2020-for</div>
+                  <div class="pills"><span class="pill">submit</span><span class="pill facet">Facet: foR_codes</span></div>
+                  <div class="wire">Feeds always-active search facet + vocab prehydration.</div>
+                </article>
+                <article class="bcard" tabindex="0">
+                  <div class="bt"><span class="bn">Contributors</span><span class="bc">Repeatable</span></div>
+                  <div class="bk">contributors · aggregateMaxLength(250)</div>
+                  <div class="pills"><span class="pill reuse">Reusable: orcid_person</span></div>
+                </article>
+                <article class="bcard has-rule" tabindex="0">
+                  <div class="bt"><span class="bn">Ethics clearance</span><span class="bc">QuestionTree</span></div>
+                  <div class="bk">ethics_clearance · Edit only</div>
+                  <div class="pills"><span class="pill rule">Triggers 2 fields</span><span class="pill">formReady</span></div>
+                  <div class="wire">When <code>= "yes"</code> → reveals <code>hrec_protocol</code> &amp; <code>ethics_expiry</code> in Tab 2.</div>
+                </article>
+                <button class="add-col" type="button">+ Add field</button>
+              </div>
+            </section>
+
+            <section class="col">
+              <div class="col-head"><div><h2>Tab 2: Data &amp; Storage</h2><div class="col-sub">@rdmp-tab-storage</div></div><span class="pill">All roles</span></div>
+              <div class="col-cards">
+                <article class="bcard has-rule" tabindex="0">
+                  <div class="bt"><span class="bn">HREC protocol &amp; expiry</span><span class="bc">Group</span></div>
+                  <div class="bk">hrec_protocol, ethics_expiry</div>
+                  <div class="pills"><span class="pill rule">Depends on: ethics_clearance</span></div>
+                  <div class="wire">Controlled by Tab 1 <code>ethics_clearance</code> (authoritative).</div>
+                </article>
+                <article class="bcard" tabindex="0">
+                  <div class="bt"><span class="bn">Primary storage</span><span class="bc">DataLocation</span></div>
+                  <div class="bk">data_locations · Workspace link</div>
+                  <div class="pills"><span class="pill reuse">Reusable: storage_selector</span></div>
+                </article>
+                <article class="bcard has-rule" tabindex="0">
+                  <div class="bt"><span class="bn">Estimated volume</span><span class="bc">DropdownInput</span></div>
+                  <div class="bk">storage_tier</div>
+                  <div class="pills"><span class="pill rule">Advisory &gt; 10 TB</span></div>
+                  <div class="wire">Triggers <code>advisory</code> eResearch consult notice.</div>
+                </article>
+                <button class="add-col" type="button">+ Add field</button>
+              </div>
+            </section>
+
+            <section class="col">
+              <div class="col-head"><div><h2>Tab 3: Sharing &amp; Actions</h2><div class="col-sub">@rdmp-tab-sharing</div></div><span class="pill">Librarian/Admin</span></div>
+              <div class="col-cards">
+                <article class="bcard" tabindex="0">
+                  <div class="bt"><span class="bn">Retention period</span><span class="bc">DropdownInput</span></div>
+                  <div class="bk">retention_period · 5yr / 7yr / Permanent</div>
+                  <div class="pills"><span class="pill">submit</span></div>
+                </article>
+                <article class="bcard" tabindex="0">
+                  <div class="bt"><span class="bn">Quality suggestions</span><span class="bc">SuggestedValidationSummary</span></div>
+                  <div class="bk">advisory_summary · initialMembership: none</div>
+                  <div class="pills"><span class="pill">Non-blocking</span></div>
+                </article>
+                <article class="bcard has-rule" tabindex="0">
+                  <div class="bt"><span class="bn">Save &amp; Submit Bar</span><span class="bc">ActionRowLayout</span></div>
+                  <div class="bk">saveDraft · submit → review</div>
+                  <div class="pills"><span class="pill rule">2 validationOperations</span></div>
+                  <div class="wire"><code>submit</code> runs <code>[minimumCreate, submit]</code> → transitions to <strong>Review</strong>.</div>
+                </article>
+                <button class="add-col" type="button">+ Add field</button>
+              </div>
+            </section>
+          </div>
+
+          <div class="reuse-dock">
+            <h3>Shared Reusable Component Definitions (<code>ReusableComponent</code>)</h3>
+            <div class="dock-grid">
+              <div class="rchip"><strong>ORCID Person Row</strong><span>reusable: orcid_person</span></div>
+              <div class="rchip"><strong>Institutional Storage</strong><span>reusable: storage_selector</span></div>
+              <div class="rchip"><strong>ARC / NHMRC Grant</strong><span>reusable: grant_typeahead</span></div>
+              <div class="rchip"><strong>FAIR Licence Picker</strong><span>reusable: cc_licence_group</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const la = document.getElementById('l-all'), ll = document.getElementById('l-logic'), lr = document.getElementById('l-roles');
+    const lb = document.getElementById('l-banner');
+    function setL(m) {
+      [la,ll,lr].forEach(x => x.setAttribute('aria-pressed','false'));
+      document.body.classList.toggle('lens-logic', m === 'logic');
+      lb.classList.toggle('active', m === 'logic');
+      if (m === 'all') la.setAttribute('aria-pressed','true');
+      if (m === 'logic') ll.setAttribute('aria-pressed','true');
+      if (m === 'roles') lr.setAttribute('aria-pressed','true');
+    }
+    la.addEventListener('click', () => setL('all'));
+    ll.addEventListener('click', () => setL('logic'));
+    lr.addEventListener('click', () => setL('roles'));
+  </script>
+</body>
+</html>

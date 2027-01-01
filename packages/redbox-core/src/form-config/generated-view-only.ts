@@ -17,7 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
+import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 
 /**
  * Declarative "generated-view-only" form config for the new form framework.
@@ -94,7 +94,8 @@ const formConfig: FormConfigFrame = {
                     cssClasses: 'btn btn-info',
                     label: 'View Audit Records',
                   },
-                  template: '<a href="{{concat "/" branding "/" portal "/record/viewAudit/" oid}}" class="{{content.cssClasses}}">{{content.label}}</a>',
+                  template:
+                    '<a href="{{concat "/" branding "/" portal "/record/viewAudit/" oid}}" class="{{content.cssClasses}}">{{content.label}}</a>',
                 },
               },
               layout: {
@@ -117,7 +118,8 @@ const formConfig: FormConfigFrame = {
                     cssClasses: 'btn btn-danger',
                     label: 'Delete Record',
                   },
-                  template: '<a href="{{concat "/" branding "/" portal "/record/delete/" oid}}" class="{{content.cssClasses}}" data-confirm="Are you sure you want to delete this record? This action cannot be undone.">{{content.label}}</a>',
+                  template:
+                    '<a href="{{concat "/" branding "/" portal "/record/delete/" oid}}" class="{{content.cssClasses}}" data-confirm="Are you sure you want to delete this record? This action cannot be undone.">{{content.label}}</a>',
                 },
               },
               layout: {

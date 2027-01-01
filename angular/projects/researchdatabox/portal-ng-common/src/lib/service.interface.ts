@@ -24,6 +24,5 @@ export interface Service extends Initable {
   /**
    * Returns the global config object for the client, optionally provide the appName to return app-specific config (WIP)
    */
-  getConfig(appName?:string): any;
-  
+  getConfig(appName?: string): any;
 }

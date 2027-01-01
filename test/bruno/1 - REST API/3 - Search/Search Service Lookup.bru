@@ -24,13 +24,6 @@ body:json {
   }
 }
 
-script:pre-request {
-  // Live DataCite availability must not gate the default integration suite.
-  if (bru.getProcessEnv("RUN_LIVE_INTEGRATION_TESTS") !== "true") {
-    bru.runner.skipRequest();
-  }
-}
-
 tests {
   test("Status code is 200", function () {
       expect(res.getStatus()).to.equal(200);
@@ -46,4 +39,14 @@ tests {
       expect(jsonData.data[0]).to.have.property('value');
       expect(String(jsonData.data[0].value)).to.include('10.');
   });
+}
+
+script:pre-request {
+  // General and core Compose share an owned fixture. Other environments must opt in to live DataCite.
+  const stubbed = bru.getProcessEnv("BRUNO_DATACITE_BASE_URL") === "http://bruno-stubs:8787";
+  if (!stubbed && bru.getProcessEnv("RUN_LIVE_INTEGRATION_TESTS") !== "true") {
+    bru.runner.skipRequest();
+  } else {
+    await require("./bruno-helpers.js").csrf({bru, req});
+  }
 }

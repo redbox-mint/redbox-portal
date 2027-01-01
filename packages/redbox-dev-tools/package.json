@@ -2,12 +2,125 @@
   "name": "@researchdatabox/redbox-dev-tools",
   "version": "4.5.1",
   "description": "ReDBox customisation dev tools - shared configuration, generators, and migration tooling",
-  "type": "commonjs",
+  "type": "module",
   "main": "index.js",
   "bin": {
     "redbox-dev-tools": "./bin/cli.js",
     "redbox-hook-mocha": "./bin/run-hook-mocha.js",
     "redbox-hook-tsc": "./bin/run-hook-tsc.js"
+  },
+  "exports": {
+    ".": {
+      "require": {
+        "types": "./index.d.cts",
+        "default": "./index.js"
+      },
+      "import": {
+        "types": "./index.d.ts",
+        "default": "./index.js"
+      }
+    },
+    "./index": {
+      "require": {
+        "types": "./index.d.cts",
+        "default": "./index.js"
+      },
+      "import": {
+        "types": "./index.d.ts",
+        "default": "./index.js"
+      }
+    },
+    "./index.js": {
+      "require": {
+        "types": "./index.d.cts",
+        "default": "./index.js"
+      },
+      "import": {
+        "types": "./index.d.ts",
+        "default": "./index.js"
+      }
+    },
+    "./testing": {
+      "require": {
+        "types": "./testing.d.cts",
+        "default": "./testing.js"
+      },
+      "import": {
+        "types": "./testing.d.ts",
+        "default": "./testing.js"
+      }
+    },
+    "./testing.js": {
+      "require": {
+        "types": "./testing.d.cts",
+        "default": "./testing.js"
+      },
+      "import": {
+        "types": "./testing.d.ts",
+        "default": "./testing.js"
+      }
+    },
+    "./runtime-resolver": {
+      "require": {
+        "types": "./runtime-resolver.d.cts",
+        "default": "./runtime-resolver.js"
+      },
+      "import": {
+        "types": "./runtime-resolver.d.ts",
+        "default": "./runtime-resolver.js"
+      }
+    },
+    "./runtime-resolver.js": {
+      "require": {
+        "types": "./runtime-resolver.d.cts",
+        "default": "./runtime-resolver.js"
+      },
+      "import": {
+        "types": "./runtime-resolver.d.ts",
+        "default": "./runtime-resolver.js"
+      }
+    },
+    "./dist/completion": {
+      "require": {
+        "types": "./dist/completion/index.d.cts",
+        "default": "./dist/completion/index.js"
+      },
+      "import": {
+        "types": "./dist/esm-exports/completion/index.d.ts",
+        "default": "./dist/esm-exports/completion/index.js"
+      }
+    },
+    "./config/tsconfig.base": "./config/tsconfig.base.json",
+    "./package": "./package.json",
+    "./dist/esm-exports/*": null,
+    "./dist/*.d.cts": null,
+    "./dist/*.d.ts": "./dist/*.d.ts",
+    "./dist/*.js": {
+      "require": {
+        "types": "./dist/*.d.cts",
+        "default": "./dist/*.js"
+      },
+      "import": {
+        "types": "./dist/esm-exports/*.d.ts",
+        "default": "./dist/esm-exports/*.js"
+      }
+    },
+    "./dist/*": {
+      "require": {
+        "types": "./dist/*.d.cts",
+        "default": "./dist/*.js"
+      },
+      "import": {
+        "types": "./dist/esm-exports/*.d.ts",
+        "default": "./dist/esm-exports/*.js"
+      }
+    },
+    "./bin/*.js": "./bin/*.js",
+    "./bin/*.cjs": "./bin/*.cjs",
+    "./bin/*.mjs": "./bin/*.mjs",
+    "./bin/*": "./bin/*.js",
+    "./*.d.cts": null,
+    "./*": "./*"
   },
   "files": [
     "bin/",
@@ -16,15 +129,21 @@
     "templates/",
     "skills/",
     "index.js",
+    "index.d.ts",
+    "index.d.cts",
     "runtime-resolver.js",
     "runtime-resolver.d.ts",
+    "runtime-resolver.d.cts",
     "testing.js",
     "testing.d.ts",
+    "testing.d.cts",
     "README.md"
   ],
   "scripts": {
-    "build": "tsc",
-    "test": "TS_NODE_PROJECT=test/tsconfig.json node --no-experimental-strip-types -r ts-node/register ./node_modules/mocha/bin/mocha.js --config .mocharc.js --exit"
+    "build:entries": "node ../../support/build/write-native-module-entries.cjs",
+    "build": "node ../../support/build/clean-backend-build.cjs && tsc -b && npm run build:entries",
+    "test": "npm run test:compile && mocha --exit",
+    "test:compile": "tsc -b && npm run build:entries && node bin/build-test-project.cjs test/tsconfig.json"
   },
   "repository": {
     "type": "git",
@@ -44,43 +163,38 @@
   },
   "homepage": "https://github.com/redbox-mint/redbox-portal/tree/v4.5.1#readme",
   "dependencies": {
-    "@researchdatabox/redbox-core": "file:../redbox-core",
-    "@researchdatabox/sails-ng-common": "file:../sails-ng-common",
+    "@researchdatabox/redbox-core": "0.0.1-beta.9022",
+    "@researchdatabox/sails-ng-common": "0.2.1",
     "@tsconfig/node24": "24.0.6",
     "@types/chai": "5.2.3",
     "@types/lodash": "4.17.24",
     "@types/mocha": "10.0.10",
     "@types/node": "26.6.12",
-    "axios": "1.22.0",
+    "axios": "1.23.0",
     "chai": "6.3.0",
     "commander": "15.0.0",
+    "copy-webpack-plugin": "14.0.0",
+    "css-minimizer-webpack-plugin": "8.0.0",
     "handlebars": "4.7.10",
     "lodash": "4.18.1",
+    "mini-css-extract-plugin": "2.10.2",
     "mocha": "12.0.3",
     "rxjs": "7.8.2",
-    "ts-node": "10.9.2",
     "ts-morph": "28.0.0",
     "typescript": "5.9.3",
+    "webpack": "5.113.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/sinon": "21.0.1",
-    "sinon": "22.0.0"
+    "@types/sinon": "22.0.0",
+    "sinon": "22.1.0"
   },
-  "peerDependenciesMeta": {
-    "@researchdatabox/redbox-core": {
-      "optional": false
-    }
-  },
-  "overrides": {
-    "diff": "8.0.4",
-    "mocha": {
-      "serialize-javascript": "7.1.3"
-    },
-    "follow-redirects": "1.16.2",
-    "brace-expansion@2": "2.1.7",
-    "brace-expansion@5": "5.0.12",
-    "glob@>=9 <14": "14.0.9",
-    "minimatch@>=7 <11": "11.0.13"
+  "types": "index.d.ts",
+  "nyc": {
+    "include": [
+      "dist-test/src/**/*.js",
+      "dist/**/*.js"
+    ],
+    "exclude-after-remap": false
   }
 }

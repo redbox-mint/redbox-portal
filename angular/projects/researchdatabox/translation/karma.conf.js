@@ -13,13 +13,13 @@ module.exports = function (config) {
       require('karma-jasmine-html-reporter'),
       require('karma-junit-reporter'),
       require('karma-coverage'),
-      require('@angular-devkit/build-angular/plugins/karma')
+      require('@angular-devkit/build-angular/plugins/karma'),
     ],
     client: {
       // Set CI mode for reduced logging verbosity
       __REDBOX_CI_MODE__: process.env.CI === 'true',
       jasmine: {},
-      clearContext: false // leave Jasmine Spec Runner output visible in browser
+      clearContext: false, // leave Jasmine Spec Runner output visible in browser
     },
     coverageReporter: {
       dir: require('path').join(__dirname, './coverage'),
@@ -27,11 +27,11 @@ module.exports = function (config) {
       reporters: [
         { type: 'html' },
         { type: 'text-summary' },
-        { type: 'json', subdir: '.', file: 'coverage-final.json' }
-      ]
+        { type: 'json', subdir: '.', file: 'coverage-final.json' },
+      ],
     },
     junitReporter: {
-      outputDir: require('path').join(__dirname, '../../../../.tmp/junit/frontend-translation')
+      outputDir: require('path').join(__dirname, '../../../../.tmp/junit/frontend-translation'),
     },
     reporters: ['progress', 'kjhtml', 'coverage'],
     port: 9876,
@@ -45,11 +45,18 @@ module.exports = function (config) {
     customLaunchers: {
       ChromeHeadlessNoSandbox: {
         base: 'ChromeHeadless',
-        flags: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding']
-      }
+        flags: [
+          '--no-sandbox',
+          '--disable-gpu',
+          '--disable-dev-shm-usage',
+          '--disable-background-timer-throttling',
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding',
+        ],
+      },
     },
     browsers: isCI ? ['ChromeHeadlessNoSandbox'] : ['Chrome'],
     singleRun: isCI,
-    restartOnFileChange: !isCI
+    restartOnFileChange: !isCI,
   });
 };

@@ -1,24 +1,33 @@
 import type { DashboardTableConfig } from '../../packages/redbox-core/src/config/workflow.config';
 import type {
   DashboardTableOverrideConfigData,
-  WorkflowStateDashboardConfig
+  WorkflowStateDashboardConfig,
 } from '../../packages/redbox-core/src/configmodels/DashboardTableOverrideConfig';
 
 type LegacyWorkflowStateValue = DashboardTableConfig | WorkflowStateDashboardConfig | undefined;
 
 type LegacyDashboardOverrides = {
-  recordTypes?: Record<string, {
-    default?: LegacyWorkflowStateValue;
-    steps?: Record<string, LegacyWorkflowStateValue>;
-  }>;
-  views?: Record<string, {
-    default?: LegacyWorkflowStateValue;
-    steps?: Record<string, LegacyWorkflowStateValue>;
-  }>;
+  recordTypes?: Record<
+    string,
+    {
+      default?: LegacyWorkflowStateValue;
+      steps?: Record<string, LegacyWorkflowStateValue>;
+    }
+  >;
+  views?: Record<
+    string,
+    {
+      default?: LegacyWorkflowStateValue;
+      steps?: Record<string, LegacyWorkflowStateValue>;
+    }
+  >;
   dashboardTypes?: Record<string, Record<string, unknown>>;
 };
 
-function toStrictStateConfig(value: LegacyWorkflowStateValue, fallbackDashboardType: string): WorkflowStateDashboardConfig | undefined {
+function toStrictStateConfig(
+  value: LegacyWorkflowStateValue,
+  fallbackDashboardType: string
+): WorkflowStateDashboardConfig | undefined {
   if (!value) {
     return undefined;
   }
@@ -26,12 +35,12 @@ function toStrictStateConfig(value: LegacyWorkflowStateValue, fallbackDashboardT
     const current = value as WorkflowStateDashboardConfig;
     return {
       dashboardType: current.dashboardType || fallbackDashboardType,
-      tableConfig: current.tableConfig
+      tableConfig: current.tableConfig,
     };
   }
   return {
     dashboardType: fallbackDashboardType,
-    tableConfig: value as DashboardTableConfig
+    tableConfig: value as DashboardTableConfig,
   };
 }
 
@@ -59,7 +68,7 @@ export function migrateDashboardConfigOverrides(
     if (defaultState || Object.keys(steps).length > 0) {
       overrides.recordTypes![recordType] = {
         ...(defaultState ? { default: defaultState } : {}),
-        ...(Object.keys(steps).length > 0 ? { steps } : {})
+        ...(Object.keys(steps).length > 0 ? { steps } : {}),
       };
     }
   }
@@ -76,14 +85,14 @@ export function migrateDashboardConfigOverrides(
     if (defaultState || Object.keys(steps).length > 0) {
       overrides.views![viewName] = {
         ...(defaultState ? { default: defaultState } : {}),
-        ...(Object.keys(steps).length > 0 ? { steps } : {})
+        ...(Object.keys(steps).length > 0 ? { steps } : {}),
       };
     }
   }
 
   return {
     overrides,
-    legacyDashboardTypes: legacy.dashboardTypes ?? {}
+    legacyDashboardTypes: legacy.dashboardTypes ?? {},
   };
 }
 

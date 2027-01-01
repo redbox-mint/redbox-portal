@@ -1,23 +1,23 @@
 <% let appName = 'harvest-runs';
 const earlyHeader = {
-  title: TranslationService.t('harvest-runs-heading'),
-  description: TranslationService.t('admin-harvest-description'),
-  adminLabel: TranslationService.t('menu-admin'),
-  breadcrumbLabel: TranslationService.t('admin-breadcrumb-label'),
-  section: TranslationService.t('admin-nav-records'),
-  refresh: TranslationService.t('export-refresh'),
-  adminUrl: BrandingService.getBrandAndPortalPath(req) + '/admin'
+  title: page.t('harvest-runs-heading'),
+  description: page.t('admin-harvest-description'),
+  adminLabel: page.t('menu-admin'),
+  breadcrumbLabel: page.t('admin-breadcrumb-label'),
+  section: page.t('admin-nav-records'),
+  refresh: page.t('export-refresh'),
+  adminUrl: page.base + '/admin'
 };
 %>
 <%- include('layout/start.ejs') %>
     <harvest-runs data-admin-header="<%= JSON.stringify(earlyHeader) %>" <% if (typeof contentSecurityPolicyNonce !== "undefined" && contentSecurityPolicyNonce) {%>ngCspNonce="<%= contentSecurityPolicyNonce %>"<% } %>>
       <%- include('layout/early-header.ejs', { header: earlyHeader }) %>
       <div class="col-xs-12">
-        <img class="center-block" src="<%= BrandingService.getRootContext() %>/images/loading.svg" alt="<%= TranslationService.t('loading-alt-text') %>">
+        <img class="center-block" src="<%= page.root %>/images/loading.svg" alt="<%= page.t('loading-alt-text') %>">
       </div>
     </harvest-runs>
 <%- include('layout/end.ejs') %>
 
-<script src="<%= BrandingService.getRootContext() %>/angular/<%= appName %>/browser/main<%= CacheService.getNgAppFileHash(appName, 'main', '-') %>.js"
+<script src="<%= page.root %>/angular/<%= appName %>/browser/main<%= page.bundleHash(appName, 'main', '-') %>.js"
    type="module"></script>
-<link rel="stylesheet" href="<%= BrandingService.getRootContext() %>/angular/<%= appName %>/browser/styles<%= CacheService.getNgAppFileHash(appName, 'styles', '-') %>.css">
+<link rel="stylesheet" href="<%= page.root %>/angular/<%= appName %>/browser/styles<%= page.bundleHash(appName, 'styles', '-') %>.css">

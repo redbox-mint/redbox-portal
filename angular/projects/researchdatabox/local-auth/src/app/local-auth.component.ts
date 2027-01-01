@@ -1,3 +1,4 @@
+import { serverErrorMessage } from '@researchdatabox/portal-ng-common';
 // Copyright (c) 2017 Queensland Cyber Infrastructure Foundation (http://www.qcif.edu.au/)
 //
 // GNU GENERAL PUBLIC LICENSE
@@ -54,7 +55,7 @@ export class LocalAuthComponent extends BaseComponent {
     @Inject(UtilityService) protected utilService: UtilityService,
     @Inject(FormBuilder) private fb: FormBuilder,
     @Inject(DOCUMENT) private document: Document,
-    @Inject(TranslationService) private translationService: TranslationService
+    @Inject(TranslationService) translationService: TranslationService
   ) {
     super();
     this.loggerService.debug(`LocalAuth waiting for deps to init...`);
@@ -84,13 +85,20 @@ export class LocalAuthComponent extends BaseComponent {
     }
     event.preventDefault();
     this.isLoginDisabled = true;
-    this.loginResult = await this.userService.loginLocal(this.form.value.username, this.form.value.password);
-    this.loggerService.debug(`LocalAuth, login result: `, this.loginResult);
-    if (this.loginResult.user) {
-      this.loggerService.debug(`LocalAuth, login success, redirecting...${this.loginResult.url}`);
-      this.window.location.href = this.loginResult.url;
-    } else {
-      this.loginMessage = this.loginResult.message;
+    try {
+      this.loginResult = await this.userService.loginLocal(this.form.value.username, this.form.value.password);
+      this.loggerService.debug(`LocalAuth, login result: `, this.loginResult);
+      if (this.loginResult.user) {
+        this.loggerService.debug(`LocalAuth, login success, redirecting...${this.loginResult.url}`);
+        this.window.location.href = this.loginResult.url;
+      } else {
+        this.loginMessage = this.loginResult.message;
+        this.isLoginDisabled = false;
+      }
+    } catch (error: unknown) {
+      const message = serverErrorMessage(error, '');
+      // A failed login can destroy its session, so the page must obtain a fresh CSRF token.
+      this.loginMessage = `${message} Refresh this page before trying again.`;
       this.isLoginDisabled = false;
     }
   }

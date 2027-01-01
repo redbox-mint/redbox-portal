@@ -6,11 +6,20 @@ export type CapturedSetting = { path: string; value: unknown; existed: boolean; 
 type TranslationEntry = { value: unknown; category?: string; contentFormat?: string; description?: string };
 function translationValue(value: unknown): TranslationEntry {
   const entry = value as TranslationEntry;
-  return { value: entry.value, category: entry.category, contentFormat: entry.contentFormat, description: entry.description };
+  return {
+    value: entry.value,
+    category: entry.category,
+    contentFormat: entry.contentFormat,
+    description: entry.description,
+  };
 }
 
 export async function captureSetting(request: APIRequestContext, path: string): Promise<CapturedSetting> {
-  const kind = path.includes('/api/appconfig/') ? 'appconfig' : path.includes('/api/i18n/entries/') ? 'translation' : undefined;
+  const kind = path.includes('/api/appconfig/')
+    ? 'appconfig'
+    : path.includes('/api/i18n/entries/')
+      ? 'translation'
+      : undefined;
   if (!kind) throw new Error(`No supported restoration contract for ${path}.`);
   const response = await request.get(path);
   if (kind === 'translation' && response.status() === 404) return { path, value: undefined, existed: false, kind };
@@ -18,11 +27,16 @@ export async function captureSetting(request: APIRequestContext, path: string): 
   const value = await response.json();
   if (kind === 'translation') return { path, value: translationValue(value), existed: true, kind };
   const source = response.headers()['x-redbox-config-source'];
-  if (source !== 'override' && source !== 'default') throw new Error(`Setting ${path} did not report its persisted/default source.`);
+  if (source !== 'override' && source !== 'default')
+    throw new Error(`Setting ${path} did not report its persisted/default source.`);
   return { path, value, existed: source === 'override', kind };
 }
 
-export async function restoreSetting(request: APIRequestContext, setting: CapturedSetting, csrfToken: string): Promise<void> {
+export async function restoreSetting(
+  request: APIRequestContext,
+  setting: CapturedSetting,
+  csrfToken: string
+): Promise<void> {
   const headers = { 'X-CSRF-Token': csrfToken };
   const response = setting.existed
     ? await request.post(setting.path, { data: setting.value, headers })

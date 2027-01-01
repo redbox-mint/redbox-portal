@@ -1,4 +1,10 @@
-import { AdminPagerComponent, AdminDiscardDialogComponent, AdminListFooterComponent, getStubTranslationService, AdminCountPipe } from '@researchdatabox/portal-ng-common';
+import {
+  AdminPagerComponent,
+  AdminDiscardDialogComponent,
+  AdminListFooterComponent,
+  getStubTranslationService,
+  AdminCountPipe,
+} from '@researchdatabox/portal-ng-common';
 import { fakeAsync, flushMicrotasks, TestBed, tick } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { A11yModule, CdkTrapFocus } from '@angular/cdk/a11y';
@@ -20,27 +26,56 @@ class I18NextPipeStub implements PipeTransform {
 }
 
 class VocabularyApiServiceStub {
-  async waitForInit(): Promise<this> { return this; }
-  async list() { return { data: [], meta: { total: 0, limit: 25, offset: 0 } }; }
-  async get(_id: string) { return { vocabulary: { name: 'One', type: 'flat', source: 'local' }, entries: [] }; }
-  async create(payload: unknown) { return payload; }
-  async update(_id: string, payload: unknown) { return payload; }
-  async delete(_id: string) { return; }
-  async importRva(_rvaId: string) { return { name: 'Imported', type: 'flat', source: 'rva' }; }
-  async sync(_id: string) { return { created: 0, updated: 0, skipped: 0, lastSyncedAt: new Date().toISOString() }; }
+  async waitForInit(): Promise<this> {
+    return this;
+  }
+  async list() {
+    return { data: [], meta: { total: 0, limit: 25, offset: 0 } };
+  }
+  async get(_id: string) {
+    return { vocabulary: { name: 'One', type: 'flat', source: 'local' }, entries: [] };
+  }
+  async create(payload: unknown) {
+    return payload;
+  }
+  async update(_id: string, payload: unknown) {
+    return payload;
+  }
+  async delete(_id: string) {
+    return;
+  }
+  async importRva(_rvaId: string) {
+    return { name: 'Imported', type: 'flat', source: 'rva' };
+  }
+  async sync(_id: string) {
+    return { created: 0, updated: 0, skipped: 0, lastSyncedAt: new Date().toISOString() };
+  }
 }
 
 describe('AdminVocabularyComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      declarations: [AdminVocabularyComponent, VocabListComponent, VocabDetailComponent, RvaImportComponent, I18NextPipeStub],
-      imports: [AdminPagerComponent, AdminDiscardDialogComponent, AdminListFooterComponent, AdminCountPipe, FormsModule, A11yModule],
+      declarations: [
+        AdminVocabularyComponent,
+        VocabListComponent,
+        VocabDetailComponent,
+        RvaImportComponent,
+        I18NextPipeStub,
+      ],
+      imports: [
+        AdminPagerComponent,
+        AdminDiscardDialogComponent,
+        AdminListFooterComponent,
+        AdminCountPipe,
+        FormsModule,
+        A11yModule,
+      ],
       providers: [
         { provide: APP_BASE_HREF, useValue: '/' },
         { provide: VocabularyApiService, useClass: VocabularyApiServiceStub },
         { provide: TranslationService, useValue: getStubTranslationService() },
-        LoggerService
-      ]
+        LoggerService,
+      ],
     }).compileComponents();
   });
 
@@ -48,15 +83,16 @@ describe('AdminVocabularyComponent', () => {
     const fixture = TestBed.createComponent(AdminVocabularyComponent);
     const component = fixture.componentInstance;
     const pending: Array<(response: any) => void> = [];
-    const list = spyOn(TestBed.inject(VocabularyApiService), 'list').and.callFake(() =>
-      new Promise(resolve => pending.push(resolve)));
+    const list = spyOn(TestBed.inject(VocabularyApiService), 'list').and.callFake(
+      () => new Promise(resolve => pending.push(resolve))
+    );
     fixture.detectChanges();
     flushMicrotasks();
     expect(list.calls.allArgs()).toEqual([
       [{ q: undefined, source: undefined, type: undefined, limit: 25, offset: 0 }],
       [{ limit: 1, offset: 0 }],
       [{ source: 'local', limit: 1, offset: 0 }],
-      [{ source: 'rva', limit: 1, offset: 0 }]
+      [{ source: 'rva', limit: 1, offset: 0 }],
     ]);
     expect(component.isInitializing()).toBeTrue();
     const vocabulary = { id: 'v1', name: 'One', type: 'flat', source: 'local' };
@@ -92,16 +128,29 @@ describe('AdminVocabularyComponent', () => {
 
   it('keeps vocabulary edits and resumes the editor trap after nested Escape', async () => {
     const fixture = TestBed.createComponent(AdminVocabularyComponent);
-    fixture.detectChanges(); await fixture.componentInstance.waitForInit();
+    fixture.detectChanges();
+    await fixture.componentInstance.waitForInit();
     fixture.componentInstance.isEditModalOpen = true;
-    fixture.componentInstance.draft = { name: 'Unsaved', type: 'flat', source: 'local', entries: [{ label: 'Keep me', value: 'keep' }] };
-    fixture.detectChanges(); await fixture.whenStable();
-    const detail = fixture.debugElement.query(By.directive(VocabDetailComponent)).componentInstance as VocabDetailComponent;
-    detail.requestRemoveEntry(0); fixture.detectChanges(); await fixture.whenStable();
+    fixture.componentInstance.draft = {
+      name: 'Unsaved',
+      type: 'flat',
+      source: 'local',
+      entries: [{ label: 'Keep me', value: 'keep' }],
+    };
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const detail = fixture.debugElement.query(By.directive(VocabDetailComponent))
+      .componentInstance as VocabDetailComponent;
+    detail.requestRemoveEntry(0);
+    fixture.detectChanges();
+    await fixture.whenStable();
     const traps = fixture.debugElement.queryAll(By.directive(CdkTrapFocus)).map(el => el.injector.get(CdkTrapFocus));
     expect(traps[0].enabled).toBeFalse();
-    fixture.nativeElement.querySelector('.entry-remove-modal').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    fixture.detectChanges(); await fixture.whenStable();
+    fixture.nativeElement
+      .querySelector('.entry-remove-modal')
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    fixture.detectChanges();
+    await fixture.whenStable();
     expect(fixture.componentInstance.isEditModalOpen).toBeTrue();
     expect(detail.isRemoveEntryModalOpen).toBeFalse();
     expect(fixture.componentInstance.draft.name).toBe('Unsaved');
@@ -113,20 +162,26 @@ describe('AdminVocabularyComponent', () => {
   it('guards vocabulary edits, preserves Keep editing, and discards only when confirmed', async () => {
     const fixture = TestBed.createComponent(AdminVocabularyComponent);
     const app = fixture.componentInstance;
-    fixture.detectChanges(); await app.waitForInit();
-    app.newVocabulary(); fixture.detectChanges();
+    fixture.detectChanges();
+    await app.waitForInit();
+    app.newVocabulary();
+    fixture.detectChanges();
     expect(app.editDirty).toBeFalse();
-    app.draft.name = 'Keep this'; app.closeEditModal(); fixture.detectChanges();
+    app.draft.name = 'Keep this';
+    app.closeEditModal();
+    fixture.detectChanges();
     expect(app.confirmDiscard).toBeTrue();
     expect(app.isEditModalOpen).toBeTrue();
     app.confirmDiscard = false;
     expect(app.draft.name).toBe('Keep this');
-    app.closeEditModal(); app.discardEdit(); fixture.detectChanges();
+    app.closeEditModal();
+    app.discardEdit();
+    fixture.detectChanges();
     expect(app.isEditModalOpen).toBeFalse();
     fixture.destroy();
   });
 
-  it('creates and initializes' , async () => {
+  it('creates and initializes', async () => {
     const fixture = TestBed.createComponent(AdminVocabularyComponent);
     const component = fixture.componentInstance;
     fixture.autoDetectChanges();
@@ -134,6 +189,86 @@ describe('AdminVocabularyComponent', () => {
     await component.waitForInit();
     expect(component).toBeTruthy();
     expect(component.vocabularies).toEqual([]);
+  });
+
+  it('resets the page on search and keeps filters while paging', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const list = spyOn(TestBed.inject(VocabularyApiService), 'list').and.callThrough();
+    component.listOffset = 50;
+    await component.onListQueryChanged({ searchTerm: '  Fields ', sourceFilter: 'rva', typeFilter: 'tree' });
+    await component.onListPageChanged(25);
+    const query = { q: 'Fields', source: 'rva', type: 'tree', limit: 25 } as const;
+    expect(list.calls.allArgs()).toEqual([[{ ...query, offset: 0 }], [{ ...query, offset: 25 }]]);
+  });
+
+  it('requires a nonblank name before creating a vocabulary and refreshing the catalogue', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const create = spyOn(TestBed.inject(VocabularyApiService), 'create').and.callThrough();
+    const refresh = spyOn(component, 'refresh').and.callThrough();
+    component.newVocabulary();
+    component.draft.name = ' ';
+    await component.save();
+    expect(create).not.toHaveBeenCalled();
+    expect(component.error).toContain('name is required');
+    expect(component.isEditModalOpen).toBeTrue();
+
+    component.draft.name = 'Fields';
+    await component.save();
+    expect(create).toHaveBeenCalledOnceWith(component.draft);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(component.error).toBe('');
+    expect(component.isEditModalOpen).toBeFalse();
+    expect(component.confirmDiscard).toBeFalse();
+  });
+
+  it('keeps a failed edit open for correction and retries against the original id', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const api = TestBed.inject(VocabularyApiService);
+    const vocabulary = { id: 'v1', name: 'Fields', source: 'local', type: 'flat' } as const;
+    spyOn(api, 'get').and.resolveTo({ vocabulary, entries: [] });
+    const update = spyOn(api, 'update').and.rejectWith({ error: { errors: [{ detail: 'Name already exists' }] } });
+    await component.openVocabulary('v1');
+    component.draft.name = 'Taken';
+    await component.save();
+    expect(component.error).toContain('Name already exists');
+    expect(component.isEditModalOpen).toBeTrue();
+    expect(component.draft.name).toBe('Taken');
+
+    component.draft.name = 'New';
+    update.and.callThrough();
+    await component.save();
+    expect(update).toHaveBeenCalledWith('v1', jasmine.objectContaining({ name: 'New' }));
+    expect(component.isEditModalOpen).toBeFalse();
+    expect(component.message).toBe('Vocabulary updated');
+  });
+
+  it('leaves the import dialog open when the RVA id is blank', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const importRva = spyOn(TestBed.inject(VocabularyApiService), 'importRva');
+    component.showImport();
+    await component.importRva('   ');
+    expect(importRva).not.toHaveBeenCalled();
+    expect(component.isImportModalOpen).toBeTrue();
+    expect(component.importStatusVariant).toBe('danger');
+    expect(component.importStatusMessage).toContain('RVA ID is required');
+  });
+
+  it('opens an RVA sync for confirmation and permits retry after a failed sync', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const api = TestBed.inject(VocabularyApiService);
+    spyOn(api, 'get').and.resolveTo({
+      vocabulary: { id: 'v1', name: 'Fields', source: 'rva', type: 'tree' },
+      entries: [],
+    });
+    const sync = spyOn(api, 'sync').and.rejectWith({ error: { userMessage: 'Version unavailable' } });
+    await component.openForSync('v1');
+    expect(component.isSyncConfirmationOpen).toBeTrue();
+    expect(sync).not.toHaveBeenCalled();
+    await component.confirmSyncSelected();
+    expect(sync).toHaveBeenCalledWith('v1');
+    expect(component.syncStatusVariant).toBe('danger');
+    expect(component.syncStatusMessage).toContain('Version unavailable');
+    expect(component.canSyncSelected).toBeTrue();
   });
 
   it('imports vocabulary by rva id', async () => {
@@ -148,7 +283,7 @@ describe('AdminVocabularyComponent', () => {
     });
     spyOn(api, 'list').and.callFake(async () => ({
       data: imported ? [{ id: 'v1', name: 'Imported', slug: 'imported', type: 'flat', source: 'rva' }] : [],
-      meta: { total: imported ? 1 : 0, limit: 25, offset: 0 }
+      meta: { total: imported ? 1 : 0, limit: 25, offset: 0 },
     }));
 
     fixture.detectChanges();
@@ -179,7 +314,7 @@ describe('AdminVocabularyComponent', () => {
     const api = TestBed.inject(VocabularyApiService);
 
     let resolveImport: ((value: { name: string; type: 'flat'; source: 'rva' }) => void) | undefined;
-    const pendingImport = new Promise<{ name: string; type: 'flat'; source: 'rva' }>((resolve) => {
+    const pendingImport = new Promise<{ name: string; type: 'flat'; source: 'rva' }>(resolve => {
       resolveImport = resolve;
     });
 
@@ -222,11 +357,11 @@ describe('AdminVocabularyComponent', () => {
               label: 'Child',
               value: '3001',
               parent: 'parent',
-              children: []
-            }
-          ]
-        }
-      ]
+              children: [],
+            },
+          ],
+        },
+      ],
     });
 
     await component.openVocabulary('v1');
@@ -243,7 +378,7 @@ describe('AdminVocabularyComponent', () => {
     const api = TestBed.inject(VocabularyApiService);
 
     component.vocabularies = [
-      { id: 'v1', name: 'Vocabulary One', slug: 'vocabulary-one', type: 'flat', source: 'local' }
+      { id: 'v1', name: 'Vocabulary One', slug: 'vocabulary-one', type: 'flat', source: 'local' },
     ];
     const deleteSpy = spyOn(api, 'delete').and.callThrough();
 
@@ -266,7 +401,7 @@ describe('AdminVocabularyComponent', () => {
     const component = fixture.componentInstance;
 
     component.vocabularies = [
-      { id: 'v1', name: 'Vocabulary One', slug: 'vocabulary-one', type: 'flat', source: 'local' }
+      { id: 'v1', name: 'Vocabulary One', slug: 'vocabulary-one', type: 'flat', source: 'local' },
     ];
 
     fixture.detectChanges();
@@ -287,7 +422,7 @@ describe('AdminVocabularyComponent', () => {
     const api = TestBed.inject(VocabularyApiService);
 
     component.vocabularies = [
-      { id: 'v1', name: 'Vocabulary One', slug: 'vocabulary-one', type: 'flat', source: 'local' }
+      { id: 'v1', name: 'Vocabulary One', slug: 'vocabulary-one', type: 'flat', source: 'local' },
     ];
     const deleteSpy = spyOn(api, 'delete').and.resolveTo();
     spyOn(api, 'list').and.resolveTo({ data: [], meta: { total: 0, limit: 25, offset: 0 } });
@@ -306,7 +441,7 @@ describe('AdminVocabularyComponent', () => {
     const api = TestBed.inject(VocabularyApiService);
 
     component.vocabularies = [
-      { id: 'v1', name: 'Vocabulary One', slug: 'vocabulary-one', type: 'flat', source: 'local' }
+      { id: 'v1', name: 'Vocabulary One', slug: 'vocabulary-one', type: 'flat', source: 'local' },
     ];
 
     const trigger = document.createElement('button');
@@ -375,13 +510,16 @@ describe('AdminVocabularyComponent', () => {
     spyOn(api, 'list').and.resolveTo({ data: [], meta: { total: 0, limit: 25, offset: 0 } });
     spyOn(api, 'get').and.resolveTo({
       vocabulary: { id: 'v1', name: 'RVA', type: 'tree', source: 'rva' },
-      entries: []
+      entries: [],
     });
 
-    let resolveSync: ((value: { created: number; updated: number; skipped: number; lastSyncedAt: string }) => void) | undefined;
-    const pendingSync = new Promise<{ created: number; updated: number; skipped: number; lastSyncedAt: string }>((resolve) => {
-      resolveSync = resolve;
-    });
+    let resolveSync:
+      ((value: { created: number; updated: number; skipped: number; lastSyncedAt: string }) => void) | undefined;
+    const pendingSync = new Promise<{ created: number; updated: number; skipped: number; lastSyncedAt: string }>(
+      resolve => {
+        resolveSync = resolve;
+      }
+    );
     spyOn(api, 'sync').and.returnValue(pendingSync);
 
     await component.syncSelected();
@@ -416,7 +554,7 @@ describe('AdminVocabularyComponent', () => {
     spyOn(api, 'list').and.resolveTo({ data: [], meta: { total: 0, limit: 25, offset: 0 } });
     spyOn(api, 'get').and.resolveTo({
       vocabulary: { id: 'v1', name: 'RVA', type: 'tree', source: 'rva' },
-      entries: []
+      entries: [],
     });
     spyOn(api, 'sync').and.resolveTo({ created: 1, updated: 0, skipped: 0, lastSyncedAt: new Date().toISOString() });
 
@@ -451,8 +589,9 @@ describe('AdminVocabularyComponent', () => {
     spyOn(api, 'importRva').and.rejectWith({
       message: 'Http failure response for http://localhost:1500/default/rdmp/api/vocabulary/import: 400 Bad Request',
       error: {
-        message: 'RVA version 199 has no current concept tree artefact. This vocabulary cannot be imported until RVA publishes a concept tree for that version.'
-      }
+        message:
+          'RVA version 199 has no current concept tree artefact. This vocabulary cannot be imported until RVA publishes a concept tree for that version.',
+      },
     });
     spyOn(api, 'list').and.resolveTo({ data: [], meta: { total: 0, limit: 25, offset: 0 } });
 

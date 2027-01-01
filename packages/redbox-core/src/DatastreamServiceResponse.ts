@@ -25,12 +25,10 @@ export class DatastreamServiceResponse {
   success: boolean = false;
   message: string = '';
 
-  constructor() {
-
-  }
+  constructor() {}
 
   public isSuccessful(): boolean {
     return this.success === true;
   }
 }
-export default DatastreamServiceResponse
+export default DatastreamServiceResponse;

@@ -1,22 +1,25 @@
 # ReDBox Automated Tests
 
-This repository uses a mix of testing strategies including unit, integration, and API tests, largely orchestrated via Docker Compose.
+
+Source and image integration suites use the production Fastify composition.
+Docker Compose supplies disposable services for Mocha, Bruno and Playwright.
 
 ## Test Suites
 
 | Command | Type | Description |
 |---|---|---|
 | `npm run test:mocha` | Backend Unit/Integration | Runs Mocha tests for the backend in a Docker container. |
-| `npm run test:bruno` | API / Integration | Runs the core Bruno API collection against the `rbportal` container. |
-| `npm run test:bruno:general` | API / Integration | Runs the general Bruno API collection against the `rbportal` container. |
-| `npm run test:bruno:oidc` | API / Auth | Specialized Bruno tests for OIDC flows. |
+| `npm run test:bruno:general` | API / Integration | Runs the REST, AJAX, OpenID Connect and general folders (1–4). |
+| `npm run test:bruno:oidc` | API / Auth | Checks denied and allowed sign-ins with the OIDC profile (5–6). |
+| `npm run test:bruno:s3` | API / Storage | Exercises S3 attachment storage against S3Mock (7). |
 | `npm run test:angular` | Frontend Unit | Runs Angular unit tests using `testDevAngular.sh`. |
 | `npm run test:sails-ng-common` | Package Unit | Runs tests for the `sails-ng-common` package. |
-| `cd packages/redbox-core && npm test` | Package Unit | Runs core-types unit tests (services and controllers). |
+| `cd packages/redbox-core && npm test` | Package Unit | Runs core domain, native Fastify HTTP, contract and tooling tests. |
+| `npm --workspace packages/redbox-core run test:http-integrations:fastify` | HTTP Integration | Includes email templates and saved grids. Set `HTTP_PILOT_TEST_MONGO_URL` ending in `/sr_p4_http` and `HTTP_READ_SOLR_PORT` for disposable MongoDB and Solr services. |
 
 ## Running Tests
 
-Note on `:mount` variants: Commands with a `:mount` suffix (for example, `test:mocha:mount`) bind your local source into the container for fast development iterations. The non-mount commands are what CircleCI runs and use a locally built Docker image.
+The Mocha and Bruno commands above use the `:mount` variants, which bind your local source into the portal container. CircleCI runs the corresponding `:ci` scripts with the built test image.
 
 ### 1. Preparation: Compile All Packages
 
@@ -32,48 +35,54 @@ If you only changed backend code in `packages/redbox-core`, `npm run compile:cor
 
 ### 2. Backend Unit/Integration Tests (`test:mocha`)
 
-These tests run the Sails.js backend logic in a Docker container.
+These tests initialize the actual selected Fastify application in Docker with real MongoDB and providers.
 
 - **Command**: `npm run test:mocha`
 - **Details**:
     - Spins up a `redboxportal` container defined in `support/integration-testing/docker-compose.mocha.yml`.
-    - Always includes the bootstrap test (`test/bootstrap.test.ts` when present, otherwise `test/bootstrap.test.js`).
-    - Runs Mocha tests directly from `test/integration` using `ts-node` (no separate test compilation step).
+    - Always includes the bootstrap test (`test/fastify.bootstrap.test.cjs`).
+    - Builds the TypeScript integration project with `tsc -b` and runs Mocha against the JavaScript under `.tmp/integration-tests`. CLI selections and `RBPORTAL_MOCHA_TEST_PATHS` still accept source paths.
     - Live external-network integration tests are disabled by default. Enable them with `RUN_LIVE_INTEGRATION_TESTS=true` when you want to verify real downstream services from a dev environment.
     - DOI live tests use `datacite_username`, `datacite_password`, `datacite_doiPrefix`, and optional `datacite_baseUrl` when you need to point at a different Datacite host.
     - **Fast Mode**: Use `npm run test:mocha:mount` to mount your local source into the container for dev and avoid image rebuilds.
     - **CI Mode**: `npm run test:mocha` runs against the locally built image (the CircleCI path).
-    - **Custom Paths**: Provide additional test globs via CLI args or the `RBPORTAL_MOCHA_TEST_PATHS` env var (space-delimited). Both are combined.
-      - Example: `RBPORTAL_MOCHA_TEST_PATHS="test/integration/**/auth*.test.ts" npm run test:mocha`
+    - **Custom Paths**: Provide additional test globs via CLI args or the `RBPORTAL_MOCHA_TEST_PATHS` env var (newline-delimited). Both are combined.
+      - Example (Bash/Zsh): `RBPORTAL_MOCHA_TEST_PATHS=$'test/integration/services/CacheService.test.ts\ntest/integration/services/BrandingService.test.ts' npm run test:mocha`
       - Example live run: `RUN_LIVE_INTEGRATION_TESTS=true RBPORTAL_MOCHA_TEST_PATHS="test/integration/services/FormVocabularyService.test.ts" npm run test:mocha:mount`
-
-Email template lifecycle/HTTP tests are in `test/integration/services/EmailTemplateService.test.ts`. Set `RBPORTAL_TEST_CSRF=true` inside the test container to exercise session mutations with real CSRF protection; the default remains disabled for the legacy suite. The email HTTP tests fetch and submit the session token, including assertions that a missing token is rejected.
-
-The Bruno general runner accepts optional positional request/folder paths (passed to `bru run`), for example `bash support/integration-testing/run-bruno-general.sh "2 - AJAX calls/5 - Email Template Admin"` inside the Bruno container. Omit arguments to run the existing full collection.
 
 Relevant current coverage includes `test/integration/services/AdminUserManagementAjax.test.ts`, which verifies the CSRF-backed admin user-management AJAX routes for link-candidate search, linking, linked-account retrieval, disable/enable, and user-audit retrieval.
 
 ### 3. API Integration Tests (`test:bruno`)
 
-These tests use **Bruno** to make actual HTTP requests against a running instance of the portal.
+Run the three Bruno commands above separately. The unsplit `npm run test:bruno`
+mounts all seven folders against the general portal. The OIDC and S3 folders
+need their dedicated profiles. Use a dedicated `COMPOSE_PROJECT_NAME` for these
+disposable services and keep it set for cleanup.
 
-- **Commands**: `npm run test:bruno`, `npm run test:bruno:general`, `npm run test:bruno:oidc`
-- **Details**:
-    - Starts the full application stack (Portal + MongoDB + dependencies).
-    - `test:bruno` runs the core Bruno collection.
-    - `test:bruno:general` runs the general Bruno collection.
-    - `test:bruno:oidc` runs the OIDC authentication flows.
-    - Dev mount variants: `test:bruno:general:mount`, `test:bruno:oidc:mount`.
-    - Cleanup commands: `test:bruno:clean`, `test:bruno:general:clean`, `test:bruno:oidc:clean`.
-    - The core Bruno collection includes user-management requests under `test/bruno/1 - REST API/2 - User Management/`, including create-secondary-user, search-link-candidates, get-user-links, and link-accounts flows for the legacy webservice `/api/users/*` routes.
-    - The general/AJAX Bruno collection includes browser-admin user-management coverage under `test/bruno/2 - AJAX calls/1 - Admin User Tests/`, including:
-      - create-secondary-user for account linking
-      - search-link-candidates
-      - link-accounts
-      - get-linked-accounts
-      - disable-user
-      - enable-user
-      - get-user-audit
+| Suite | Image run with `RBPORTAL_IMAGE` set to the test image | Cleanup |
+|---|---|---|
+| General | `npm run test:bruno:general:ci` | `npm run test:bruno:general:clean` |
+| OIDC | `npm run test:bruno:oidc:ci` | `npm run test:bruno:oidc:clean` |
+| S3 | `npm run test:bruno:s3:ci` | `npm run test:bruno:s3:clean` |
+
+The general runner accepts request or folder paths. Inside the general test
+container, run `bash /opt/bruno-tests/run-bruno-general.sh "2 - AJAX calls/5 - Email Template Admin"`
+to focus on email templates. Omit the path for the entire general collection.
+The [native email template lifecycle and session checks](../../packages/redbox-core/test/http/fastify/EmailTemplateAdminMongo.test.ts)
+also run in the Fastify HTTP suite above. The core workspace script
+`test:http-notifications:mongo` is an alias for that same suite.
+
+The general suite covers user management through both APIs.
+
+- The REST folder includes user-management requests under `test/bruno/1 - REST API/2 - User Management/`, including create-secondary-user, search-link-candidates, get-user-links, and link-accounts flows for the legacy webservice `/api/users/*` routes.
+- The AJAX folder includes browser-admin user-management coverage under `test/bruno/2 - AJAX calls/1 - Admin User Tests/`, including:
+  - create-secondary-user for account linking
+  - search-link-candidates
+  - link-accounts
+  - get-linked-accounts
+  - disable-user
+  - enable-user
+  - get-user-audit
 
 ### 4. Frontend Unit Tests (`test:angular`)
 
@@ -94,7 +103,7 @@ Some packages have their own independent test suites.
   cd packages/redbox-core
   npm test
   ```
-  Runs unit tests for controllers and services in the core-types package, including the user-management controller and service coverage for linking, disable/enable logic, and user audit retrieval.
+  Runs core domain and HTTP tests, including the user-management controller and service coverage for linking, disable/enable logic, and user audit retrieval.
 
 - **Sails-NG-Common**:
   ```bash
@@ -102,8 +111,52 @@ Some packages have their own independent test suites.
   ```
   Runs Mocha tests specifically for the shared models package.
 
+### Compact test fixtures
+
+Keep the Fastify HTTP expectations independent of the running portal. The
+[fixture reader](../../packages/redbox-core/test/http/fastify/packedFixtures.ts)
+checks the compressed bytes, original size and original SHA-256 when opening
+a packed baseline. To inspect the original files, run the following from
+the repository root with Node 26 and a fresh output directory.
+
+```bash
+scratch=$(mktemp -d)
+node packages/redbox-core/test/http/fastify/packedFixtures.ts --unpack "$scratch/http"
+node support/tooling/fixture-history.cjs verify
+```
+
+The [migration archive](../specs/fixture-history/README.md) contains the
+historical reports, screenshots and configuration baselines. Current CI
+reports still come from running the tests on the candidate commit.
+
 ## Continuous Integration
 Tests are automatically run in CircleCI on every push. API route validation and OpenAPI generation now run in a dedicated `generate-api-docs` job that builds redbox-core first, while the main build job stays focused on linting and runtime image packaging. See `.circleci/config.yml` for the full pipeline definition.
+
+CircleCI splits the core Mocha suite between two jobs. `test-redbox-core-http-contracts`
+runs the compiler, routing and server lifecycle tests listed in
+[`.mocharc.ci.cjs`](../../packages/redbox-core/.mocharc.ci.cjs). `test-redbox-core`
+runs the remaining tests and the database checks. Both jobs upload coverage and
+send separate results to `check-authorization-coverage`. Local `npm test` uses
+the original selection in [`.mocharc.cjs`](../../packages/redbox-core/.mocharc.cjs).
+
+The separate `test-redbox-core-http-controllers` job runs the full Fastify
+controller suite on four workers. Each worker starts its own MongoDB and Solr
+and runs every fourth batch of eight files. The runner resolves priority files
+and removes duplicates before distributing batches. Outside CircleCI,
+`npm --workspace packages/redbox-core run test:http-controllers` runs all batches
+serially. It requires disposable MongoDB and Solr services configured via
+`HTTP_PILOT_TEST_MONGO_URL` and `HTTP_READ_SOLR_PORT`, plus the Bruno dependencies
+installed with `npm --prefix test/bruno ci --ignore-scripts`.
+To include the shutdown and session tests, set `FM012_TEST_MONGO_URL` and
+`FM014_TEST_MONGO_URL` to disposable databases named `fm012_close` and
+`fm014_sessions` respectively. The session fault tests require a test-only
+MongoDB instance started with `--setParameter enableTestCommands=1`.
+
+The owned multipart parser waits for all fields and staged writes before
+finalization. Optimistic-concurrency text fields such as `expectedDraftRevision`
+may appear before or after the file part. The real-HTTP
+`StreamingMultipart.test.ts` suite verifies fields on both sides of a file,
+backpressure, cancellation and cleanup.
 
 ### 6. Playwright regression suite
 
@@ -128,6 +181,11 @@ npm run test:playwright:ci
 npm run test:playwright:check-coverage
 ```
 
+For direct Compose runs, prepare the stack with `npm run test:playwright:up`.
+If you start the stack yourself, run `mkdir -p .tmp/playwright-harness` in the
+checkout as your host user before starting the runner. For an unfiltered run,
+run `npm run build:playwright-harness` on the host first.
+
 Run `npx playwright install chromium` when running against a persistent host
 stack. Reports, traces, screenshots, videos, browser diagnostics and portal /
 stub logs are written below `.tmp/playwright`; authentication state is never
@@ -138,9 +196,63 @@ previously bootstrapped scenario configuration; unsetting the opt-in flag on a
 persistent database does not remove those records.
 
 To add a scenario, define a pure entry in
-`packages/redbox-hook-dev/src/playwright/catalogue.ts`. The normal loader then
+`packages/redbox-hook-dev/src/playwright/catalogue.ts`. The v6 extension declaration then
 registers its generated `e2e-` record type, workflow and form. Use the composed
 fixtures in `test/playwright/fixtures` and assert visible, persisted behaviour.
 When a test fails, inspect the generated `browser-diagnostics.json` and use
 `node_modules/.bin/playwright show-trace <trace.zip>` or
 `node_modules/.bin/playwright show-report .tmp/playwright/report`.
+
+## Fastify candidate qualification
+
+Qualify the baked production `runtime` target with `node app.mjs` and its
+production dependency graph and `node` user. The development `test` target
+reuses the builder toolchain for mounted CI workflows. The PDF rehearsal uses
+its explicit fixture configuration and optional renderer dependencies.
+
+Use `npm run test:packed:fastify` to generate a v6 API2 hook and controller
+with the packed CLI. The flow strictly compiles and packs the hook, installs it
+in a second isolated consumer, and verifies persisted writes, restart and drain
+through the production bootstrap.
+
+Use fresh disposable services, matching the engine/FCV and topology recorded by
+the relevant gate. MongoDB containers in the deployment matrix used
+`nofile=64000:64000`. The staging volume needs free space above the upload
+length plus `record.diskSpaceThreshold` (default 10 GiB). Run the provider
+profiles explicitly and account for every pending or skipped case.
+[Revision 5 gate matrix and receipts](../specs/fastify-migration/evidence/FM-048.md#g7-exit-matrix)
+
+## Historical P8 and subsequent retirement qualification
+
+For the selected Fastify runtime, see [revision 5 qualification](../specs/fastify-migration/evidence/FM-048.md).
+
+P8 reran every existing core/root Mocha suite, full Playwright, general/OIDC/S3
+and native PDF Bruno, packed consumers and MongoDB 8/9 standalone and independent
+replica-set matrix against clean application commit `5088f4a7a`. All local final
+gates pass, including runtime-default fresh/restart/stop and complete released-v5
+stand-in recovery. Institution acceptance remains undesignated under SR-005/045/049
+and SR-055's inherited institution criterion. Baseline pending cases remain visible;
+missing-provider skips never qualify a path. Mongo containers require the recorded
+`nofile=64000:64000` limit. The attachment staging filesystem must have more
+free space than the upload length plus `record.diskSpaceThreshold` (default
+10 GiB). Use a sufficiently sized disposable volume; a low-space refusal is not
+a passing upload check. Qualification scripts are under
+`support/integration-testing/qualify-sails-retirement-*.sh`; commands, exact image
+IDs, counts and failures belong in [P8 evidence](../specs/sails-retirement/evidence-summary.md).
+Historical P7 results are not proof of the P8 artifact. Subsequent runtime/test
+fixes and the latest completed source/compiled-tree qualification are recorded in
+[R16](../specs/sails-retirement/evidence-summary.md), at runtime/test
+revision `4bf60062fd2a9d1cf387d3ac993cf531c1b6032b`. Those results include 5,631 core
+passes with seven unchanged pending cases, 224 real-service core passes, and 135
+focused Angular passes. They do not claim replacement immutable images or a newly
+repeated topology matrix; see [current task status](../specs/sails-retirement/tasks.md).
+[R17 confirmation](../specs/sails-retirement/evidence-summary.md) found
+zero class-(A) P1/P2 issues with no runtime/test change. R16 remains the latest
+full qualification; R17 records fresh focused regression and recovery checks.
+
+The old `support/acceptance-testing` DLCF/Selenium deployment predates v5. Its
+Compose entry now includes the maintained Playwright stack; the old deployment
+is retained only as historical retirement evidence. The full current Playwright
+collection and assertions remain unchanged. PDF integration/development profiles
+load explicit fixture configuration and the locally built `rehearsal` image;
+they prepare disposable indexes before starting the default Fastify executable.

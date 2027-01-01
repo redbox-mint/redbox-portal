@@ -226,7 +226,7 @@ describe('EditorComponent', () => {
 
   it('UR-U01 reports a format-only change against the live/default format', fakeAsync(() => {
     start(editorState({ live: null, draft: draft(7, { ...editorState().suppliedDefault, format: 'text' }) }));
-    component.openPublish();
+    void component.openPublish();
     tick();
     expect(component.publishSummary!.changedLines).toBe(0);
     expect(component.publishSummary!.oldSubject).toBe(component.publishSummary!.newSubject);
@@ -333,7 +333,7 @@ describe('EditorComponent', () => {
     api['editorState'].and.resolveTo(
       editorState({ live: { ...editorState().live!, token: { id: 'live-1', revision: 5 } } })
     );
-    component.reloadAfterConflict();
+    void component.reloadAfterConflict();
     tick();
     fixture.detectChanges();
     expect(component.dialog).toBeNull();
@@ -359,14 +359,14 @@ describe('EditorComponent', () => {
           reject = no;
         })
       );
-      component.reloadAfterConflict();
+      void component.reloadAfterConflict();
       fixture.detectChanges();
       expect(component.busy).toBe('reload');
       expect(bodyArea().readOnly).toBeTrue();
       expect(el('dialog[open] .btn-primary').hasAttribute('disabled')).toBeTrue();
       let allowed: boolean | undefined;
-      component.prepareToLeave().then(value => (allowed = value));
-      component.save(true);
+      void component.prepareToLeave().then(value => (allowed = value));
+      void component.save(true);
       component.onBodyChange('Must remain locked');
       tick(AUTOSAVE_DEBOUNCE_MS * 2);
       expect(allowed).toBeFalse();
@@ -383,7 +383,7 @@ describe('EditorComponent', () => {
       if (!succeeds) {
         expect(component.dialog).toBe('conflict');
         expect(component.loadError).toBeTruthy();
-        component.save(true);
+        void component.save(true);
       }
       expect(api['saveDraft']).not.toHaveBeenCalled();
       flush();
@@ -424,7 +424,7 @@ describe('EditorComponent', () => {
     expect(api['recordContext']).toHaveBeenCalledWith('rec-2', 'publicationReview');
 
     component.contextText = '{ not json';
-    component.runPreview();
+    void component.runPreview();
     fixture.detectChanges();
     expect(component.contextProblem).toBe('json');
     expect(el('#et-context-help').textContent).toContain('email-templates-context-invalid-json');
@@ -440,7 +440,7 @@ describe('EditorComponent', () => {
     });
     start();
     component.contextText = '{"oid":"x"}';
-    component.runPreview();
+    void component.runPreview();
     tick();
     fixture.detectChanges();
     expect(el('.et-sanitiser-note').textContent).toContain(
@@ -468,7 +468,7 @@ describe('EditorComponent', () => {
     component.requestRestore(historyEntry({ version: 3 }));
     fixture.detectChanges();
     expect(component.dialog).toBe('restore');
-    component.confirmRestore();
+    void component.confirmRestore();
     tick(100);
     fixture.detectChanges();
     expect(api['restore']).toHaveBeenCalledWith('publicationReview', 3, 8);
@@ -497,7 +497,7 @@ describe('EditorComponent', () => {
 
     component.requestDraftFromDefault();
     expect(component.dialog).toBe('from-default');
-    component.confirmDraftFromDefault();
+    void component.confirmDraftFromDefault();
     tick(100);
     expect(api['draftFromDefault']).toHaveBeenCalledWith('publicationReview', 8);
     expect(component.content.body).toBe('<p>Default body</p>');
@@ -510,10 +510,10 @@ describe('EditorComponent', () => {
       draftRetained: false,
     });
     start(editorState({ draft: draft(8) }));
-    component.openReset();
+    void component.openReset();
     fixture.detectChanges();
     expect(el('dialog[open]').textContent).toContain('email-templates-reset-body brand=default version=4');
-    component.confirmReset();
+    void component.confirmReset();
     tick(100);
     expect(api['reset']).toHaveBeenCalledWith('publicationReview', { id: 'live-1', revision: 4 });
     expect(component.liveVersion).toBeNull();
@@ -521,7 +521,7 @@ describe('EditorComponent', () => {
     api['editorState'].and.resolveTo(editorState({ live: null, draft: null }));
     component.openDiscard();
     expect(component.dialog).toBe('discard');
-    component.confirmDiscard();
+    void component.confirmDiscard();
     tick(100);
     expect(api['discardDraft']).toHaveBeenCalledWith('publicationReview', 8);
     expect(component.hasDraft).toBeFalse();
@@ -533,7 +533,7 @@ describe('EditorComponent', () => {
     const back = spyOn(component.back, 'emit');
     api['saveDraft'].and.rejectWith(new EmailTemplateApiError(500, 'PERSISTENCE'));
     typeBody('<p>Unsaved work</p>');
-    component.goBack();
+    void component.goBack();
     tick();
     expect(back).not.toHaveBeenCalled();
     expect(component.content.body).toBe('<p>Unsaved work</p>');
@@ -545,7 +545,7 @@ describe('EditorComponent', () => {
     start();
     let resolve!: (value: any[]) => void;
     api['validate'].and.returnValue(new Promise<any[]>(done => (resolve = done)));
-    component.validate();
+    void component.validate();
     typeBody('<p>Newer content</p>');
     resolve([{ code: 'INVALID_TEMPLATE', field: 'body', reason: 'INVALID_SYNTAX', line: 1, column: 1 }]);
     tick();
@@ -559,7 +559,7 @@ describe('EditorComponent', () => {
     let resolve!: (value: any) => void;
     api['preview'].and.returnValue(new Promise<any>(done => (resolve = done)));
     component.contextText = '{"oid":"old"}';
-    component.runPreview();
+    void component.runPreview();
     component.onContextChange('{ invalid');
     resolve({ subject: 'Old subject', html: '<p>Old record</p>', sanitiserRemovals: [], diagnostics: [] });
     tick(PREVIEW_DEBOUNCE_MS);
@@ -587,7 +587,7 @@ describe('EditorComponent', () => {
     tick(AUTOSAVE_DEBOUNCE_MS);
     typeBody('Newer typing');
     let left = false;
-    component.prepareToLeave().then(value => (left = value));
+    void component.prepareToLeave().then(value => (left = value));
     tick();
     expect(left).toBeFalse();
     api['saveDraft'].and.callFake(async (_id: string, content: any, rev: number) => ({
@@ -606,8 +606,8 @@ describe('EditorComponent', () => {
     start();
     api['saveDraft'].and.rejectWith(new EmailTemplateApiError(413, 'LENGTH_LIMIT'));
     typeBody('Must keep this');
-    component.openReset();
-    component.confirmReset();
+    void component.openReset();
+    void component.confirmReset();
     tick();
     expect(api['reset']).not.toHaveBeenCalled();
     expect(component.content.body).toBe('Must keep this');
@@ -619,10 +619,10 @@ describe('EditorComponent', () => {
     start(editorState({ draft: draft(7) }));
     let resolve!: (value: any) => void;
     api['publish'].and.returnValue(new Promise(done => (resolve = done)));
-    component.openPublish();
+    void component.openPublish();
     tick();
     fixture.detectChanges();
-    component.confirmPublish();
+    void component.confirmPublish();
     tick();
     fixture.detectChanges();
     component.dismissDialog();
@@ -641,10 +641,10 @@ describe('EditorComponent', () => {
     start();
     api['saveDraft'].and.rejectWith(new EmailTemplateApiError(409, 'REVISION_CONFLICT'));
     typeBody('Held conflict text');
-    component.saveNow();
+    void component.saveNow();
     tick();
     let allowed = false;
-    component.prepareToLeave().then(value => (allowed = value));
+    void component.prepareToLeave().then(value => (allowed = value));
     tick();
     expect(allowed).toBeTrue();
     expect(api['heldEdits'].get('publicationReview').content.body).toBe('Held conflict text');
@@ -656,7 +656,7 @@ describe('EditorComponent', () => {
     start();
     let resolve!: (value: any) => void;
     api['recordContext'].and.returnValue(new Promise(done => (resolve = done)));
-    component.loadRecord({ oid: 'b', title: 'Beta' });
+    void component.loadRecord({ oid: 'b', title: 'Beta' });
     component.onContextChange('{record: {metadata: {title: "Custom"}}}');
     resolve({ oid: 'b', record: { metadata: { title: 'Beta' } } });
     tick();
@@ -668,12 +668,12 @@ describe('EditorComponent', () => {
 
   it('ET-09 retires old record/context/preview during selection and after a failed context load', fakeAsync(() => {
     start();
-    component.loadRecord({ oid: 'a', title: 'Alpha' });
+    void component.loadRecord({ oid: 'a', title: 'Alpha' });
     tick();
     component.preview = { subject: 'Alpha', html: '<p>Alpha</p>', diagnostics: [], sanitiserRemovals: [] };
     let reject!: (reason: any) => void;
     api['recordContext'].and.returnValue(new Promise((_resolve, fail) => (reject = fail)));
-    component.loadRecord({ oid: 'b', title: 'Beta' });
+    void component.loadRecord({ oid: 'b', title: 'Beta' });
     expect(component.preview).toBeNull();
     expect(component.contextText).toBe('');
     expect(component.record).toBeNull();
@@ -1067,7 +1067,7 @@ describe('EditorComponent', () => {
           }),
         })
       );
-      component.openPublish();
+      void component.openPublish();
       tick();
       fixture.detectChanges();
       return el('dialog[open]');

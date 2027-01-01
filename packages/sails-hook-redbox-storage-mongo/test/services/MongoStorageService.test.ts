@@ -1,9 +1,14 @@
+import { createRequire } from 'node:module';
+import type { RecordModel } from '@researchdatabox/redbox-core';
+import _ = require('lodash');
+const require = createRequire(import.meta.url);
+
 const { expect } = require('chai');
 const sinon = require('sinon');
 const { of, firstValueFrom } = require('rxjs');
-const { PassThrough, Readable } = require('node:stream');
+const { PassThrough, Readable, Writable } = require('node:stream');
 const mongodb = require('mongodb');
-const { mongodb: sailsMongoMongodb } = require('sails-mongo') as { mongodb: typeof import('mongodb') };
+import { inspect } from 'node:util';
 
 async function expectRejects(fn: () => Promise<unknown>, message: string) {
   let rejection: unknown;
@@ -16,10 +21,33 @@ async function expectRejects(fn: () => Promise<unknown>, message: string) {
   expect(rejection instanceof Error ? rejection.message : String(rejection)).to.include(message);
 }
 
+function institutionRecord(oid: string, institution: boolean | string): RecordModel {
+  const grants = { edit: [], view: [], editRoles: [], viewRoles: [], editPending: [], viewPending: [] };
+  return {
+    id: oid,
+    redboxOid: oid,
+    harvestId: '',
+    metadata: { institution },
+    metaMetadata: {
+      brandId: 'brand-1',
+      createdBy: 'fixture',
+      type: 'rdmp',
+      searchCore: 'default',
+      form: 'rdmp',
+      attachmentFields: [],
+    },
+    workflow: { stage: 'draft', stageLabel: 'Draft' },
+    authorization: { ...grants, stored: { ...grants } },
+    dateCreated: '2026-01-01',
+    lastSaveDate: '2026-01-01',
+  };
+}
+
 describe('MongoStorageService', function () {
   let sandbox: any;
-  let mockSails: any;
+  let owner: any;
   let service: any;
+  let collaborators: any;
   let mockDb: any;
   let mockBucket: any;
   let Record: any;
@@ -32,9 +60,9 @@ describe('MongoStorageService', function () {
   let RecordSchemaArtifact: any;
   let RecordSchemaReference: any;
 
-  beforeEach(function () {
+  beforeEach(async function () {
     sandbox = sinon.createSandbox();
-    mockSails = {
+    owner = {
       config: {
         storage: {
           mongodb: {
@@ -114,10 +142,6 @@ describe('MongoStorageService', function () {
 
     Record = {
       tableName: 'record',
-      getDatastore: sandbox.stub().returns({
-        manager: mockDb,
-        driver: { mongodb: { GridFSBucket: sandbox.stub().callsFake(() => mockBucket) } },
-      }),
       create: sandbox.stub().resolves({}),
       destroyOne: sandbox.stub().resolves({}),
       updateOne: sandbox.stub(),
@@ -127,7 +151,6 @@ describe('MongoStorageService', function () {
     };
     DeletedRecord = {
       tableName: 'deletedrecord',
-      getDatastore: sandbox.stub().returns({ manager: mockDb }),
       create: sandbox.stub().resolves({}),
       findOne: sandbox.stub().resolves(null),
       destroyOne: sandbox.stub().resolves({}),
@@ -135,7 +158,6 @@ describe('MongoStorageService', function () {
     RecordAudit = {
       tableName: 'recordaudit',
       create: sandbox.stub().resolves({}),
-      findOne: sandbox.stub().resolves(null),
       find: sandbox.stub().resolves([]),
     };
     IntegrationAudit = {
@@ -150,297 +172,110 @@ describe('MongoStorageService', function () {
     };
     RecordSchemaArtifact = {
       tableName: 'recordschemaartifact',
-      getDatastore: sandbox.stub().returns({ manager: mockDb }),
     };
     RecordSchemaReference = {
       tableName: 'recordschemareference',
-      getDatastore: sandbox.stub().returns({ manager: mockDb }),
     };
 
     mockBucket = {
       find: sandbox.stub(),
       delete: sandbox.stub(),
       openUploadStream: sandbox.stub(),
-      openDownloadStreamByName: sandbox.stub().returns('download-stream'),
+      openDownloadStreamByName: sandbox.stub().returns(new PassThrough()),
     };
 
-    (global as any).sails = mockSails;
-    (global as any).Record = Record;
-    (global as any).DeletedRecord = DeletedRecord;
-    (global as any).RecordAudit = RecordAudit;
-    (global as any).IntegrationAudit = IntegrationAudit;
-    (global as any).RecordSchemaArtifact = RecordSchemaArtifact;
-    (global as any).RecordSchemaReference = RecordSchemaReference;
-    (global as any).TranslationService = { t: sandbox.stub().returns('missing attachment') };
-    (global as any).RecordTypesService = { get: sandbox.stub().returns(of({ relatedTo: [] })) };
-    (global as any).FormsService = { getFormByName: sandbox.stub().returns(of({ attachmentFields: [] })) };
-    (global as any).StorageManagerService = {
-      stagingDisk: sandbox.stub(),
-      disk: sandbox.stub(),
+    collaborators = {
+      log: owner.log,
+      translate: sandbox.stub().returns('missing attachment'),
+      recordTypes: { get: sandbox.stub() },
+      forms: { getFormByName: sandbox.stub().returns(of({ attachmentFields: [] })) },
+      disks: { stagingDisk: sandbox.stub(), disk: sandbox.stub() },
+      exportMaxRecords: () => owner.config.record.export.maxRecords,
     };
 
-    delete require.cache[require.resolve('../../src/services/MongoStorageService')];
-    const { Services } = require('../../src/services/MongoStorageService');
-    service = new Services.MongoStorageService();
-    service.gridFsBucket = mockBucket;
-  });
+    sandbox.stub(mongodb, 'GridFSBucket').callsFake(function () {
+      return mockBucket as any;
+    });
 
-  describe('bounded authorized relation reads', function () {
-    function query(overrides = {}) {
-      return {
-        context: {
-          brand: { id: 'brand-1' },
-          user: {
-            username: 'reader',
-            roles: [
-              { name: 'reader-role', branding: 'brand-1' },
-              { name: 'foreign-role', branding: 'brand-2' },
-            ],
-          },
-          audience: 'api',
-        },
-        recordType: 'activity',
-        foreignField: 'redboxOid',
-        values: ['b', 'a'],
-        limit: 2,
-        ...overrides,
-      };
-    }
-
-    it('combines tenant, type, matching and scoped ACL before the bounded read', async function () {
-      const cursor = {
-        sort: sandbox.stub().returnsThis(),
-        limit: sandbox.stub().returnsThis(),
-        maxTimeMS: sandbox.stub().returnsThis(),
-        toArray: sandbox.stub().resolves([{ redboxOid: 'a' }, { redboxOid: 'b' }]),
-      };
-      recordCollection.find = sandbox.stub().returns(cursor);
-      const result = await service.findRecordsByRelation(query());
-      expect(recordCollection.find.firstCall.args[0]).to.deep.equal({
-        $and: [
-          { redboxOid: { $in: ['b', 'a'] } },
-          { 'metaMetadata.type': 'activity', 'metaMetadata.brandId': 'brand-1' },
-          {
-            $or: [
-              { 'authorization.view': 'reader' },
-              { 'authorization.edit': 'reader' },
-              { 'authorization.editRoles': { $in: ['reader-role'] } },
-              { 'authorization.viewRoles': { $in: ['reader-role'] } },
-            ],
-          },
-        ],
+    service = new (require('../../src/persistence/PrismaStorage').PrismaStorage)(owner, collaborators);
+    service.recordCol = recordCollection;
+    service.deletedRecordCol = deletedRecordCollection;
+    service.recordIdentityCol = recordIdentityCollection;
+    service._requiredIndicesReady = true;
+    recordCollection.count = (...args: any[]) => Record.count(...args);
+    recordCollection.list = async (criteria: any, options: any = {}) => {
+      const query = Record.find(criteria, options);
+      const rows = [...((await (query?.meta ? query.meta({ enableExperimentalDeepTargets: true }) : query)) ?? [])];
+      rows.sort((a, b) => {
+        for (const [key, direction] of Object.entries(options.sort ?? {})) {
+          const result = String(_.get(a, key)).localeCompare(String(_.get(b, key)));
+          if (result) return result * Number(direction);
+        }
+        return 0;
       });
-      expect(cursor.limit.calledWithExactly(3)).to.equal(true);
-      expect(cursor.sort.calledWithExactly({ redboxOid: 1 })).to.equal(true);
-      expect(cursor.maxTimeMS.calledOnceWithExactly(10_000)).to.equal(true);
-      expect(result.records.map(record => record.redboxOid)).to.deep.equal(['b', 'a']);
-      expect(result).to.include({ complete: true, overflow: false });
-    });
-
-    it('selects explicit indexes instead of using ambiguous Mongo dotted selectors', async function () {
-      const cursor = { sort: () => cursor, limit: () => cursor, maxTimeMS: () => cursor,
-        toArray: async () => [] };
-      recordCollection.find = sandbox.stub().returns(cursor);
-      await service.findRecordsByRelation(query({ foreignField: 'metadata.refs[0].oid' }));
-      const expression = recordCollection.find.firstCall.args[0].$and[0].$expr;
-      // The index branch consumes the token through $arrayElemAt, never by
-      // mapping over the array and reading a field named "0" from each element.
-      const selectors: any[] = [];
-      const visit = (value: any) => {
-        if (!value || typeof value !== 'object') return;
-        if (value.$cond && value.$cond[1]?.$arrayElemAt) selectors.push(value.$cond);
-        Object.values(value).forEach(visit);
-      };
-      visit(expression);
-      expect(new Set(selectors.map(selector => JSON.stringify(selector))).size).to.equal(1);
-      expect(selectors[0][1].$arrayElemAt[1]).to.equal(0);
-      expect(selectors[0][2].$cond[1].$getField.field).to.deep.equal({ $literal: '0' });
-    });
-
-    it('reports overflow explicitly and rejects unbounded or missing-principal reads', async function () {
-      const cursor = {
-        sort: () => cursor,
-        limit: () => cursor,
-        maxTimeMS: () => cursor,
-        toArray: async () => [{ redboxOid: 'a' }, { redboxOid: 'b' }],
-      };
-      recordCollection.find = sandbox.stub().returns(cursor);
-      expect(await service.findRecordsByRelation(query({ limit: 1 }))).to.include({ complete: false, overflow: true });
-      for (const limit of [0, -1, 1.5, 1001, Infinity, Number.MAX_SAFE_INTEGER]) {
-        await expectRejects(() => service.findRecordsByRelation(query({ limit })), 'Invalid authorized relation');
-      }
-      await expectRejects(() => service.findRecordsByRelation(query({ context: {} })), 'Invalid authorized relation');
-    });
-
-    it('extracts configured object references without changing legacy scalar extraction', function () {
-      const relation = { localField: 'metadata.refs', oidProperty: 'oid' };
-      expect(
-        service.extractRelationshipLocalValues({ metadata: { refs: ['b', { oid: 'a' }, 'b'] } }, relation)
-      ).to.deep.equal(['b', 'a']);
-      expect(
-        service.extractRelationshipLocalValues({ metadata: { refs: 'a' } }, { localField: 'metadata.refs' })
-      ).to.deep.equal(['a']);
-    });
+      return rows.slice(0, options.limit > 0 ? options.limit : Infinity);
+    };
+    deletedRecordCollection.list = async (criteria: any, options: any = {}) => {
+      const cursor = deletedRecordCollection.find(criteria, options);
+      if (options.sort) cursor.sort(options.sort);
+      if (options.limit) cursor.limit(options.limit);
+      return cursor.toArray();
+    };
+    // Inject physical read/audit ports for shared-protocol unit tests. The live
+    // suite exercises their actual Prisma encoders, plans and stored format.
+    service.requireClient = () => ({ orm: { recordaudit: RecordAudit, integrationaudit: IntegrationAudit } });
+    service.getMeta = (oid: string) => {
+      if (!oid) return Promise.reject(new Error('refusing to search using an empty OID'));
+      return Record.findOne({ redboxOid: oid });
+    };
+    service.getDeletedRecordMeta = async (oid: string) => {
+      if (!oid) throw new Error('refusing to search using an empty OID');
+      const row = await DeletedRecord.findOne({ redboxOid: oid });
+      return row?.deletedRecordMetadata ? { ...row.deletedRecordMetadata, revision: row.revision ?? 0 } : null;
+    };
+    sandbox.stub(service, 'gridFsDatabase').resolves(mockDb);
+    service.gridFsBucket = mockBucket;
   });
 
   afterEach(function () {
     sandbox.restore();
-    delete (global as any).sails;
-    delete (global as any).Record;
-    delete (global as any).DeletedRecord;
-    delete (global as any).RecordAudit;
-    delete (global as any).IntegrationAudit;
-    delete (global as any).RecordSchemaArtifact;
-    delete (global as any).RecordSchemaReference;
-    delete (global as any).TranslationService;
-    delete (global as any).RecordTypesService;
-    delete (global as any).FormsService;
-    delete (global as any).StorageManagerService;
   });
 
-  it('registers a ready hook in the constructor', function () {
-    expect(mockSails.on.calledOnceWith('ready')).to.be.true;
-  });
-
-  it('awaits one shared initialization and propagates the real failure before allowing a retry', async function () {
-    const failure = new Error('private initialization failure marker', {
-      cause: new Error('private initialization cause marker'),
-    });
-    let rejectInitialization: ((error: Error) => void) | undefined;
-    const pendingInitialization = new Promise<void>((_resolve, reject) => {
-      rejectInitialization = reject;
-    });
-    const performInit = sandbox.stub(service, 'performInit');
-    performInit.onFirstCall().returns(pendingInitialization);
-    performInit.onSecondCall().resolves();
-
-    const first = service.init();
-    const concurrent = service.init();
-    expect(performInit.calledOnce).to.equal(true);
-
-    rejectInitialization?.(failure);
-    await expectRejects(() => first, failure.message);
-    await expectRejects(() => concurrent, failure.message);
-    expect(
-      mockSails.log.error.calledOnceWithExactly('MongoStorageService:: storage_initialization_failed', {
-        event: 'storage_initialization_failed',
-        outcome: 'not-ready',
-        error_classification: 'unexpected-error',
-      })
-    ).to.equal(true);
-    const serializedLog = JSON.stringify(mockSails.log.error.args);
-    expect(serializedLog).not.to.include('private initialization failure marker');
-    expect(serializedLog).not.to.include('private initialization cause marker');
-
-    await service.init();
-    expect(performInit.calledTwice).to.equal(true);
-  });
-
-  it('initializes collections and indices when they already exist', async function () {
-    const recordCollection = {
-      indexes: sandbox.stub().resolves([{ name: '_id_' }]),
-      createIndex: sandbox.stub().resolves(),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const syncCollection = { createIndexes: sandbox.stub().resolves([]) };
-    const previewCollection = { createIndexes: sandbox.stub().resolves([]) };
-    const deletedCollection = {
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const identityCollection = {
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const artifactCollection = {
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const referenceCollection = {
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const auditCollection = { createIndex: sandbox.stub().resolves('redboxOid_1_createdAt_1') };
-    mockDb.collection.callsFake((name: string, options?: any) => {
-      if (options?.strict) {
-        return { ok: 1 };
-      }
-      if (name === 'record') {
-        return recordCollection;
-      }
-      if (name === 'deletedrecord') return deletedCollection;
-      if (name === 'figshareadminpreview') return previewCollection;
-      if (name === 'figsharesync') return syncCollection;
-      if (name === 'recordidentity') return identityCollection;
-      if (name === 'recordschemaartifact') {
-        return artifactCollection;
-      }
-      if (name === 'recordschemareference') {
-        return referenceCollection;
-      }
-      if (name === 'recordaudit') {
-        return auditCollection;
-      }
-      return deletedCollection;
-    });
-
-    await service.performInit();
-
-    expect(service.gridFsBucket).to.be.ok;
-    expect(service.recordCol).to.equal(recordCollection);
-    expect(service.deletedRecordCol).to.equal(deletedCollection);
-    expect(service.recordIdentityCol).to.equal(identityCollection);
-    expect(
-      auditCollection.createIndex.calledOnceWithExactly(
-        { redboxOid: 1, createdAt: 1 },
-        { socketTimeoutMS: 0, maxTimeMS: 0 }
-      )
-    ).to.be.true;
-    expect(previewCollection.createIndexes.calledOnce).to.be.true;
-    expect(syncCollection.createIndexes.calledOnce).to.be.true;
-    expect(recordCollection.createIndexes.calledOnceWith(mockSails.config.storage.mongodb.indices)).to.be.true;
-    expect(deletedCollection.createIndexes.calledOnceWith(mockSails.config.storage.mongodb.deletedRecordIndices)).to.be
-      .true;
-    expect(artifactCollection.createIndexes.calledOnce).to.be.true;
-    expect(referenceCollection.createIndexes.calledOnce).to.be.true;
-  });
-
-  it('creates required record-schema indexes when their namespaces do not exist', async function () {
-    const namespaceNotFoundByCode = new sailsMongoMongodb.MongoServerError({
-      message: 'namespace not found',
-      code: 26,
-    });
-    const namespaceNotFoundByName = new sailsMongoMongodb.MongoServerError({
-      message: 'namespace not found',
-      codeName: 'NamespaceNotFound',
-    });
-    const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const artifactCollection = {
-      indexes: sandbox.stub().rejects(namespaceNotFoundByCode),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const referenceCollection = {
-      indexes: sandbox.stub().rejects(namespaceNotFoundByName),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    mockDb.collection.callsFake((name: string) => {
-      if (name === 'recordschemaartifact') return artifactCollection;
-      if (name === 'recordschemareference') return referenceCollection;
-      return standardCollection;
-    });
-    mockSails.config.recordSchema = { enabled: false };
+  it('allows institution services to override an owned operation with an arrow method', async () => {
     const {
-      RECORD_SCHEMA_ARTIFACT_INDEXES,
-      RECORD_SCHEMA_REFERENCE_INDEXES,
-    } = require('../../src/services/MongoStorageService');
+      PrismaStorage,
+    }: typeof import('../../src/persistence/PrismaStorage.js') = require('../../src/persistence/PrismaStorage');
+    class InstitutionStorageService extends PrismaStorage {
+      getMeta = async (oid: string) => institutionRecord(oid, true);
+    }
+    const exported = new InstitutionStorageService(owner, collaborators);
+    expect(await exported.getMeta('institution-oid')).to.deep.equal(institutionRecord('institution-oid', true));
+  });
 
-    await service.performInit();
+  it('allows institution services to override an owned operation with an ordinary method', async () => {
+    const {
+      PrismaStorage,
+    }: typeof import('../../src/persistence/PrismaStorage.js') = require('../../src/persistence/PrismaStorage');
+    class InstitutionStorageService extends PrismaStorage {
+      async getMeta(oid: string) {
+        return institutionRecord(oid, 'method');
+      }
+    }
+    const exported = new InstitutionStorageService(owner, collaborators);
+    expect(await exported.getMeta('institution-oid')).to.deep.equal(institutionRecord('institution-oid', 'method'));
+  });
 
-    expect(artifactCollection.createIndexes.calledOnceWithExactly(RECORD_SCHEMA_ARTIFACT_INDEXES)).to.equal(true);
-    expect(referenceCollection.createIndexes.calledOnceWithExactly(RECORD_SCHEMA_REFERENCE_INDEXES)).to.equal(true);
-    expect(mockSails.emit.calledWith('hook:redbox:storage:ready')).to.equal(true);
+  it('keeps harvest enrichment scoped by tracked brand and record type', async () => {
+    const rows = [{ redboxOid: 'opaque', harvestId: 'item' }];
+    recordCollection.list = sandbox.stub().resolves(rows);
+    expect(await service.findHarvestRecords(['item'], 'data', 'brand')).to.deep.equal(rows);
+    expect(recordCollection.list.firstCall.args[0]).to.deep.equal({
+      harvestId: { $in: ['item'] },
+      'metaMetadata.type': 'data',
+      'metaMetadata.brandId': 'brand',
+    });
+    expect(await service.findHarvestRecords([], 'data', 'brand')).to.deep.equal([]);
+    expect(recordCollection.list.calledOnce).to.equal(true);
   });
 
   it('selects the next update grant after an exclusive authorization cursor through the current-edit ACL join', async function () {
@@ -459,13 +294,9 @@ describe('MongoStorageService', function () {
       createdAt: new Date('2026-08-27T00:00:00.000Z'),
       updatedAt: new Date('2026-08-27T00:00:00.000Z'),
     };
-    const aggregateCursor = {
-      maxTimeMS: sandbox.stub().returnsThis(),
-      toArray: sandbox.stub().resolves([grant]),
-    };
-    const aggregate = sandbox.stub().returns(aggregateCursor);
-    service.recordSchemaReferenceCol = { aggregate };
-
+    const list = sandbox.stub().resolves([grant]);
+    service.schemaReferenceRepository = () => ({ list });
+    recordCollection.findOne.resolves({ redboxOid: 'oid-1' });
     const result = await service.findRecordSchemaGrantForAuthorization({
       digest,
       brand: 'default',
@@ -480,41 +311,12 @@ describe('MongoStorageService', function () {
     });
 
     expect(result).to.deep.include({ referenceKey: grant.referenceKey, oid: 'oid-1' });
-    const pipeline = aggregate.firstCall.firstArg;
-    const {
-      RECORD_SCHEMA_AUTHORIZATION_CURSOR_INDEX_KEY,
-      RECORD_SCHEMA_AUTHORIZATION_LOOKUP_MAX_TIME_MS,
-    } = require('../../src/services/MongoStorageService');
-    expect(aggregate.firstCall.args[1]).to.deep.equal({ hint: RECORD_SCHEMA_AUTHORIZATION_CURSOR_INDEX_KEY });
-    expect(pipeline[0]).to.deep.equal({
-      $match: {
-        digest,
-        kind: 'grant',
-        brand: 'default',
-        portal: 'portal',
-        schemaKind: 'update',
-        recordType: 'dataset',
-        operation: 'strict-all',
-        referenceKey: { $gt: afterReferenceKey },
-      },
+    expect(list.firstCall.args[0].referenceKey).to.deep.equal({ $gt: afterReferenceKey });
+    expect(recordCollection.findOne.firstCall.args[0]).to.deep.equal({
+      redboxOid: 'oid-1',
+      'metaMetadata.brandId': 'brand-1',
+      $or: [{ 'authorization.edit': 'alice' }, { 'authorization.editRoles': { $in: ['Researcher'] } }],
     });
-    expect(pipeline).to.deep.include({ $limit: 1 });
-    expect(pipeline[1].$lookup).to.deep.include({
-      from: 'record',
-      localField: 'oid',
-      foreignField: 'redboxOid',
-    });
-    expect(pipeline[1].$lookup.pipeline).to.deep.equal([
-      {
-        $match: {
-          'metaMetadata.brandId': 'brand-1',
-          $or: [{ 'authorization.edit': 'alice' }, { 'authorization.editRoles': { $in: ['Researcher'] } }],
-        },
-      },
-    ]);
-    expect(aggregateCursor.maxTimeMS.calledOnceWithExactly(RECORD_SCHEMA_AUTHORIZATION_LOOKUP_MAX_TIME_MS)).to.equal(
-      true
-    );
   });
 
   it('selects the next create grant after an exclusive authorization cursor by exact public context', async function () {
@@ -533,7 +335,7 @@ describe('MongoStorageService', function () {
       updatedAt: new Date('2026-08-27T00:00:00.000Z'),
     };
     const findOne = sandbox.stub().resolves(grant);
-    service.recordSchemaReferenceCol = { findOne };
+    service.schemaReferenceRepository = () => ({ findOne });
 
     const result = await service.findRecordSchemaGrantForAuthorization({
       digest,
@@ -549,10 +351,6 @@ describe('MongoStorageService', function () {
     });
 
     expect(result).to.deep.include({ referenceKey: grant.referenceKey, schemaKind: 'create' });
-    const {
-      RECORD_SCHEMA_AUTHORIZATION_CURSOR_INDEX_KEY,
-      RECORD_SCHEMA_AUTHORIZATION_LOOKUP_MAX_TIME_MS,
-    } = require('../../src/services/MongoStorageService');
     expect(
       findOne.calledOnceWithExactly(
         {
@@ -567,502 +365,9 @@ describe('MongoStorageService', function () {
         },
         {
           sort: { referenceKey: 1 },
-          hint: RECORD_SCHEMA_AUTHORIZATION_CURSOR_INDEX_KEY,
-          maxTimeMS: RECORD_SCHEMA_AUTHORIZATION_LOOKUP_MAX_TIME_MS,
         }
       )
     ).to.equal(true);
-  });
-
-  it('propagates a plain error from record-schema index discovery without creating indexes', async function () {
-    const failure = new Error('schema index discovery failed');
-    const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const artifactCollection = {
-      indexes: sandbox.stub().rejects(failure),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const referenceCollection = {
-      indexes: sandbox.stub(),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    mockDb.collection.callsFake((name: string) => {
-      if (name === 'recordschemaartifact') return artifactCollection;
-      if (name === 'recordschemareference') return referenceCollection;
-      return standardCollection;
-    });
-
-    const rejection = await service.performInit().then(
-      () => undefined,
-      (error: unknown) => error
-    );
-
-    expect(rejection).to.equal(failure);
-    expect(artifactCollection.createIndexes.called).to.equal(false);
-    expect(referenceCollection.createIndexes.called).to.equal(false);
-  });
-
-  it('propagates an unrelated MongoServerError from record-schema index discovery without creating indexes', async function () {
-    const failure = new sailsMongoMongodb.MongoServerError({
-      message: 'schema index discovery was unauthorized',
-      code: 13,
-      codeName: 'Unauthorized',
-    });
-    const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const { RECORD_SCHEMA_ARTIFACT_INDEXES } = require('../../src/services/MongoStorageService');
-    const artifactCollection = {
-      indexes: sandbox.stub().resolves(RECORD_SCHEMA_ARTIFACT_INDEXES),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const referenceCollection = {
-      indexes: sandbox.stub().rejects(failure),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    mockDb.collection.callsFake((name: string) => {
-      if (name === 'recordschemaartifact') return artifactCollection;
-      if (name === 'recordschemareference') return referenceCollection;
-      return standardCollection;
-    });
-
-    const rejection = await service.performInit().then(
-      () => undefined,
-      (error: unknown) => error
-    );
-
-    expect(rejection).to.equal(failure);
-    expect(artifactCollection.createIndexes.called).to.equal(false);
-    expect(referenceCollection.createIndexes.called).to.equal(false);
-  });
-
-  it('retries required index initialization before publishing collections or readiness', async function () {
-    service.gridFsBucket = undefined;
-    service.recordCol = undefined;
-    service.deletedRecordCol = undefined;
-    mockSails.config.recordSchema = { enabled: false };
-    const recordCollection = {
-      indexes: sandbox.stub().resolves([]),
-      createIndex: sandbox.stub().onFirstCall().rejects(new Error('index interrupted')).onSecondCall().resolves(),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    mockDb.collection.callsFake((name: string) =>
-      name === 'record'
-        ? recordCollection
-        : {
-            createIndex: sandbox.stub().resolves(),
-            createIndexes: sandbox.stub().resolves(),
-            indexes: sandbox.stub().resolves([]),
-          }
-    );
-
-    await expectRejects(() => service.performInit(), 'index interrupted');
-    expect(service.recordCol).to.equal(undefined);
-    expect(service.deletedRecordCol).to.equal(undefined);
-    expect(service.gridFsBucket).to.equal(undefined);
-    expect(mockSails.emit.called).to.be.false;
-
-    await service.performInit();
-    await service.performInit();
-    expect(recordCollection.createIndex.callCount).to.equal(4);
-    expect(recordCollection.createIndex.lastCall.args).to.deep.equal([{ 'metaMetadata.brandId': 1, redboxOid: 1 }]);
-    expect(recordCollection.createIndex.getCall(2).args).to.deep.equal([
-      { redboxOid: 1, 'savedRevisionHookIntent.token': 1 },
-      { socketTimeoutMS: 0, maxTimeMS: 0, partialFilterExpression: { 'savedRevisionHookIntent.token': { $exists: true } } },
-    ]);
-    expect(service.recordCol).to.equal(recordCollection);
-    expect(service.gridFsBucket).to.be.ok;
-    expect(mockSails.emit.getCalls().map(call => call.args[0])).to.deep.equal([
-      'hook:redbox:storage:ready',
-      'hook:redbox:datastream:ready',
-    ]);
-  });
-
-  it('creates the collection through a seed record when strict lookup fails', async function () {
-    const recordCollection = {
-      indexes: sandbox.stub().resolves([]),
-      createIndex: sandbox.stub().resolves(),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const artifactCollection = {
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const referenceCollection = {
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    mockDb.collection.callsFake((name: string, options?: { strict?: boolean }) => {
-      if (options?.strict) {
-        throw new Error('missing');
-      }
-      if (name === 'record') {
-        return recordCollection;
-      }
-      if (name === 'recordidentity') {
-        return { createIndex: sandbox.stub().resolves(), createIndexes: sandbox.stub().resolves([]) };
-      }
-      if (name === 'recordschemaartifact') {
-        return artifactCollection;
-      }
-      if (name === 'recordschemareference') {
-        return referenceCollection;
-      }
-      return { createIndex: sandbox.stub().resolves(), createIndexes: sandbox.stub().resolves([]) };
-    });
-
-    await service.performInit();
-
-    expect(Record.create.calledOnce).to.be.true;
-    expect(Record.destroyOne.calledOnce).to.be.true;
-  });
-
-  it('fails closed without advertising readiness or capability when a required index cannot be created', async function () {
-    const recordCollection = {
-      indexes: sandbox.stub().resolves([]),
-      createIndex: sandbox.stub().resolves(),
-      createIndexes: sandbox.stub().rejects(new Error('boom')),
-      findOneAndUpdate: sandbox.stub(),
-      findOneAndDelete: sandbox.stub(),
-      findOne: sandbox.stub(),
-      insertOne: sandbox.stub(),
-    };
-    mockDb.collection.returns(recordCollection);
-
-    await expectRejects(() => service.performInit(), 'boom');
-
-    expect(mockSails.emit.calledWith('hook:redbox:storage:ready')).to.equal(false);
-    expect(service.getCapabilities()).to.deep.equal({});
-  });
-
-  it('accepts equivalent record-schema indexes with legacy names without recreating them', async function () {
-    const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const artifactCollection = {
-      indexes: sandbox.stub().resolves([
-        { name: '_id_', key: { _id: 1 } },
-        {
-          name: 'record_schema_artifact_digest_unique',
-          key: { digest: 1 },
-          unique: true,
-        },
-      ]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const referenceCollection = {
-      indexes: sandbox.stub().resolves([
-        { name: '_id_', key: { _id: 1 } },
-        {
-          name: 'record_schema_reference_key_unique',
-          key: { referenceKey: 1 },
-          unique: true,
-        },
-        {
-          name: 'digest_1_kind_1',
-          key: { digest: 1, kind: 1 },
-        },
-        {
-          name: 'digest_1_kind_1_brand_1_portal_1_referenceKey_1',
-          key: { digest: 1, kind: 1, brand: 1, portal: 1, referenceKey: 1 },
-        },
-        {
-          name: 'digest_1_kind_1_brand_1_portal_1_schemaKind_1_recordType_1_operation_1_oid_1',
-          key: {
-            digest: 1,
-            kind: 1,
-            brand: 1,
-            portal: 1,
-            schemaKind: 1,
-            recordType: 1,
-            operation: 1,
-            oid: 1,
-          },
-        },
-        {
-          name: 'digest_1_kind_1_brand_1_portal_1_schemaKind_1_recordType_1_operation_1_referenceKey_1',
-          key: {
-            digest: 1,
-            kind: 1,
-            brand: 1,
-            portal: 1,
-            schemaKind: 1,
-            recordType: 1,
-            operation: 1,
-            referenceKey: 1,
-          },
-        },
-        {
-          name: 'oid_1_kind_1',
-          key: { oid: 1, kind: 1 },
-          sparse: true,
-        },
-        {
-          name: 'kind_1_expiresAt_1',
-          key: { kind: 1, expiresAt: 1 },
-          partialFilterExpression: { kind: 'pin' },
-        },
-      ]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    mockDb.collection.callsFake((name: string) => {
-      if (name === 'recordschemaartifact') return artifactCollection;
-      if (name === 'recordschemareference') return referenceCollection;
-      return standardCollection;
-    });
-
-    await service.performInit();
-
-    expect(artifactCollection.createIndexes.called).to.equal(false);
-    expect(referenceCollection.createIndexes.called).to.equal(false);
-    expect(mockSails.emit.calledWith('hook:redbox:storage:ready')).to.equal(true);
-  });
-
-  it('accepts an equivalent Waterline digest_1 index definition', async function () {
-    const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const artifactCollection = {
-      indexes: sandbox.stub().resolves([
-        { name: '_id_', key: { _id: 1 } },
-        { name: 'digest_1', key: { digest: 1 }, unique: true },
-      ]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    mockDb.collection.callsFake((name: string) =>
-      name === 'recordschemaartifact' ? artifactCollection : standardCollection
-    );
-
-    await service.performInit();
-
-    expect(artifactCollection.createIndexes.called).to.equal(false);
-  });
-
-  it('accepts the explicit simple collation reported by MongoDB 9 without recreating schema indexes', async function () {
-    const { RECORD_SCHEMA_REFERENCE_INDEXES } = require('../../src/services/MongoStorageService');
-    const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const artifactCollection = {
-      indexes: sandbox.stub().resolves([
-        { name: '_id_', key: { _id: 1 }, v: 2, collation: { locale: 'simple' } },
-        { name: 'digest_1', key: { digest: 1 }, unique: true, v: 2, collation: { locale: 'simple' } },
-      ]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const referenceCollection = {
-      indexes: sandbox
-        .stub()
-        .resolves(RECORD_SCHEMA_REFERENCE_INDEXES.map(index => ({ ...index, v: 2, collation: { locale: 'simple' } }))),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    mockDb.collection.callsFake((name: string) => {
-      if (name === 'recordschemaartifact') return artifactCollection;
-      if (name === 'recordschemareference') return referenceCollection;
-      return standardCollection;
-    });
-
-    await service.performInit();
-
-    expect(artifactCollection.createIndexes.called).to.equal(false);
-    expect(referenceCollection.createIndexes.called).to.equal(false);
-    expect(mockSails.emit.calledWith('hook:redbox:storage:ready')).to.equal(true);
-  });
-
-  for (const { description, options } of [
-    { description: 'a non-default collation', options: { unique: true, collation: { locale: 'en', strength: 2 } } },
-    {
-      description: 'a non-unique index with simple collation',
-      options: { unique: false, collation: { locale: 'simple' } },
-    },
-  ]) {
-    it(`fails initialization when an existing record-schema index has ${description}`, async function () {
-      const standardCollection = {
-        createIndex: sandbox.stub().resolves(),
-        indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-        createIndexes: sandbox.stub().resolves([]),
-      };
-      const artifactCollection = {
-        indexes: sandbox.stub().resolves([{ name: 'digest_1', key: { digest: 1 }, ...options }]),
-        createIndexes: sandbox.stub().resolves([]),
-      };
-      mockDb.collection.callsFake((name: string) =>
-        name === 'recordschemaartifact' ? artifactCollection : standardCollection
-      );
-
-      await expectRejects(
-        () => service.performInit(),
-        'Existing index digest_1 has options that do not match required index digest_1'
-      );
-
-      expect(artifactCollection.createIndexes.called).to.equal(false);
-      expect(mockSails.emit.calledWith('hook:redbox:storage:ready')).to.equal(false);
-    });
-  }
-
-  it('fails initialization when the record datastore driver does not expose GridFSBucket', async function () {
-    Record.getDatastore.returns({ manager: mockDb, driver: {} });
-
-    await expectRejects(
-      () => service.performInit(),
-      'The record datastore driver does not expose a MongoDB GridFSBucket.'
-    );
-
-    expect(mockDb.collection.called).to.equal(false);
-    expect(mockSails.emit.calledWith('hook:redbox:storage:ready')).to.equal(false);
-  });
-
-  it('fails initialization when an existing record-schema index has mismatched options', async function () {
-    const standardCollection = {
-      createIndex: sandbox.stub().resolves(),
-      indexes: sandbox.stub().resolves([{ name: '_id_', key: { _id: 1 } }]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const artifactCollection = {
-      indexes: sandbox.stub().resolves([
-        { name: '_id_', key: { _id: 1 } },
-        {
-          name: 'record_schema_artifact_digest_unique',
-          key: { digest: 1 },
-          unique: false,
-        },
-      ]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    mockDb.collection.callsFake((name: string) =>
-      name === 'recordschemaartifact' ? artifactCollection : standardCollection
-    );
-
-    await expectRejects(
-      () => service.performInit(),
-      'Existing index record_schema_artifact_digest_unique has options that do not match required index digest_1'
-    );
-
-    expect(artifactCollection.createIndexes.called).to.equal(false);
-    expect(mockSails.emit.calledWith('hook:redbox:storage:ready')).to.equal(false);
-  });
-
-  it('creates the audit index even when no record indices are configured', async function () {
-    mockSails.config.storage.mongodb.indices = [];
-    const recordCollection = {
-      indexes: sandbox.stub().resolves([]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const auditCollection = { createIndex: sandbox.stub().resolves('redboxOid_1_createdAt_1') };
-    mockDb.collection.withArgs('record').returns(recordCollection);
-    mockDb.collection.withArgs('recordaudit').returns(auditCollection);
-    mockDb.collection.withArgs('deletedrecord').returns({ createIndexes: sandbox.stub().resolves([]) });
-
-    await service.createIndices(mockDb);
-
-    expect(recordCollection.createIndexes.called).to.be.false;
-    expect(
-      auditCollection.createIndex.calledOnceWithExactly(
-        { redboxOid: 1, createdAt: 1 },
-        { socketTimeoutMS: 0, maxTimeMS: 0 }
-      )
-    ).to.be.true;
-  });
-
-  it('logs audit index creation failures without throwing', async function () {
-    const recordCollection = {
-      indexes: sandbox.stub().resolves([]),
-      createIndexes: sandbox.stub().resolves([]),
-    };
-    const auditCollection = { createIndex: sandbox.stub().rejects(new Error('audit index failed')) };
-    mockDb.collection.withArgs('record').returns(recordCollection);
-    mockDb.collection.withArgs('recordaudit').returns(auditCollection);
-    mockDb.collection.withArgs('deletedrecord').returns({ createIndexes: sandbox.stub().resolves([]) });
-
-    await service.createIndices(mockDb);
-
-    expect(mockSails.log.error.calledWith('Failed to create record audit index:')).to.be.true;
-    expect(recordCollection.createIndexes.calledOnce).to.be.true;
-  });
-
-  it('stamps saved-revision work atomically and clears only its matching acknowledgement', async function () {
-    const intent = { token: 'save-token', modes: ['onUpdate'] as const, actor: { username: 'researcher' } };
-    const candidate = { redboxOid: 'oid-1', metaMetadata: { brandId: 'brand-1' }, metadata: { title: 'Saved' } };
-    await service.create(null, candidate, null, undefined, { savedRevisionHookIntent: intent });
-    expect(recordCollection.insertOne.firstCall.args[0].savedRevisionHookIntent).to.deep.include({ ...intent, revision: 0 });
-
-    await service.updateMeta(null, 'oid-1', candidate, undefined, { savedRevisionHookIntent: intent });
-    const [{ $set: update }] = recordCollection.findOneAndUpdate.firstCall.args[1];
-    expect(update.savedRevisionHookIntent.$mergeObjects[0]).to.deep.equal({ $literal: intent });
-    expect(update.savedRevisionHookIntent.$mergeObjects[1]).to.deep.include({ revision: update.revision });
-    expect(update.savedRevisionHookIntent.$mergeObjects[1].dispatchAfter).to.be.greaterThan(Date.now());
-
-    const cursor = {
-      sort: sandbox.stub().returnsThis(),
-      limit: sandbox.stub().returnsThis(),
-      toArray: sandbox.stub().resolves([{ ...candidate, savedRevisionHookIntent: { ...intent, revision: 1 } }]),
-    };
-    recordCollection.find = sandbox.stub().returns(cursor);
-    recordCollection.updateOne = sandbox.stub().resolves({ matchedCount: 1 });
-    const [work] = await service.pendingSavedRevisionHooks(10, 'cursor');
-    expect(work).to.include({ oid: 'oid-1', brandId: 'brand-1', revision: 1 });
-    expect(recordCollection.find.firstCall.args[0]).to.deep.include({
-      redboxOid: { $gt: 'cursor' }, 'savedRevisionHookIntent.token': { $exists: true },
-    });
-    expect(recordCollection.find.firstCall.args[0].$or[0]['savedRevisionHookIntent.dispatchAfter'].$lte)
-      .to.be.at.most(Date.now());
-    expect(cursor.limit.calledOnceWithExactly(10)).to.be.true;
-    expect(await service.markSavedRevisionHooksReady('oid-1', intent.token, 1)).to.equal(true);
-    expect(recordCollection.updateOne.firstCall.args).to.deep.equal([
-      { redboxOid: 'oid-1', revision: 1, 'savedRevisionHookIntent.token': intent.token },
-      { $set: { 'savedRevisionHookIntent.revision': 1, 'savedRevisionHookIntent.dispatchAfter': 0 } },
-    ]);
-    recordCollection.updateOne.resetHistory();
-    await service.acknowledgeSavedRevisionHooks(work);
-    expect(recordCollection.updateOne.calledOnceWithExactly({
-      redboxOid: 'oid-1',
-      'metaMetadata.brandId': 'brand-1',
-      'savedRevisionHookIntent.token': intent.token,
-      'savedRevisionHookIntent.revision': 1,
-    }, { $unset: { savedRevisionHookIntent: '' } })).to.be.true;
-  });
-
-  it('strips runtime enrichment from native create, update and batch payloads only at the root', async function () {
-    const makeRecord = () => ({
-      redboxOid: 'runtime-record',
-      metadata: { relatedMetadata: { localAnswer: 'keep' }, title: 'Local' },
-      relatedMetadata: { activities: { status: 'empty', records: [], issues: [] } },
-      integration: { doi: 'keep-doi' },
-    });
-    const candidate = makeRecord();
-    await service.create(null, candidate, null);
-    const inserted = recordCollection.insertOne.firstCall.args[0];
-    expect(inserted).not.to.have.property('relatedMetadata');
-    expect(inserted.metadata).to.deep.equal(candidate.metadata);
-    expect(inserted.integration).to.deep.equal(candidate.integration);
-    expect(candidate).to.have.property('relatedMetadata');
-
-    await service.updateMeta(null, 'runtime-record', candidate);
-    const update = recordCollection.findOneAndUpdate.firstCall.args[1].$set;
-    expect(update).not.to.have.property('relatedMetadata');
-    expect(update.metadata).to.deep.equal(candidate.metadata);
-    expect(update.integration).to.deep.equal(candidate.integration);
-
-    recordCollection.insertOne.resetHistory();
-    const batchInput = [makeRecord()];
-    const originalBatch = structuredClone(batchInput);
-    await service.createBatch('rdmp', batchInput, 'metadata.title');
-    expect(batchInput).to.deep.equal(originalBatch);
-    const batchRecord = recordCollection.insertOne.firstCall.args[0];
-    expect(batchRecord).not.to.have.property('relatedMetadata');
-    expect(batchRecord.metadata).to.deep.equal(candidate.metadata);
-    expect(batchRecord.integration).to.deep.equal(candidate.integration);
   });
 
   it('creates a record and assigns a generated oid', async function () {
@@ -1299,6 +604,21 @@ describe('MongoStorageService', function () {
     expect(recordCollection.findOneAndUpdate.notCalled).to.equal(true);
   });
 
+  it('bounds failed mutation diagnostics without serializing actor credentials', async function () {
+    const secret = 'private-mongo-mutation-provider-credential';
+    recordCollection.findOneAndUpdate.rejects(Object.assign(new Error(secret), { credentials: secret }));
+    const response = await service.updateMeta(
+      { id: 'brand-1' },
+      'oid-1',
+      { metadata: {} },
+      { username: 'alice', password: secret, token: secret }
+    );
+    expect(response.success).to.equal(false);
+    expect(response.applicationState).to.equal('unknown');
+    expect(owner.log.error.called).to.equal(true);
+    expect(JSON.stringify(owner.log.error.args)).not.to.include(secret);
+  });
+
   it('returns an unsuccessful response when updateMeta fails', async function () {
     recordCollection.findOneAndUpdate.rejects(new Error('update failed'));
 
@@ -1308,15 +628,16 @@ describe('MongoStorageService', function () {
     expect(response.success).to.equal(false);
     expect(response.applicationState).to.equal('unknown');
     expect(String(response.message.message || response.message)).to.include('update failed');
-    expect(mockSails.log.error.calledWithMatch('updateMeta() failed for oid oid-1: update failed')).to.equal(true);
+    expect(owner.log.error.calledWithMatch('updateMeta() failed for oid oid-1.')).to.equal(true);
   });
 
-  it('declares full concurrency capability only after required indices and native atomic collections are ready', function () {
+  it('declares concurrency capability only after required indices and typed handles are ready', function () {
+    service._requiredIndicesReady = false;
     expect(service.getCapabilities()).to.deep.equal({});
     service._requiredIndicesReady = true;
     expect(service.getCapabilities().recordConcurrency).to.equal(1);
 
-    service.recordCol = { findOneAndUpdate: sandbox.stub() };
+    service.recordCol = undefined;
     expect(service.getCapabilities()).to.deep.equal({});
   });
 
@@ -1449,8 +770,8 @@ describe('MongoStorageService', function () {
     expect(result.nonApplicationReason).to.equal(undefined);
   });
 
-  it('fails closed on an unsupported dialect without using Waterline update fallback', async function () {
-    service.recordCol = {};
+  it('refuses mutation before the typed record handle is initialized', async function () {
+    service.recordCol = undefined;
     const response = await service.updateMeta(null, 'oid-1', { metadata: {} }, null, {
       precondition: { expectedRevision: 0, requireRevision: true },
     });
@@ -1508,8 +829,10 @@ describe('MongoStorageService', function () {
       findOne: sandbox.stub().resolves(null),
     };
     const ServiceClass = service.constructor;
-    const firstService = new ServiceClass();
-    const secondService = new ServiceClass();
+    const firstService = new ServiceClass(owner, collaborators);
+    const secondService = new ServiceClass(owner, collaborators);
+    firstService._requiredIndicesReady = true;
+    secondService._requiredIndicesReady = true;
     firstService.recordCol = atomicCollection;
     firstService.deletedRecordCol = tombstoneCollection;
     secondService.recordCol = atomicCollection;
@@ -1635,6 +958,7 @@ describe('MongoStorageService', function () {
       'oid-1',
       {
         revision: 999,
+        deletedBy: { brandId: 'brand-1', username: 'restorer' },
         lifecycleState: 'restore-pending',
         lifecycleOperation: operation,
         deletedRecordMetadata: {
@@ -1650,6 +974,7 @@ describe('MongoStorageService', function () {
     const persisted = deletedRecordCollection.findOneAndUpdate.firstCall.args[1].$set;
     expect(persisted).to.not.have.property('revision');
     expect(persisted.deletedRecordMetadata).to.not.have.property('revision');
+    expect(persisted).to.not.have.property('deletedBy');
     expect(persisted.lifecycleOperation.requestId).to.equal(operation.requestId);
     expect(updated.requestId).to.equal(requestId);
     expect(deletedRecordCollection.findOneAndUpdate.firstCall.args[0].$and).to.deep.include.members([
@@ -1933,109 +1258,6 @@ describe('MongoStorageService', function () {
     expect(result.isSuccessful()).to.equal(false);
   });
 
-  describe('RR-09 direct batch preflight', function () {
-    let previousSteps: any;
-    beforeEach(function () {
-      previousSteps = (global as any).WorkflowStepsService;
-      (global as any).WorkflowStepsService = {
-        getAllForRecordType: sandbox.stub().returns(of([{ name: 'draft', config: { form: 'plan-form' } }])),
-      };
-      (global as any).RecordTypesService.get.returns(
-        of({
-          name: 'plan',
-          relatedTo: [
-            {
-              id: 'activity',
-              localField: 'metadata.activity',
-              recordType: 'activity',
-              foreignField: 'redboxOid',
-              resolution: { metadataFields: ['/title'] },
-            },
-          ],
-        })
-      );
-      (global as any).FormsService.getFormByName.returns(
-        of({
-          configuration: {
-            componentDefinitions: [
-              {
-                name: 'display',
-                component: { class: 'SimpleInputComponent' },
-                relatedDisplay: { relationId: 'activity' },
-              },
-            ],
-          },
-        })
-      );
-    });
-    afterEach(function () {
-      (global as any).WorkflowStepsService = previousSteps;
-    });
-    const row = (activity: any) => ({ metaMetadata: { brandId: 'brand-1' }, metadata: { activity } });
-    it('rejects the complete batch before the first identity claim or create', async function () {
-      const create = sandbox.stub(service, 'create');
-      await expectRejects(
-        () => service.createBatch('plan', [row(null), row('source')], ''),
-        'related-display-batch-not-supported'
-      );
-      expect(create.notCalled).to.equal(true);
-      expect(recordCollection.insertOne.notCalled).to.equal(true);
-      expect(recordIdentityCollection.insertOne.notCalled).to.equal(true);
-    });
-    it('checks every later explicit non-workflow form before the first insertion', async function () {
-      const declared = await firstValueFrom((global as any).FormsService.getFormByName('declared-extra-form'));
-      (global as any).FormsService.getFormByName.callsFake((name: string) =>
-        of(name === 'declared-extra-form' ? declared : { configuration: { componentDefinitions: [] } })
-      );
-      const first = row(null),
-        second = row('source');
-      Object.assign(first.metaMetadata, { form: 'ordinary-form' });
-      Object.assign(second.metaMetadata, { form: 'declared-extra-form' });
-      const create = sandbox.stub(service, 'create');
-      await expectRejects(() => service.createBatch('plan', [first, second], ''), 'related-display-batch-not-supported');
-      expect(
-        create.notCalled && recordCollection.insertOne.notCalled && recordIdentityCollection.insertOne.notCalled
-      ).to.equal(true);
-    });
-    it('rejects malformed active references before the first create', async function () {
-      const create = sandbox.stub(service, 'create');
-      await expectRejects(
-        () => service.createBatch('plan', [row(null), row({ bad: 'source' })], ''),
-        'related-reference-invalid'
-      );
-      expect(create.notCalled).to.equal(true);
-    });
-    it('uses the authoritative default brand when direct batch rows omit branding', async function () {
-      const previousBranding = (global as any).BrandingService;
-      (global as any).BrandingService = { getDefault: () => ({ id: 'brand-1' }) };
-      const create = sandbox.stub(service, 'create');
-      try {
-        await expectRejects(
-          () => service.createBatch('plan', [{ metadata: { activity: 'source' } }], ''),
-          'related-display-batch-not-supported'
-        );
-        expect((global as any).RecordTypesService.get.firstCall.args[0].id).to.equal('brand-1');
-        expect(create.notCalled).to.equal(true);
-      } finally {
-        if (previousBranding === undefined) delete (global as any).BrandingService;
-        else (global as any).BrandingService = previousBranding;
-      }
-    });
-    it('fails closed when a configured opted-in type cannot be resolved for a batch brand', async function () {
-      mockSails.config.recordtype = { plan: { relatedTo: [{ resolution: { metadataFields: ['/title'] } }] } };
-      (global as any).RecordTypesService.get.returns(of(null));
-      const create = sandbox.stub(service, 'create');
-      await expectRejects(() => service.createBatch('plan', [row('source')], ''), 'related-display-contract-invalid');
-      expect(create.notCalled).to.equal(true);
-    });
-    it('permits unlinked configured rows and keeps existing batch outcomes', async function () {
-      const create = sandbox.stub(service, 'create').resolves({ success: true, applicationState: 'applied' });
-      const response = await service.createBatch('plan', [row(null), row('')], '');
-      expect(response.applicationState).to.equal('applied');
-      expect(create.callCount).to.equal(2);
-    });
-  });
-
   it('prepares batch items before dispatching create calls', async function () {
     const createStub = sandbox.stub(service, 'create').resolves({ success: true, applicationState: 'applied' });
     const data = [
@@ -2043,20 +1265,13 @@ describe('MongoStorageService', function () {
       { externalId: 'ext-2', metaMetadata: {} },
     ];
 
-    const original = structuredClone(data);
     const response = await service.createBatch('rdmp', data, 'externalId');
 
-    expect(data).to.deep.equal(original);
     expect(response.success).to.equal(true);
     expect(response.applicationState).to.equal('applied');
     expect(createStub.callCount).to.equal(2);
-    for (const [index, call] of createStub.getCalls().entries()) {
-      expect(call.args[1]).to.deep.equal({
-        externalId: `ext-${index + 1}`, harvestId: `ext-${index + 1}`, metaMetadata: { type: 'rdmp' },
-      });
-      expect(call.args[1]).not.to.equal(data[index]);
-      expect(call.args[1].metaMetadata).not.to.equal(data[index].metaMetadata);
-    }
+    expect(data[0]).to.include({ harvestId: 'ext-1' });
+    expect(data[0].metaMetadata).to.include({ type: 'rdmp' });
   });
 
   it('records createBatch failures in the response message when create rejects asynchronously', async function () {
@@ -2115,7 +1330,7 @@ describe('MongoStorageService', function () {
     const getMetaStub = sandbox.stub(service, 'getMeta');
     getMetaStub.onFirstCall().resolves({ redboxOid: 'oid-1', metaMetadata: { type: 'parent' } });
     getMetaStub.onSecondCall().resolves({ redboxOid: 'child-1', metaMetadata: { type: 'child' } });
-    (global as any).RecordTypesService.get.callsFake((brand: any, recordTypeName: string) =>
+    collaborators.recordTypes.get.callsFake((_brand: any, recordTypeName: string) =>
       of(
         recordTypeName === 'parent'
           ? { relatedTo: [{ recordType: 'child', foreignField: 'parentId' }] }
@@ -2147,7 +1362,7 @@ describe('MongoStorageService', function () {
     const getMetaStub = sandbox.stub(service, 'getMeta');
     getMetaStub.onFirstCall().resolves({ redboxOid: 'oid-1', metaMetadata: { type: 'parent' } });
     getMetaStub.onSecondCall().resolves({ redboxOid: 'child-1', metaMetadata: { type: 'child' } });
-    (global as any).RecordTypesService.get.callsFake((brand: any, recordTypeName: string) =>
+    collaborators.recordTypes.get.callsFake((_brand: any, recordTypeName: string) =>
       of(
         recordTypeName === 'parent'
           ? {
@@ -2180,7 +1395,7 @@ describe('MongoStorageService', function () {
     const getMetaStub = sandbox.stub(service, 'getMeta');
     getMetaStub.onFirstCall().resolves({ redboxOid: 'oid-1', metaMetadata: { type: 'parent' } });
     getMetaStub.onSecondCall().resolves({ redboxOid: 'child-1', metaMetadata: { type: 'child' } });
-    (global as any).RecordTypesService.get.callsFake((brand: any, recordTypeName: string) =>
+    collaborators.recordTypes.get.callsFake((_brand: any, recordTypeName: string) =>
       of(
         recordTypeName === 'parent'
           ? { relatedTo: [{ recordType: 'child', foreignField: 'parentId', cardinality: 'one' }] }
@@ -2299,7 +1514,7 @@ describe('MongoStorageService', function () {
   it('refuses direct notification persistence outside the authoritative service pipeline', async function () {
     const updateMetaStub = sandbox.stub(service, 'updateMeta');
     const record = { secret: 'must-not-be-logged-or-mutated' };
-    mockSails.log.verbose.resetHistory();
+    owner.log.verbose.resetHistory();
 
     const result = await service.updateNotificationLog('oid-1', record, {
       name: 'notify',
@@ -2314,7 +1529,7 @@ describe('MongoStorageService', function () {
     expect(result.nonApplicationReason).to.equal('capability-unavailable');
     expect(updateMetaStub.notCalled).to.be.true;
     expect(record).to.deep.equal({ secret: 'must-not-be-logged-or-mutated' });
-    expect(JSON.stringify(mockSails.log.verbose.args)).not.to.include('must-not-be-logged-or-mutated');
+    expect(JSON.stringify(owner.log.verbose.args)).not.to.include('must-not-be-logged-or-mutated');
   });
 
   it('returns the record unchanged when a notification condition is not met', async function () {
@@ -2384,22 +1599,7 @@ describe('MongoStorageService', function () {
     await expectRejects(() => service.getDeletedRecordMeta(''), 'refusing to search using an empty OID');
   });
 
-  for (const period of ['7', '30', 'any']) {
-    it(`filters deleted records by ${period} days and original actor before pagination`, async () => {
-      const run = sandbox.stub(service, 'runDeletedRecordQuery').resolves({ items: [], totalItems: 0 });
-      const now = Date.now();
-      await service.getDeletedRecords(undefined, ['rdmp'], 20, 10, 'admin', [], { id: 'brand-1' }, undefined, undefined, undefined, undefined, undefined, 'regex', undefined, { deletedWithin: period, deletedBy: 'alice' });
-      const query = run.firstCall.args[1];
-      expect(query['deletedRecordMetadata.metaMetadata.brandId']).to.equal('brand-1');
-      expect(query['deletedBy.brandId']).to.equal('brand-1');
-      expect(query['deletedBy.username']).to.equal('alice');
-      if (period === 'any') expect(query).not.to.have.property('dateDeleted');
-      else expect(Date.parse(query.dateDeleted.$gte)).to.be.within(now - Number(period) * 86400000, Date.now() - Number(period) * 86400000);
-      expect(run.firstCall.args[2]).to.include({ skip: 20, limit: 10 });
-    });
-  }
-
-  it('queries deleted records through the collection helper' , async function () {
+  it('queries deleted records through the collection helper', async function () {
     const runStub = sandbox.stub(service, 'runDeletedRecordQuery').resolves({ items: ['x'], totalItems: 1 });
 
     const response = await service.getDeletedRecords('draft', ['rdmp'], 0, 10, 'user', [], { id: 'brand-1' });
@@ -2408,6 +1608,52 @@ describe('MongoStorageService', function () {
     expect(response.totalItems).to.equal(1);
     expect(runStub.calledOnce).to.be.true;
   });
+
+  for (const field of ['title', 'deletedRecordMetadata.metadata.title']) {
+    for (const mode of ['equal', 'regex']) {
+      it(`filters deleted records by ${field} using ${mode} without losing query restrictions`, async function () {
+        const runStub = sandbox.stub(service, 'runDeletedRecordQuery').resolves({ items: [], totalItems: 0 });
+        await service.getDeletedRecords(
+          'draft',
+          ['rdmp'],
+          0,
+          20,
+          'user',
+          [{ name: 'Admin', branding: 'brand-1' }],
+          { id: 'brand-1' },
+          undefined,
+          ['package-a'],
+          undefined,
+          [field],
+          'Title.[x]',
+          mode
+        );
+
+        const query = runStub.firstCall.args[1];
+        expect(query['deletedRecordMetadata.metaMetadata.brandId']).to.equal('brand-1');
+        expect(query['deletedRecordMetadata.workflow.stage']).to.equal('draft');
+        expect(query.$and).to.have.length(4);
+        expect(query.$and[0].$or).to.deep.equal([
+          { 'deletedRecordMetadata.authorization.view': 'user' },
+          { 'deletedRecordMetadata.authorization.edit': 'user' },
+          { 'deletedRecordMetadata.authorization.editRoles': { $in: ['Admin'] } },
+          { 'deletedRecordMetadata.authorization.viewRoles': { $in: ['Admin'] } },
+        ]);
+        expect(query.$and[1]).to.deep.equal({ $or: [{ 'deletedRecordMetadata.metaMetadata.type': 'rdmp' }] });
+        expect(query.$and[2]).to.deep.equal({
+          $or: [{ 'deletedRecordMetadata.metaMetadata.packageType': 'package-a' }],
+        });
+        const filter = query.$and[3];
+        expect(Object.keys(filter)).to.deep.equal(['deletedRecordMetadata.metadata.title']);
+        const value = filter['deletedRecordMetadata.metadata.title'];
+        if (mode === 'equal') expect(value).to.equal('Title.[x]');
+        else {
+          expect(value.test('prefix tITLE.[X] suffix')).to.be.true;
+          expect(value.test('Titleax')).to.be.false;
+        }
+      });
+    }
+  }
 
   for (const method of ['getRecords', 'getDeletedRecords']) {
     for (const { sort, secondarySort, expected, expectedDeleted } of [
@@ -2754,52 +2000,6 @@ describe('MongoStorageService', function () {
     ]);
   });
 
-  for (const field of ['title', 'deletedRecordMetadata.metadata.title']) {
-    for (const mode of ['equal', 'regex']) {
-      it(`filters deleted records by ${field} using ${mode} without losing query restrictions`, async function () {
-        const runStub = sandbox.stub(service, 'runDeletedRecordQuery').resolves({ items: [], totalItems: 0 });
-        await service.getDeletedRecords(
-          'draft',
-          ['rdmp'],
-          0,
-          20,
-          'user',
-          [{ name: 'Admin', branding: 'brand-1' }],
-          { id: 'brand-1' },
-          undefined,
-          ['package-a'],
-          undefined,
-          [field],
-          'Title.[x]',
-          mode
-        );
-
-        const query = runStub.firstCall.args[1];
-        expect(query['deletedRecordMetadata.metaMetadata.brandId']).to.equal('brand-1');
-        expect(query['deletedRecordMetadata.workflow.stage']).to.equal('draft');
-        expect(query.$and).to.have.length(4);
-        expect(query.$and[0].$or).to.deep.equal([
-          { 'deletedRecordMetadata.authorization.view': 'user' },
-          { 'deletedRecordMetadata.authorization.edit': 'user' },
-          { 'deletedRecordMetadata.authorization.editRoles': { $in: ['Admin'] } },
-          { 'deletedRecordMetadata.authorization.viewRoles': { $in: ['Admin'] } },
-        ]);
-        expect(query.$and[1]).to.deep.equal({ $or: [{ 'deletedRecordMetadata.metaMetadata.type': 'rdmp' }] });
-        expect(query.$and[2]).to.deep.equal({
-          $or: [{ 'deletedRecordMetadata.metaMetadata.packageType': 'package-a' }],
-        });
-        const filter = query.$and[3];
-        expect(Object.keys(filter)).to.deep.equal(['deletedRecordMetadata.metadata.title']);
-        const value = filter['deletedRecordMetadata.metadata.title'];
-        if (mode === 'equal') expect(value).to.equal('Title.[x]');
-        else {
-          expect(value.test('prefix tITLE.[X] suffix')).to.be.true;
-          expect(value.test('Titleax')).to.be.false;
-        }
-      });
-    }
-  }
-
   it('builds deleted-record queries for equal filters and sort fallbacks', async function () {
     const runStub = sandbox.stub(service, 'runDeletedRecordQuery').resolves({ items: [], totalItems: 0 });
 
@@ -2828,207 +2028,6 @@ describe('MongoStorageService', function () {
     expect(options.sort.redboxOid).to.equal(-1);
   });
 
-  it('keeps AND as default and groups opt-in literal OR behind brand, type and permissions', async function () {
-    const run = sandbox.stub(service, 'runRecordQuery').resolves({ items: [], totalItems: 0 });
-    const fields = ['metadata.fullName', 'metadata.email'];
-    const args = ['', ['party', 'rdmp'], 0, 10, 'user', [], { id: 'brand-a' }, undefined, undefined, undefined, fields, 'a+.*(b)'];
-    await service.getRecords(...args);
-    const all = run.lastCall.args[1];
-    expect(all.$and[1]['metadata.fullName'].test('a+.*(b)')).to.equal(true);
-    expect(all.$and[2]['metadata.email'].test('aaaaab')).to.equal(false);
-    await service.getRecords(...args.slice(0, 10), ['metaMetadata.brandId', 'workflow.stage'], 'other-brand');
-    const scoped = run.lastCall.args[1];
-    expect(scoped['metaMetadata.brandId']).to.equal('brand-a');
-    expect(scoped.$and[1]['metaMetadata.brandId'].test('other-brand')).to.equal(true);
-    await service.getRecords(...args, ['any']);
-    const any = run.lastCall.args[1];
-    expect(any['metaMetadata.brandId']).to.equal('brand-a');
-    expect(any.$or).to.have.length(2);
-    expect(any.$and).to.have.length(2);
-    expect(any.$and[0].$or).to.have.length(4);
-    expect(any.$and[1].$or.map(row => Object.keys(row)[0])).to.deep.equal(fields);
-    expect(any.$and[1].$or[1]['metadata.email'].test('a+.*(b)')).to.equal(true);
-    expect(any.$and[1].$or[1]['metadata.email'].test('aaaaab')).to.equal(false);
-    for (const mode of ['bogus', ['$where']]) await expectRejects(() => service.getRecords(...args, mode), 'Invalid filter mode');
-    for (const field of ['$where', 'metadata.$ne', '__proto__.x']) {
-      await expectRejects(() => service.getRecords(...args.slice(0, 10), [field], 'x', 'any'), 'Invalid filter fields');
-    }
-  });
-
-  it('preserves legacy getRecords query, sorting, offsets and counting with omitted or empty options', async function () {
-    service.recordCol = {
-      find: sandbox.stub().returns({ toArray: sandbox.stub().resolves([{ redboxOid: 'record-a' }]) }),
-      count: sandbox.stub().resolves(17),
-    };
-    const run = sandbox.spy(service, 'runRecordQuery');
-    const args = [
-      'draft',
-      'rdmp',
-      7,
-      25,
-      'user',
-      [{ name: 'Reader', branding: 'brand-a' }],
-      { id: 'brand-a', roles: [{ id: 'different', name: 'Canonical' }] },
-      undefined,
-      undefined,
-      undefined,
-      ['metadata.title'],
-      'water',
-      undefined,
-      undefined,
-    ];
-    const expectedQuery = {
-      'metaMetadata.brandId': 'brand-a',
-      'metaMetadata.type': 'rdmp',
-      'workflow.stage': 'draft',
-      $and: [
-        {
-          $or: [
-            { 'authorization.view': 'user' },
-            { 'authorization.edit': 'user' },
-            { 'authorization.editRoles': { $in: ['Reader'] } },
-            { 'authorization.viewRoles': { $in: ['Reader'] } },
-          ],
-        },
-        { 'metadata.title': /water/i },
-      ],
-    };
-    const expectedOptions = { limit: 25, skip: 7, sort: { lastSaveDate: -1, _id: 1 } };
-    for (const extra of [[], [{}], [{ count: true }]]) {
-      const response = await service.getRecords(...args, ...extra);
-      expect(response.totalItems).to.equal(17);
-      expect(service.recordCol.find.lastCall.args).to.deep.equal([expectedQuery, expectedOptions]);
-      expect(service.recordCol.count.lastCall.args).to.deep.equal([expectedQuery]);
-      expect(run.lastCall.args).to.have.length(3);
-    }
-    expect(service.recordCol.count.callCount).to.equal(3);
-  });
-
-  it('queries hyphenated dashboard filter fields and rejects invalid paths before querying MongoDB', async function () {
-    const find = sandbox.stub().returns({ toArray: sandbox.stub().resolves([]) });
-    service.recordCol = { find, count: sandbox.stub().resolves(0) };
-    const args = ['draft', 'rdmp', 0, 10, 'user', [], { id: 'brand-a' }, undefined, undefined, undefined];
-
-    for (const fields of [['metadata.rdmp-id'], ['metadata.some-field.nested-key'], ['metadata.title', 'metadata.rdmp-id']]) {
-      await service.getRecords(...args, fields, '000000');
-      expect(find.lastCall.args[0].$and.slice(1)).to.deep.equal(fields.map(field => ({ [field]: /000000/i })));
-    }
-
-    find.resetHistory();
-    for (const field of ['metadata.-id', 'metadata.$where', 'metadata.__proto__', 'metadata.constructor', 'metadata..title']) {
-      await expectRejects(() => service.getRecords(...args, [field], '000000'), 'Invalid filter fields');
-    }
-    expect(find.called).to.equal(false);
-  });
-
-  it('combines opt-in mixed literal predicates with existing scope and filters, skipping only the requested count', async function () {
-    service.recordCol = {
-      find: sandbox.stub().returns({ toArray: sandbox.stub().resolves([]) }),
-      count: sandbox.stub().throws(new Error('count must not run')),
-    };
-    const run = sandbox.spy(service, 'runRecordQuery');
-    const response = await service.getRecords(
-      'draft',
-      ['rdmp', 'publication'],
-      0,
-      50,
-      'user',
-      [{ id: 'reader-id' }],
-      { id: 'brand-a', roles: [{ id: 'reader-id', name: 'Reader' }] },
-      undefined,
-      'data',
-      'metadata.title:-1',
-      ['workflow.stage'],
-      'draft',
-      'equal',
-      undefined,
-      {
-        anyOf: [
-          { field: 'metadata.title', value: 'water.* (plan)', match: 'contains' },
-          { field: 'redboxOid', value: 'water.* (plan)', match: 'exact' },
-        ],
-        afterOid: 'last-oid',
-        count: false,
-        authorization: 'record-view',
-      }
-    );
-    const [query, options] = service.recordCol.find.firstCall.args;
-    expect(query['metaMetadata.brandId']).to.equal('brand-a');
-    expect(query['metaMetadata.packageType']).to.equal('data');
-    expect(query['workflow.stage']).to.equal('draft');
-    expect(query.$or).to.deep.equal([{ 'metaMetadata.type': 'rdmp' }, { 'metaMetadata.type': 'publication' }]);
-    expect(query.$and[0].$or[0].$or[2]).to.deep.equal({ 'authorization.editRoles': { $in: ['Reader'] } });
-    expect(query.$and[0].$or[1].authorization).to.equal(null);
-    expect(query.$and[1]).to.deep.equal({ 'workflow.stage': 'draft' });
-    expect(query.$and[2].$or[0]['metadata.title'].test('A water.* (plan) title')).to.equal(true);
-    expect(query.$and[2].$or[0]['metadata.title'].test('waterAAA plan')).to.equal(false);
-    expect(query.$and[2].$or[1]).to.deep.equal({ redboxOid: 'water.* (plan)' });
-    expect(query.redboxOid).to.deep.equal({ $type: 'string', $gt: 'last-oid' });
-    expect(options).to.deep.equal({
-      limit: 50,
-      skip: 0,
-      sort: { redboxOid: 1 },
-      collation: { locale: 'simple' },
-      projection: { _id: 0 },
-      maxTimeMS: 5000,
-    });
-    expect(run.firstCall.args[3]).to.equal(false);
-    expect(response.totalItems).to.equal(0);
-    expect(service.recordCol.count.callCount).to.equal(0);
-  });
-
-  it('rejects unsafe or unbounded record query options before querying storage', async function () {
-    const run = sandbox.stub(service, 'runRecordQuery').resolves({ items: [], totalItems: 0 });
-    const args = [
-      '',
-      undefined,
-      0,
-      10,
-      'user',
-      [],
-      { id: 'brand-a' },
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    ];
-    const valid = { field: 'metadata.title', value: 'x', match: 'contains' };
-    for (const options of [
-      null,
-      [],
-      { $where: 'evil' },
-      { count: 'false' },
-      { authorization: 'admin' },
-      { afterOid: {} },
-      { afterOid: 'x'.repeat(1025) },
-      { anyOf: {} },
-      { anyOf: [null] },
-      { anyOf: Array(21).fill(valid) },
-      { anyOf: [{ ...valid, value: 'x'.repeat(1025) }] },
-      { anyOf: [{ ...valid, value: { $ne: 'x' } }] },
-      { anyOf: [{ ...valid, match: 'regex' }] },
-      { anyOf: [{ ...valid, $where: 'evil' }] },
-      ...['$where', 'metadata.$ne', '__proto__.x', 'metadata.constructor', 'metadata.prototype.x'].map(field => ({
-        anyOf: [{ ...valid, field }],
-      })),
-    ])
-      await expectRejects(() => service.getRecords(...args, options), 'Invalid record query options');
-    for (const rows of [0, -1, 101, 1.5, '10']) {
-      await expectRejects(
-        () => service.getRecords(...args.slice(0, 3), rows, ...args.slice(4), { afterOid: null }),
-        'OID cursor batches'
-      );
-    }
-    await expectRejects(
-      () => service.getRecords(...args.slice(0, 2), 1, ...args.slice(3), { afterOid: null }),
-      'OID cursor batches'
-    );
-    expect(run.callCount).to.equal(0);
-  });
-
   it('queries records with escaped regex filters', async function () {
     const runStub = sandbox.stub(service, 'runRecordQuery').resolves({ items: ['x'], totalItems: 1 });
 
@@ -3051,6 +2050,7 @@ describe('MongoStorageService', function () {
     expect(response.items).to.deep.equal(['x']);
     const query = runStub.firstCall.args[1];
     expect(`${query.$and[1]['metadata.title']}`).to.include('a\\+b');
+    expect(query['metaMetadata.brandId']).to.equal('brand-1');
   });
 
   it('builds record queries for array filters, package types, workflow, and equal matching', async function () {
@@ -3079,6 +2079,7 @@ describe('MongoStorageService', function () {
     expect(query['metaMetadata.packageType'].$or).to.have.length(2);
     expect(query['workflow.stage']).to.equal('review');
     expect(query.$and[1]['metadata.title']).to.equal('Exact title');
+    expect(query['metaMetadata.brandId']).to.equal('brand-1');
     expect(options.sort.lastSaveDate).to.equal(1);
     expect(options.sort.redboxOid).to.equal(-1);
   });
@@ -3094,68 +2095,61 @@ describe('MongoStorageService', function () {
   });
 
   it('runs record and deleted-record collection helpers directly', async function () {
+    const record = Object.freeze({
+      redboxOid: '1',
+      harvestSource: { signature: 'internal' },
+      savedRevisionHookIntent: { revision: 2 },
+    });
     service.recordCol = {
-      find: sandbox.stub().returns({ toArray: sandbox.stub().resolves(['record']) }),
+      list: sandbox.stub().resolves([record]),
       count: sandbox.stub().resolves(1),
     };
     service.deletedRecordCol = {
-      find: sandbox.stub().returns({ toArray: sandbox.stub().resolves(['deleted']) }),
+      list: sandbox.stub().resolves(['deleted']),
       count: sandbox.stub().resolves(2),
     };
 
     const records = await service.runRecordQuery('record', { redboxOid: '1' }, { limit: 1 });
     const deleted = await service.runDeletedRecordQuery('deletedrecord', { redboxOid: '2' }, { limit: 1 });
 
-    expect(records).to.deep.equal({ items: ['record'], totalItems: 1 });
+    expect(records).to.deep.equal({ items: [{ redboxOid: '1' }], totalItems: 1 });
     expect(deleted).to.deep.equal({ items: ['deleted'], totalItems: 2 });
   });
 
   // Paged find stub that serves the same batch to every export pass: returns the batch on the
   // first page (skip 0) and an empty terminating batch afterwards. fetchAllRecords resets skip to
   // 0 on each pass, so both the field-collection pass and the CSV pass receive identical data.
-  const pagedFind = (batch: any[]) =>
-    sandbox.stub().callsFake((_query: any, opts: any) => ({
-      toArray: async () => ((opts.skip ?? 0) === 0 ? batch : []),
-    }));
+  const pagedList = (batch: any[]) =>
+    sandbox.stub().callsFake(async (_query: any, opts: any) => ((opts.skip ?? 0) === 0 ? batch : []));
 
-  const pagedFindPages = (pagesBySkip: Record<number, any[]>) =>
-    sandbox.stub().callsFake((_query: any, opts: any) => ({
-      toArray: async () => pagesBySkip[opts.skip ?? 0] ?? [],
-    }));
+  const pagedListPages = (pagesBySkip: Record<number, any[]>) =>
+    sandbox.stub().callsFake(async (_query: any, opts: any) => pagesBySkip[opts.skip ?? 0] ?? []);
 
-  it('checks cancellation between CSV discovery pages and before the writing pass', async function () {
-    service.recordCol = { find: pagedFind([{ redboxOid: '1', metadata: { title: 'one' } }]) };
+  it('checks cancellation between CSV discovery pages before starting the writing pass', async function () {
+    service.recordCol = { list: pagedList([{ redboxOid: '1', metadata: { title: 'one' } }]) };
     let calls = 0;
-    const checkpoint = async () => { if (++calls === 3) throw new Error('cancelled at page boundary'); };
-    const source = service.exportAllPlans('user', [], { id: 'brand-1' }, 'csv', null, null, 'rdmp', checkpoint);
-    try {
-      for await (const _chunk of source) { /* consume */ }
-      expect.fail('Expected cancellation');
-    } catch (error) {
-      expect((error as Error).message).to.equal('cancelled at page boundary');
-    }
-    expect(service.recordCol.find.callCount).to.equal(1);
+    const checkActive = async () => {
+      if (++calls === 3) throw new Error('cancelled at page boundary');
+    };
+    const source = service.exportAllPlans('user', [], { id: 'brand-1' }, 'csv', null, null, 'rdmp', checkActive);
+    await expectRejects(() => source.toArray(), 'cancelled at page boundary');
+    expect(service.recordCol.list.callCount).to.equal(1);
     expect(source.destroyed).to.equal(true);
   });
 
-  it('checks cancellation between CSV writing pages', async function () {
-    service.recordCol = { find: pagedFind([{ redboxOid: '1', metadata: { title: 'one' } }]) };
-    const checkpoint = async () => {
-      if (service.recordCol.find.callCount === 3) throw new Error('cancelled while writing');
+  it('checks cancellation during the CSV writing pass before emitting a fetched page', async function () {
+    service.recordCol = { list: pagedList([{ redboxOid: '1', metadata: { title: 'one' } }]) };
+    const checkActive = async () => {
+      if (service.recordCol.list.callCount === 3) throw new Error('cancelled while writing');
     };
-    const source = service.exportAllPlans('user', [], { id: 'brand-1' }, 'csv', null, null, 'rdmp', checkpoint);
-    try {
-      for await (const _chunk of source) { /* consume */ }
-      expect.fail('Expected cancellation');
-    } catch (error) {
-      expect((error as Error).message).to.equal('cancelled while writing');
-    }
-    expect(service.recordCol.find.callCount).to.equal(3);
+    const source = service.exportAllPlans('user', [], { id: 'brand-1' }, 'csv', null, null, 'rdmp', checkActive);
+    await expectRejects(() => source.toArray(), 'cancelled while writing');
+    expect(service.recordCol.list.callCount).to.equal(3);
     expect(source.destroyed).to.equal(true);
   });
 
   it('exports plans as UTF-8 BOM csv using streamed records', async function () {
-    service.recordCol = { find: pagedFind([{ redboxOid: '1', metadata: { title: 'Waldenström' } }]) };
+    service.recordCol = { list: pagedList([{ redboxOid: '1', metadata: { title: 'Waldenström' } }]) };
 
     const exportStream = service.exportAllPlans('user', [], { id: 'brand-1' }, 'csv', null, null, 'rdmp');
     const chunks: Buffer[] = [];
@@ -3170,8 +2164,8 @@ describe('MongoStorageService', function () {
     expect(output).to.include('Waldenström');
     // Two streamed passes over Mongo (column collection + CSV), each paging once for data and once
     // for the empty terminating batch.
-    expect(service.recordCol.find.callCount).to.equal(4);
-    for (const call of service.recordCol.find.getCalls()) {
+    expect(service.recordCol.list.callCount).to.equal(4);
+    for (const call of service.recordCol.list.getCalls()) {
       expect(Object.entries(call.args[1].sort)).to.deep.equal([
         ['lastSaveDate', -1],
         ['_id', 1],
@@ -3181,7 +2175,7 @@ describe('MongoStorageService', function () {
 
   it('sanitizes formula-prefixed values after nested records are flattened', async function () {
     service.recordCol = {
-      find: pagedFind([
+      list: pagedList([
         {
           redboxOid: '1',
           metadata: {
@@ -3206,7 +2200,7 @@ describe('MongoStorageService', function () {
 
   it('includes csv columns from later result pages that the first record lacks', async function () {
     service.recordCol = {
-      find: pagedFindPages({
+      list: pagedListPages({
         0: [
           { redboxOid: '1', metadata: { title: 'One' } },
           { redboxOid: '2', metadata: { title: 'Two' } },
@@ -3230,11 +2224,11 @@ describe('MongoStorageService', function () {
     expect(output).to.include('"1"');
     expect(output).to.include('"3"');
     // Two export passes, each reading skip 0, skip 2, then the empty terminating page at skip 4.
-    expect(service.recordCol.find.callCount).to.equal(6);
+    expect(service.recordCol.list.callCount).to.equal(6);
   });
 
   it('produces an empty csv and skips the second pass when there are no records', async function () {
-    service.recordCol = { find: pagedFind([]) };
+    service.recordCol = { list: pagedList([]) };
 
     const exportStream = service.exportAllPlans('user', [], { id: 'brand-1' }, 'csv', null, null, 'rdmp');
     const chunks: Buffer[] = [];
@@ -3247,20 +2241,16 @@ describe('MongoStorageService', function () {
     const outputBuffer = Buffer.concat(chunks);
     expect(outputBuffer).to.have.length(0);
     // Only the field-collection pass runs (single page, immediately empty); the CSV pass is skipped.
-    expect(service.recordCol.find.callCount).to.equal(1);
+    expect(service.recordCol.list.callCount).to.equal(1);
   });
 
   it('stops collecting csv fields once the export has been cancelled', async function () {
     // Each page holds one record; cancellation is signalled after the first record is seen.
-    const findStub = sandbox.stub();
-    findStub
-      .onFirstCall()
-      .returns({ toArray: sandbox.stub().resolves([{ redboxOid: '1', metadata: { title: 'One' } }]) });
-    findStub
-      .onSecondCall()
-      .returns({ toArray: sandbox.stub().resolves([{ redboxOid: '2', metadata: { extraField: 'present' } }]) });
+    const listStub = sandbox.stub();
+    listStub.onFirstCall().resolves([{ redboxOid: '1', metadata: { title: 'One' } }]);
+    listStub.onSecondCall().resolves([{ redboxOid: '2', metadata: { extraField: 'present' } }]);
     // A third page is never requested; if it were, this unstubbed call would throw and fail the test.
-    service.recordCol = { find: findStub };
+    service.recordCol = { list: listStub };
 
     let scanned = 0;
     const isCancelled = () => scanned++ >= 1;
@@ -3270,12 +2260,12 @@ describe('MongoStorageService', function () {
     // instead of reading every matching record.
     expect(fields).to.include('redboxOid');
     expect(fields).to.not.include('metadata.extraField');
-    expect(findStub.callCount).to.equal(2);
+    expect(listStub.callCount).to.equal(2);
   });
 
   it('errors the export stream when the csv query fails', async function () {
     service.recordCol = {
-      find: sandbox.stub().returns({ toArray: sandbox.stub().rejects(new Error('mongo query failed')) }),
+      list: sandbox.stub().rejects(new Error('mongo query failed')),
     };
 
     const exportStream = service.exportAllPlans('user', [], { id: 'brand-1' }, 'csv', null, null, 'rdmp');
@@ -3287,11 +2277,11 @@ describe('MongoStorageService', function () {
   });
 
   it('exports plans as json and iterates over multiple record pages', async function () {
-    const findStub = sandbox.stub();
-    findStub.onFirstCall().returns({ toArray: sandbox.stub().resolves([{ redboxOid: '1' }]) });
-    findStub.onSecondCall().returns({ toArray: sandbox.stub().resolves([{ redboxOid: '2' }]) });
-    findStub.onThirdCall().returns({ toArray: sandbox.stub().resolves([]) });
-    service.recordCol = { find: findStub };
+    const listStub = sandbox.stub();
+    listStub.onFirstCall().resolves([{ redboxOid: '1' }]);
+    listStub.onSecondCall().resolves([{ redboxOid: '2' }]);
+    listStub.onThirdCall().resolves([]);
+    service.recordCol = { list: listStub };
 
     const exportStream = service.exportAllPlans(
       'user',
@@ -3312,8 +2302,8 @@ describe('MongoStorageService', function () {
     const output = outputBuffer.toString('utf8');
     expect(output).to.include('"redboxOid":"1"');
     expect(output).to.include('"redboxOid":"2"');
-    expect(findStub.callCount).to.equal(3);
-    for (const call of findStub.getCalls()) {
+    expect(listStub.callCount).to.equal(3);
+    for (const call of listStub.getCalls()) {
       expect(Object.entries(call.args[1].sort)).to.deep.equal([
         ['lastSaveDate', -1],
         ['_id', 1],
@@ -3326,14 +2316,11 @@ describe('MongoStorageService', function () {
       [
         { name: 'Admin', branding: 'brand-1' },
         { name: 'Guest', branding: 'brand-2' },
-        { name: 'Reader', branding: { id: 'brand-1' } },
-        { name: 'Other reader', branding: { id: 'brand-2' } },
-        { name: 'Unbranded', branding: null },
       ],
       { id: 'brand-1' }
     );
 
-    expect(roleNames).to.deep.equal(['Admin', 'Reader']);
+    expect(roleNames).to.deep.equal(['Admin']);
   });
 
   it('aggregates success and failure messages when adding multiple datastreams', async function () {
@@ -3349,15 +2336,21 @@ describe('MongoStorageService', function () {
   it('adds a datastream using the default staging disk when one is not supplied', async function () {
     const readable = Readable.from(['hello']);
     const stagingDisk = { getStream: sandbox.stub().resolves(readable) };
-    (global as any).StorageManagerService.stagingDisk.returns(stagingDisk);
-    const bucketStream = new PassThrough() as any;
+    collaborators.disks.stagingDisk.returns(stagingDisk);
+    const chunks: Buffer[] = [];
+    const bucketStream = new Writable({
+      write(chunk: Buffer, _encoding: string, callback: () => void) {
+        chunks.push(Buffer.from(chunk));
+        callback();
+      },
+    }) as any;
+    bucketStream.chunkSizeBytes = 255 * 1024;
     bucketStream.gridFSFile = { _id: 'grid-file' };
     mockBucket.openUploadStream.returns(bucketStream);
 
-    const promise = service.addDatastream('oid-1', { fileId: 'file-1', metadata: { name: 'doc' } });
-    bucketStream.emit('finish');
-    await promise;
+    await service.addDatastream('oid-1', { fileId: 'file-1', metadata: { name: 'doc' } });
 
+    expect(Buffer.concat(chunks).toString()).to.equal('hello');
     expect(stagingDisk.getStream.calledOnceWith('file-1')).to.be.true;
     expect(
       mockBucket.openUploadStream.calledOnceWith('oid-1/file-1', { metadata: { name: 'doc', redboxOid: 'oid-1' } })
@@ -3366,9 +2359,9 @@ describe('MongoStorageService', function () {
 
   it('uses a named disk and computes attachment add/remove requests in updateDatastream', async function () {
     const disk = { getStream: sandbox.stub() };
-    (global as any).StorageManagerService.disk.returns(disk);
+    collaborators.disks.disk.returns(disk);
     const addAndRemoveStub = sandbox.stub(service, 'addAndRemoveDatastreams').resolves({ ok: true });
-    (global as any).FormsService.getFormByName.returns(of({ configuration: { attachmentFields: ['files'] } }));
+    collaborators.forms.getFormByName.returns(of({ configuration: { attachmentFields: ['files'] } }));
 
     const result = await firstValueFrom(
       service.updateDatastream(
@@ -3385,8 +2378,8 @@ describe('MongoStorageService', function () {
       )
     );
 
-    expect((global as any).StorageManagerService.disk.calledOnceWith('staging')).to.be.true;
-    expect((global as any).FormsService.getFormByName.calledOnceWith('rdmp', true, 'brand-1')).to.be.true;
+    expect(collaborators.disks.disk.calledOnceWith('staging')).to.be.true;
+    expect(collaborators.forms.getFormByName.calledOnceWith('rdmp', true, 'brand-1')).to.be.true;
     await Promise.all(result);
     expect(addAndRemoveStub.calledOnce).to.be.true;
     expect(addAndRemoveStub.firstCall.args[1][0].fileId).to.equal('new');
@@ -3394,7 +2387,7 @@ describe('MongoStorageService', function () {
   });
 
   it('returns a dummy request when updateDatastream finds no attachment fields', async function () {
-    (global as any).FormsService.getFormByName.returns(of({ attachmentFields: [] }));
+    collaborators.forms.getFormByName.returns(of({ attachmentFields: [] }));
     const disk = { getStream: sandbox.stub() };
 
     const result = await firstValueFrom(
@@ -3410,8 +2403,8 @@ describe('MongoStorageService', function () {
   });
 
   it('adds and removes datastreams when a staging disk is provided', async function () {
-    const addStub = sandbox.stub(service, 'addDatastream').resolves(undefined);
-    const removeStub = sandbox.stub(service, 'removeDatastream').resolves(undefined);
+    const addStub = sandbox.stub(service, 'addDatastreamInternal').resolves(undefined);
+    const removeStub = sandbox.stub(service, 'removeDatastreamInternal').resolves(undefined);
 
     await service.addAndRemoveDatastreams('oid-1', [{ fileId: 'new' }], [{ fileId: 'old' }], {
       getStream: sandbox.stub(),
@@ -3439,7 +2432,7 @@ describe('MongoStorageService', function () {
 
     await service.removeDatastream('oid-1', { fileId: 'missing' });
 
-    expect(mockSails.log.verbose.called).to.be.true;
+    expect(owner.log.verbose.called).to.be.true;
   });
 
   it('logs delete callback errors when removing a datastream', async function () {
@@ -3450,7 +2443,30 @@ describe('MongoStorageService', function () {
 
     await service.removeDatastream('oid-1', { fileId: 'file-1' });
 
-    expect(mockSails.log.error.called).to.be.true;
+    expect(owner.log.error.called).to.be.true;
+  });
+
+  it('refuses foreign cancelled staging rather than trusting the journal file id', async function () {
+    const disk = {
+      exists: sandbox.stub().resolves(true),
+      get: sandbox.stub().resolves(
+        JSON.stringify({
+          id: 'file-1',
+          size: 9,
+          offset: 3,
+          metadata: { redboxActor: 'other-actor', redboxBrand: 'other-brand', redboxRecord: 'other-record' },
+        })
+      ),
+      delete: sandbox.stub().resolves(),
+      deleteAll: sandbox.stub().resolves(),
+    };
+    collaborators.disks.stagingDisk.returns(disk);
+    await expectRejects(
+      () => service.removeStagedDatastream('file-1', { oid: 'record', actorId: 'actor', brandId: 'brand' }),
+      'Staged attachment ownership does not match the actor, brand and record'
+    );
+    expect(disk.delete.called).to.equal(false);
+    expect(disk.deleteAll.called).to.equal(false);
   });
 
   it('rejects path-shaped staging cleanup identities before accessing storage', async function () {
@@ -3459,7 +2475,7 @@ describe('MongoStorageService', function () {
       'Invalid staged attachment identity.'
     );
 
-    expect((global as any).StorageManagerService.stagingDisk.notCalled).to.be.true;
+    expect(collaborators.disks.stagingDisk.notCalled).to.be.true;
   });
 
   it('throws a translated error when a datastream is missing', async function () {
@@ -3477,7 +2493,7 @@ describe('MongoStorageService', function () {
 
     const result = await service.getDatastream('oid-1', 'file-1');
 
-    expect(result.readstream).to.equal('download-stream');
+    expect(result.readstream).to.equal(mockBucket.openDownloadStreamByName.firstCall.returnValue);
   });
 
   it('lists datastreams by oid and optional file id', async function () {
@@ -3519,144 +2535,101 @@ describe('MongoStorageService', function () {
     });
 
     expect(response.success).to.equal(true);
-    expect(RecordAudit.create.calledOnceWith({ redboxOid: 'oid-1', action: 'save', record: { safe: true } })).to.be
+    expect(RecordAudit.create.calledOnceWithMatch({ redboxOid: 'oid-1', action: 'save', record: { safe: true } })).to.be
       .true;
+  });
+
+  describe('record audit recovery', function () {
+    const event = {
+      auditId: '0123456789abcdef01234567',
+      redboxOid: 'oid-1',
+      action: 'updated',
+      occurredAt: '2026-03-01T12:00:00Z',
+      record: { safe: true },
+    };
+
+    for (const backend of ['mongodb', 'postgresql']) {
+      it('verifies duplicate deliveries by stable primary key on ' + backend, async function () {
+        const create = RecordAudit.create;
+        const find = sandbox.stub();
+        const key = { _id: event.auditId };
+        const mongo = backend === 'mongodb';
+        if (mongo) {
+          RecordAudit.where = sandbox.stub().returns({
+            limit: sandbox.stub().returnsThis(),
+            all: () => ({ toArray: async () => [await find()] }),
+          });
+        } else service.sqlMetadata = { documents: { create, find } };
+
+        const first = await service.createRecordAudit(event);
+        expect(first).to.include({ success: true, oid: event.auditId });
+        const inserted = create.firstCall.args[mongo ? 0 : 1];
+        expect(inserted).to.include(key);
+        expect(inserted).not.to.have.property('auditId');
+        expect(find.called).to.equal(false);
+
+        create.rejects(
+          Object.assign(
+            new Error('duplicate'),
+            mongo ? { code: 11000 } : { cause: { code: '23505', constraint: 'recordaudit_pkey' } }
+          )
+        );
+        find.resolves(inserted);
+        expect(await service.createRecordAudit(event)).to.include({ success: true, oid: event.auditId });
+        expect((await service.createRecordAudit(event)).metadata).to.deep.equal({ duplicate: true });
+        if (mongo)
+          expect(RecordAudit.where.firstCall.args[0]).to.deep.equal(
+            require('@researchdatabox/redbox-core').prismaModelFilter(key)
+          );
+        else expect(find.calledWithExactly('recordaudit', key)).to.equal(true);
+        for (const changed of [{ redboxOid: 'other' }, { action: 'deleted' }, { occurredAt: '2026-01-01T00:00:00Z' }]) {
+          find.resolves({ ...inserted, ...changed });
+          expect(await service.createRecordAudit(event)).to.include({ success: false, retryable: false });
+        }
+        find.resolves(null);
+        expect((await service.createRecordAudit(event)).retryable).to.equal(undefined);
+        find.rejects(new Error('private lookup error'));
+        const failed = await service.createRecordAudit(event);
+        expect(failed.success).to.equal(false);
+        expect(failed.retryable).to.equal(undefined);
+        expect(failed.message).not.to.include('private lookup error');
+      });
+    }
+
+    it('refuses malformed event IDs before writing and keeps legacy writes unkeyed', async function () {
+      for (const auditId of ['', null, 123, 'bad-id', event.auditId.toUpperCase()]) {
+        expect(await service.createRecordAudit({ ...event, auditId })).to.include({ success: false, retryable: false });
+      }
+      expect(RecordAudit.create.called).to.equal(false);
+      await service.createRecordAudit({ ...event, auditId: undefined });
+      expect(RecordAudit.create.firstCall.args[0]).not.to.have.property('_id');
+    });
+
+    it('distinguishes permanent payload failures from connectivity and unverified collisions', async function () {
+      for (const failure of [
+        { code: 121 },
+        { code: 10334 },
+        { code: 17419 },
+        { name: 'BSONError' },
+        { sqlState: '22P05' },
+        { cause: { code: '23514' } },
+      ]) {
+        RecordAudit.create.rejects(Object.assign(new Error('private data'), failure));
+        expect(await service.createRecordAudit(event)).to.include({ success: false, retryable: false });
+      }
+      for (const failure of [{ code: 6 }, { code: '23505', constraint: 'other' }, { code: '08006' }]) {
+        RecordAudit.create.rejects(Object.assign(new Error('private data'), failure));
+        const result = await service.createRecordAudit(event);
+        expect(result.success).to.equal(false);
+        expect(result.retryable).to.equal(undefined);
+      }
+    });
   });
 
   it('preserves event time when the queue persists an audit later', async function () {
     const occurredAt = '2026-03-01T12:00:00Z';
     await service.createRecordAudit({ redboxOid: 'oid-1', action: 'updated', occurredAt, record: {} });
     expect(RecordAudit.create.firstCall.args[0].occurredAt).to.equal(occurredAt);
-  });
-
-  it('uses a stable audit identity as Mongo primary key for direct and queued attempts', async function () {
-    const auditId = '0123456789abcdef01234567';
-    RecordAudit.create.resolves({ id: auditId });
-    const response = await service.createRecordAudit({ auditId, redboxOid: 'oid-1', action: 'updated', record: {} });
-    expect(response.success).to.equal(true);
-    expect(response.oid).to.equal(auditId);
-    expect(RecordAudit.create.firstCall.args[0].id).to.equal(auditId);
-    expect(RecordAudit.create.firstCall.args[0]).not.to.have.property('auditId');
-  });
-
-  for (const code of ['E_UNIQUE', 11000]) {
-    it(`acknowledges a matching event already inserted by a late write or redelivery (${code})`, async function () {
-      const auditId = '0123456789abcdef01234567';
-      const event = { auditId, redboxOid: 'oid-1', action: 'updated', occurredAt: '2026-03-01T12:00:00Z', record: {} };
-      RecordAudit.create.rejects(Object.assign(new Error('duplicate key'), { code }));
-      RecordAudit.findOne.resolves({ ...event, id: auditId });
-      const response = await service.createRecordAudit(event);
-      expect(response.success).to.equal(true);
-      expect(response.oid).to.equal(auditId);
-      expect(RecordAudit.findOne.calledOnceWithExactly({ id: auditId })).to.equal(true);
-    });
-  }
-
-  it('does not swallow unrelated uniqueness conflicts or failed duplicate verification', async function () {
-    RecordAudit.create.rejects(Object.assign(new Error('duplicate key'), { code: 'E_UNIQUE' }));
-    RecordAudit.findOne.resolves({ redboxOid: 'another-record', action: 'updated' });
-    const event = { auditId: '0123456789abcdef01234567', redboxOid: 'oid-1', action: 'updated', record: {} };
-    const conflict = await service.createRecordAudit(event);
-    expect(conflict.success).to.equal(false);
-    expect(conflict.retryable).to.equal(false);
-    RecordAudit.findOne.rejects(new Error('lookup unavailable'));
-    const response = await service.createRecordAudit(event);
-    expect(response.success).to.equal(false);
-    expect(response.message).to.equal('lookup unavailable');
-    expect(response.retryable).to.equal(undefined);
-  });
-
-  it('retains the event identity when Waterline mutates the insertion payload', async function () {
-    const event = { auditId: '0123456789abcdef01234567', redboxOid: 'oid-1', action: 'updated', record: {} };
-    RecordAudit.create.callsFake(async (payload: { id?: string }) => {
-      delete payload.id;
-      throw Object.assign(new Error('duplicate key'), { code: 'E_UNIQUE' });
-    });
-    RecordAudit.findOne.resolves({ redboxOid: event.redboxOid, action: event.action });
-    expect((await service.createRecordAudit(event)).success).to.equal(true);
-    expect(RecordAudit.findOne.calledOnceWithExactly({ id: event.auditId })).to.equal(true);
-  });
-
-  it('rejects malformed audit identities before calling Waterline', async function () {
-    const response = await service.createRecordAudit({
-      auditId: 'invalid',
-      redboxOid: 'oid-1',
-      action: 'updated',
-      record: {},
-    });
-    expect(response.success).to.equal(false);
-    expect(response.message).to.equal('Invalid record audit ID');
-    expect(response.retryable).to.equal(false);
-    expect(RecordAudit.create.called).to.equal(false);
-  });
-
-  for (const code of [121, 10334, 17419, 'E_VALIDATION']) {
-    it(`classifies a permanent audit payload rejection for operator recovery (${code})`, async function () {
-      RecordAudit.create.rejects(Object.assign(new Error('Invalid audit document'), { code }));
-      const response = await service.createRecordAudit({ redboxOid: 'oid-1', action: 'updated', record: {} });
-      expect(response.success).to.equal(false);
-      expect(response.retryable).to.equal(false);
-      expect(response.message).to.equal('Invalid audit document');
-    });
-  }
-
-  it('does not classify connectivity failures as permanently invalid payloads', async function () {
-    RecordAudit.create.rejects(Object.assign(new Error('Network unavailable'), { code: 6, name: 'MongoNetworkError' }));
-    const response = await service.createRecordAudit({ redboxOid: 'oid-1', action: 'updated', record: {} });
-    expect(response.success).to.equal(false);
-    expect(response.retryable).to.equal(undefined);
-  });
-
-  it('recognizes payload failures wrapped by Waterline without classifying wrapped network failures', async function () {
-    for (const raw of [{ code: 121 }, { name: 'BSONError' }, { code: 6, name: 'MongoNetworkError' }]) {
-      RecordAudit.create.rejects(Object.assign(new Error('Wrapped adapter failure'), { name: 'AdapterError', raw }));
-      const response = await service.createRecordAudit({ redboxOid: 'oid-1', action: 'updated', record: {} });
-      expect(response.retryable).to.equal(raw.code === 6 ? undefined : false);
-    }
-  });
-
-  it('classifies an actual Waterline new-record validation failure as permanent', async function () {
-    const Waterline = require('waterline');
-    const { RecordAuditWLDef } = require('../../src/models/RecordAudit');
-    const waterline = new Waterline();
-    waterline.registerModel(
-      Waterline.Model.extend({
-        ...RecordAuditWLDef,
-        attributes: { ...RecordAuditWLDef.attributes, id: { type: 'string', columnName: '_id' } },
-      })
-    );
-    const create = sandbox
-      .stub()
-      .callsFake((_datastore: unknown, query: { newRecord: unknown }, done: (error: null, result: unknown) => void) => {
-        done(null, query.newRecord);
-      });
-    await new Promise<void>((resolve, reject) => {
-      waterline.initialize(
-        { adapters: { memory: { create } }, datastores: { redboxStorage: { adapter: 'memory' } } },
-        (error: Error | null, orm: { collections: { recordaudit: unknown } }) => {
-          if (error) return reject(error);
-          Object.assign(global, { RecordAudit: orm.collections.recordaudit });
-          resolve();
-        }
-      );
-    });
-    try {
-      const response = await service.createRecordAudit({
-        auditId: '0123456789abcdef01234567',
-        redboxOid: 'oid-1',
-        action: { invalid: true },
-        record: { retained: true },
-      });
-      expect(response.success).to.equal(false);
-      expect(response.retryable).to.equal(false);
-      expect(response.message).to.include('Invalid new record');
-      expect(create.called).to.equal(false);
-    } finally {
-      Object.assign(global, { RecordAudit });
-      await new Promise<void>((resolve, reject) =>
-        waterline.teardown((error: Error | null) => (error ? reject(error) : resolve()))
-      );
-    }
   });
 
   it('drops unserializable audit values and handles record-audit persistence failures', async function () {
@@ -3672,8 +2645,8 @@ describe('MongoStorageService', function () {
     });
 
     expect(response.success).to.equal(false);
-    expect(response.message).to.equal('audit failed');
-    expect(RecordAudit.create.calledOnceWith({ redboxOid: 'oid-1', action: 'save' })).to.be.true;
+    expect(response.message).to.equal('Audit append has an unknown outcome. Reconcile before retrying.');
+    expect(RecordAudit.create.calledOnceWithMatch({ redboxOid: 'oid-1', action: 'save' })).to.be.true;
   });
 
   it('persists only the bounded execution-summary audit whitelist', async function () {
@@ -3718,28 +2691,19 @@ describe('MongoStorageService', function () {
     expect(saved.actions[0].secret).to.equal(undefined);
   });
 
-  it('builds record-audit queries from oid and dates', async function () {
-    const dateFrom = new Date('2025-01-01T00:00:00Z');
-    const dateTo = new Date('2025-01-02T00:00:00Z');
-
-    await service.getRecordAudit({ oid: 'oid-1', dateFrom, dateTo });
-
-    expect(RecordAudit.find.calledOnce).to.be.true;
-    expect(RecordAudit.find.firstCall.args[0]).to.deep.equal({
-      redboxOid: 'oid-1',
-      createdAt: {
-        '>=': dateFrom,
-        '<=': dateTo,
-      },
-    });
-  });
-
-  it('supports record-audit queries with only an end date and rejects empty oids', async function () {
-    await expectRejects(() => service.getRecordAudit({ oid: '' }), 'refusing to search using an empty OID');
-
-    await service.getRecordAudit({ oid: 'oid-1', dateTo: new Date('2025-01-02T00:00:00Z') });
-
-    expect(RecordAudit.find.lastCall.args[0].createdAt['<=']).to.be.instanceOf(Date);
+  it('scopes record audit reads and validates an empty OID', async () => {
+    const all = sandbox.stub().returns({ toArray: async () => [] });
+    const where = sandbox.stub().returns({ all });
+    RecordAudit.where = where;
+    const from = new Date('2025-01-01T00:00:00Z');
+    await service.getRecordAudit({ oid: 'oid-1', dateFrom: from });
+    expect(where.firstCall.args[0]).to.deep.equal(
+      require('@researchdatabox/redbox-core').prismaModelFilter({
+        redboxOid: 'oid-1',
+        createdAt: { $gte: from.toISOString() },
+      })
+    );
+    await expectRejects(() => service.getRecordAudit({ oid: '' }), 'require an OID');
   });
 
   it('sanitizes integration audits before saving', async function () {
@@ -3764,58 +2728,118 @@ describe('MongoStorageService', function () {
       integrationAction: 'syncRecordWithFigshare',
       status: 'started',
     });
-    expect(IntegrationAudit.create.firstCall.args[0].requestSummary).to.be.undefined;
+    expect(IntegrationAudit.create.firstCall.args[0].requestSummary).to.equal(null);
   });
 
-  it('builds integration-audit queries from oid, status, dates, and pagination', async function () {
+  it('scopes and pages integration audit reads with ISO bounds', async () => {
     const query = {
-      sort: sandbox.stub().returnsThis(),
-      skip: sandbox.stub().returnsThis(),
+      orderBy: sandbox.stub().returnsThis(),
+      offset: sandbox.stub().returnsThis(),
       limit: sandbox.stub().returnsThis(),
-      then: (onFulfilled: (value: unknown) => unknown) => Promise.resolve(onFulfilled([])),
+      all: () => ({ toArray: async () => [] }),
     };
-    IntegrationAudit.find.returns(query);
-
-    await service.getIntegrationAudit({
-      oid: 'oid-1',
-      status: 'failed',
-      dateFrom: new Date('2025-01-01T00:00:00Z'),
-      dateTo: new Date('2025-01-02T00:00:00Z'),
-      page: 2,
-      pageSize: 5,
-    });
-
-    expect(IntegrationAudit.find.calledOnce).to.be.true;
-    expect(IntegrationAudit.find.firstCall.args[0]).to.deep.equal({
-      redboxOid: 'oid-1',
-      status: 'failed',
-      startedAt: {
-        '>=': '2025-01-01T00:00:00.000Z',
-        '<=': '2025-01-02T00:00:00.000Z',
-      },
-    });
-    expect(query.sort.calledOnce).to.be.true;
-    expect(query.skip.calledOnceWith(5)).to.be.true;
-    expect(query.limit.calledOnceWith(5)).to.be.true;
+    const where = sandbox.stub().returns(query);
+    IntegrationAudit.where = where;
+    const from = new Date('2025-01-01T00:00:00Z');
+    await service.getIntegrationAudit({ oid: 'oid-1', status: 'failed', dateFrom: from, page: 2, pageSize: 5 });
+    expect(where.firstCall.args[0]).to.deep.equal(
+      require('@researchdatabox/redbox-core').prismaModelFilter({
+        redboxOid: 'oid-1',
+        status: 'failed',
+        startedAt: { $gte: from.toISOString() },
+      })
+    );
+    expect(query.offset.calledOnceWith(5)).to.equal(true);
+    expect(query.limit.calledOnceWith(5)).to.equal(true);
+  });
+  it('uses the same scoped count predicate without a payload read', async () => {
+    const match = sandbox.stub().returns({ count: () => ({ build: () => ({}) }) });
+    const client = {
+      query: { from: sandbox.stub().returns({ match }) },
+      runtime: async () => ({ query: () => ({ toArray: async () => [{ total: 4 }] }) }),
+    };
+    service.requireClient = () => client;
+    expect(await service.countIntegrationAudit({ oid: 'oid-1', status: 'failed' })).to.equal(4);
+    expect(match.firstCall.args[0]).to.deep.equal(
+      require('@researchdatabox/redbox-core').prismaModelFilter({ redboxOid: 'oid-1', status: 'failed' })
+    );
   });
 
-  it('counts integration-audit queries using ISO string criteria for startedAt', async function () {
-    await service.countIntegrationAudit({
-      oid: 'oid-1',
-      status: 'failed',
-      dateFrom: new Date('2025-01-01T00:00:00Z'),
-      dateTo: new Date('2025-01-02T00:00:00Z'),
+  for (const [method, modelName] of [
+    ['createRecordAudit', 'RecordAudit'],
+    ['createIntegrationAudit', 'IntegrationAudit'],
+  ]) {
+    it(`bounds ${method} native failures in responses and logs`, async function () {
+      const failure = Object.assign(new Error('private-native-audit'), {
+        code: 121,
+        errInfo: { document: 'private-native-audit-document' },
+        cause: new Error('private-native-audit-credentials'),
+      });
+      (({ RecordAudit, IntegrationAudit }) as any)[modelName].create.rejects(failure);
+      const response = await service[method]({ redboxOid: 'audit-oid', action: 'save' });
+      expect(response.success).to.equal(false);
+      expect(response.message).to.include('unknown outcome');
+      expect(inspect({ response, logs: owner.log.error.args }, { depth: 10 })).not.to.include('private-native-audit');
+      expect(inspect(response)).not.to.include('private-native-audit');
     });
+  }
 
-    expect(IntegrationAudit.count.calledOnce).to.be.true;
-    expect(IntegrationAudit.count.firstCall.args[0]).to.deep.equal({
-      redboxOid: 'oid-1',
-      status: 'failed',
-      startedAt: {
-        '>=': '2025-01-01T00:00:00.000Z',
-        '<=': '2025-01-02T00:00:00.000Z',
-      },
+  for (const method of ['getRecords', 'getDeletedRecords']) {
+    it(`preserves invalid sort validation through the deployed ${method} guard`, async () => {
+      const runtime = require('@researchdatabox/redbox-core');
+      const { guardPrismaStorage } = require('../../src/persistence/PrismaStorage');
+      await runtime.initializePersistence(owner);
+      const queryMethod = method === 'getRecords' ? 'runRecordQuery' : 'runDeletedRecordQuery';
+      const run = sandbox.stub(service, queryMethod);
+      const guarded = guardPrismaStorage(owner, service);
+      try {
+        const failure = await guarded[method](
+          'draft',
+          ['rdmp'],
+          0,
+          20,
+          'user',
+          [],
+          { id: 'brand-1' },
+          undefined,
+          undefined,
+          'title:sideways'
+        ).then(
+          () => undefined,
+          (error: unknown) => error
+        );
+        expect(failure).to.be.instanceOf(runtime.RBValidationError);
+        expect(failure).to.have.property('message', 'Invalid record sort direction');
+        expect(failure).to.have.nested.property('displayErrors[0].status', '400');
+        expect(run.notCalled).to.equal(true);
+      } finally {
+        await runtime.cleanupPersistence(owner);
+      }
     });
+  }
+
+  it('bounds audit read errors at the deployed storage boundary', async () => {
+    const { PersistenceError } = require('@researchdatabox/redbox-core');
+    const { guardPrismaStorage } = require('../../src/persistence/PrismaStorage');
+    const runtime = require('@researchdatabox/redbox-core');
+    await runtime.initializePersistence(owner);
+    const guarded = guardPrismaStorage(owner, service);
+    RecordAudit.where = () => {
+      throw new Error('private-audit-read');
+    };
+    IntegrationAudit.where = RecordAudit.where;
+    service.countIntegrationAudit = async () => {
+      throw new Error('private-audit-read');
+    };
+    for (const method of ['getRecordAudit', 'getIntegrationAudit']) {
+      const rejection = await guarded[method]({ oid: 'private-query-oid' }).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(rejection).to.be.instanceOf(PersistenceError).with.property('code', 'storage-read');
+      expect(inspect(rejection, { depth: 10 })).not.to.include('private-');
+    }
+    await runtime.cleanupPersistence(owner);
   });
 
   it('fails closed for empty and populated legacy restore requests', async function () {

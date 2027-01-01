@@ -1,4 +1,4 @@
-import { AppConfig } from './AppConfig.interface';
+import { AppConfig } from './AppConfig.interface.js';
 
 export class IntegrationNotificationConfig extends AppConfig {}
 
@@ -46,7 +46,8 @@ export const INTEGRATION_NOTIFICATION_SCHEMA = {
             recipients: { type: 'array', title: 'admin-config-label-recipients', items: { type: 'string' } },
             channels: { type: 'array', items: notificationChannel, title: 'admin-config-label-channels' },
             throttle: {
-              type: 'object', title: 'admin-config-label-throttle',
+              type: 'object',
+              title: 'admin-config-label-throttle',
               properties: {
                 enabled: { type: 'boolean', title: 'admin-config-label-enabled' },
                 windowSeconds: { type: 'number', title: 'admin-config-label-window-seconds' },

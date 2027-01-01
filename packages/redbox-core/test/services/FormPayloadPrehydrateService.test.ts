@@ -1,6 +1,11 @@
+const require = createRequire(import.meta.url);
+
+const collaborators: any = {};
+let fixture: any;
+import { createRequire } from 'node:module';
 import * as sinon from 'sinon';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
-import {createSinonStubLogger} from "../logger.test";
+import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper.js';
+import { createSinonStubLogger } from '../logger.test.js';
 
 let expect!: Chai.ExpectStatic;
 
@@ -12,23 +17,23 @@ describe('FormPayloadPrehydrateService', function () {
   });
 
   beforeEach(function () {
-    const mockSails = createMockSails({
+    const fixture = createDomainFixture({
       config: {
         appPath: '/app',
         form: {
           prehydrate: {
             enabled: true,
             maxVocabSelections: 50,
-          }
-        }
+          },
+        },
       },
-      log: createSinonStubLogger(sinon)
+      log: createSinonStubLogger(sinon),
     });
-    setupServiceTestGlobals(mockSails);
-    (global as any).VocabularyService = {
+    installRepositoryFixtures();
+    collaborators.VocabularyService = {
       getChildren: sinon.stub().resolves({
         entries: [{ id: 'e1', label: 'Root', value: '01', identifier: '01', hasChildren: true }],
-        meta: { vocabularyId: 'v1', parentId: null, total: 1 }
+        meta: { vocabularyId: 'v1', parentId: null, total: 1 },
       }),
       getEntryByNotation: sinon.stub().callsFake(async (_branding: string, _vocabRef: string, notation: string) => {
         const entries: Record<string, any> = {
@@ -44,12 +49,18 @@ describe('FormPayloadPrehydrateService', function () {
     };
 
     const { Services } = require('../../src/services/FormPayloadPrehydrateService');
-    service = new Services.FormPayloadPrehydrateService();
+    service = new Services.FormPayloadPrehydrateService({
+      config: fixture.config,
+      log: fixture.log,
+      get vocabulary() {
+        return collaborators.VocabularyService;
+      },
+    });
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).VocabularyService;
+    restoreRepositoryFixtures();
+    delete collaborators.VocabularyService;
     sinon.restore();
   });
 
@@ -66,13 +77,13 @@ describe('FormPayloadPrehydrateService', function () {
                 {
                   name: 'tree',
                   component: { class: 'CheckboxTreeComponent', config: { vocabRef: 'anzsrc' } },
-                  model: { config: { value: [{ notation: '0101', genealogy: ['01'] }] } }
-                }
-              ]
-            }
-          }
-        }
-      ]
+                  model: { config: { value: [{ notation: '0101', genealogy: ['01'] }] } },
+                },
+              ],
+            },
+          },
+        },
+      ],
     });
 
     expect(extracted).to.have.length(1);
@@ -98,17 +109,17 @@ describe('FormPayloadPrehydrateService', function () {
                         {
                           name: 'for',
                           component: { class: 'CheckboxTreeComponent', config: { vocabRef: 'anzsrc-2020-for' } },
-                          model: { config: { value: [{ notation: '320101', genealogy: ['32', '3201'] }] } }
-                        }
-                      ]
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      ]
+                          model: { config: { value: [{ notation: '320101', genealogy: ['32', '3201'] }] } },
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
     });
 
     expect(extracted).to.have.length(1);
@@ -125,9 +136,9 @@ describe('FormPayloadPrehydrateService', function () {
           {
             name: 'tree',
             component: { class: 'CheckboxTreeComponent', config: { vocabRef: 'anzsrc' } },
-            model: { config: { value: [{ notation: '0101', genealogy: ['01'] }] } }
-          }
-        ]
+            model: { config: { value: [{ notation: '0101', genealogy: ['01'] }] } },
+          },
+        ],
       },
     });
 

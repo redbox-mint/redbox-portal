@@ -1,7 +1,7 @@
-import { defineApiRoute } from '../define';
-import { z } from '../zod-openapi';
-import { apiRoute } from '../route-factory';
-import { apiErrorResponseSchema, binaryField, objectField, responseField, stringField } from '../schemas/common';
+import { defineApiRoute } from '../define.js';
+import { z } from '../zod-openapi.js';
+import { apiRoute } from '../route-factory.js';
+import { apiErrorResponseSchema, binaryField, objectField, responseField, stringField } from '../schemas/common.js';
 
 const badRequestResponse = responseField(apiErrorResponseSchema, 'Bad request');
 const internalServerErrorResponse = responseField(apiErrorResponseSchema, 'Internal server error');
@@ -84,3 +84,16 @@ export const cancelExportJobRoute = defineApiRoute({
 });
 
 export const exportApiRoutes = [downloadRecsRoute, cancelExportJobRoute];
+
+// Only cancellation has a published API contract. The remaining job operations
+// are browser endpoints and must not acquire matching /api/export aliases.
+const jobs = '/:branding/:portal/export/jobs';
+const controller = 'ExportController';
+export const exportJobRoutes = [
+  defineApiRoute({ method: 'post', path: jobs, controller, action: 'createJob', csrf: true }),
+  defineApiRoute({ method: 'get', path: jobs, controller, action: 'listJobs' }),
+  defineApiRoute({ method: 'get', path: jobs + '/:id', controller, action: 'getJob' }),
+  defineApiRoute({ method: 'delete', path: jobs + '/:id', controller, action: 'deleteJob', csrf: true }),
+  defineApiRoute({ method: 'get', path: jobs + '/:id/download', controller, action: 'downloadJob' }),
+  cancelExportJobRoute,
+];

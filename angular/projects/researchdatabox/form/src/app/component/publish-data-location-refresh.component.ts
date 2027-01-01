@@ -30,7 +30,8 @@ export class PublishDataLocationRefreshComponent extends FormFieldBaseComponent<
 
   protected override setPropertiesFromComponentMapEntry(formFieldCompMapEntry: FormFieldCompMapEntry): void {
     super.setPropertiesFromComponentMapEntry(formFieldCompMapEntry);
-    const config = this.componentDefinition?.config as PublishDataLocationRefreshFieldComponentConfigOutline | undefined;
+    const config = this.componentDefinition?.config as
+      PublishDataLocationRefreshFieldComponentConfigOutline | undefined;
     this.buttonText = String(config?.label ?? 'Refresh Attachments');
   }
 

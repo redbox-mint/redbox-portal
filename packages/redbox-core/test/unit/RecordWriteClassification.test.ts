@@ -1,3 +1,6 @@
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 const { classifyRecordWrite, recordWriteRequiresFormValidation } = require('../../src/RecordWriteClassification');

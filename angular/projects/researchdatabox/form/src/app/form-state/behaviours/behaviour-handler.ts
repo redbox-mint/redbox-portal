@@ -22,8 +22,17 @@ import {
   BehaviourCompiledTemplateEvaluator,
 } from './behaviour-compiled-template-evaluator';
 import { isRepeatableFieldEntry, resolveFieldByPointer } from './behaviour-field-resolver';
-import { canMatchJSONataEvent, matchBehaviourCondition, matchJSONPointerCondition } from './behaviour-condition-matcher';
-import { BehaviourPipelineContext, BehaviourReservedContextKeys, executeBehaviourProcessor } from './behaviour-processors';
+import {
+  canMatchJSONataEvent,
+  isCanonicalReadyBehaviour,
+  matchBehaviourCondition,
+  matchJSONPointerCondition,
+} from './behaviour-condition-matcher';
+import {
+  BehaviourPipelineContext,
+  BehaviourReservedContextKeys,
+  executeBehaviourProcessor,
+} from './behaviour-processors';
 import { executeBehaviourAction } from './behaviour-actions';
 import { getEventJSONPointerCondition } from '../events/form-component-base-event-producer-consumer';
 
@@ -50,6 +59,8 @@ export interface BehaviourHandlerContext {
   formComponent: FormComponent;
   logger: LoggerService;
   recordService: RecordService;
+  preserveAnswers?: boolean;
+  actionsFinished?: () => void;
 }
 
 export class BehaviourHandler {
@@ -93,58 +104,70 @@ export class BehaviourHandler {
     this.validateActions('actions', this.behaviour.actions ?? []);
     this.validateActions('onError', this.behaviour.onError ?? []);
 
-    const observable = this.getEventObservable().pipe(filter(event =>
-      (!event.formScopeId || event.formScopeId === this.ctx.formComponent.eventScopeId) &&
-      !event.behaviourChain?.includes(this.handlerId)
-    ));
+    const observable = this.getEventObservable().pipe(
+      filter(
+        event =>
+          (!event.formScopeId || event.formScopeId === this.ctx.formComponent.eventScopeId) &&
+          !event.behaviourChain?.includes(this.handlerId)
+      )
+    );
     const fetchesMetadata = this.fetchesMetadata();
-    const candidates = (fetchesMetadata ? observable.pipe(filter(event => this.canHandleMetadataEvent(event))) : observable)
-      .pipe(map(event => ({ event, selection: fetchesMetadata ? this.selectRecord(event) : undefined })));
+    const candidates = (
+      fetchesMetadata ? observable.pipe(filter(event => this.canHandleMetadataEvent(event))) : observable
+    ).pipe(map(event => ({ event, selection: fetchesMetadata ? this.selectRecord(event) : undefined })));
     const debounceMs = this.behaviour.debounceMs ?? 0;
     const matchesBeforeDebounce = debounceMs > 0 && fetchesMetadata;
     const waiting = new Map<string | undefined, () => void>();
-    const tracked = candidates.pipe(tap(work => {
-      if (fetchesMetadata) return;
-      const key = work.event.type === FormComponentEventType.FORM_DEFINITION_READY ? 'ready' : undefined;
-      waiting.get(key)?.();
-      waiting.set(key, this.work.begin(this.ctx.formComponent.relatedDataState));
-    }));
+    const tracked = candidates.pipe(
+      tap(work => {
+        if (fetchesMetadata) return;
+        const key = work.event.type === FormComponentEventType.FORM_DEFINITION_READY ? 'ready' : undefined;
+        waiting.get(key)?.();
+        waiting.set(key, this.work.begin(this.ctx.formComponent.relatedDataState));
+      })
+    );
     const metadataReservations = new Map<BehaviourWork, () => void>();
     const releaseMetadata = (work: BehaviourWork) => {
       const release = metadataReservations.get(work);
       metadataReservations.delete(work);
       release?.();
     };
-    const eligibleWork = matchesBeforeDebounce ? candidates.pipe(
-      tap(work => {
-        this.pendingMetadataLoads.add(work);
-        metadataReservations.set(work, this.work.begin(this.ctx.formComponent.relatedDataState));
-      }),
-      concatMap(async work => {
-        try {
-          if (!await this.matches(work)) return null;
-          const key = this.metadataDebounceKey(work);
-          const superseded = this.queuedMetadataLoads.get(key);
-          this.queuedMetadataLoads.set(key, work);
-          if (superseded) releaseMetadata(superseded);
-          return work;
-        } catch (error) {
-          await this.handleExecutionError(error, work);
-          return null;
-        } finally {
-          this.pendingMetadataLoads.delete(work);
-          if (this.queuedMetadataLoads.get(this.metadataDebounceKey(work)) !== work) releaseMetadata(work);
-        }
-      }),
-      filter(work => work !== null)
-    ) : tracked;
-    const source$ = matchesBeforeDebounce ? eligibleWork.pipe(
-      groupBy(work => this.metadataDebounceKey(work)),
-      mergeMap(group => group.pipe(debounceTime(debounceMs)))
-    ) : debounceMs > 0 ? eligibleWork.pipe(
-      groupBy(work => work.event.type === FormComponentEventType.FORM_DEFINITION_READY),
-      mergeMap(events => events.pipe(debounceTime(debounceMs)))
-    ) : eligibleWork;
+    const eligibleWork = matchesBeforeDebounce
+      ? candidates.pipe(
+          tap(work => {
+            this.pendingMetadataLoads.add(work);
+            metadataReservations.set(work, this.work.begin(this.ctx.formComponent.relatedDataState));
+          }),
+          concatMap(async work => {
+            try {
+              if (!(await this.matches(work))) return null;
+              const key = this.metadataDebounceKey(work);
+              const superseded = this.queuedMetadataLoads.get(key);
+              this.queuedMetadataLoads.set(key, work);
+              if (superseded) releaseMetadata(superseded);
+              return work;
+            } catch (error) {
+              await this.handleExecutionError(error, work);
+              return null;
+            } finally {
+              this.pendingMetadataLoads.delete(work);
+              if (this.queuedMetadataLoads.get(this.metadataDebounceKey(work)) !== work) releaseMetadata(work);
+            }
+          }),
+          filter(work => work !== null)
+        )
+      : tracked;
+    const source$ = matchesBeforeDebounce
+      ? eligibleWork.pipe(
+          groupBy(work => this.metadataDebounceKey(work)),
+          mergeMap(group => group.pipe(debounceTime(debounceMs)))
+        )
+      : debounceMs > 0
+        ? eligibleWork.pipe(
+            groupBy(work => work.event.type === FormComponentEventType.FORM_DEFINITION_READY),
+            mergeMap(events => events.pipe(debounceTime(debounceMs)))
+          )
+        : eligibleWork;
     this.subscriptions.push(
       source$.subscribe(work => {
         const key = this.metadataDebounceKey(work);
@@ -152,9 +175,10 @@ export class BehaviourHandler {
         const waitingKey = work.event.type === FormComponentEventType.FORM_DEFINITION_READY ? 'ready' : undefined;
         const release = waiting.get(waitingKey);
         waiting.delete(waitingKey);
-        const releaseImmediateMetadata = fetchesMetadata && !matchesBeforeDebounce
-          ? this.work.begin(this.ctx.formComponent.relatedDataState)
-          : undefined;
+        const releaseImmediateMetadata =
+          fetchesMetadata && !matchesBeforeDebounce
+            ? this.work.begin(this.ctx.formComponent.relatedDataState)
+            : undefined;
         void this.execute(work, matchesBeforeDebounce).finally(() => {
           release?.();
           releaseMetadata(work);
@@ -196,12 +220,18 @@ export class BehaviourHandler {
   }
 
   private fetchesMetadata(): boolean {
-    return this.behaviour.processors?.some(processor => processor.type === FormBehaviourProcessorType.FetchMetadata) ?? false;
+    return (
+      this.behaviour.processors?.some(processor => processor.type === FormBehaviourProcessorType.FetchMetadata) ?? false
+    );
   }
 
   private canHandleMetadataEvent(event: FormComponentEvent): boolean {
-    if ((this.behaviour.runOnFormReady === true && this.hasExecutedFormReady) || this.failedInitialImport ||
-        (this.isProcessingFormReadyExecution && event.sourceId === '*')) return false;
+    if (
+      (this.behaviour.runOnFormReady === true && this.hasExecutedFormReady) ||
+      this.failedInitialImport ||
+      (this.isProcessingFormReadyExecution && event.sourceId === '*')
+    )
+      return false;
     const kind = this.behaviour.conditionKind ?? ExpressionsConditionKind.JSONPointer;
     return kind === ExpressionsConditionKind.JSONPointer
       ? matchJSONPointerCondition(this.behaviour.condition, event, this.behaviour, this.getEventQuerySource(event))
@@ -229,15 +259,22 @@ export class BehaviourHandler {
   }
 
   private isCurrent(work: BehaviourWork): boolean {
-    return this.isActive && work.event.isCurrent?.() !== false &&
-      (!work.selection || this.selections.get(work.event.fieldId) === work.selection);
+    return (
+      this.isActive &&
+      work.event.isCurrent?.() !== false &&
+      (!work.selection || this.selections.get(work.event.fieldId) === work.selection)
+    );
   }
 
   private async matches(work: BehaviourWork): Promise<boolean> {
     if (!this.isCurrent(work)) return false;
     const { event, selection } = work;
     const matched = await matchBehaviourCondition(
-      this.behaviour.condition, this.behaviour.conditionKind ?? ExpressionsConditionKind.JSONPointer, event, this.behaviour, {
+      this.behaviour.condition,
+      this.behaviour.conditionKind ?? ExpressionsConditionKind.JSONPointer,
+      event,
+      this.behaviour,
+      {
         behaviourIndex: this.behaviourIndex,
         compiledTemplateEvaluator: await this.getCompiledTemplateEvaluator(),
         formValue: (this.ctx.formComponent.form?.value ?? {}) as Record<string, unknown>,
@@ -265,8 +302,10 @@ export class BehaviourHandler {
     const { event, selection } = work;
     const isFormReadyEvent = event.type === FormComponentEventType.FORM_DEFINITION_READY;
     const runsOnlyOnFormReady = this.behaviour.runOnFormReady === true;
-    if ((runsOnlyOnFormReady && this.hasExecutedFormReady) ||
-        (this.failedInitialImport && this.failedInitialImport !== work)) {
+    if (
+      (runsOnlyOnFormReady && this.hasExecutedFormReady) ||
+      (this.failedInitialImport && this.failedInitialImport !== work)
+    ) {
       return;
     }
 
@@ -274,22 +313,31 @@ export class BehaviourHandler {
     // the initial form-ready execution. This allows a form-ready behaviour to
     // publish broadcast events for downstream consumers without recursively
     // retriggering itself before the initial load pipeline completes.
-    if (runsOnlyOnFormReady && this.isProcessingFormReadyExecution && event.sourceId === '*') {
+    if (
+      runsOnlyOnFormReady &&
+      this.isProcessingFormReadyExecution &&
+      (event.sourceId === '*' || (isFormReadyEvent && isCanonicalReadyBehaviour(this.behaviour)))
+    ) {
       return;
     }
 
+    if (isCanonicalReadyBehaviour(this.behaviour) && !isFormReadyEvent) return;
+    let ranActions = false;
     const fetchesMetadata = this.fetchesMetadata();
     if (fetchesMetadata) this.pendingMetadataLoads.add(work);
     try {
-      if (!conditionMatched && !await this.matches(work)) {
+      if (!conditionMatched && !(await this.matches(work))) {
         if (this.failedInitialImport === work) this.failedInitialImport = undefined;
         return;
       }
       if (runsOnlyOnFormReady && this.hasExecutedFormReady) return;
       const conditionKind = this.behaviour.conditionKind ?? ExpressionsConditionKind.JSONPointer;
       if (isFormReadyEvent) this.isProcessingFormReadyExecution = true;
-      const reservedReady = runsOnlyOnFormReady && (isFormReadyEvent ||
-        conditionKind === ExpressionsConditionKind.JSONata || conditionKind === ExpressionsConditionKind.JSONataQuery);
+      const reservedReady =
+        runsOnlyOnFormReady &&
+        (isFormReadyEvent ||
+          conditionKind === ExpressionsConditionKind.JSONata ||
+          conditionKind === ExpressionsConditionKind.JSONataQuery);
       if (reservedReady) this.hasExecutedFormReady = true;
       await this.getCompiledTemplateEvaluator();
       const selectedOid = selection?.oid;
@@ -298,9 +346,13 @@ export class BehaviourHandler {
       for (const [processorIndex, processor] of (this.behaviour.processors ?? []).entries()) {
         if (!this.isCurrent(work)) return;
         if (processor.type === FormBehaviourProcessorType.FetchMetadata && typeof value === 'string' && value.trim()) {
-          recordImport = isFormReadyEvent ? 'changed-selection' : selectedOid === value.trim()
-            ? (selection?.needsImport ? 'changed-selection' : 'same-selection')
-            : 'metadata-refresh';
+          recordImport = isFormReadyEvent
+            ? 'changed-selection'
+            : selectedOid === value.trim()
+              ? selection?.needsImport
+                ? 'changed-selection'
+                : 'same-selection'
+              : 'metadata-refresh';
         }
         value = await executeBehaviourProcessor(processor, this.buildPipelineContext(value, event), {
           behaviourIndex: this.behaviourIndex,
@@ -314,6 +366,7 @@ export class BehaviourHandler {
       }
 
       if (!this.isCurrent(work)) return;
+      ranActions = !!this.behaviour.actions?.length;
       await this.executeActions('actions', this.behaviour.actions ?? [], value, work, recordImport);
       if (!this.isCurrent(work)) return;
       if (selection) selection.needsImport = false;
@@ -322,6 +375,7 @@ export class BehaviourHandler {
         this.hasExecutedFormReady = true;
       }
     } catch (error) {
+      ranActions ||= !!this.behaviour.onError?.length;
       if (isFormReadyEvent && fetchesMetadata) this.hasExecutedFormReady = false;
       await this.handleExecutionError(error, work);
     } finally {
@@ -329,6 +383,7 @@ export class BehaviourHandler {
       if (isFormReadyEvent) {
         this.isProcessingFormReadyExecution = false;
       }
+      if (ranActions) this.ctx.actionsFinished?.();
     }
   }
 
@@ -345,8 +400,10 @@ export class BehaviourHandler {
   }
 
   get isLoadingMetadata(): boolean {
-    return Array.from(this.queuedMetadataLoads.values()).some(work => this.isCurrent(work)) ||
-      Array.from(this.pendingMetadataLoads).some(work => this.isCurrent(work));
+    return (
+      Array.from(this.queuedMetadataLoads.values()).some(work => this.isCurrent(work)) ||
+      Array.from(this.pendingMetadataLoads).some(work => this.isCurrent(work))
+    );
   }
 
   get hasFailedInitialImport(): boolean {
@@ -395,6 +452,7 @@ export class BehaviourHandler {
       }
       const pipelineContext = { ...this.buildPipelineContext(state.value, event), ...state.extras };
       await executeBehaviourAction(action, pipelineContext, {
+        preserveAnswers: this.ctx.preserveAnswers,
         behaviourIndex: this.behaviourIndex,
         behaviourChain: [...(event.behaviourChain ?? []), this.handlerId],
         expressionChain: event.expressionChain,
@@ -533,11 +591,14 @@ export class BehaviourHandler {
     if (Array.isArray(entries) && entries.length > 0) {
       return true;
     }
-    this.ctx.logger.warn(`BehaviourHandler: action has a missing or empty '${entryListName}' list and will be skipped.`, {
-      behaviour: this.behaviour.name,
-      listName,
-      actionIndex,
-    });
+    this.ctx.logger.warn(
+      `BehaviourHandler: action has a missing or empty '${entryListName}' list and will be skipped.`,
+      {
+        behaviour: this.behaviour.name,
+        listName,
+        actionIndex,
+      }
+    );
     this.permanentlySkippedActions.add(this.buildActionKey(listName, actionIndex));
     return false;
   }

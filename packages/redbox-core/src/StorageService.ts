@@ -1,11 +1,11 @@
-import type { GridStorageRequest, GridStoragePage } from './record-graphql/grid-types';
-import type { RelatedRecordReadContext } from './related-records/types';
-import type { RecordFieldWriteResult, SavedRevisionHookWork } from './RecordWriteOptions';
-import { Readable } from 'node:stream';
-import { DeletedRecordModel, RecordModel } from './model';
-import { StorageMutationResponse, StorageServiceResponse } from './StorageServiceResponse';
-import { RecordRelationshipExpandOptions, RecordRelationshipGraph } from './RecordsService';
-import type { RecordStorageMutationOptions, StorageServiceCapabilities } from './RecordStorageConcurrency';
+import type { GridStorageRequest, GridStoragePage } from './record-graphql/grid-types.js';
+import type { RelatedRecordReadContext } from './related-records/types.js';
+import type { RecordFieldWriteResult, SavedRevisionHookWork } from './RecordWriteOptions.js';
+import type { Readable } from 'node:stream';
+import type { DeletedRecordModel, RecordModel } from './model/index.js';
+import type { StorageMutationResponse, StorageServiceResponse } from './StorageServiceResponse.js';
+import type { RecordRelationshipExpandOptions, RecordRelationshipGraph } from './RecordsService.js';
+import type { RecordStorageMutationOptions, StorageServiceCapabilities } from './RecordStorageConcurrency.js';
 import type {
   RecordSchemaArtifactInput,
   RecordSchemaArtifactModel,
@@ -15,7 +15,15 @@ import type {
   RecordSchemaReferenceInput,
   RecordSchemaReferenceModel,
   RecordSchemaReferenceQuery,
-} from './model/storage/record-schema';
+} from './model/storage/record-schema.js';
+
+export function isRecordFilterFieldPath(field: unknown): field is string {
+  return (
+    typeof field === 'string' &&
+    /^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$/.test(field) &&
+    !field.split('.').some(segment => ['__proto__', 'prototype', 'constructor'].includes(segment))
+  );
+}
 
 export const RECORD_SCHEMA_STORAGE_CAPABILITY_METHODS = [
   'putRecordSchemaArtifact',
@@ -29,9 +37,11 @@ export const RECORD_SCHEMA_STORAGE_CAPABILITY_METHODS = [
 
 export type RecordSchemaStorageCapabilityMethod = (typeof RECORD_SCHEMA_STORAGE_CAPABILITY_METHODS)[number];
 
-/** Server-configured legacy mirrors, including checks for records whose brand is no longer configured. */
-export type FigshareArticleScope = { path: string } & ({ brandId: string } | { excludeBrandIds: readonly string[] });
-
+/**
+ * Service interface for Storage operations.
+ * Note: This interface uses `unknown` types extensively for backward compatibility.
+ * Type safety will be improved incrementally in future phases.
+ */
 /** Trusted server configuration only; never populate this query from HTTP input. */
 export interface RecordRelationQuery {
   context: RelatedRecordReadContext;
@@ -49,16 +59,6 @@ export interface RecordRelationQueryResult {
   complete: boolean;
   overflow: boolean;
 }
-
-/** Validate a dotted field path before using it as a record filter key. */
-export function isRecordFilterFieldPath(field: unknown): field is string {
-  return (
-    typeof field === 'string' &&
-    /^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$/.test(field) &&
-    !field.split('.').some(segment => ['__proto__', 'prototype', 'constructor'].includes(segment))
-  );
-}
-
 /** Opt-in record queries; omitted options preserve legacy filtering and pagination. */
 export interface RecordQueryOptions {
   /** Additional OR predicates, ANDed with brand, ACL, type and existing field filters. */
@@ -71,14 +71,15 @@ export interface RecordQueryOptions {
   authorization?: 'record-view';
 }
 
-/**
- * Service interface for Storage operations.
- * Note: This interface uses `unknown` types extensively for backward compatibility.
- * Type safety will be improved incrementally in future phases.
- */
+export interface DeletionFilters {
+  deletedWithin?: '' | 'any' | '7' | '30';
+  deletedBy?: string;
+}
+
 export interface StorageService {
-  /** Bounded collections over trusted readable contracts and authenticated server context. */
+  /** Optional, bounded candidate read. GraphQL refuses collection queries when absent. */
   executeRecordCollection?(request: GridStorageRequest): Promise<GridStoragePage>;
+  findRecordsByRelation?(query: RecordRelationQuery): Promise<RecordRelationQueryResult>;
   create(
     brand: unknown,
     record: unknown,
@@ -132,25 +133,23 @@ export interface StorageService {
   getTombstone?(brand: unknown, oid: unknown): Promise<DeletedRecordModel | null>;
   /** Bounded recovery scan; callers still condition every mutation by operation identity. */
   getLifecycleTombstones?(states: readonly string[], limit?: number): Promise<DeletedRecordModel[]>;
-  getFigshareAdminPreviewStore?(): import('./services/figshare-v2/admin-preview-store').FigshareAdminPreviewStore;
-  /** Internal queue candidates only. Callers must check view and edit rights before projection. */
-  figshareQueueRecords?(
-    request: import('./services/figshare-v2/admin-queue-mongo').QueueRead
-  ): Promise<AsyncIterable<import('./services/figshare-v2/admin-queue-mongo').QueueCandidate>>;
-  scanFigshareRecords?(afterOid: string, limit: number): Promise<RecordModel[]>;
+  /** Harvest enrichment on the storage owner's current path. Omitted brand preserves legacy matching. */
+  findHarvestRecords?(
+    harvestIds: readonly string[],
+    recordType: string,
+    brandId?: string
+  ): Promise<Record<string, unknown>[]>;
+  scanFigshareRecords?(afterOid: string, limit: number, brandId?: string): Promise<RecordModel[]>;
   findFigshareArticleRecords?(path: string, articleId: string): Promise<RecordModel[]>;
-  hasFigshareArticleReference?(articleId: string, exceptOid: string, scopes: readonly FigshareArticleScope[]): Promise<boolean>;
   setRecordFields?(
     oid: string,
     fields: Record<string, unknown>,
     expectedVersion: number,
     allowedPaths: string[]
   ): Promise<RecordFieldWriteResult>;
-  /** Scan intents stamped by the same mutation that advanced the saved revision. */
+  readonly renditions?: import('./record-rendition-job.js').RecordRenditionRepository;
   pendingSavedRevisionHooks?(limit: number, afterOid: string): Promise<SavedRevisionHookWork[]>;
-  /** Release only an intent belonging to the supplied save token at the current revision. */
   markSavedRevisionHooksReady?(oid: string, token: string, revision: number): Promise<boolean>;
-  /** Acknowledge only the supplied save token and revision. */
   acknowledgeSavedRevisionHooks?(work: SavedRevisionHookWork): Promise<void>;
   readyFigshareIntent?(oid: string, saveToken: string): Promise<boolean>;
   /** Ready pending records ordered by OID, strictly after the optional cursor. Skipped records remain pending. */
@@ -160,12 +159,6 @@ export interface StorageService {
   /** Promote pending intents whose save stopped before readiness finalisation, so the dispatcher can recover them. */
   recoverStaleFigshareIntents?(staleBefore: string): Promise<number>;
   acknowledgeFigshareIntent?(oid: string, generation: number): Promise<boolean>;
-  /**
-   * Optional bounded authorized read. Without it, the resolver may use bounded
-   * deduplicated getMeta reads for direct OIDs only; other shapes are unsupported.
-   * Returned records still require resolver access checks and field projection.
-   */
-  findRecordsByRelation?(query: RecordRelationQuery): Promise<RecordRelationQueryResult>;
   getMeta(oid: unknown): Promise<RecordModel>;
   createBatch(type: unknown, data: unknown, harvestIdFldName: unknown): Promise<unknown>;
   /** @deprecated Whole-record permission rewrites must use RecordsService.mutateMetaInternal(). */
@@ -226,7 +219,7 @@ export interface StorageService {
     filterString?: unknown,
     filterMode?: unknown,
     secondarySort?: unknown,
-    deletionFilters?: { deletedWithin?: string; deletedBy?: string }
+    deletionFilters?: DeletionFilters
   ): Promise<StorageServiceResponse>;
   getDeletedRecordMeta(oid: unknown): Promise<RecordModel | null>;
   exportAllPlans(
@@ -237,12 +230,12 @@ export interface StorageService {
     modBefore: unknown,
     modAfter: unknown,
     recType: unknown,
-    checkpoint?: () => Promise<void>
+    checkActive?: () => Promise<void>
   ): Readable;
 
   /**
    * Persist an audit synchronously and report whether it was durably applied.
-   * Writes carrying auditId must be idempotent; retryable=false denotes permanent payload failures.
+   * Writes carrying auditId must be idempotent. Report permanent payload failures with retryable=false.
    * Legacy/out-of-tree storage hooks may omit this method; operations requiring
    * durable validation audit then fail closed before record storage.
    */

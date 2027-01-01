@@ -31,18 +31,18 @@ export class RecordAuditComponent extends BaseComponent {
   private readonly timestampDateFormatter =
     typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
       ? new Intl.DateTimeFormat(undefined, {
-        year: 'numeric',
-        month: 'short',
-        day: 'numeric',
-      })
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric',
+        })
       : null;
   private readonly timestampTimeFormatter =
     typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
       ? new Intl.DateTimeFormat(undefined, {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        })
       : null;
 
   title = '@researchdatabox/record-audit';
@@ -65,18 +65,18 @@ export class RecordAuditComponent extends BaseComponent {
     };
     records: Array<RecordAuditTabResponse['records'][number] & { expanded?: boolean; technicalExpanded?: boolean }>;
   } = {
-      loading: true,
-      error: '',
-      summary: { returnedCount: 0 },
-      rawAuditUrl: '',
-      filters: {
-        dateFrom: '',
-        dateTo: '',
-        action: '',
-        workflowState: '',
-      },
-      records: [],
-    };
+    loading: true,
+    error: '',
+    summary: { returnedCount: 0 },
+    rawAuditUrl: '',
+    filters: {
+      dateFrom: '',
+      dateTo: '',
+      action: '',
+      workflowState: '',
+    },
+    records: [],
+  };
 
   permissionsTab: {
     loaded: boolean;
@@ -84,11 +84,11 @@ export class RecordAuditComponent extends BaseComponent {
     error: string;
     data: RecordPermissionsSummary | null;
   } = {
-      loaded: false,
-      loading: false,
-      error: '',
-      data: null,
-    };
+    loaded: false,
+    loading: false,
+    error: '',
+    data: null,
+  };
 
   integrationTab: {
     loaded: boolean;
@@ -104,25 +104,25 @@ export class RecordAuditComponent extends BaseComponent {
       status: string;
     };
   } = {
-      loaded: false,
-      loading: false,
-      error: '',
-      data: { summary: { numFound: 0, page: 1, pageSize: 20, totalPages: 0 }, records: [] },
-      expandedTraces: {},
-      expandedEvents: {},
-      filters: {
-        dateFrom: '',
-        dateTo: '',
-        integrationName: '',
-        status: '',
-      },
-    };
+    loaded: false,
+    loading: false,
+    error: '',
+    data: { summary: { numFound: 0, page: 1, pageSize: 20, totalPages: 0 }, records: [] },
+    expandedTraces: {},
+    expandedEvents: {},
+    filters: {
+      dateFrom: '',
+      dateTo: '',
+      integrationName: '',
+      status: '',
+    },
+  };
 
   constructor(
-    private readonly elementRef: ElementRef,
+    elementRef: ElementRef,
     @Inject(LoggerService) private readonly loggerService: LoggerService,
     @Inject(TranslationService) public readonly translationService: TranslationService,
-    @Inject(RecordService) private readonly recordService: RecordService,
+    @Inject(RecordService) private readonly recordService: RecordService
   ) {
     super();
     this.initDependencies = [this.translationService, this.recordService];
@@ -159,7 +159,11 @@ export class RecordAuditComponent extends BaseComponent {
       });
       this.auditTab.summary = response.summary;
       this.auditTab.rawAuditUrl = response.rawAuditUrl;
-      this.auditTab.records = response.records.map(record => ({ ...record, expanded: false, technicalExpanded: false }));
+      this.auditTab.records = response.records.map(record => ({
+        ...record,
+        expanded: false,
+        technicalExpanded: false,
+      }));
     } catch (_error) {
       this.auditTab.error = '@record-audit-error';
     } finally {
@@ -286,7 +290,10 @@ export class RecordAuditComponent extends BaseComponent {
   }
 
   canGoToNextPage() {
-    return this.integrationTab.data.summary.page < this.integrationTab.data.summary.totalPages && !this.integrationTab.loading;
+    return (
+      this.integrationTab.data.summary.page < this.integrationTab.data.summary.totalPages &&
+      !this.integrationTab.loading
+    );
   }
 
   async applyIntegrationFilters() {
@@ -394,10 +401,14 @@ export class RecordAuditComponent extends BaseComponent {
    */
   getChangeKindClass(change: AuditFieldChange): string {
     switch (change.kind) {
-      case 'change': return 'rb-diff-change';
-      case 'add': return 'rb-diff-add';
-      case 'delete': return 'rb-diff-remove';
-      default: return '';
+      case 'change':
+        return 'rb-diff-change';
+      case 'add':
+        return 'rb-diff-add';
+      case 'delete':
+        return 'rb-diff-remove';
+      default:
+        return '';
     }
   }
 
@@ -406,10 +417,14 @@ export class RecordAuditComponent extends BaseComponent {
    */
   getChangeKindIcon(change: AuditFieldChange): string {
     switch (change.kind) {
-      case 'change': return 'fa-solid fa-right-left';
-      case 'add': return 'fa-solid fa-circle-plus';
-      case 'delete': return 'fa-solid fa-circle-minus';
-      default: return 'fa-solid fa-circle';
+      case 'change':
+        return 'fa-solid fa-right-left';
+      case 'add':
+        return 'fa-solid fa-circle-plus';
+      case 'delete':
+        return 'fa-solid fa-circle-minus';
+      default:
+        return 'fa-solid fa-circle';
     }
   }
 
@@ -418,13 +433,17 @@ export class RecordAuditComponent extends BaseComponent {
    */
   getStatusBadgeClass(status: string): string {
     switch (status?.toLowerCase()) {
-      case 'success': return 'text-bg-success';
+      case 'success':
+        return 'text-bg-success';
       case 'failed':
-      case 'error': return 'text-bg-danger';
+      case 'error':
+        return 'text-bg-danger';
       case 'started':
       case 'pending':
-      case 'in_progress': return 'text-bg-warning';
-      default: return 'text-bg-secondary';
+      case 'in_progress':
+        return 'text-bg-warning';
+      default:
+        return 'text-bg-secondary';
     }
   }
 

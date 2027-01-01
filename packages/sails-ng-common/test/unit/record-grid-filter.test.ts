@@ -4,7 +4,7 @@ import {
   recordGridFilterValue,
   recordGridSort,
   type RecordGridOperator,
-} from '../../src/record-grid-filter';
+} from '../../src/record-grid-filter.js';
 
 const field = {
   scalarType: 'STRING',

@@ -1,23 +1,36 @@
-import { createSinonStubLogger } from '../logger.test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { configurationFixtures } from '../helpers/serviceRepositories.js';
+const require = createRequire(import.meta.url);
+
+const collaborators: any = {};
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { createSinonStubLogger } from '../logger.test.js';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 import * as fs from 'node:fs';
+import { tmpdir } from 'node:os';
 import * as path from 'node:path';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
+import {
+  installRepositoryFixtures,
+  restoreRepositoryFixtures,
+  createDomainFixture,
+  createQueryObject,
+} from './testHelper.js';
 
 describe('I18nEntriesService', function () {
-  let mockSails: any;
+  let fixture: any;
   let I18nEntriesService: any;
   let mockI18nTranslation: any;
   let mockI18nBundle: any;
   let testLocalesDir: string;
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    fixture = createDomainFixture({
       config: {
-        appPath: '/tmp/test-app',
+        appPath: fs.mkdtempSync(path.join(tmpdir(), 'redbox-i18n-')),
         i18n: {
           next: {
             init: {
@@ -48,41 +61,62 @@ describe('I18nEntriesService', function () {
       updateOne: sinon.stub().returns({ set: sinon.stub().resolves({}) }),
     };
 
-    setupServiceTestGlobals(mockSails);
-    (global as any).I18nTranslation = mockI18nTranslation;
-    (global as any).I18nBundle = mockI18nBundle;
-    (global as any).BrandingService = {
+    installRepositoryFixtures();
+    repositoryFixtures.I18nTranslation = mockI18nTranslation;
+    repositoryFixtures.I18nBundle = mockI18nBundle;
+    collaborators.BrandingService = {
       getBrand: sinon.stub().returns({ id: 'brand-1' }),
       getBrandById: sinon.stub().returns({ id: 'brand-1' }),
     };
-    (global as any).TranslationService = {
+    collaborators.TranslationService = {
       reloadResources: sinon.stub(),
     };
-    (global as any).DomSanitizerService = {
+    collaborators.DomSanitizerService = {
       sanitizeWithProfile: sinon.stub().callsFake((value: string) => value),
     };
 
-    const { Services } = require('../../src/services/I18nEntriesService');
-    I18nEntriesService = new Services.I18nEntries();
-    testLocalesDir = path.join(mockSails.config.appPath, 'language-defaults');
-    fs.rmSync(mockSails.config.appPath, { recursive: true, force: true });
+    const { I18nEntries } = require('../../src/services/I18nEntriesService');
+    I18nEntriesService = new I18nEntries({
+      repository: configurationFixtures(),
+      log: fixture.log,
+      get allowedClasses() {
+        return fixture.config.i18n.editor?.allowedClasses;
+      },
+      localesDirectory: path.join(fixture.config.appPath, 'language-defaults'),
+      get namespaces() {
+        return fixture.config.i18n.next.init.ns;
+      },
+      get supportedLanguages() {
+        return fixture.config.i18n.next.init.supportedLngs;
+      },
+      getBrand: (name: string) => collaborators.BrandingService.getBrand(name),
+      getBrandById: (id: string) => collaborators.BrandingService.getBrandById(id),
+      reloadResources: (id: string) => collaborators.TranslationService.reloadResources(id),
+    });
+    testLocalesDir = path.join(fixture.config.appPath, 'language-defaults');
   });
 
   afterEach(function () {
-    fs.rmSync(mockSails.config.appPath, { recursive: true, force: true });
-    cleanupServiceTestGlobals();
-    delete (global as any).I18nTranslation;
-    delete (global as any).I18nBundle;
-    delete (global as any).BrandingService;
-    delete (global as any).TranslationService;
-    delete (global as any).DomSanitizerService;
+    fs.rmSync(fixture.config.appPath, { recursive: true, force: true });
+    restoreRepositoryFixtures();
+    delete repositoryFixtures.I18nTranslation;
+    delete repositoryFixtures.I18nBundle;
+    delete collaborators.BrandingService;
+    delete collaborators.TranslationService;
+    delete collaborators.DomSanitizerService;
     sinon.restore();
   });
 
   describe('leaf and prefix preservation', function () {
     for (const entries of [
-      [{ key: '@dataPublication-dc:accessRights', value: 'Access rights' }, { key: '@dataPublication-dc:accessRights.help', value: 'Help' }],
-      [{ key: '@dataPublication-dc:accessRights.help', value: 'Help' }, { key: '@dataPublication-dc:accessRights', value: 'Access rights' }],
+      [
+        { key: '@dataPublication-dc:accessRights', value: 'Access rights' },
+        { key: '@dataPublication-dc:accessRights.help', value: 'Help' },
+      ],
+      [
+        { key: '@dataPublication-dc:accessRights.help', value: 'Help' },
+        { key: '@dataPublication-dc:accessRights', value: 'Access rights' },
+      ],
     ]) {
       it('round trips parent labels and dotted child keys in either order', function () {
         const data = I18nEntriesService.composeNamespace(entries);
@@ -92,19 +126,29 @@ describe('I18nEntriesService', function () {
     it('saving or deleting a child preserves its parent and siblings', function () {
       const data = { label: 'Parent', 'label.help': 'Help', 'label.other': 'Other' };
       I18nEntriesService.setNested(data, 'label.help', 'Updated');
-      expect(I18nEntriesService.flatten(data)).to.deep.equal({ label: 'Parent', 'label.help': 'Updated', 'label.other': 'Other' });
+      expect(I18nEntriesService.flatten(data)).to.deep.equal({
+        label: 'Parent',
+        'label.help': 'Updated',
+        'label.other': 'Other',
+      });
       I18nEntriesService.removeNested(data, 'label.help');
       expect(I18nEntriesService.flatten(data)).to.deep.equal({ label: 'Parent', 'label.other': 'Other' });
     });
     it('full bundle sync does not prune a label after saving its child', async function () {
       const data = { label: 'Parent', 'label.help': 'Help' };
       I18nEntriesService.setNested(data, 'label.help', 'Updated');
-      const entries = [{ key: 'label', value: 'Parent' }, { key: 'label.help', value: 'Help' }];
+      const entries = [
+        { key: 'label', value: 'Parent' },
+        { key: 'label.help', value: 'Help' },
+      ];
       mockI18nTranslation.find.returns(Promise.resolve(entries));
       sinon.stub(I18nEntriesService, 'getEntry').callsFake(async (_b, _l, _n, key) => entries.find(e => e.key === key));
       sinon.stub(I18nEntriesService, 'setEntry').resolves({});
       const remove = sinon.stub(I18nEntriesService, 'deleteEntry').resolves(true);
-      await I18nEntriesService.syncEntriesFromBundle({ id: 'b', branding: 'brand-1', locale: 'en', namespace: 'translation', data }, true);
+      await I18nEntriesService.syncEntriesFromBundle(
+        { id: 'b', branding: 'brand-1', locale: 'en', namespace: 'translation', data },
+        true
+      );
       expect(remove.called).to.equal(false);
     });
   });
@@ -113,66 +157,143 @@ describe('I18nEntriesService', function () {
     const set = sinon.stub().resolves({ locale: 'en', namespace: 'translation', displayName: 'English' });
     mockI18nBundle.updateOne.returns({ set });
     const result = await I18nEntriesService.updateDisplayName({ id: 'brand-1' }, 'en', 'translation', 'English');
-    expect(mockI18nBundle.updateOne.firstCall.args).to.deep.equal([{ branding: 'brand-1', locale: 'en', namespace: 'translation' }]);
+    expect(mockI18nBundle.updateOne.firstCall.args).to.deep.equal([
+      { branding: 'brand-1', locale: 'en', namespace: 'translation' },
+    ]);
     expect(set.firstCall.args).to.deep.equal([{ displayName: 'English' }]);
     expect(result).to.deep.equal({ locale: 'en', namespace: 'translation', displayName: 'English' });
     expect(mockI18nTranslation.find.called).to.equal(false);
     expect(mockI18nBundle.findOne.called).to.equal(false);
-    expect((global as any).TranslationService.reloadResources.called).to.equal(false);
+    expect(collaborators.TranslationService.reloadResources.called).to.equal(false);
   });
 
   describe('editor provenance', function () {
     beforeEach(function () {
       fs.mkdirSync(path.join(testLocalesDir, 'en'), { recursive: true });
       fs.mkdirSync(path.join(testLocalesDir, 'fr'), { recursive: true });
-      fs.writeFileSync(path.join(testLocalesDir, 'en', 'translation.json'), JSON.stringify({ same: 'Default', changed: 'Original', missing: 'Missing', absent: 'Absent', label: 'Parent', 'label.help': 'Help', _meta: { same: { category: 'ignored' } } }));
+      fs.writeFileSync(
+        path.join(testLocalesDir, 'en', 'translation.json'),
+        JSON.stringify({
+          same: 'Default',
+          changed: 'Original',
+          missing: 'Missing',
+          absent: 'Absent',
+          label: 'Parent',
+          'label.help': 'Help',
+          _meta: { same: { category: 'ignored' } },
+        })
+      );
       fs.writeFileSync(path.join(testLocalesDir, 'fr', 'translation.json'), JSON.stringify({ same: 'Par défaut' }));
-      mockI18nBundle.findOne.resolves({ id: 'b', data: { same: 'Par défaut', changed: 'Custom', missing: '', label: 'Parent', 'label.help': 'Help', extra: 'Extra' } });
+      mockI18nBundle.findOne.resolves({
+        id: 'b',
+        data: {
+          same: 'Par défaut',
+          changed: 'Custom',
+          missing: '',
+          label: 'Parent',
+          'label.help': 'Help',
+          extra: 'Extra',
+        },
+      });
     });
     it('classifies locale defaults, overrides, empty and absent default keys in one batch', async function () {
       const rows = await I18nEntriesService.editorEntries({ id: 'brand-1' }, 'fr', 'translation');
-      expect(Object.fromEntries(rows.map(row => [row.key, row.provenance]))).to.deep.equal({ same: 'default', changed: 'override', missing: 'missing', absent: 'missing', label: 'default', 'label.help': 'default', extra: 'override' });
-      expect(rows.find(row => row.key === 'extra').hasDefault).to.equal(false);
+      expect(
+        Object.fromEntries(rows.map((row: { key: string; provenance: string }) => [row.key, row.provenance]))
+      ).to.deep.equal({
+        same: 'default',
+        changed: 'override',
+        missing: 'missing',
+        absent: 'missing',
+        label: 'default',
+        'label.help': 'default',
+        extra: 'override',
+      });
+      expect(rows.find((row: { key: string }) => row.key === 'extra').hasDefault).to.equal(false);
       expect(mockI18nTranslation.find.callCount).to.equal(1);
       expect(mockI18nTranslation.findOne.called).to.equal(false);
     });
     it('counts non-empty values against the union of default and custom keys', async function () {
-      mockI18nBundle.find.resolves([{ locale: 'fr', namespace: 'translation', displayName: 'French', data: { same: 'Par défaut', changed: 'Custom', missing: '  ', extra: 'Extra' } }]);
+      mockI18nBundle.find.resolves([
+        {
+          locale: 'fr',
+          namespace: 'translation',
+          displayName: 'French',
+          data: { same: 'Par défaut', changed: 'Custom', missing: '  ', extra: 'Extra' },
+        },
+      ]);
       const result = await I18nEntriesService.languageSummaries({ id: 'brand-1' });
-      expect(result.find(row => row.code === 'fr')).to.include({ translated: 3, total: 7 });
+      expect(result.find((row: { code: string }) => row.code === 'fr')).to.include({ translated: 3, total: 7 });
       expect(mockI18nTranslation.find.called).to.equal(false);
       expect(mockI18nBundle.find.callCount).to.equal(1);
     });
     it('reverts using the current localized default and existing sanitization', async function () {
       const save = sinon.stub(I18nEntriesService, 'setEntry').resolves({ value: 'Par défaut' });
       await I18nEntriesService.revertEntry({ id: 'brand-1' }, 'fr', 'translation', 'same');
-      expect(save.firstCall.args).to.deep.equal([{ id: 'brand-1' }, 'fr', 'translation', 'same', 'Par défaut']);
+      expect(save.firstCall.args.slice(0, 5)).to.deep.equal([
+        { id: 'brand-1' },
+        'fr',
+        'translation',
+        'same',
+        'Par défaut',
+      ]);
+      expect(save.firstCall.args[5]).to.include({ bundleId: 'b', strictBundleSync: true });
       expect(await I18nEntriesService.revertEntry({ id: 'brand-1' }, 'fr', 'translation', 'extra')).to.equal(null);
       expect(save.calledOnce).to.equal(true);
     });
     it('rejects traversal before reading defaults', async function () {
-      let error;
-      try { await I18nEntriesService.defaultValues('../en', 'translation'); } catch (e) { error = e; }
-      expect(error.message).to.equal('Invalid translation target');
+      await assert.rejects(I18nEntriesService.defaultValues('../en', 'translation'), /Invalid translation target/);
     });
   });
 
   describe('JSON import/export', function () {
-    let bundle: any;
+    let bundle: { id: string; locale: string; namespace: string; data: Record<string, unknown> };
     beforeEach(function () {
-      bundle = { id: 'b', locale: 'en', namespace: 'translation', data: { same: 'Same', change: 'Before', label: 'Parent', 'label.help': 'Help', rich: '<p>Before</p>', _meta: { rich: { contentFormat: 'html' } } } };
+      bundle = {
+        id: 'b',
+        locale: 'en',
+        namespace: 'translation',
+        data: {
+          same: 'Same',
+          change: 'Before',
+          label: 'Parent',
+          'label.help': 'Help',
+          rich: '<p>Before</p>',
+          _meta: { rich: { contentFormat: 'html' } },
+        },
+      };
       mockI18nBundle.findOne.callsFake(async () => bundle);
-      sinon.stub(I18nEntriesService, 'defaultValues').resolves({ same: 'Same', change: 'Default', added: 'Default', label: 'Parent', 'label.help': 'Help', rich: '<p>Before</p>' });
+      sinon.stub(I18nEntriesService, 'defaultValues').resolves({
+        same: 'Same',
+        change: 'Default',
+        added: 'Default',
+        label: 'Parent',
+        'label.help': 'Help',
+        rich: '<p>Before</p>',
+      });
       sinon.stub(I18nEntriesService, 'loadCentralizedMeta').resolves({ rich: { contentFormat: 'html' } });
       mockI18nTranslation.find.returns({ sort: sinon.stub().resolves([{ key: 'rich', contentFormat: 'html' }]) });
     });
     const brand = { id: 'brand-1' };
-    async function rejected(operation: Promise<any>, status: number) {
-      let failure;
-      try { await operation; } catch (error) { failure = error; }
-      expect(failure?.status).to.equal(status);
+    async function rejected(operation: Promise<unknown>, status: number) {
+      await assert.rejects(operation, { status });
     }
-    for (const json of ['{', 'null', '[]', '"text"', '{"key":42}', '{"key":true}', '{"key":null}', '{"key":{}}', '{"key":[]}', '{"__proto__":"bad"}', '{"a.constructor.b":"bad"}', '{"_meta":"bad"}', '{"<script>":"bad"}', '{" ":"bad"}']) {
+    for (const json of [
+      '{',
+      'null',
+      '[]',
+      '"text"',
+      '{"key":42}',
+      '{"key":true}',
+      '{"key":null}',
+      '{"key":{}}',
+      '{"key":[]}',
+      '{"__proto__":"bad"}',
+      '{"a.constructor.b":"bad"}',
+      '{"_meta":"bad"}',
+      '{"<script>":"bad"}',
+      '{" ":"bad"}',
+    ]) {
       it('rejects malformed or non-flat/string-valued JSON: ' + json, async function () {
         await rejected(I18nEntriesService.previewImport(brand, 'en', 'translation', json), 400);
         expect(mockI18nBundle.updateOne.called).to.equal(false);
@@ -180,22 +301,41 @@ describe('I18nEntriesService', function () {
       });
     }
     it('rejects oversized UTF-8 input including multibyte characters', async function () {
-      await rejected(I18nEntriesService.previewImport(brand, 'en', 'translation', JSON.stringify({ key: 'a'.repeat(2 * 1024 * 1024) })), 413);
-      await rejected(I18nEntriesService.previewImport(brand, 'en', 'translation', JSON.stringify({ key: 'é'.repeat(1100000) })), 413);
+      await rejected(
+        I18nEntriesService.previewImport(
+          brand,
+          'en',
+          'translation',
+          JSON.stringify({ key: 'a'.repeat(2 * 1024 * 1024) })
+        ),
+        413
+      );
+      await rejected(
+        I18nEntriesService.previewImport(brand, 'en', 'translation', JSON.stringify({ key: 'é'.repeat(1100000) })),
+        413
+      );
     });
     it('previews counts, unknown-key exclusion and a sanitized diff without writing', async function () {
-      const json = JSON.stringify({ same: 'Same', change: 'After', added: 'Added', unknown: 'Ignored', rich: '<p>After</p><script>alert(1)</script>' });
+      const json = JSON.stringify({
+        same: 'Same',
+        change: 'After',
+        added: 'Added',
+        unknown: 'Ignored',
+        rich: '<p>After</p><script>alert(1)</script>',
+      });
       const preview = await I18nEntriesService.previewImport(brand, 'en', 'translation', json);
       expect(preview.counts).to.deep.equal({ added: 1, changed: 2, unchanged: 1, unknown: 1, ignored: 1 });
-      expect(preview.sample.find(item => item.key === 'rich').after).not.to.contain('<script>');
+      expect(preview.sample.find((item: { key: string }) => item.key === 'rich').after).not.to.contain('<script>');
       expect(mockI18nTranslation.create.called).to.equal(false);
       expect(mockI18nBundle.updateOne.called).to.equal(false);
-      expect((global as any).TranslationService.reloadResources.called).to.equal(false);
+      expect(collaborators.TranslationService.reloadResources.called).to.equal(false);
       expect(preview.previewToken).to.match(/^[a-f0-9]{64}$/);
     });
     it('caps the diff sample and rejects more than 10000 keys', async function () {
       const values = Object.fromEntries(Array.from({ length: 25 }, (_, i) => ['key-' + i, 'value']));
-      expect((await I18nEntriesService.previewImport(brand, 'en', 'translation', JSON.stringify(values))).sample).to.have.length(20);
+      expect(
+        (await I18nEntriesService.previewImport(brand, 'en', 'translation', JSON.stringify(values))).sample
+      ).to.have.length(20);
       const tooMany = Object.fromEntries(Array.from({ length: 10001 }, (_, i) => ['key-' + i, '']));
       await rejected(I18nEntriesService.previewImport(brand, 'en', 'translation', JSON.stringify(tooMany)), 400);
     });
@@ -206,45 +346,94 @@ describe('I18nEntriesService', function () {
         if (key === 'change') throw new Error('database failure with unsafe detail');
         return { key, value: 'Added' };
       });
-      const result = await I18nEntriesService.applyImport(brand, 'en', 'translation', json, false, preview.previewToken);
+      const result = await I18nEntriesService.applyImport(
+        brand,
+        'en',
+        'translation',
+        json,
+        false,
+        preview.previewToken
+      );
       expect(result).to.include({ applied: 1, failed: 1 });
-      expect(result.results.map(item => [item.key, item.status])).to.deep.equal([['added', 'applied'], ['change', 'failed'], ['same', 'unchanged'], ['unknown', 'ignored']]);
+      expect(result.results.map((item: { key: string; status: string }) => [item.key, item.status])).to.deep.equal([
+        ['added', 'applied'],
+        ['change', 'failed'],
+        ['same', 'unchanged'],
+        ['unknown', 'ignored'],
+      ]);
       expect(JSON.stringify(result)).not.to.contain('unsafe detail');
       expect(save.firstCall.args[5]).to.include({ noReload: true, strictBundleSync: true });
-      expect((global as any).TranslationService.reloadResources.calledOnce).to.equal(true);
+      expect(collaborators.TranslationService.reloadResources.calledOnce).to.equal(true);
     });
     it('requires a fresh preview when bundle, input or unknown-key choice changes', async function () {
       const json = '{"unknown":"New"}';
       const preview = await I18nEntriesService.previewImport(brand, 'en', 'translation', json);
       const save = sinon.stub(I18nEntriesService, 'setEntry').resolves({});
       await rejected(I18nEntriesService.applyImport(brand, 'en', 'translation', json, true, preview.previewToken), 409);
-      await rejected(I18nEntriesService.applyImport(brand, 'fr', 'translation', json, false, preview.previewToken), 409);
+      await rejected(
+        I18nEntriesService.applyImport(brand, 'fr', 'translation', json, false, preview.previewToken),
+        409
+      );
       bundle.data.same = 'Edited meanwhile';
-      await rejected(I18nEntriesService.applyImport(brand, 'en', 'translation', json, false, preview.previewToken), 409);
+      await rejected(
+        I18nEntriesService.applyImport(brand, 'en', 'translation', json, false, preview.previewToken),
+        409
+      );
       expect(save.called).to.equal(false);
     });
     it('keeps unknown keys only with explicit opt-in', async function () {
       const preview = await I18nEntriesService.previewImport(brand, 'en', 'translation', '{"unknown":"New"}', true);
       const save = sinon.stub(I18nEntriesService, 'setEntry').resolves({ key: 'unknown', value: 'New' });
-      const result = await I18nEntriesService.applyImport(brand, 'en', 'translation', '{"unknown":"New"}', true, preview.previewToken);
+      const result = await I18nEntriesService.applyImport(
+        brand,
+        'en',
+        'translation',
+        '{"unknown":"New"}',
+        true,
+        preview.previewToken
+      );
       expect(result).to.include({ applied: 1, failed: 0 });
       expect(save.firstCall.args[3]).to.equal('unknown');
     });
     it('exports flat strings without metadata, preserving leaf/prefix keys and empty values', async function () {
       bundle.data.empty = '';
-      expect(await I18nEntriesService.exportBundle(brand, 'en', 'translation')).to.deep.equal({ same: 'Same', change: 'Before', label: 'Parent', 'label.help': 'Help', rich: '<p>Before</p>', empty: '' });
-      expect(await I18nEntriesService.exportBundle(brand, 'en', 'translation', true)).to.deep.equal({ change: 'Before', empty: '' });
+      expect(await I18nEntriesService.exportBundle(brand, 'en', 'translation')).to.deep.equal({
+        same: 'Same',
+        change: 'Before',
+        label: 'Parent',
+        'label.help': 'Help',
+        rich: '<p>Before</p>',
+        empty: '',
+      });
+      expect(await I18nEntriesService.exportBundle(brand, 'en', 'translation', true)).to.deep.equal({
+        change: 'Before',
+        empty: '',
+      });
     });
     it('reports failure if the bundle disappears during the entry write', async function () {
       mockI18nBundle.updateOne.returns({ set: sinon.stub().resolves(null) });
-      let failure;
-      try { await I18nEntriesService.setEntry(brand, 'en', 'translation', 'change', 'New', { strictBundleSync: true, noReload: true }); }
-      catch (error) { failure = error; }
-      expect(failure?.message).to.equal('Bundle no longer exists');
+      await assert.rejects(
+        I18nEntriesService.setEntry(brand, 'en', 'translation', 'change', 'New', {
+          strictBundleSync: true,
+          noReload: true,
+        }),
+        /Bundle no longer exists/
+      );
     });
-    it('reports bundle synchronization failure rather than claiming an entry was applied', async function () {
-      mockI18nBundle.updateOne.returns({ set: sinon.stub().rejects(new Error('write failed')) });
-      await rejected(I18nEntriesService.setEntry(brand, 'en', 'translation', 'change', 'New', { strictBundleSync: true, noReload: true }).then(() => { throw Object.assign(new Error('should reject'), { status: 0 }); }, error => { throw Object.assign(error, { status: 500 }); }), 500);
+    it('reports bundle synchronization failure without leaking the provider error', async function () {
+      mockI18nBundle.updateOne.returns({ set: sinon.stub().rejects(new Error('private provider detail')) });
+      const json = '{"change":"New"}';
+      const preview = await I18nEntriesService.previewImport(brand, 'en', 'translation', json);
+      const result = await I18nEntriesService.applyImport(
+        brand,
+        'en',
+        'translation',
+        json,
+        false,
+        preview.previewToken
+      );
+      expect(result).to.include({ applied: 0, failed: 1 });
+      expect(JSON.stringify(result)).not.to.contain('private provider detail');
     });
   });
 
@@ -413,7 +602,7 @@ describe('I18nEntriesService', function () {
     });
 
     it('should enforce the configured HTML class policy on entry and bundle writes', async function () {
-      mockSails.config.i18n.editor = { allowedClasses: { th: ['classification-public'] } };
+      fixture.config.i18n.editor = { allowedClasses: { th: ['classification-public'] } };
       const html =
         '<table class="table arbitrary" style="color:red"><tbody><tr>' +
         '<th class="classification-public arbitrary" onclick="alert(1)">Updated wording</th></tr></tbody></table>';
@@ -614,7 +803,7 @@ describe('I18nEntriesService', function () {
     });
 
     it('should sanitize nested bundle values before persisting them', async function () {
-      const sanitizer = (global as any).DomSanitizerService.sanitizeWithProfile;
+      const sanitizer = collaborators.DomSanitizerService.sanitizeWithProfile;
       const unsafeHeading = '<strong>Welcome</strong><script>unsafe()</script>';
       sanitizer.callsFake((value: string) => (value === unsafeHeading ? '<strong>Welcome</strong>' : value));
       mockI18nBundle.findOne.resolves(null);
@@ -695,13 +884,25 @@ describe('I18nEntriesService', function () {
         expect(mockI18nBundle.findOne.calledOnceWithExactly({ uid: 'brand-1:en:ns' })).to.be.true;
         expect(mockI18nBundle.updateOne.calledOnceWithExactly({ id: 'stored-bundle' })).to.be.true;
         expect(mockI18nBundle.updateOne.firstCall.returnValue.set.firstCall.args[0].data).to.deep.equal({
-          section: { title: 'Custom', storedOnly: 'Keep', added: 'New', html: '<p>Safe</p>', nullish: 'section.nullish' },
+          section: {
+            title: 'Custom',
+            storedOnly: 'Keep',
+            added: 'New',
+            html: '<p>Safe</p>',
+            nullish: 'section.nullish',
+          },
           unrelated: 'Retained',
         });
         const records = mockI18nTranslation.createEach.firstCall.args[0];
-        expect(records.map(record => record.key)).to.deep.equal(['section.added', 'section.html', 'section.nullish']);
-        expect(records.every(record => record.bundle === 'stored-bundle')).to.be.true;
-        expect(records.find(record => record.key === 'section.html').value).to.equal('<p>Safe</p>');
+        expect(records.map((record: Record<string, any>) => record.key)).to.deep.equal([
+          'section.added',
+          'section.html',
+          'section.nullish',
+        ]);
+        expect(records.every((record: Record<string, any>) => record.bundle === 'stored-bundle')).to.be.true;
+        expect(records.find((record: Record<string, any>) => record.key === 'section.html').value).to.equal(
+          '<p>Safe</p>'
+        );
         expect(stored.data.section).to.deep.equal({ title: 'Custom', storedOnly: 'Keep' });
         expect(data.section.html).to.contain('onclick=');
       });
@@ -712,14 +913,26 @@ describe('I18nEntriesService', function () {
       mockI18nTranslation.find.resolves([]);
 
       await I18nEntriesService.syncEntriesFromBundle({
-        branding: 'brand-1', locale: 'en', namespace: 'ns', data: { key: 'Value', empty: '' },
+        branding: 'brand-1',
+        locale: 'en',
+        namespace: 'ns',
+        data: { key: 'Value', empty: '' },
       });
 
-      expect(mockI18nBundle.create.calledOnceWithExactly({
-        branding: 'brand-1', locale: 'en', namespace: 'ns', data: { key: 'Value', empty: '' },
-      })).to.be.true;
+      expect(
+        mockI18nBundle.create.calledOnceWithExactly({
+          branding: 'brand-1',
+          locale: 'en',
+          namespace: 'ns',
+          data: { key: 'Value', empty: '' },
+        })
+      ).to.be.true;
       expect(mockI18nBundle.create.calledBefore(mockI18nTranslation.createEach)).to.be.true;
-      expect(mockI18nTranslation.createEach.firstCall.args[0].every(record => record.bundle === 'new-bundle')).to.be.true;
+      expect(
+        mockI18nTranslation.createEach.firstCall.args[0].every(
+          (record: Record<string, any>) => record.bundle === 'new-bundle'
+        )
+      ).to.be.true;
       expect(mockI18nBundle.updateOne.called).to.be.false;
     });
 
@@ -733,14 +946,18 @@ describe('I18nEntriesService', function () {
       };
       sinon.stub(I18nEntriesService, 'loadCentralizedMeta').resolves({ html: { contentFormat: 'html' } });
       mockI18nBundle.findOne.resolves(stored);
-      mockI18nBundle.updateOne.returns({ set: sinon.stub().callsFake(async ({ data }) => {
-        stored.data = data;
-        return stored;
-      }) });
-      mockI18nTranslation.find.onFirstCall().resolves([]).onSecondCall().resolves([
-        { key: 'html', value: '<p>Safe</p>', contentFormat: 'html' },
-      ]);
-      const failure = new Error('partial insert');
+      mockI18nBundle.updateOne.returns({
+        set: sinon.stub().callsFake(async ({ data }) => {
+          stored.data = data;
+          return stored;
+        }),
+      });
+      mockI18nTranslation.find
+        .onFirstCall()
+        .resolves([])
+        .onSecondCall()
+        .resolves([{ key: 'html', value: '<p>Safe</p>', contentFormat: 'html' }]);
+      const failure = new Error('private-entry-provider-secret');
       mockI18nTranslation.createEach.onFirstCall().rejects(failure).onSecondCall().resolves([]);
       let rejected: unknown;
       try {
@@ -749,11 +966,18 @@ describe('I18nEntriesService', function () {
         rejected = error;
       }
       expect(rejected).to.equal(failure);
+      expect(
+        ['warn', 'debug']
+          .flatMap(level => fixture.log[level].getCalls())
+          .some(call => call.args.some((arg: any) => String(arg).includes('private-entry-provider-secret')))
+      ).to.equal(false);
       expect(stored.data).to.deep.equal({ html: '<p>Safe</p>', nullish: 'nullish' });
 
       await I18nEntriesService.syncEntriesFromBundle(stored);
 
-      expect(mockI18nTranslation.createEach.secondCall.args[0].map(record => record.key)).to.deep.equal(['nullish']);
+      expect(
+        mockI18nTranslation.createEach.secondCall.args[0].map((record: Record<string, any>) => record.key)
+      ).to.deep.equal(['nullish']);
       expect(mockI18nBundle.updateOne.calledOnce).to.be.true;
       expect(stored.data.html).to.equal('<p>Safe</p>');
     });
@@ -773,7 +997,10 @@ describe('I18nEntriesService', function () {
         let rejected: unknown;
         try {
           await I18nEntriesService.syncEntriesFromBundle({
-            branding: 'brand-1', locale: 'en', namespace: 'ns', data: { added: 'New' },
+            branding: 'brand-1',
+            locale: 'en',
+            namespace: 'ns',
+            data: { added: 'New' },
           });
         } catch (error) {
           rejected = error;
@@ -840,7 +1067,7 @@ describe('I18nEntriesService', function () {
       expect(mockI18nTranslation.findOne.called).to.be.false;
       expect(mockI18nTranslation.updateOne.called).to.be.false;
       expect(prune.calledOnceWithExactly(sinon.match.any, 'en', 'ns', 'removed')).to.be.true;
-      expect((global as any).TranslationService.reloadResources.calledOnceWithExactly('brand-1')).to.be.true;
+      expect(collaborators.TranslationService.reloadResources.calledOnceWithExactly('brand-1')).to.be.true;
     });
 
     it('should leave existing entries untouched when there are no missing keys', async function () {
@@ -925,6 +1152,25 @@ describe('I18nEntriesService', function () {
       expect(mockI18nTranslation.createEach.firstCall.args[0][0].value).to.equal('<p>value</p>');
       expect(mockI18nBundle.updateOne.firstCall.returnValue.set.firstCall.args[0].data.key).to.equal('<p>value</p>');
     });
+  });
+
+  it('bounds invalid metadata file diagnostics without echoing file contents', async function () {
+    fs.mkdirSync(testLocalesDir, { recursive: true });
+    try {
+      for (const [filename, operation] of [
+        ['meta.json', 'loadCentralizedMeta'],
+        ['language-names.json', 'loadLanguageNames'],
+      ]) {
+        fs.writeFileSync(path.join(testLocalesDir, filename), 'secret-entry');
+        expect(await I18nEntriesService[operation]()).to.deep.equal({});
+      }
+      const calls = (fixture.log.warn as sinon.SinonStub).getCalls();
+      expect(calls.length).to.equal(2);
+      expect(calls.some(call => call.args.some(arg => String(arg).includes('secret-entry')))).to.equal(false);
+    } finally {
+      for (const filename of ['meta.json', 'language-names.json'])
+        fs.rmSync(path.join(testLocalesDir, filename), { force: true });
+    }
   });
 
   describe('bootstrap additive defaults', function () {

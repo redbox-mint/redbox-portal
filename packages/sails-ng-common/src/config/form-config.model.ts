@@ -1,12 +1,12 @@
-import { FormValidationGroups, FormValidatorConfig } from '../validation/form.model';
-import { AvailableFormComponentDefinitionOutlines } from './dictionary.outline';
-import { FormConfigOutline } from './form-config.outline';
-import { FormConfigVisitorOutline } from './visitor/base.outline';
-import { KeyValueStringNested, KeyValueStringProperty } from './shared.outline';
-import { MetadataReadConfiguration, FormExpressionsConfigOutline } from './form-component.outline';
-import { FormBehaviourConfigFrame } from './form-behaviour.outline';
-import { ValidationOperationDefinition } from '../validation/record-validation.model';
-import type { RelatedFormDescriptors } from '../related-records.model';
+import { FormValidationGroups, FormValidatorTargetFieldConfig } from '../validation/form.model.js';
+import { AvailableFormComponentDefinitionOutlines } from './dictionary.outline.js';
+import { FormConfigOutline } from './form-config.outline.js';
+import { FormConfigVisitorOutline } from './visitor/base.outline.js';
+import { KeyValueStringNested, KeyValueStringProperty } from './shared.outline.js';
+import { MetadataReadConfiguration, FormExpressionsConfigOutline } from './form-component.outline.js';
+import { FormBehaviourConfigFrame } from './form-behaviour.outline.js';
+import { ValidationOperationDefinition } from '../validation/record-validation.model.js';
+import type { RelatedFormDescriptors } from '../related-records.model.js';
 
 /**
  * The form definition.
@@ -23,7 +23,7 @@ export class FormConfig implements FormConfigOutline {
   public defaultComponentConfig?: KeyValueStringNested;
   public defaultLayoutComponent?: string;
   public enabledValidationGroups?: string[] = ['all'];
-  public validators: FormValidatorConfig[] = [];
+  public validators: FormValidatorTargetFieldConfig[] = [];
   public validationGroups?: FormValidationGroups = {
     all: { description: 'Validate all fields with validators.', initialMembership: 'all' },
     none: { description: 'Validate none of the fields.', initialMembership: 'none' },

@@ -1,4 +1,9 @@
-import { getStubTranslationService, AdminPagerComponent, AdminDiscardDialogComponent, AdminListFooterComponent } from '@researchdatabox/portal-ng-common';
+import {
+  getStubTranslationService,
+  AdminPagerComponent,
+  AdminDiscardDialogComponent,
+  AdminListFooterComponent,
+} from '@researchdatabox/portal-ng-common';
 import { TranslationService } from '@researchdatabox/portal-ng-common';
 import { AdminCountPipe } from '@researchdatabox/portal-ng-common';
 import { AdminDateService } from '@researchdatabox/portal-ng-common';
@@ -21,8 +26,17 @@ describe('VocabListComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       declarations: [VocabListComponent, I18NextPipeStub],
-      imports: [AdminPagerComponent, AdminDiscardDialogComponent, AdminListFooterComponent, AdminCountPipe, FormsModule],
-      providers: [{ provide: TranslationService, useValue: getStubTranslationService() }, { provide: AdminDateService, useValue: { format: (value: string) => 'formatted:' + value } }]
+      imports: [
+        AdminPagerComponent,
+        AdminDiscardDialogComponent,
+        AdminListFooterComponent,
+        AdminCountPipe,
+        FormsModule,
+      ],
+      providers: [
+        { provide: TranslationService, useValue: getStubTranslationService() },
+        { provide: AdminDateService, useValue: { format: (value: string) => 'formatted:' + value } },
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(VocabListComponent);
@@ -39,13 +53,20 @@ describe('VocabListComponent', () => {
   });
 
   it('offers creation for an empty catalogue and clearing filters for zero matches', () => {
-    component.catalogueTotal = 0; fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.rb-admin-empty h3').textContent).toContain('admin-vocabulary-empty-catalogue');
+    component.catalogueTotal = 0;
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.rb-admin-empty h3').textContent).toContain(
+      'admin-vocabulary-empty-catalogue'
+    );
     const create = spyOn(component.createRequested, 'emit');
     fixture.nativeElement.querySelector('.rb-admin-empty button').click();
     expect(create).toHaveBeenCalled();
-    component.catalogueTotal = 4; component.sourceFilter = 'rva'; fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.rb-admin-empty h3').textContent).toContain('admin-vocabulary-empty-filtered');
+    component.catalogueTotal = 4;
+    component.sourceFilter = 'rva';
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.rb-admin-empty h3').textContent).toContain(
+      'admin-vocabulary-empty-filtered'
+    );
     const changed = spyOn(component.queryChanged, 'emit');
     fixture.nativeElement.querySelector('.rb-admin-empty button').click();
     expect(changed).toHaveBeenCalledOnceWith({ searchTerm: '', sourceFilter: 'all', typeFilter: 'all' });
@@ -67,15 +88,17 @@ describe('VocabListComponent', () => {
       { id: 'new', name: 'New', slug: 'new', type: 'tree', source: 'rva' },
     ];
     fixture.detectChanges();
-    const cells = Array.from(fixture.nativeElement.querySelectorAll('tbody tr')).map((row: any) => row.querySelectorAll('td')[3].textContent.trim());
+    const cells = Array.from(fixture.nativeElement.querySelectorAll('tbody tr')).map((row: any) =>
+      row.querySelectorAll('td')[3].textContent.trim()
+    );
     expect(cells).toEqual(['—', 'formatted:2026-11-06T00:00:00Z', 'admin-vocabulary-never-synced']);
   });
 
   it('emits selected and delete actions', () => {
     let selectedId = '';
     let deletedId = '';
-    component.selected.subscribe((id: string) => selectedId = id);
-    component.deleted.subscribe((id: string) => deletedId = id);
+    component.selected.subscribe((id: string) => (selectedId = id));
+    component.deleted.subscribe((id: string) => (deletedId = id));
 
     component.open('v1');
     component.remove('v2');
@@ -86,14 +109,14 @@ describe('VocabListComponent', () => {
 
   it('emits query changes for filter updates', () => {
     let query: unknown;
-    component.queryChanged.subscribe((value) => query = value);
+    component.queryChanged.subscribe(value => (query = value));
 
     component.setSourceFilter('rva');
 
     expect(query).toEqual({
       searchTerm: '',
       sourceFilter: 'rva',
-      typeFilter: 'all'
+      typeFilter: 'all',
     });
   });
 
@@ -102,7 +125,7 @@ describe('VocabListComponent', () => {
     component.totalCount = 100;
     component.pageSize = 25;
     component.offset = 0;
-    component.pageChanged.subscribe((value) => offset = value);
+    component.pageChanged.subscribe(value => (offset = value));
 
     component.nextPage();
 
@@ -118,7 +141,7 @@ describe('VocabListComponent', () => {
   it('disables delete and offers view instead of edit for a mirrored vocabulary', () => {
     component.vocabularies = [
       { id: 'v1', name: 'Local', slug: 'local', type: 'flat', source: 'local' },
-      { id: 'v2', name: 'Mirror', slug: 'mirror', type: 'tree', source: 'external' }
+      { id: 'v2', name: 'Mirror', slug: 'mirror', type: 'tree', source: 'external' },
     ] as any;
     component.totalCount = 2;
     fixture.detectChanges();

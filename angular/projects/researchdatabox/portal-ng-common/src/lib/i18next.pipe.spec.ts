@@ -47,7 +47,7 @@ class TranslationServiceStub {
   standalone: true,
   imports: [I18NextPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<div class="translated">{{ key | i18next: options }}</div>`
+  template: `<div class="translated">{{ key | i18next: options }}</div>`,
 })
 class PipeHostComponent {
   key: string | null | undefined = 'greeting';
@@ -69,9 +69,9 @@ describe('I18NextPipe', () => {
       providers: [
         {
           provide: TranslationService,
-          useValue: translationService
-        }
-      ]
+          useValue: translationService,
+        },
+      ],
     }).compileComponents();
   });
 
@@ -126,7 +126,7 @@ describe('I18NextPipe', () => {
     expect(fixture.nativeElement.querySelector('.translated')?.textContent.trim()).toBe('Hello');
 
     translationService.setTranslations({
-      greeting: 'Bonjour'
+      greeting: 'Bonjour',
     });
     translationService.emitChange();
     fixture.detectChanges();

@@ -37,7 +37,7 @@ The default policy is one attempt with no timeout. Policy values are validated b
 ```json
 {
   "id": "mint-after-save",
-  "function": "sails.services.mintservice.afterSave",
+  "function": "institution.afterSave",
   "options": { "returnType": "response" },
   "execution": {
     "timeoutMs": 30000,
@@ -88,7 +88,7 @@ Common use-cases:
 #### Linking a workspace to its parent
 
 On the workspace record type, check the caller's edit access in `hooks.onCreate.pre`.
-Configure `TriggerService.linkChildToParentRecord` in **`hooks.onCreate.post`**.
+Configure `workflow.linkChildToParentRecord` in **`hooks.onCreate.post`**.
 The child already has an OID during `pre`, even if storage later rejects the
 create. The link trigger rejects pre-save use before changing the parent.
 
@@ -98,13 +98,13 @@ create. The link trigger rejects pre-save use before changing the parent.
     "onCreate": {
       "pre": [
         {
-          "function": "TriggerService.requireRelatedRecordEditAccess",
+          "function": "workflow.requireRelatedRecordEditAccess",
           "options": { "parentRecordType": "rdmp" }
         }
       ],
       "post": [
         {
-          "function": "TriggerService.linkChildToParentRecord",
+          "function": "workflow.linkChildToParentRecord",
           "options": { "parentRecordType": "rdmp" }
         }
       ]
@@ -125,7 +125,7 @@ The child read and parent write are separate operations. A later reassignment
 or deletion can still leave an outdated link. Workflows that allow either
 operation should remove the old link as part of that operation.
 
-For `TriggerService.hydrateFromRelatedRecord`, set `requiredAccess` to `"edit"`
+For `workflow.hydrateFromRelatedRecord`, set `requiredAccess` to `"edit"`
 or `"view"`. Omitting it selects `"view"`. Any other value is a configuration error.
 
 #### Conditional field changes and guards
@@ -284,9 +284,9 @@ execution, logging, supervision, and audit integration itself.
   "onCreate": {
     "post": [
   {
-    "function": "sails.services.rdmpservice.queueTriggerCall",
+    "function": "record.queueTriggerCall",
     "options": {
-      "hookName": "sails.services.backgroundService.processTask",
+      "hookName": "institution.processTask",
       "hookOptions": {
         // Task-specific options
       }

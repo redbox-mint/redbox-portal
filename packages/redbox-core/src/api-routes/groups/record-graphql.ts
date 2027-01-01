@@ -1,5 +1,5 @@
-import { z } from '../zod-openapi';
-import { apiRoute } from '../route-factory';
+import { z } from '../zod-openapi.js';
+import { apiRoute } from '../route-factory.js';
 
 const result = z
   .object({

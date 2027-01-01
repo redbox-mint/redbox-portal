@@ -13,7 +13,6 @@ import { DataGridSource, GridRawResponse, GridRequestError, GridSourceUnavailabl
 import {
   GridCatalogue,
   GridListPage,
-  GridDefinition,
   GridPage,
   GridQuery,
   GridScope,

@@ -17,7 +17,7 @@ export abstract class Generator {
 
   protected writeFile(filePath: string, content: string): void {
     const relativePath = path.relative(this.root, filePath);
-    
+
     if (fs.existsSync(filePath)) {
       const existingContent = fs.readFileSync(filePath, 'utf-8');
       if (existingContent === content) {

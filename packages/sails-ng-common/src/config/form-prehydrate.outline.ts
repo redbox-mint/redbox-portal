@@ -1,4 +1,4 @@
-import { CheckboxTreeNode } from './component/checkbox-tree.outline';
+import { CheckboxTreeNode } from './component/checkbox-tree.outline.js';
 
 export const FormPrehydrateRootKey = '__root__' as const;
 

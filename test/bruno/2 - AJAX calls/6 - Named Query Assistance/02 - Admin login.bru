@@ -35,13 +35,6 @@ tests {
   test("Authenticates the brand Admin", () => {
     expect(res.getStatus()).to.equal(200);
     expect(res.getBody().user.username).to.equal("admin");
-    const cookies = res.headers["set-cookie"] || [];
-    const stored = (bru.getVar("queryEditorCookie") || "").split(/;\s*/).filter(Boolean);
-    const merged = new Map(stored.map(value => [value.slice(0, value.indexOf("=")), value]));
-    for (const raw of (Array.isArray(cookies) ? cookies : [cookies])) {
-      const value = raw.split(";")[0];
-      merged.set(value.slice(0, value.indexOf("=")), value);
-    }
-    bru.setVar("queryEditorCookie", Array.from(merged.values()).join("; "));
+    require("./bruno-helpers.js").saveCookies({ bru, res, bruCookieVar: "queryEditorCookie" });
   });
 }

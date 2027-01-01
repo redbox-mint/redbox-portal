@@ -9,9 +9,9 @@ import {
   GraphQLString,
   type GraphQLOutputType,
 } from 'graphql';
-import type { ContractScalarType, RecordContract } from '../record-contract/types';
-import type { ReadShape } from '../record-catalogue/read-shape';
-export { fromTree, type ReadShape } from '../record-catalogue/read-shape';
+import type { ContractScalarType, RecordContract } from '../record-contract/types.js';
+import type { ReadShape } from '../record-catalogue/read-shape.js';
+export { fromTree, type ReadShape } from '../record-catalogue/read-shape.js';
 
 export function hash(value: string): string {
   return createHash('sha256').update(value, 'utf16le').digest('hex');
@@ -98,12 +98,7 @@ function assertListBound(value: readonly unknown[]): void {
     throw new GraphQLError('Stored list exceeds the item bound.', { extensions: { code: 'QUERY_LIMIT' } });
 }
 
-function matchingShapes(
-  shapes: readonly ReadShape[],
-  value: unknown,
-  budget: WorkBudget,
-  depth: number
-): ReadShape[] {
+function matchingShapes(shapes: readonly ReadShape[], value: unknown, budget: WorkBudget, depth: number): ReadShape[] {
   assertJsonDepth(depth);
   return shapes.flatMap(shape => {
     budget.consumeUnits(1);
@@ -120,9 +115,10 @@ function matchingShapes(
           const descriptor = Object.getOwnPropertyDescriptor(value, key);
           if (!descriptor?.enumerable) continue;
           if (!('value' in descriptor)) return [];
-          const matches = descriptor.value === null
-            ? child.nullable
-            : matchingShapes([child], descriptor.value, budget, depth + 1).length > 0;
+          const matches =
+            descriptor.value === null
+              ? child.nullable
+              : matchingShapes([child], descriptor.value, budget, depth + 1).length > 0;
           if (!matches) return [];
         }
         return [shape];
@@ -132,8 +128,7 @@ function matchingShapes(
         // Keep the same alternative for all items in this array.
         return value.every(
           item =>
-            (item === null && shape.nullableItems) ||
-            matchingShapes([shape.items], item, budget, depth + 1).length > 0
+            (item === null && shape.nullableItems) || matchingShapes([shape.items], item, budget, depth + 1).length > 0
         )
           ? [shape]
           : [];

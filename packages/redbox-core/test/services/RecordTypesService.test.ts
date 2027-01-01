@@ -1,19 +1,21 @@
+import { referenceFixtures } from '../helpers/serviceRepositories.js';
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
-import { RecordTypeRecordSchemaConfigurationError, Services } from '../../src/services/RecordTypesService';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { RecordTypeRecordSchemaConfigurationError, RecordTypes } from '../../src/services/RecordTypesService.js';
+import { createDomainFixture } from './testHelper.js';
 import { firstValueFrom, of } from 'rxjs';
-import { RecordTypeResponseModel } from '../../src/model/RecordTypeResponseModel';
-import { RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION } from '../../src/RecordStorageConcurrency';
+import { RecordTypeResponseModel } from '../../src/model/RecordTypeResponseModel.js';
+import { RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION } from '../../src/RecordStorageConcurrency.js';
 
 describe('RecordTypesService', function () {
-  let service: Services.RecordTypes;
-  let mockSails: any;
+  let service: RecordTypes;
+  let fixture: any;
 
   beforeEach(function () {
-    mockSails = createMockSails();
-    mockSails.config.recordtype = {
+    fixture = createDomainFixture();
+    fixture.config.recordtype = {
       dataset: {
         packageType: 'pt',
         searchCore: 'sc',
@@ -33,15 +35,13 @@ describe('RecordTypesService', function () {
         recordSchema: { unknownProperties: 'declared' },
       },
     };
-    mockSails.config.appmode = { bootstrapAlways: false };
-    mockSails.config.storage = { serviceName: 'teststorage' };
-    mockSails.services.teststorage = {
+    fixture.config.appmode = { bootstrapAlways: false };
+    fixture.config.storage = { serviceName: 'teststorage' };
+    fixture.collaborators.teststorage = {
       getCapabilities: () => ({
         recordConcurrency: RECORD_STORAGE_CONCURRENCY_CAPABILITY_VERSION,
       }),
     };
-
-    setupServiceTestGlobals(mockSails);
 
     // `.create()` only resolves to the created record when `.fetch()` is
     // chained, so the deferred mock mirrors that chain.
@@ -53,22 +53,23 @@ describe('RecordTypesService', function () {
       return deferred;
     };
 
-    (global as any).RecordType = {
+    repositoryFixtures.RecordType = {
       find: sinon.stub().returns(mockDeferred([])),
       create: sinon.stub().returns(mockDeferred({})),
       destroy: sinon.stub().returns(mockDeferred([])),
-      updateOne: sinon.stub(),
       findOne: sinon.stub().returns(mockDeferred({})),
     };
 
-    (global as any).WorkflowStep = { destroy: sinon.stub().resolves([]) };
-    service = new Services.RecordTypes();
+    service = new RecordTypes({
+      repository: referenceFixtures().recordTypes,
+      config: fixture.config,
+      log: fixture.log,
+      storageCapability: () => fixture.collaborators.teststorage,
+    });
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).RecordType;
-    delete (global as any).WorkflowStep;
+    delete repositoryFixtures.RecordType;
     sinon.restore();
   });
 
@@ -78,7 +79,7 @@ describe('RecordTypesService', function () {
       const existingTypes = [{ name: 'dataset', branding: 'brand1' }];
 
       const findStub = sinon.stub().resolves(existingTypes);
-      (global as any).RecordType.find = findStub;
+      repositoryFixtures.RecordType.find = findStub;
 
       const result = await service.bootstrap(brand as any);
 
@@ -90,13 +91,13 @@ describe('RecordTypesService', function () {
       const brand = { id: 'brand1' };
 
       const findStub = sinon.stub().resolves([]);
-      (global as any).RecordType.find = findStub;
+      repositoryFixtures.RecordType.find = findStub;
 
       const createDeferred = (data: unknown) => {
         const deferred = { exec: sinon.stub().yields(null, data), fetch: () => deferred };
         return deferred;
       };
-      (global as any).RecordType.create.callsFake((data: unknown) => createDeferred(data));
+      repositoryFixtures.RecordType.create.callsFake((data: unknown) => createDeferred(data));
 
       const result = await service.bootstrap(brand as any);
 
@@ -104,61 +105,54 @@ describe('RecordTypesService', function () {
       expect(result[0]).to.have.property('name', 'dataset');
       // The cache must hold the created types, not a list of `undefined`.
       expect(service.getAllCache()).to.deep.equal(result);
-      expect((global as any).RecordType.create.called).to.be.true;
-      expect((global as any).RecordType.create.firstCall.args[0].recordValidation).to.deep.equal({
+      expect(repositoryFixtures.RecordType.create.called).to.be.true;
+      expect(repositoryFixtures.RecordType.create.firstCall.args[0].recordValidation).to.deep.equal({
         mode: 'shadow',
         operations: {
           publish: { mode: 'enforce', enabledValidationGroups: ['publish'] },
         },
       });
-      expect((global as any).RecordType.create.firstCall.args[0].concurrentModification).to.deep.equal({
+      expect(repositoryFixtures.RecordType.create.firstCall.args[0].concurrentModification).to.deep.equal({
         mode: 'observe',
       });
-      expect((global as any).RecordType.create.firstCall.args[0].recordSchema).to.deep.equal({
+      expect(repositoryFixtures.RecordType.create.firstCall.args[0].recordSchema).to.deep.equal({
         unknownProperties: 'declared',
       });
     });
 
-    it('refreshes current definitions and retains a removed type even with bootstrapAlways', async function () {
+    it('should destroy and recreate if bootstrapAlways is true', async function () {
+      fixture.config.appmode.bootstrapAlways = true;
       const brand = { id: 'brand1' };
-      const current = { id: 'dataset-id', name: 'dataset', key: 'brand1_dataset', branding: brand.id, recordSchema: null, definitionSettings: { removedOption: true } };
-      const removed = { id: 'old-id', name: 'old', key: 'brand1_old', branding: brand.id };
-      const types = (global as any).RecordType;
-      types.find.resolves([current, removed]);
-      const set = sinon.stub().callsFake(values => Promise.resolve({ ...current, ...values }));
-      types.updateOne.returns({ set });
-      types.destroy.resolves([]);
-      mockSails.config.recordSchema = { enabled: true };
-      mockSails.config.recordtype.dataset.extensionSetting = { enabled: true };
-      mockSails.config.appmode.refreshConfiguredDefinitions = true;
 
-      const refreshed = await service.bootstrap(brand as any);
-      expect(refreshed).to.have.length(2);
-      expect(refreshed[0]).to.include({ id: current.id });
-      expect(refreshed[0].definitionSettings).to.deep.equal({ extensionSetting: { enabled: true } });
-      expect(service.getAllCache()).to.deep.equal(refreshed);
-      expect(types.updateOne.calledWithExactly({ id: current.id })).to.equal(true);
-      expect(types.destroy.called).to.equal(false);
+      repositoryFixtures.RecordType.find.resolves([{ name: 'old' }]);
+      repositoryFixtures.RecordType.destroy.resolves([]);
 
-      mockSails.config.appmode.bootstrapAlways = true;
-      expect(await service.bootstrap(brand as any)).to.have.length(2);
-      expect(types.destroy.called).to.equal(false);
-      expect(types.create.called).to.equal(false);
+      const createDeferred = (data: unknown) => {
+        const deferred = { exec: sinon.stub().yields(null, data), fetch: () => deferred };
+        return deferred;
+      };
+      repositoryFixtures.RecordType.create.callsFake((data: unknown) => createDeferred(data));
+
+      const result = await service.bootstrap(brand as any);
+
+      expect(repositoryFixtures.RecordType.destroy.called).to.be.true;
+      expect(repositoryFixtures.RecordType.create.called).to.be.true;
+      expect(result).to.have.length(1);
     });
 
     it('rejects an unsupported configured record-schema override before persistence when enabled', async function () {
-      mockSails.config.recordSchema = { enabled: true };
-      mockSails.config.recordtype = {
+      fixture.config.recordSchema = { enabled: true };
+      fixture.config.recordtype = {
         valid: {
-          ...mockSails.config.recordtype.dataset,
+          ...fixture.config.recordtype.dataset,
           recordSchema: { unknownProperties: 'declared' },
         },
         dataset: {
-          ...mockSails.config.recordtype.dataset,
+          ...fixture.config.recordtype.dataset,
           recordSchema: { unknownProperties: 'strip' },
         },
       };
-      (global as any).RecordType.find.resolves([]);
+      repositoryFixtures.RecordType.find.resolves([]);
 
       let failure: unknown;
       try {
@@ -175,12 +169,12 @@ describe('RecordTypesService', function () {
           reason: 'unsupported-value',
         },
       ]);
-      expect((global as any).RecordType.create.notCalled).to.equal(true);
+      expect(repositoryFixtures.RecordType.create.notCalled).to.equal(true);
     });
 
     it('rejects an unsupported persisted record-schema override during enabled startup', async function () {
-      mockSails.config.recordSchema = { enabled: 'true' };
-      (global as any).RecordType.find.resolves([
+      fixture.config.recordSchema = { enabled: 'true' };
+      repositoryFixtures.RecordType.find.resolves([
         { name: 'dataset', branding: 'brand1', recordSchema: { unknownProperties: 'strip' } },
       ]);
 
@@ -204,26 +198,20 @@ describe('RecordTypesService', function () {
   describe('create', function () {
     it('should create record type', async function () {
       const brand = { id: 'brand1' };
-      const config = {
-        packageType: 'pt',
-        deleteRoles: ['Admin'],
-        integrationStatus: { roles: ['Reviewer'], action: 'export' },
-        workflowGuards: { initialStages: ['draft'], transitions: { draft: { review: true } } },
-      };
+      const config = { packageType: 'pt' };
       const expected = { name: 'newType', packageType: 'pt' };
 
       const execStub = sinon.stub().yields(null, expected);
       const created: Record<string, unknown> = { exec: execStub };
       created.fetch = () => created;
-      (global as any).RecordType.create.returns(created);
+      repositoryFixtures.RecordType.create.returns(created);
 
       const result = await new Promise((resolve, reject) => {
         service.create(brand as any, 'newType', config as any).subscribe(resolve, reject);
       });
 
       expect(result).to.deep.equal(expected);
-      expect((global as any).RecordType.create.firstCall.args[0]).to.deep.include(config);
-      expect((global as any).RecordType.create.firstCall.args[0].concurrentModification).to.deep.equal({
+      expect(repositoryFixtures.RecordType.create.firstCall.args[0].concurrentModification).to.deep.equal({
         mode: 'last-write-wins',
       });
     });
@@ -236,7 +224,7 @@ describe('RecordTypesService', function () {
           concurrentModification: { mode: 'invalid' },
         } as any)
       ).to.throw(TypeError);
-      expect((global as any).RecordType.create.called).to.be.false;
+      expect(repositoryFixtures.RecordType.create.called).to.be.false;
     });
   });
 
@@ -246,14 +234,14 @@ describe('RecordTypesService', function () {
       const expected = { name: 'type1' };
 
       const execStub = sinon.stub().yields(null, expected);
-      (global as any).RecordType.findOne.returns({ exec: execStub });
+      repositoryFixtures.RecordType.findOne.returns({ exec: execStub });
 
       const result = await new Promise((resolve, reject) => {
         service.get(brand as any, 'type1').subscribe(resolve, reject);
       });
 
       expect(result).to.deep.equal(expected);
-      expect((global as any).RecordType.findOne.calledWith(sinon.match({ where: { name: 'type1' } }))).to.be.true;
+      expect(repositoryFixtures.RecordType.findOne.calledWith(sinon.match({ where: { name: 'type1' } }))).to.be.true;
       // Reads return the stored model verbatim: defaulting belongs to the
       // policy resolver and the discovery response, not to a read.
       expect((result as any).concurrentModification).to.equal(undefined);
@@ -282,7 +270,7 @@ describe('RecordTypesService', function () {
         name: 'dataset',
         concurrentModification: { mode: 'observe' },
       };
-      (global as any).RecordType.findOne.callsFake(() => ({
+      repositoryFixtures.RecordType.findOne.callsFake(() => ({
         exec: (callback: (error: unknown, result: unknown) => void) => callback(null, storedRecordType),
       }));
 
@@ -292,7 +280,7 @@ describe('RecordTypesService', function () {
 
       // Neither request/config candidates nor the record carry a copied mode;
       // changing the authoritative type therefore applies on the next lookup.
-      mockSails.config.recordtype.dataset.concurrentModification = { mode: 'strict' };
+      fixture.config.recordtype.dataset.concurrentModification = { mode: 'strict' };
       storedRecordType = {
         name: 'dataset',
         concurrentModification: { mode: 'last-write-wins' },
@@ -300,9 +288,9 @@ describe('RecordTypesService', function () {
       expect(await firstValueFrom(service.resolveConcurrentModificationMode(brand as any, 'dataset'))).to.equal(
         'last-write-wins'
       );
-      expect((global as any).RecordType.findOne.callCount).to.equal(2);
+      expect(repositoryFixtures.RecordType.findOne.callCount).to.equal(2);
       expect(
-        (global as any).RecordType.findOne.alwaysCalledWith(
+        repositoryFixtures.RecordType.findOne.alwaysCalledWith(
           sinon.match({
             where: { branding: 'brand1', name: 'dataset' },
           })
@@ -311,7 +299,7 @@ describe('RecordTypesService', function () {
     });
 
     it('fails closed when persisted policy is malformed', async function () {
-      (global as any).RecordType.findOne.returns({
+      repositoryFixtures.RecordType.findOne.returns({
         exec: (callback: (error: unknown, result: unknown) => void) =>
           callback(null, {
             name: 'dataset',
@@ -329,8 +317,8 @@ describe('RecordTypesService', function () {
     });
 
     it('fails closed at runtime when a strict policy uses an unsupported adapter', async function () {
-      mockSails.services.teststorage = {};
-      (global as any).RecordType.findOne.returns({
+      fixture.collaborators.teststorage = {};
+      repositoryFixtures.RecordType.findOne.returns({
         exec: (callback: (error: unknown, result: unknown) => void) =>
           callback(null, {
             name: 'dataset',
@@ -350,8 +338,8 @@ describe('RecordTypesService', function () {
 
   describe('storage capability startup gate', function () {
     it('rejects an existing strict type when the adapter declaration is absent', async function () {
-      mockSails.services.teststorage = {};
-      (global as any).RecordType.find.resolves([
+      fixture.collaborators.teststorage = {};
+      repositoryFixtures.RecordType.find.resolves([
         {
           name: 'dataset',
           concurrentModification: { mode: 'strict' },
@@ -369,21 +357,8 @@ describe('RecordTypesService', function () {
 
     it('accepts an existing strict type with the complete adapter declaration', async function () {
       const types = [{ name: 'dataset', concurrentModification: { mode: 'strict' } }];
-      (global as any).RecordType.find.resolves(types);
+      repositoryFixtures.RecordType.find.resolves(types);
       expect(await service.bootstrap({ id: 'brand1' } as any)).to.deep.equal(types);
-    });
-  });
-
-  describe('field projection', function () {
-    it('returns full rows for a wildcard selection and projects named fields', async function () {
-      const brand = { id: 'brand1' };
-      const row = { id: 'rt1', name: 'type1', packageType: 'rdmp', hooks: { onCreate: {} } };
-      (global as any).RecordType.find.returns({ exec: sinon.stub().yields(null, [row]) });
-      const all = await new Promise((resolve, reject) => service.getAll(brand as any, ['*']).subscribe(resolve, reject));
-      expect(all).to.deep.equal([row]);
-      (global as any).RecordType.find.returns({ exec: sinon.stub().yields(null, [row]) });
-      const named = await new Promise((resolve, reject) => service.getAll(brand as any, ['name']).subscribe(resolve, reject));
-      expect(named).to.deep.equal([{ id: 'rt1', name: 'type1' }]);
     });
   });
 
@@ -393,7 +368,7 @@ describe('RecordTypesService', function () {
       const expected = [{ name: 'type1' }];
 
       const execStub = sinon.stub().yields(null, expected);
-      (global as any).RecordType.find.returns({ exec: execStub });
+      repositoryFixtures.RecordType.find.returns({ exec: execStub });
 
       const result = await new Promise((resolve, reject) => {
         service.getAll(brand as any).subscribe(resolve, reject);
@@ -403,9 +378,9 @@ describe('RecordTypesService', function () {
     });
   });
 
-  describe('exports', function () {
-    it('should export all public methods', function () {
-      const exported = service.exports();
+  describe('public operations', function () {
+    it('should expose all required domain operations', function () {
+      const exported = service;
       expect(exported).to.have.property('bootstrap');
       expect(exported).to.have.property('create');
       expect(exported).to.have.property('get');

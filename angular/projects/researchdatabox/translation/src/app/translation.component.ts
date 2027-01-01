@@ -1,5 +1,19 @@
-import { Component, CSP_NONCE, inject, signal, HostListener, OnDestroy, OnInit, ChangeDetectionStrategy } from '@angular/core';
-import { AdminPagerComponent, AdminDiscardDialogComponent, AdminCountPipe, AdminModalDirective } from '@researchdatabox/portal-ng-common';
+import {
+  Component,
+  CSP_NONCE,
+  inject,
+  signal,
+  HostListener,
+  OnDestroy,
+  OnInit,
+  ChangeDetectionStrategy,
+} from '@angular/core';
+import {
+  AdminPagerComponent,
+  AdminDiscardDialogComponent,
+  AdminCountPipe,
+  AdminModalDirective,
+} from '@researchdatabox/portal-ng-common';
 
 import { A11yModule } from '@angular/cdk/a11y';
 import { CommonModule } from '@angular/common';
@@ -12,10 +26,20 @@ import TableRow from '@tiptap/extension-table-row';
 import Link from '@tiptap/extension-link';
 import { TiptapEditorDirective } from 'ngx-tiptap';
 import { DomSanitizer } from '@angular/platform-browser';
-import { ConfigService, I18NextPipe, TranslationService as PortalTranslationService } from '@researchdatabox/portal-ng-common';
+import {
+  ConfigService,
+  I18NextPipe,
+  TranslationService as PortalTranslationService,
+} from '@researchdatabox/portal-ng-common';
 import { getTranslationHtmlClasses } from '@researchdatabox/sails-ng-common';
-import { restoreTranslationTableSections, sanitizeTranslationEditorHtml, translationPresentationExtensions, translationTableView,
-  TranslationTableHeader, TranslationTableCell } from './translation-html';
+import {
+  restoreTranslationTableSections,
+  sanitizeTranslationEditorHtml,
+  translationPresentationExtensions,
+  translationTableView,
+  TranslationTableHeader,
+  TranslationTableCell,
+} from './translation-html';
 
 type TranslationContentFormat = 'plain' | 'html';
 
@@ -37,9 +61,20 @@ type TranslationEditorMode = 'rich' | 'text' | 'html';
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'app-root',
   standalone: true,
-  imports: [AdminPagerComponent, AdminDiscardDialogComponent, AdminCountPipe, AdminModalDirective, CommonModule, FormsModule, HttpClientModule, A11yModule, I18NextPipe, TiptapEditorDirective],
+  imports: [
+    AdminPagerComponent,
+    AdminDiscardDialogComponent,
+    AdminCountPipe,
+    AdminModalDirective,
+    CommonModule,
+    FormsModule,
+    HttpClientModule,
+    A11yModule,
+    I18NextPipe,
+    TiptapEditorDirective,
+  ],
   templateUrl: './translation.component.html',
-  styleUrls: ['./translation.component.scss']
+  styleUrls: ['./translation.component.scss'],
 })
 export class AppComponent implements OnInit, OnDestroy {
   private svc = inject(PortalTranslationService);
@@ -58,7 +93,12 @@ export class AppComponent implements OnInit, OnDestroy {
   private editedAvailability = new Set<string>();
 
   // Read errors are advisory only. Retries use the current context and never write data.
-  private async read(kind: ReadKind, relevant: () => boolean, load: () => Promise<() => boolean | void>, warning: string) {
+  private async read(
+    kind: ReadKind,
+    relevant: () => boolean,
+    load: () => Promise<() => boolean | void>,
+    warning: string
+  ) {
     const request = ++this.readRequests[kind];
     this.readPending.update(state => ({ ...state, [kind]: true }));
     const current = () => !this.destroyed && request === this.readRequests[kind] && relevant();
@@ -95,14 +135,33 @@ export class AppComponent implements OnInit, OnDestroy {
 
   @HostListener('window:beforeunload', ['$event'])
   beforeUnload(event: BeforeUnloadEvent): void {
-    if (this.availabilityDirty() && !this.allowLeave) { event.preventDefault(); event.returnValue = ''; }
+    if (this.availabilityDirty() && !this.allowLeave) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
   }
 
   @HostListener('document:click', ['$event'])
   confirmNavigation(event: MouseEvent): void {
-    if (!this.availabilityDirty() || this.allowLeave || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (
+      !this.availabilityDirty() ||
+      this.allowLeave ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
     const anchor = (event.target as Element)?.closest?.('a[href]') as HTMLAnchorElement | null;
-    if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download') || anchor.getAttribute('href')?.startsWith('#')) return;
+    if (
+      !anchor ||
+      anchor.target === '_blank' ||
+      anchor.hasAttribute('download') ||
+      anchor.getAttribute('href')?.startsWith('#')
+    )
+      return;
     event.preventDefault();
     this.pendingLeave = anchor.href;
   }
@@ -139,21 +198,31 @@ export class AppComponent implements OnInit, OnDestroy {
   pageSize = 50;
   pageEntries = signal<TranslationEntry[]>([]);
 
-  get totalPages(): number { return Math.max(1, Math.ceil(this.viewEntries().length / this.pageSize)); }
-  get rangeStart(): number { return this.viewEntries().length ? (this.page - 1) * this.pageSize + 1 : 0; }
-  get rangeEnd(): number { return Math.min(this.page * this.pageSize, this.viewEntries().length); }
+  get totalPages(): number {
+    return Math.max(1, Math.ceil(this.viewEntries().length / this.pageSize));
+  }
+  get rangeStart(): number {
+    return this.viewEntries().length ? (this.page - 1) * this.pageSize + 1 : 0;
+  }
+  get rangeEnd(): number {
+    return Math.min(this.page * this.pageSize, this.viewEntries().length);
+  }
 
   setPage(page: number) {
     this.page = Math.max(1, Math.min(page, this.totalPages));
     this.pageEntries.set(this.viewEntries().slice((this.page - 1) * this.pageSize, this.page * this.pageSize));
   }
 
-  onPageSizeChange() { this.setPage(1); }
+  onPageSizeChange() {
+    this.setPage(1);
+  }
   keySegments(key: string): string[] {
     return key.split(/(?<=[.-])/);
   }
 
-  trackByKey(_index: number, entry: TranslationEntry): string { return entry.key; }
+  trackByKey(_index: number, entry: TranslationEntry): string {
+    return entry.key;
+  }
 
   // Modal state for editing entries
   modalOpen = signal(false);
@@ -216,8 +285,12 @@ export class AppComponent implements OnInit, OnDestroy {
       if (!this.readWarnings().languages) await this.loadAvailableLanguagesFromBundles();
     } catch (error) {
       console.error('Failed to initialise translation reads', error);
-      if (!this.destroyed) this.readWarnings.update(state => ({ ...state,
-        languages: 'Languages could not be loaded. The list may be incomplete; retry to load the current configuration.' }));
+      if (!this.destroyed)
+        this.readWarnings.update(state => ({
+          ...state,
+          languages:
+            'Languages could not be loaded. The list may be incomplete; retry to load the current configuration.',
+        }));
     } finally {
       // Keep recovery controls available if bootstrap itself failed.
       this.translationsReady.set(true);
@@ -231,10 +304,15 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   private async loadLanguages() {
-    await this.read('languages', () => true, async () => {
-      const list = await this.svc.listLanguages(true);
-      return () => this.languages.set(Array.isArray(list) ? list : []);
-    }, 'Languages could not be loaded. The list may be incomplete; an empty list does not confirm that no languages exist.');
+    await this.read(
+      'languages',
+      () => true,
+      async () => {
+        const list = await this.svc.listLanguages(true);
+        return () => this.languages.set(Array.isArray(list) ? list : []);
+      },
+      'Languages could not be loaded. The list may be incomplete; an empty list does not confirm that no languages exist.'
+    );
     if (!this.destroyed && !this.selectedLang && this.languages().length > 0) {
       this.selectedLang = this.languages()[0].code;
       await this.onLangChange();
@@ -244,32 +322,45 @@ export class AppComponent implements OnInit, OnDestroy {
   async loadAvailableLanguagesFromBundles() {
     const namespace = this.namespace;
     const codes = this.languages().map(lang => lang.code);
-    await this.read('bundles', () => namespace === this.namespace &&
-      JSON.stringify(codes) === JSON.stringify(this.languages().map(lang => lang.code)), async () => {
-      const enabled: string[] = [];
-      const failed: string[] = [];
-      for (const code of codes) {
-        try {
-          const bundle = await this.svc.getBundle(code, namespace);
-          if (bundle && bundle.enabled !== false) enabled.push(code);
-        } catch (error) {
-          console.warn(`Could not load bundle for ${code}`, error);
-          failed.push(code);
-          // Preserve the safe default, or the previously loaded setting.
-          if (this.availableLanguages().includes(code) || !this.bundleContexts.has(JSON.stringify([namespace, code]))) enabled.push(code);
+    await this.read(
+      'bundles',
+      () =>
+        namespace === this.namespace &&
+        JSON.stringify(codes) === JSON.stringify(this.languages().map(lang => lang.code)),
+      async () => {
+        const enabled: string[] = [];
+        const failed: string[] = [];
+        for (const code of codes) {
+          try {
+            const bundle = await this.svc.getBundle(code, namespace);
+            if (bundle && bundle.enabled !== false) enabled.push(code);
+          } catch (error) {
+            console.warn(`Could not load bundle for ${code}`, error);
+            failed.push(code);
+            // Preserve the safe default, or the previously loaded setting.
+            if (this.availableLanguages().includes(code) || !this.bundleContexts.has(JSON.stringify([namespace, code])))
+              enabled.push(code);
+          }
         }
-      }
-      return () => {
-        // A failed retry must not turn an unsaved switch choice into the discard baseline.
-        this.savedAvailableLanguages = codes.filter(code => failed.includes(code)
-          ? this.savedAvailableLanguages.includes(code) || !this.bundleContexts.has(JSON.stringify([namespace, code]))
-          : enabled.includes(code));
-        this.availableLanguages.set(codes.filter(code => this.editedAvailability.has(code)
-          ? this.availableLanguages().includes(code) : enabled.includes(code)));
-        for (const code of codes) this.bundleContexts.add(JSON.stringify([namespace, code]));
-        return failed.length === 0;
-      };
-    }, 'Language availability could not be fully loaded. Previous settings or enabled defaults are shown and may be inaccurate.');
+        return () => {
+          // A failed retry must not turn an unsaved switch choice into the discard baseline.
+          this.savedAvailableLanguages = codes.filter(code =>
+            failed.includes(code)
+              ? this.savedAvailableLanguages.includes(code) ||
+                !this.bundleContexts.has(JSON.stringify([namespace, code]))
+              : enabled.includes(code)
+          );
+          this.availableLanguages.set(
+            codes.filter(code =>
+              this.editedAvailability.has(code) ? this.availableLanguages().includes(code) : enabled.includes(code)
+            )
+          );
+          for (const code of codes) this.bundleContexts.add(JSON.stringify([namespace, code]));
+          return failed.length === 0;
+        };
+      },
+      'Language availability could not be fully loaded. Previous settings or enabled defaults are shown and may be inaccurate.'
+    );
   }
   private bundleContexts = new Set<string>();
 
@@ -289,13 +380,18 @@ export class AppComponent implements OnInit, OnDestroy {
       this.refreshDerived();
       this.readWarnings.update(state => ({ ...state, entries: undefined }));
     }
-    await this.read('entries', () => lang === this.selectedLang && namespace === this.namespace, async () => {
-      const data = lang ? await this.svc.listEntries(lang, namespace) : [];
-      return () => {
-        this.entries.set(Array.isArray(data) ? data : []);
-        this.refreshDerived();
-      };
-    }, 'Translation entries could not be loaded. The list may be incomplete; an empty list does not confirm that no entries exist.');
+    await this.read(
+      'entries',
+      () => lang === this.selectedLang && namespace === this.namespace,
+      async () => {
+        const data = lang ? await this.svc.listEntries(lang, namespace) : [];
+        return () => {
+          this.entries.set(Array.isArray(data) ? data : []);
+          this.refreshDerived();
+        };
+      },
+      'Translation entries could not be loaded. The list may be incomplete; an empty list does not confirm that no entries exist.'
+    );
   }
 
   setSort(col: 'key' | 'value' | 'category') {
@@ -347,7 +443,8 @@ export class AppComponent implements OnInit, OnDestroy {
       } else if (this.sortBy === 'value') {
         av = String(a.value ?? '');
         bv = String(b.value ?? '');
-      } else { // category
+      } else {
+        // category
         av = String(a.category ?? '');
         bv = String(b.category ?? '');
       }
@@ -369,7 +466,9 @@ export class AppComponent implements OnInit, OnDestroy {
   private importNamespace = '';
   private importRead = 0;
 
-  get exportUrl(): string { return this.svc.translationExportUrl(this.selectedLang, this.namespace); }
+  get exportUrl(): string {
+    return this.svc.translationExportUrl(this.selectedLang, this.namespace);
+  }
 
   openImport() {
     if (!this.selectedLang) return;
@@ -403,13 +502,19 @@ export class AppComponent implements OnInit, OnDestroy {
     this.importJson = '';
     this.importFileName = file?.name || '';
     if (!file) return;
-    if (file.size > 2 * 1024 * 1024) { this.importError.set('admin-tx-import-size-error'); return; }
+    if (file.size > 2 * 1024 * 1024) {
+      this.importError.set('admin-tx-import-size-error');
+      return;
+    }
     this.importBusy.set(true);
     try {
       const json = await file.text();
       if (request === this.importRead && this.importModalOpen()) this.importJson = json;
-    } catch (_error) { this.importError.set('admin-tx-import-file-error'); }
-    finally { this.importBusy.set(false); }
+    } catch (_error) {
+      this.importError.set('admin-tx-import-file-error');
+    } finally {
+      this.importBusy.set(false);
+    }
   }
 
   async previewImport() {
@@ -419,9 +524,19 @@ export class AppComponent implements OnInit, OnDestroy {
     this.importPreview.set(null);
     this.importResult.set(null);
     try {
-      this.importPreview.set(await this.svc.previewTranslationImport(this.importLanguage, this.importNamespace, this.importJson, this.keepUnknown));
-    } catch (_error) { this.importError.set('admin-tx-import-preview-error'); }
-    finally { this.importBusy.set(false); }
+      this.importPreview.set(
+        await this.svc.previewTranslationImport(
+          this.importLanguage,
+          this.importNamespace,
+          this.importJson,
+          this.keepUnknown
+        )
+      );
+    } catch (_error) {
+      this.importError.set('admin-tx-import-preview-error');
+    } finally {
+      this.importBusy.set(false);
+    }
   }
 
   async applyImport() {
@@ -430,14 +545,26 @@ export class AppComponent implements OnInit, OnDestroy {
     this.importBusy.set(true);
     this.importError.set('');
     try {
-      this.importResult.set(await this.svc.applyTranslationImport(this.importLanguage, this.importNamespace, this.importJson, this.keepUnknown, preview.previewToken));
+      this.importResult.set(
+        await this.svc.applyTranslationImport(
+          this.importLanguage,
+          this.importNamespace,
+          this.importJson,
+          this.keepUnknown,
+          preview.previewToken
+        )
+      );
       this.importPreview.set(null);
       await this.loadEntries();
       await this.loadLanguages();
     } catch (error) {
       this.importPreview.set(null);
-      this.importError.set((error as { status?: number }).status === 409 ? 'admin-tx-import-stale' : 'admin-tx-import-apply-error');
-    } finally { this.importBusy.set(false); }
+      this.importError.set(
+        (error as { status?: number }).status === 409 ? 'admin-tx-import-stale' : 'admin-tx-import-apply-error'
+      );
+    } finally {
+      this.importBusy.set(false);
+    }
   }
 
   setShow(show: 'all' | 'missing' | 'override') {
@@ -455,8 +582,11 @@ export class AppComponent implements OnInit, OnDestroy {
       await this.loadEntries();
       await this.loadLanguages();
       this.saveSuccess.set(true);
-    } catch (_error) { this.saveError.set(true); }
-    finally { this.saving.set(false); }
+    } catch (_error) {
+      this.saveError.set(true);
+    } finally {
+      this.saving.set(false);
+    }
   }
 
   onCategoryChange() {
@@ -529,14 +659,30 @@ export class AppComponent implements OnInit, OnDestroy {
     this.editValue = value;
   }
 
-  toggleBold() { this.richTextEditor?.chain().focus().toggleBold().run(); }
-  toggleItalic() { this.richTextEditor?.chain().focus().toggleItalic().run(); }
-  toggleHeading() { this.richTextEditor?.chain().focus().toggleHeading({ level: 2 }).run(); }
-  toggleBulletList() { this.richTextEditor?.chain().focus().toggleBulletList().run(); }
-  toggleOrderedList() { this.richTextEditor?.chain().focus().toggleOrderedList().run(); }
-  insertTable() { this.richTextEditor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); }
-  undoRichText() { this.richTextEditor?.chain().focus().undo().run(); }
-  redoRichText() { this.richTextEditor?.chain().focus().redo().run(); }
+  toggleBold() {
+    this.richTextEditor?.chain().focus().toggleBold().run();
+  }
+  toggleItalic() {
+    this.richTextEditor?.chain().focus().toggleItalic().run();
+  }
+  toggleHeading() {
+    this.richTextEditor?.chain().focus().toggleHeading({ level: 2 }).run();
+  }
+  toggleBulletList() {
+    this.richTextEditor?.chain().focus().toggleBulletList().run();
+  }
+  toggleOrderedList() {
+    this.richTextEditor?.chain().focus().toggleOrderedList().run();
+  }
+  insertTable() {
+    this.richTextEditor?.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+  }
+  undoRichText() {
+    this.richTextEditor?.chain().focus().undo().run();
+  }
+  redoRichText() {
+    this.richTextEditor?.chain().focus().redo().run();
+  }
 
   toggleLink() {
     if (!this.richTextEditor) return;
@@ -564,11 +710,19 @@ export class AppComponent implements OnInit, OnDestroy {
       this.saveError.set(false);
       const value = this.getEditorValueForSave();
       const contentFormat = this.editContentFormat;
-      const saved: unknown = await this.svc.setEntry(this.selectedLang, this.namespace, this.editKey, { value, contentFormat });
+      const saved: unknown = await this.svc.setEntry(this.selectedLang, this.namespace, this.editKey, {
+        value,
+        contentFormat,
+      });
       const savedValue = saved && typeof saved === 'object' && 'value' in saved ? saved.value : value;
       // Update local state
-      const provenance = saved && typeof saved === 'object' && 'provenance' in saved ? (saved as TranslationEntry).provenance : undefined;
-      const updated = this.entries().map(e => e.key === this.editKey ? { ...e, value: savedValue, contentFormat, ...(provenance ? { provenance } : {}) } : e);
+      const provenance =
+        saved && typeof saved === 'object' && 'provenance' in saved
+          ? (saved as TranslationEntry).provenance
+          : undefined;
+      const updated = this.entries().map(e =>
+        e.key === this.editKey ? { ...e, value: savedValue, contentFormat, ...(provenance ? { provenance } : {}) } : e
+      );
       this.entries.set(updated);
       this.refreshDerived();
       await this.loadLanguages();
@@ -589,7 +743,10 @@ export class AppComponent implements OnInit, OnDestroy {
 
   closeModal(discard = false) {
     if (this.saving()) return;
-    if (this.editDirty && !discard) { this.confirmDiscard = true; return; }
+    if (this.editDirty && !discard) {
+      this.confirmDiscard = true;
+      return;
+    }
     this.confirmDiscard = false;
     this.modalOpen.set(false);
     this.destroyRichTextEditor();
@@ -653,7 +810,6 @@ export class AppComponent implements OnInit, OnDestroy {
         this.languageCreateSuccess.set(false);
         this.closeLanguageModal();
       }, 3000);
-
     } catch (e) {
       console.error('Failed to create language', e);
       this.creatingLanguage.set(false);
@@ -692,12 +848,18 @@ export class AppComponent implements OnInit, OnDestroy {
     const lang = this.displayNameLanguage;
     const namespace = this.namespace;
     const value = this.editDisplayName;
-    await this.read('displayName', () => this.displayNameModalOpen() && lang === this.displayNameLanguage && namespace === this.namespace, async () => {
-      const bundle = await this.svc.getBundle(lang, namespace);
-      return () => {
-        if (!this.displayNameEdited && this.editDisplayName === value && bundle?.displayName) this.editDisplayName = bundle.displayName;
-      };
-    }, 'The current display name could not be loaded. The language code or your existing text is shown.');
+    await this.read(
+      'displayName',
+      () => this.displayNameModalOpen() && lang === this.displayNameLanguage && namespace === this.namespace,
+      async () => {
+        const bundle = await this.svc.getBundle(lang, namespace);
+        return () => {
+          if (!this.displayNameEdited && this.editDisplayName === value && bundle?.displayName)
+            this.editDisplayName = bundle.displayName;
+        };
+      },
+      'The current display name could not be loaded. The language code or your existing text is shown.'
+    );
   }
 
   async updateDisplayName() {
@@ -712,8 +874,13 @@ export class AppComponent implements OnInit, OnDestroy {
 
       // Update the display name
       await this.svc.updateLanguageDisplayName(this.displayNameLanguage, this.namespace, this.editDisplayName.trim());
-      this.languages.update(languages => languages.map(language => language.code === this.displayNameLanguage
-        ? { ...language, displayName: this.editDisplayName.trim() } : language));
+      this.languages.update(languages =>
+        languages.map(language =>
+          language.code === this.displayNameLanguage
+            ? { ...language, displayName: this.editDisplayName.trim() }
+            : language
+        )
+      );
 
       this.updatingDisplayName.set(false);
       this.displayNameUpdateSuccess.set(true);
@@ -723,7 +890,6 @@ export class AppComponent implements OnInit, OnDestroy {
         this.displayNameUpdateSuccess.set(false);
         this.closeDisplayNameModal();
       }, 3000);
-
     } catch (e) {
       console.error('Failed to update display name', e);
       this.updatingDisplayName.set(false);
@@ -780,7 +946,6 @@ export class AppComponent implements OnInit, OnDestroy {
       // Refresh the languages list and available languages to get updated data
       await this.loadLanguages();
       await this.loadAvailableLanguagesFromBundles();
-
     } catch (e) {
       console.error('Failed to save language settings', e);
       this.savingLanguages.set(false);
@@ -796,7 +961,7 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   // Get filtered languages for dropdown
-  getFilteredLanguages(): { code: string; displayName: string; }[] {
+  getFilteredLanguages(): { code: string; displayName: string }[] {
     return this.languages().filter(lang => this.isLanguageAvailable(lang.code));
   }
 
@@ -823,7 +988,14 @@ export class AppComponent implements OnInit, OnDestroy {
         extensions: this.buildRichTextExtensions(),
         content: content || '',
         editable: true,
-        editorProps: { attributes: { cdkFocusInitial: '', role: 'textbox', 'aria-multiline': 'true', 'aria-labelledby': 'tx-translation-value-label' } },
+        editorProps: {
+          attributes: {
+            cdkFocusInitial: '',
+            role: 'textbox',
+            'aria-multiline': 'true',
+            'aria-labelledby': 'tx-translation-value-label',
+          },
+        },
         onUpdate: ({ editor }) => this.onRichTextUpdateFromEditor(editor),
       });
       return editor;
@@ -856,7 +1028,9 @@ export class AppComponent implements OnInit, OnDestroy {
   private getEditorValueForSave() {
     this.syncValueFromCurrentEditor();
     if (this.editorMode === 'rich') {
-      return this.normalizeHtmlValue(this.richTextEditor ? this.exportEditorHtml(this.richTextEditor) : this.sanitizeHtml(this.editValue));
+      return this.normalizeHtmlValue(
+        this.richTextEditor ? this.exportEditorHtml(this.richTextEditor) : this.sanitizeHtml(this.editValue)
+      );
     }
     if (this.editorMode === 'html') {
       return this.sanitizeHtml(this.htmlSourceValue);
@@ -919,28 +1093,6 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   private escapeHtml(value: string) {
-    return value
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
+    return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
-
-  private unflatten(flatObj: any): any {
-    const result: any = {};
-    for (const flatKey of Object.keys(flatObj || {})) {
-      const parts = flatKey.split('.');
-      let cursor = result;
-      for (let i = 0; i < parts.length; i++) {
-        const p = parts[i];
-        if (i === parts.length - 1) {
-          cursor[p] = flatObj[flatKey];
-        } else {
-          if (cursor[p] == null || typeof cursor[p] !== 'object') cursor[p] = {};
-          cursor = cursor[p];
-        }
-      }
-    }
-    return result;
-  }
-
 }

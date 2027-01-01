@@ -13,10 +13,10 @@ import {
   RecordContractContributorRegistry,
   createCoreRecordContractContributors,
   type RecordContractPublicContext,
-} from '../../../src/record-contract';
-import { recordSchema } from '../../../src/config/recordSchema.config';
-import { reusableRelatedObjectsFormDefinitions } from '../../../src/config/reusableRelatedObjectsFormDefinitions.config';
-import { fromTree } from '../../../src/record-graphql/renderer';
+} from '../../../src/record-contract/index.js';
+import { recordSchema } from '../../../src/config/recordSchema.config.js';
+import { reusableRelatedObjectsFormDefinitions } from '../../../src/config/reusableRelatedObjectsFormDefinitions.config.js';
+import { fromTree } from '../../../src/record-graphql/renderer.js';
 
 const context: RecordContractPublicContext = {
   brand: 'default',

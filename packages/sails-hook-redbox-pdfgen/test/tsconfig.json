@@ -1,10 +1,21 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "noEmit": true,
-    "module": "CommonJS",
-    "moduleResolution": "Node",
-    "types": ["node", "mocha", "chai"]
+    "composite": false,
+    "rootDir": "..",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node", "mocha", "chai"],
+    "moduleDetection": "force",
+    "outDir": "../dist-test",
+    "tsBuildInfoFile": "../dist-test/tsconfig.tsbuildinfo",
+    "incremental": true,
+    "noEmitOnError": true,
+    "declaration": false,
+    "declarationMap": false,
+    "inlineSourceMap": true,
+    "inlineSources": true
   },
-  "include": ["./**/*.ts", "../src/**/*.ts"]
+  "include": ["./**/*.ts", "../src/**/*.ts"],
+  "exclude": ["../node_modules", "../dist", "../dist-test"]
 }

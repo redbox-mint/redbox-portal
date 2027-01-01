@@ -2,7 +2,7 @@ import {
   escapeRecordContractPointerToken,
   recordContractPointerFromTokens,
   recordContractPointerTokens,
-} from './json-pointer';
+} from './json-pointer.js';
 import {
   RECORD_CONTRACT_FORMAT_V1,
   type ContractCondition,
@@ -16,10 +16,10 @@ import {
   type RecordContractPointer,
   type RecordContractPublicContext,
   type RecordContractValidationSummary,
-} from './types';
-import { snapshotRecordContractPublicContext } from './record-contract-context';
-import { freezeDeep } from './deep-freeze';
-import { normalizeRedboxCanonicalJsonV1 } from './canonical-json';
+} from './types.js';
+import { snapshotRecordContractPublicContext } from './record-contract-context.js';
+import { freezeDeep } from './deep-freeze.js';
+import { normalizeRedboxCanonicalJsonV1 } from './canonical-json.js';
 
 export const JSON_SCHEMA_DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema' as const;
 
@@ -423,7 +423,10 @@ function renderNode(node: ContractNode, pointer: RecordContractPointer, state: R
       );
     case 'union': {
       const alternatives = node.alternatives.map(alternative => renderNode(alternative, pointer, state));
-      return addAnnotations({ anyOf: node.nullable ? [...alternatives, { type: 'null' }] : alternatives }, node.annotations);
+      return addAnnotations(
+        { anyOf: node.nullable ? [...alternatives, { type: 'null' }] : alternatives },
+        node.annotations
+      );
     }
     case 'object': {
       const conditionalScope: ConditionalScope = { pointer, node, conditionals: [] };

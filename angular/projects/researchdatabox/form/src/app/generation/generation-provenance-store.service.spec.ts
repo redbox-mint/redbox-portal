@@ -4,12 +4,23 @@ import { GenerationProvenanceStoreService } from './generation-provenance-store.
 
 function pendingCandidate(): GenerationCandidatePatch {
   return {
-    runId: 'run-1', candidateDigest: 'digest', baseTargetDigest: 'base',
-    items: [{
-      fieldId: 'sharing', metadataPointer: '/sharing', value: 'Review first', operation: 'fill', valueHash: 'hash',
-      groundingState: 'requiresReview', reviewRequired: true, reviewReasonCode: 'MISSING_GUIDANCE',
-      rationale: 'No applicable consent guidance.', evidence: [],
-    }],
+    runId: 'run-1',
+    candidateDigest: 'digest',
+    baseTargetDigest: 'base',
+    items: [
+      {
+        fieldId: 'sharing',
+        metadataPointer: '/sharing',
+        value: 'Review first',
+        operation: 'fill',
+        valueHash: 'hash',
+        groundingState: 'requiresReview',
+        reviewRequired: true,
+        reviewReasonCode: 'MISSING_GUIDANCE',
+        rationale: 'No applicable consent guidance.',
+        evidence: [],
+      },
+    ],
   };
 }
 
@@ -24,15 +35,23 @@ describe('GenerationProvenanceStoreService', () => {
 
   it('retains original provenance and resolves review after an edit', () => {
     service.setPending(pendingCandidate());
-    expect(service.byPointer()['/sharing']).toEqual(jasmine.objectContaining({
-      id: 'pending:run-1:sharing', displayState: 'generated', reviewRequired: true,
-    }));
+    expect(service.byPointer()['/sharing']).toEqual(
+      jasmine.objectContaining({
+        id: 'pending:run-1:sharing',
+        displayState: 'generated',
+        reviewRequired: true,
+      })
+    );
 
     service.markEdited('/sharing', 'User-authored sharing statement');
 
-    expect(service.byPointer()['/sharing']).toEqual(jasmine.objectContaining({
-      displayState: 'edited', reviewRequired: false, rationale: 'No applicable consent guidance.',
-    }));
+    expect(service.byPointer()['/sharing']).toEqual(
+      jasmine.objectContaining({
+        displayState: 'edited',
+        reviewRequired: false,
+        rationale: 'No applicable consent guidance.',
+      })
+    );
   });
 
   it('reviews pending fields locally and clears provenance when the value is removed', async () => {
@@ -47,9 +66,16 @@ describe('GenerationProvenanceStoreService', () => {
 
   it('loads committed provenance and persists review through the API', async () => {
     const field: GenerationFieldProvenanceView = {
-      id: 'provenance-1', runId: 'run-1', profileFieldId: 'summary', metadataPointer: '/summary',
-      displayState: 'generated', groundingState: 'guidanceBacked', reviewRequired: true,
-      rationale: 'Uses policy.', evidence: [], generatedAt: new Date(0).toISOString(),
+      id: 'provenance-1',
+      runId: 'run-1',
+      profileFieldId: 'summary',
+      metadataPointer: '/summary',
+      displayState: 'generated',
+      groundingState: 'guidanceBacked',
+      reviewRequired: true,
+      rationale: 'Uses policy.',
+      evidence: [],
+      generatedAt: new Date(0).toISOString(),
     };
     api.provenance.and.resolveTo({ recordOid: 'record-1', fields: [field] });
     api.review.and.resolveTo({ ...field, reviewRequired: false });
@@ -62,13 +88,21 @@ describe('GenerationProvenanceStoreService', () => {
     expect(service.byPointer()['/summary'].reviewRequired).toBeFalse();
 
     service.markEdited('/summary', 'Researcher-authored summary');
-    expect(service.byPointer()['/summary']).toEqual(jasmine.objectContaining({
-      displayState: 'edited', reviewRequired: false, rationale: 'Uses policy.',
-    }));
+    expect(service.byPointer()['/summary']).toEqual(
+      jasmine.objectContaining({
+        displayState: 'edited',
+        reviewRequired: false,
+        rationale: 'Uses policy.',
+      })
+    );
   });
   it('ignores a provenance response after the form is cleared', async () => {
     let finish!: (value: { recordOid: string; fields: GenerationFieldProvenanceView[] }) => void;
-    api.provenance.and.returnValue(new Promise((resolve) => { finish = resolve; }));
+    api.provenance.and.returnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
     service.setPending(pendingCandidate());
     const field = service.byPointer()['/sharing'];
     const loading = service.load('old-record');
@@ -82,7 +116,11 @@ describe('GenerationProvenanceStoreService', () => {
     let finish!: (value: { recordOid: string; fields: GenerationFieldProvenanceView[] }) => void;
     service.setPending(pendingCandidate());
     const field = service.byPointer()['/sharing'];
-    api.provenance.and.returnValue(new Promise((resolve) => { finish = resolve; }));
+    api.provenance.and.returnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
     const older = service.load('old-record');
     api.provenance.and.resolveTo({ recordOid: 'new-record', fields: [] });
     await service.load('new-record');
@@ -97,14 +135,21 @@ describe('GenerationProvenanceStoreService', () => {
     api.provenance.and.resolveTo({ recordOid: 'record-1', fields: [field] });
     await service.load('record-1');
     let finish!: (value: GenerationFieldProvenanceView) => void;
-    api.review.and.returnValue(new Promise((resolve) => { finish = resolve; }));
+    api.review.and.returnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
     const reviewing = service.markReviewed('/sharing');
     service.markEdited('/sharing', 'New author value');
     finish({ ...field, reviewRequired: false });
     await reviewing;
-    expect(service.byPointer()['/sharing']).toEqual(jasmine.objectContaining({
-      displayState: 'edited', reviewRequired: false,
-    }));
+    expect(service.byPointer()['/sharing']).toEqual(
+      jasmine.objectContaining({
+        displayState: 'edited',
+        reviewRequired: false,
+      })
+    );
   });
 
   it('does not apply a completed review to a replacement record', async () => {
@@ -113,7 +158,11 @@ describe('GenerationProvenanceStoreService', () => {
     api.provenance.and.resolveTo({ recordOid: 'old-record', fields: [field] });
     await service.load('old-record');
     let finish!: (value: GenerationFieldProvenanceView) => void;
-    api.review.and.returnValue(new Promise((resolve) => { finish = resolve; }));
+    api.review.and.returnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
     const reviewing = service.markReviewed('/sharing');
     service.clear();
     service.setPending(pendingCandidate());
@@ -126,7 +175,9 @@ describe('GenerationProvenanceStoreService', () => {
   it('loads edited provenance with the review flag resolved and evidence intact', async () => {
     service.setPending(pendingCandidate());
     const field: GenerationFieldProvenanceView = {
-      ...service.byPointer()['/sharing'], id: 'committed', displayState: 'edited',
+      ...service.byPointer()['/sharing'],
+      id: 'committed',
+      displayState: 'edited',
       evidence: [{ id: 'record:title', kind: 'source', label: 'Research title' }],
     };
     api.provenance.and.resolveTo({ recordOid: 'record-1', fields: [field] });
@@ -135,5 +186,4 @@ describe('GenerationProvenanceStoreService', () => {
 
     expect(service.byPointer()['/sharing']).toEqual({ ...field, reviewRequired: false });
   });
-
 });

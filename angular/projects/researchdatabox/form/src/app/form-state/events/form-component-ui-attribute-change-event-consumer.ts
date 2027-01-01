@@ -1,5 +1,9 @@
 import { FormComponentEventBus } from './form-component-event-bus.service';
-import { FormComponentEventType, FieldUIAttributeChangedEvent, FormComponentEventTypeValue } from './form-component-event.types';
+import {
+  FormComponentEventType,
+  FieldUIAttributeChangedEvent,
+  FormComponentEventTypeValue,
+} from './form-component-event.types';
 import { FormComponentEventBaseConsumer } from './form-component-base-event-consumer';
 import { FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 
@@ -13,14 +17,17 @@ import { FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
  * Supported targets are specified in FormComponentEventBaseConsumer.setTarget.
  */
 export class FormComponentUIAttributeChangeEventConsumer extends FormComponentEventBaseConsumer {
-
-  protected override readonly consumedEventType: FormComponentEventTypeValue = FormComponentEventType.FIELD_UI_ATTRIBUTE_CHANGED;
+  protected override readonly consumedEventType: FormComponentEventTypeValue =
+    FormComponentEventType.FIELD_UI_ATTRIBUTE_CHANGED;
 
   constructor(eventBus: FormComponentEventBus) {
     super(eventBus);
   }
 
-  protected override async consumeEvent(event: FieldUIAttributeChangedEvent, expression: FormExpressionsConfigFrame): Promise<void> {
+  protected override async consumeEvent(
+    event: FieldUIAttributeChangedEvent,
+    expression: FormExpressionsConfigFrame
+  ): Promise<void> {
     // Default target value is the full meta snapshot; a JSONata template
     // can narrow or transform this.
     let targetValue: unknown = event.meta;

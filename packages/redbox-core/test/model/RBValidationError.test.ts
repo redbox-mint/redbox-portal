@@ -1,6 +1,6 @@
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
-import { RBValidationError } from '../../src/model/RBValidationError';
+import { RBValidationError } from '../../src/model/RBValidationError.js';
 
 describe('RBValidationError', function () {
   describe('constructor', function () {

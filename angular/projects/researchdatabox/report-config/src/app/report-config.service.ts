@@ -11,7 +11,12 @@ import {
 import { merge as _merge } from 'lodash-es';
 import { firstValueFrom, Observable } from 'rxjs';
 
-export interface ReportQueryChoice { name: string; source?: string; sourceSavedQuery?: { id: string; name: string | null }; graphql?: import('@researchdatabox/sails-ng-common').GraphqlNamedQueryOperation; }
+export interface ReportQueryChoice {
+  name: string;
+  source?: string;
+  sourceSavedQuery?: { id: string; name: string | null };
+  graphql?: import('@researchdatabox/sails-ng-common').GraphqlNamedQueryOperation;
+}
 
 type DataEnvelope<T> = { data?: T };
 

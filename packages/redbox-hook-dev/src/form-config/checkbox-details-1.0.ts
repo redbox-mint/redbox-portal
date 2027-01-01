@@ -31,7 +31,10 @@ const formats: CheckboxWithDetailsFormComponentDefinitionFrame = {
           {
             name: 'description',
             component: { class: 'TextAreaComponent', config: { rows: 2 } },
-            model: { class: 'TextAreaModel', config: { defaultValue: 'Custom exports', validators: [{ class: 'required' }] } },
+            model: {
+              class: 'TextAreaModel',
+              config: { defaultValue: 'Custom exports', validators: [{ class: 'required' }] },
+            },
             layout: { class: 'DefaultLayout', config: { label: 'Describe the format' } },
           },
         ],
@@ -72,9 +75,10 @@ const config: FormConfigFrame = {
                     {
                       name: 'title',
                       component: { class: 'SimpleInputComponent' },
-                      model: { class: 'SimpleInputModel', config: { validators: [
-                        { class: 'required', groups: { include: ['draft'] } },
-                      ] } },
+                      model: {
+                        class: 'SimpleInputModel',
+                        config: { validators: [{ class: 'required', groups: { include: ['draft'] } }] },
+                      },
                       layout: { class: 'DefaultLayout', config: { label: 'Project title' } },
                     },
                   ],

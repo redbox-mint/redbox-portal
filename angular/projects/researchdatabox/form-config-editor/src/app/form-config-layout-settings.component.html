@@ -1,0 +1,21 @@
+@if (controls.length) {
+  <form-config-component-controls [owner]="definition" [controls]="controls" [values]="config"
+    [errors]="errors" [translations]="translations" (changed)="component($event.key, $event.value)"
+    (validation)="validation.emit($event)"></form-config-component-controls>
+}
+@if (item.componentClass === 'TabComponent') {
+  <label for="fc-setting-open-first">Open first</label>
+  <select id="fc-setting-open-first" (change)="selectTab($any($event.target).value)">
+    <option value="" [selected]="!selectedTab">First available tab</option>
+    @for (tab of tabs; track tab; let index = $index) {
+      <option [value]="index + 1" [selected]="selectedTab === tab">{{ tabLabel(tab, index) }}</option>
+    }
+  </select>
+  @if (selectedTabs.length > 1) {
+    <p class="fc-guidance">Several tabs are marked selected. The form opens the last available selected tab. Choose a single tab to clear the other selections.</p>
+    <button type="button" (click)="selectTab('' + (tabs.indexOf(selectedTab!) + 1))">Keep only the last selected tab</button>
+  }
+}
+@if (repeatable && config['allowZeroRows'] && (config['hideWhenZeroRows'] || config['addButtonShow'] === false)) {
+  <p class="fc-guidance">When there are no items, people may have no way to add one.</p>
+}

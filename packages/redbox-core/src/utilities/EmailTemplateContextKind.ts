@@ -1,15 +1,15 @@
 import type { EmailContextKind } from '@researchdatabox/sails-ng-common';
 
 /** Resolve only this brand's effective app config, exactly as integration dispatch does. */
-export async function integrationEmailTemplateIds(brandId: string): Promise<Set<string>> {
+export type IntegrationConfig = (brandId: string) => Promise<unknown>;
+export async function integrationEmailTemplateIds(
+  configuration: IntegrationConfig,
+  brandId: string
+): Promise<Set<string>> {
   const ids = new Set(['integrationFailure', 'integrationRecovery']);
   let config: Record<string, unknown>;
   try {
-    config = (
-      typeof AppConfigService !== 'undefined'
-        ? await AppConfigService.getAppConfigByBrandAndKey(brandId, 'integrationNotification')
-        : (sails.config.brandingConfigurationDefaults as unknown as Record<string, unknown>)?.integrationNotification
-    ) as Record<string, unknown>;
+    config = (await configuration(brandId)) as Record<string, unknown>;
   } catch {
     // Unresolvable config cannot establish custom ownership. Never inspect another brand or log config.
     return ids;
@@ -33,6 +33,10 @@ export async function integrationEmailTemplateIds(brandId: string): Promise<Set<
   return ids;
 }
 
-export async function emailTemplateContextKind(brandId: string, templateId: string): Promise<EmailContextKind> {
-  return (await integrationEmailTemplateIds(brandId)).has(templateId) ? 'integration' : 'record';
+export async function emailTemplateContextKind(
+  configuration: IntegrationConfig,
+  brandId: string,
+  templateId: string
+): Promise<EmailContextKind> {
+  return (await integrationEmailTemplateIds(configuration, brandId)).has(templateId) ? 'integration' : 'record';
 }

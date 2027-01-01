@@ -30,7 +30,6 @@ export class Attachment {
   body: unknown = null; // bad idea to load everything in-memory
   readstream: NodeJS.ReadableStream | null = null; // strongly suggest services stream rather than load everything in-mem
   size: number = 0; // the number of bytes the attachment is
-  constructor() {
-  }
+  constructor() {}
 }
-export default Attachment
+export default Attachment;

@@ -14,7 +14,8 @@ export function relatedOutputBytes(value: unknown, limit: number): number {
     add(Buffer.byteLength(JSON.stringify(value)));
   };
   JSON.stringify(value, function (key, current) {
-    if (current instanceof String || current instanceof Number || current instanceof Boolean) current = current.valueOf();
+    if (current instanceof String || current instanceof Number || current instanceof Boolean)
+      current = current.valueOf();
     const omitted = current === undefined || typeof current === 'function' || typeof current === 'symbol';
     if (!root) {
       const array = Array.isArray(this);
@@ -22,13 +23,18 @@ export function relatedOutputBytes(value: unknown, limit: number): number {
       const count = children.get(this) ?? 0;
       if (count) add(1);
       children.set(this, count + 1);
-      if (!array) { text(key); add(1); }
+      if (!array) {
+        text(key);
+        add(1);
+      }
     }
     root = false;
     if (omitted || current === null) add(4);
     else if (typeof current === 'string') text(current);
-    else if (typeof current === 'object') { add(2); children.set(current, 0); }
-    else add(Buffer.byteLength(JSON.stringify(current)));
+    else if (typeof current === 'object') {
+      add(2);
+      children.set(current, 0);
+    } else add(Buffer.byteLength(JSON.stringify(current)));
     return current;
   });
   return bytes;

@@ -1,13 +1,13 @@
 import { expect } from 'chai';
-import { buildSharedCatalogue } from '../../src/record-catalogue/catalogue';
-import { buildCatalogue } from '../../src/record-graphql/catalogue';
-import { type SharedFieldCatalogue } from '../../src/record-catalogue/types';
-import { recordContractPointer, type ContractNode, type RecordContract } from '../../src/record-contract';
-import { deriveReportingFieldsFromCatalogue } from '../../src/reporting/catalogue';
-import { type RecordTypeReportingConfig } from '../../src/reporting/types';
-import { variantKey, viewPath } from '../../src/reporting/field-path';
-import type { ViewVisibility } from '../../src/reporting/visibility';
-import { scuGridContracts } from '../fixtures/scu-grid.fixtures';
+import { buildSharedCatalogue } from '../../src/record-catalogue/catalogue.js';
+import { buildCatalogue } from '../../src/record-graphql/catalogue.js';
+import { type SharedFieldCatalogue } from '../../src/record-catalogue/types.js';
+import { recordContractPointer, type ContractNode, type RecordContract } from '../../src/record-contract/index.js';
+import { deriveReportingFieldsFromCatalogue } from '../../src/reporting/catalogue.js';
+import { type RecordTypeReportingConfig } from '../../src/reporting/types.js';
+import { variantKey, viewPath } from '../../src/reporting/field-path.js';
+import type { ViewVisibility } from '../../src/reporting/visibility.js';
+import { scuGridContracts } from '../fixtures/scu-grid.fixtures.js';
 
 const text: ContractNode = { kind: 'scalar', scalarType: 'string', nullable: true };
 const day: ContractNode = { ...text, annotations: { extensions: { 'x-redbox-format': 'date' } } };

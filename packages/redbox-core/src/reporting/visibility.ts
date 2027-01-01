@@ -5,15 +5,16 @@ import {
   type AvailableFormComponentDefinitionOutlines,
   viewMetadataSource,
   type FormConfigFrame,
+  type ILogger,
   type QuestionTreeQuestion,
   type ReusableFormDefinitions,
 } from '@researchdatabox/sails-ng-common';
-import { ConstructFormConfigVisitor } from '../visitor/construct.visitor';
-import { ClientFormConfigVisitor } from '../visitor/client.visitor';
-import { JsonTypeDefSchemaFormConfigVisitor } from '../visitor/json-type-def.visitor';
-import { formatRecordFormCatalogueFingerprint } from '../RecordFormFingerprint';
-import { variantKey, viewPath } from './field-path';
-import type { CatalogueVariant } from '../record-catalogue/types';
+import { ConstructFormConfigVisitor } from '../visitor/construct.visitor.js';
+import { ClientFormConfigVisitor } from '../visitor/client.visitor.js';
+import { JsonTypeDefSchemaFormConfigVisitor } from '../visitor/json-type-def.visitor.js';
+import { formatRecordFormCatalogueFingerprint } from '../RecordFormFingerprint.js';
+import { variantKey, viewPath } from './field-path.js';
+import type { CatalogueVariant } from '../record-catalogue/types.js';
 
 export type ViewVisibility = 'unconditional' | 'record-conditional' | 'unverified-conditional';
 export type VisibilityByPath = ReadonlyMap<string, ViewVisibility>;
@@ -161,9 +162,10 @@ function schemaLeaves(schema: unknown, tokens: readonly string[]): string[][] {
 async function visiblePaths(
   form: FormConfigFrame,
   roles: string[],
-  reusableFormDefs: ReusableFormDefinitions
+  reusableFormDefs: ReusableFormDefinitions,
+  log: ILogger
 ): Promise<VisibilityByPath> {
-  const constructed = await new ConstructFormConfigVisitor(sails.log).start({
+  const constructed = await new ConstructFormConfigVisitor(log).start({
     data: structuredClone(form),
     formMode: 'view',
     reusableFormDefs,
@@ -187,7 +189,7 @@ async function visiblePaths(
     if (config.elementTemplate) markZeroRowRepeatables(config.elementTemplate);
   };
   for (const node of constructed.componentDefinitions ?? []) markZeroRowRepeatables(node);
-  const client = await new ClientFormConfigVisitor(sails.log).start({
+  const client = await new ClientFormConfigVisitor(log).start({
     form: constructed,
     formMode: 'view',
     userRoles: roles,
@@ -278,7 +280,7 @@ async function visiblePaths(
     }
   };
   for (const node of client.componentDefinitions ?? []) visit(node, ['metadata'], formVisibility);
-  const schemaVisitor = new JsonTypeDefSchemaFormConfigVisitor(sails.log);
+  const schemaVisitor = new JsonTypeDefSchemaFormConfigVisitor(log);
   for (const { source, parents, visibility } of modeledObjects) {
     const leafForm = new FormConfig();
     // These sources are constructed outlines whose own component/model visitors describe their declared keys.
@@ -296,6 +298,7 @@ interface VisibilityCacheEntry {
 
 /** Role/mode visibility from current forms only. No records or user identities enter the cache. */
 export class StaticViewVisibilityCache {
+  constructor(private readonly log: ILogger) {}
   private readonly entries = new Map<string, VisibilityCacheEntry>();
 
   get(
@@ -323,7 +326,7 @@ export class StaticViewVisibilityCache {
     }
     const entry: VisibilityCacheEntry = {
       pending: true,
-      visibility: computeStaticViewVisibility(variants, canonicalRoles, reusableFormDefs)
+      visibility: computeStaticViewVisibility(variants, canonicalRoles, reusableFormDefs, this.log)
         .then(visibility => {
           if (formatRecordFormCatalogueFingerprint(variants, reusableFormDefs) !== input)
             throw new Error('View configuration changed during visibility resolution.');
@@ -345,12 +348,13 @@ export class StaticViewVisibilityCache {
 export async function computeStaticViewVisibility(
   variants: readonly ViewVariant[],
   roles: string[],
-  reusableFormDefs: ReusableFormDefinitions
+  reusableFormDefs: ReusableFormDefinitions,
+  log: ILogger
 ): Promise<ReadonlyMap<string, VisibilityByPath>> {
   const result = new Map<string, VisibilityByPath>();
   const forms = new Map<string, VisibilityByPath>();
   for (const { variant, configuration } of variants) {
-    const paths = forms.get(variant.form) ?? (await visiblePaths(configuration, roles, reusableFormDefs));
+    const paths = forms.get(variant.form) ?? (await visiblePaths(configuration, roles, reusableFormDefs, log));
     forms.set(variant.form, paths);
     result.set(variantKey(variant), paths);
   }

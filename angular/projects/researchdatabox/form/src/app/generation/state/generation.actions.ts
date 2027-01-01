@@ -10,7 +10,7 @@ import {
 
 export const configure = createAction(
   '[Generation] Configure',
-  props<{ actions: FormRuntimeAction[]; session: GenerationRuntimeSession | null }>(),
+  props<{ actions: FormRuntimeAction[]; session: GenerationRuntimeSession | null }>()
 );
 export const reset = createAction('[Generation] Reset');
 export const openPanel = createAction('[Generation] Open Panel');
@@ -25,11 +25,11 @@ export const lifecycleChanged = createAction(
     questions?: GenerationQuestion[];
     candidate?: GenerationCandidatePatch | null;
     error?: string | null;
-  }>(),
+  }>()
 );
 export const patchApplied = createAction(
   '[Generation] Patch Applied',
-  props<{ candidate: GenerationCandidatePatch; conflictFieldIds: string[] }>(),
+  props<{ candidate: GenerationCandidatePatch; conflictFieldIds: string[] }>()
 );
 export const fieldReviewed = createAction('[Generation] Field Reviewed', props<{ fieldId: string }>());
 export const commitStarted = createAction('[Generation] Commit Started');

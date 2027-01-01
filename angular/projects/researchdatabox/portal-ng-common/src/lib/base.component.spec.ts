@@ -42,10 +42,12 @@ describe('BaseComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      declarations: [ TestComponent ],
-      providers: [provideZonelessChangeDetection(), { provide: ConfigService, useValue: { refreshConfig: () => Promise.resolve({}) } }]
-    })
-    .compileComponents();
+      declarations: [TestComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        { provide: ConfigService, useValue: { refreshConfig: () => Promise.resolve({}) } },
+      ],
+    }).compileComponents();
 
     fixture = TestBed.createComponent(TestComponent);
     component = fixture.componentInstance;
@@ -105,7 +107,11 @@ describe('BaseComponent', () => {
     const init = spyOn<any>(component, 'initComponent').and.rejectWith(failure);
     await waiting;
     let finish!: (config: any) => void;
-    refresh.and.returnValue(new Promise(resolve => { finish = resolve; }));
+    refresh.and.returnValue(
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
     init.and.resolveTo();
     const retry = component.retryLoad();
     await component.retryLoad();

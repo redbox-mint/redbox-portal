@@ -1,5 +1,5 @@
-import { RECORD_SCHEMA_PROBLEM_CODES } from '../record-contract/codes';
-import type { RecordContractSchemaKind } from '../record-contract/types';
+import { RECORD_SCHEMA_PROBLEM_CODES } from '../record-contract/codes.js';
+import type { RecordContractSchemaKind } from '../record-contract/types.js';
 
 export type RecordSchemaUnknownProperties = 'allow' | 'declared';
 
@@ -41,11 +41,7 @@ export interface RecordTypeRecordSchemaConfig {
 }
 
 export type RecordSchemaConfigurationProblemReason =
-  | 'required'
-  | 'type'
-  | 'positive-integer'
-  | 'unsupported-value'
-  | 'maximum-items';
+  'required' | 'type' | 'positive-integer' | 'unsupported-value' | 'maximum-items';
 
 export interface RecordSchemaConfigurationProblem {
   readonly code: typeof RECORD_SCHEMA_PROBLEM_CODES.CONFIG_INVALID;
@@ -105,7 +101,7 @@ function isObjectRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Normalizes boolean strings supplied by environment-backed Sails configuration. */
+/** Normalizes boolean strings supplied by environment-backed configuration. */
 export function normalizeRecordSchemaConfig(value: unknown): unknown {
   if (!isObjectRecord(value) || typeof value.enabled !== 'string') {
     return value;

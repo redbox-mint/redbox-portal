@@ -1,4 +1,4 @@
-import { Component, DestroyRef, Input, inject, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, DestroyRef, ElementRef, Input, inject, signal, ChangeDetectionStrategy } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   FormFieldBaseComponent,
@@ -15,7 +15,10 @@ import {
   CheckboxTreeSelectedItem,
   DynamicScriptResponse,
   handlebarsTemplate,
+  checkboxTreeStoredCode,
+  checkboxTreeSelectionKeys,
 } from '@researchdatabox/sails-ng-common';
+import { trackRetiredChoices } from './option-input-base.component';
 import { FormComponent } from '../form.component';
 import { VocabTreeService, VocabTreeApiNode } from '../service/vocab-tree.service';
 
@@ -30,7 +33,15 @@ export class CheckboxTreeModel extends FormFieldModel<CheckboxTreeModelValueType
   template: `
     @if (isVisible) {
       <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
-      <div class="redbox-checkbox-tree" role="tree" [attr.aria-label]="((label | i18next) || name || 'Checkbox tree') | plainTextLabel" (keydown)="onTreeKeydown($event)">
+      <div
+        class="redbox-checkbox-tree"
+        role="tree"
+        aria-multiselectable="true"
+        [attr.aria-labelledby]="layoutLabelId"
+        [attr.aria-describedby]="layoutErrorDescription"
+        [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next | plainTextLabel)"
+        (keydown)="onTreeKeydown($event)"
+      >
         @if (rootLoading) {
           <div class="rb-tree-status rb-tree-status-muted">Loading vocabulary tree...</div>
         }
@@ -43,66 +54,72 @@ export class CheckboxTreeModel extends FormFieldModel<CheckboxTreeModelValueType
     }
 
     <ng-template #treeNodes let-nodes let-level="level">
-      @for (node of nodes; track node.id) {
+      @for (node of nodes; track node.id; let position = $index) {
         <div
           class="rb-tree-node"
           role="treeitem"
+          #treeItem
+          [id]="getCheckboxId(node) + '-item'"
           [attr.aria-level]="level"
+          [attr.aria-posinset]="position + 1"
+          [attr.aria-setsize]="nodes.length"
+          [attr.aria-describedby]="layoutErrorDescription"
+          [attr.aria-labelledby]="getCheckboxId(node) + '-label'"
           [attr.aria-expanded]="canExpand(node, level) ? isExpanded(node) : null"
-          [attr.aria-checked]="getAriaChecked(node)"
+          [attr.aria-checked]="isSelectable(node) || isIndeterminate(node) ? getAriaChecked(node) : null"
+          [attr.aria-disabled]="isNodeDisabled(node) && !canExpand(node, level) ? 'true' : null"
           [attr.tabindex]="getTabIndex(node)"
           [class.rb-tree-focused]="focusedNodeId === node.id"
-          [style.padding-left.rem]="(level - 1) * 1.15"
+          [style.--rb-tree-indent]="(level - 1) * 1.15 + 'rem'"
           (focus)="focusedNodeId = node.id"
-          (click)="focusedNodeId = node.id"
+          (click)="treeItem.focus()"
         >
           <div class="rb-tree-row">
             @if (canExpand(node, level)) {
-              <button
-                type="button"
-                class="rb-expander"
-                [attr.aria-label]="isExpanded(node) ? 'Collapse' : 'Expand'"
-                (click)="toggleExpand(node, level)"
-              >
-                <span class="rb-expander-glyph">{{ isExpanded(node) ? '▼' : '▶' }}</span>
-              </button>
+              <span class="rb-expander" aria-hidden="true" (click)="toggleExpand(node, level)">
+                {{ isExpanded(node) ? '▼' : '▶' }}
+              </span>
             } @else {
               <span class="rb-expander-placeholder" aria-hidden="true"></span>
             }
 
             @if (isSelectable(node)) {
               <input
+                #checkbox
                 type="checkbox"
                 class="rb-tree-checkbox"
+                tabindex="-1"
+                aria-hidden="true"
                 [checked]="isSelected(node)"
                 [indeterminate]="isIndeterminate(node)"
-                [attr.disabled]="isNodeDisabled(node) ? true : null"
-                [attr.aria-checked]="getAriaChecked(node)"
-                [attr.aria-label]="node.displayLabel"
+                [disabled]="isNodeDisabled(node)"
+                [attr.aria-labelledby]="getCheckboxId(node) + '-label'"
                 [id]="getCheckboxId(node)"
-                (change)="onNodeChecked(node, $any($event.target).checked)"
+                (mousedown)="$event.preventDefault()"
+                (change)="onNodeChecked(node, checkbox.checked)"
               />
             }
             <label
               class="rb-tree-label"
+              [id]="getCheckboxId(node) + '-label'"
               [class.rb-tree-label-root]="level === 1"
               [attr.for]="isSelectable(node) && !canExpand(node, level) ? getCheckboxId(node) : null"
-              (click)="onLabelClick($event, node, level)"
-              >{{ node.displayLabel }}</label
+              (click)="onLabelClick(node, level)"
+              >{{ node.displayLabel | i18next }}</label
             >
           </div>
-          @if (loadErrors.has(node.id)) {
-            <div class="rb-tree-status rb-tree-status-error rb-tree-status-nested">{{ loadErrors.get(node.id) }}</div>
-          }
-          @if (isNodeLoading(node.id)) {
-            <div class="rb-tree-status rb-tree-status-muted rb-tree-status-nested">Loading...</div>
-          }
-          @if (isExpanded(node) && (node.children?.length ?? 0) > 0) {
-            <ng-container
-              *ngTemplateOutlet="treeNodes; context: { $implicit: node.children, level: level + 1 }"
-            ></ng-container>
-          }
         </div>
+        @if (loadErrors.has(node.id)) {
+          <div class="rb-tree-status rb-tree-status-error rb-tree-status-nested">{{ loadErrors.get(node.id) }}</div>
+        }
+        @if (isNodeLoading(node.id)) {
+          <div class="rb-tree-status rb-tree-status-muted rb-tree-status-nested">Loading...</div>
+        }
+        @if (isExpanded(node) && node.children?.length) {
+          <ng-container
+            *ngTemplateOutlet="treeNodes; context: { $implicit: node.children, level: level + 1 }"
+          ></ng-container>
+        }
       }
     </ng-template>
   `,
@@ -128,6 +145,7 @@ export class CheckboxTreeModel extends FormFieldModel<CheckboxTreeModelValueType
       .rb-tree-node {
         border-radius: 0.45rem;
         margin: 0.1rem 0;
+        padding-inline-start: min(var(--rb-tree-indent), 25%);
       }
 
       .rb-tree-node[tabindex='0']:focus-visible {
@@ -182,34 +200,29 @@ export class CheckboxTreeModel extends FormFieldModel<CheckboxTreeModelValueType
         color: var(--rb-tree-accent);
       }
 
-      .rb-expander:focus-visible {
-        outline: 2px solid rgba(15, 58, 102, 0.45);
-        outline-offset: 1px;
-      }
-
-      .rb-expander-glyph {
-        font-family: 'Courier New', monospace;
-        font-size: 1rem;
-        font-weight: 700;
-        transform: translateY(-1px);
-      }
-
       .rb-tree-checkbox {
         width: 1rem;
         height: 1rem;
         margin: 0;
+        flex: 0 0 1rem;
         accent-color: #12497f;
         cursor: pointer;
       }
 
       .rb-tree-label {
         margin: 0;
+        overflow-wrap: anywhere;
         line-height: 1.25;
         font-size: inherit;
         font-weight: 500;
         letter-spacing: 0.005em;
         color: #272b31;
         cursor: pointer;
+      }
+
+      .rb-tree-checkbox:disabled,
+      .rb-tree-node[aria-disabled='true'] .rb-tree-label {
+        cursor: default;
       }
 
       .rb-tree-label-root {
@@ -248,6 +261,7 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
   public loadErrors = new Map<string, string>();
   public focusedNodeId: string | null = null;
 
+  private readonly treeHost = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly vocabTreeService = inject(VocabTreeService);
   private readonly destroyRef = inject(DestroyRef);
   private readonly handlebarsTemplateService = inject(HandlebarsTemplateService);
@@ -304,6 +318,7 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
   }
 
   protected override async initData(): Promise<void> {
+    trackRetiredChoices(this.formControl, () => this.rootNodes, true);
     await this.prepareLabelTemplate();
     this.applyDisplayLabels(this.rootNodes);
     this.rebuildIndexes(this.rootNodes, null);
@@ -312,6 +327,7 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
     }
     this.syncSelectionFromModel();
     await this.expandToSelectedNodes();
+    this.formControl?.updateValueAndValidity({ emitEvent: false });
     this.focusedNodeId = this.rootNodes[0]?.id ?? null;
   }
 
@@ -365,7 +381,8 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
   }
 
   public getCheckboxId(node: CheckboxTreeRenderNode): string {
-    return `${this.name ?? 'checkbox-tree'}-${node.id}`;
+    const path = this.formFieldCompMapEntry?.lineagePaths?.angularComponentsJsonPointer;
+    return `${path ? 'rb-tree-' + encodeURIComponent(path) : (this.name ?? 'checkbox-tree')}-${encodeURIComponent(node.id)}`;
   }
 
   public getTabIndex(node: CheckboxTreeRenderNode): number {
@@ -382,7 +399,7 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
       return;
     }
     this.expandedNodeIds.add(node.id);
-    if (!this.inlineVocab && node.hasChildren && !this.loadedNodeIds.has(node.id)) {
+    if (this.vocabRef && !this.inlineVocab && node.hasChildren && !this.loadedNodeIds.has(node.id)) {
       if (this.pathHydratedNodeIds.has(node.id)) {
         this.vocabTreeService.clearChildrenCacheEntry(this.vocabRef, node.id);
       }
@@ -390,13 +407,8 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
     }
   }
 
-  public onLabelClick(event: MouseEvent, node: CheckboxTreeRenderNode, level: number): void {
-    this.focusedNodeId = node.id;
-    if (!this.canExpand(node, level)) {
-      return;
-    }
-    event.preventDefault();
-    void this.toggleExpand(node, level);
+  public onLabelClick(node: CheckboxTreeRenderNode, level: number): void {
+    if (this.canExpand(node, level)) void this.toggleExpand(node, level);
   }
 
   public onNodeChecked(node: CheckboxTreeRenderNode, checked: boolean): void {
@@ -417,7 +429,11 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
       this.rebuildSelectedNotationIndex();
       this.selectedItem.set(this.selectedByNotation.get(notation) ?? null);
     } else {
-      this.selectedByNotation.delete(notation);
+      const keys = this.getNodeSelectionKeys(node);
+      for (const selected of this.selectedByNotation.keys()) {
+        if (checkboxTreeSelectionKeys(selected).some(key => keys.includes(key)))
+          this.selectedByNotation.delete(selected);
+      }
       this.rebuildSelectedNotationIndex();
       this.selectedItem.set(null);
     }
@@ -425,7 +441,7 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
   }
 
   public isNodeDisabled(node: CheckboxTreeRenderNode): boolean {
-    return this.isDisabled || this.isReadonly || node.disabled === true;
+    return !this.getFormComponent.editMode() || this.isDisabled || this.isReadonly || node.disabled === true;
   }
 
   public onTreeKeydown(event: KeyboardEvent): void {
@@ -439,6 +455,7 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
       visible.findIndex(node => node.id === focusedId)
     );
     const currentNode = visible[currentIndex];
+    const currentLevel = this.getNodeLevel(currentNode.id);
 
     switch (event.key) {
       case 'ArrowDown':
@@ -449,9 +466,13 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
         event.preventDefault();
         this.focusedNodeId = visible[Math.max(currentIndex - 1, 0)].id;
         break;
+      case 'Home':
+      case 'End':
+        event.preventDefault();
+        this.focusedNodeId = (event.key === 'Home' ? visible[0] : visible[visible.length - 1]).id;
+        break;
       case 'ArrowRight':
         event.preventDefault();
-        const currentLevel = this.getNodeLevel(currentNode.id);
         if (this.canExpand(currentNode, currentLevel)) {
           if (!this.isExpanded(currentNode)) {
             void this.toggleExpand(currentNode, currentLevel);
@@ -476,11 +497,16 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
         event.preventDefault();
         if (this.isSelectable(currentNode) && !this.isNodeDisabled(currentNode)) {
           this.onNodeChecked(currentNode, !this.isSelected(currentNode));
+        } else if (event.key === 'Enter' && this.canExpand(currentNode, currentLevel)) {
+          void this.toggleExpand(currentNode, currentLevel);
         }
         break;
       default:
-        break;
+        return;
     }
+    const focused = this.focusedNodeId && this.nodeById.get(this.focusedNodeId);
+    if (focused)
+      this.treeHost.nativeElement.ownerDocument.getElementById(this.getCheckboxId(focused) + '-item')?.focus();
   }
 
   private async loadRootNodes(): Promise<void> {
@@ -666,15 +692,7 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
   }
 
   private getNotation(node: CheckboxTreeRenderNode): string {
-    const notation = String(node.notation ?? '').trim();
-    const value = String(node.value ?? '').trim();
-    if (!notation) {
-      return value;
-    }
-    if (value && (notation.includes('://') || notation.endsWith(`/${value}`) || notation.endsWith(`#${value}`))) {
-      return value;
-    }
-    return notation;
+    return checkboxTreeStoredCode(node);
   }
 
   private nodeMatchesNotation(node: CheckboxTreeRenderNode, notation: string): boolean {
@@ -687,35 +705,13 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
   }
 
   private getNodeSelectionKeys(node: CheckboxTreeRenderNode): string[] {
-    const keys = new Set<string>();
-    const values = [String(node.notation ?? '').trim(), String(node.value ?? '').trim(), this.getNotation(node)];
-
-    for (const value of values) {
-      this.addSelectionKey(keys, value);
-    }
-
-    return Array.from(keys);
-  }
-
-  private addSelectionKey(target: Set<string>, value: string): void {
-    const candidate = String(value ?? '').trim();
-    if (!candidate) {
-      return;
-    }
-
-    target.add(candidate);
-    const slashIndex = candidate.lastIndexOf('/');
-    const hashIndex = candidate.lastIndexOf('#');
-    const suffixIndex = Math.max(slashIndex, hashIndex);
-    if (suffixIndex >= 0 && suffixIndex < candidate.length - 1) {
-      target.add(candidate.slice(suffixIndex + 1));
-    }
+    return checkboxTreeSelectionKeys(node.notation, node.value, this.getNotation(node));
   }
 
   private rebuildSelectedNotationIndex(): void {
     this.selectedNotationIndex.clear();
     for (const notation of this.selectedByNotation.keys()) {
-      this.addSelectionKey(this.selectedNotationIndex, notation);
+      for (const key of checkboxTreeSelectionKeys(notation)) this.selectedNotationIndex.add(key);
     }
   }
 
@@ -734,7 +730,7 @@ export class CheckboxTreeComponent extends FormFieldBaseComponent<CheckboxTreeMo
       return;
     }
 
-    if (this.inlineVocab) {
+    if (this.inlineVocab || !this.vocabRef) {
       const expandAncestors = (nodes: CheckboxTreeRenderNode[]): boolean => {
         let treeHasSelected = false;
         for (const node of nodes) {

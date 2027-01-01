@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { GraphQLError } from 'graphql';
 import type { Document } from 'mongodb';
-import type { ContractNode, RecordContract } from '../../../src/record-contract';
-import { recordContractPointer } from '../../../src/record-contract';
-import { buildCatalogue } from '../../../src/record-graphql/catalogue';
-import { queryPlan } from '../../../src/record-graphql/collection';
-import { compileCollectionPipeline } from '../../../src/record-graphql/mongo';
-import type { GridQuery, GridStorageRequest } from '../../../src/record-graphql/grid-types';
-import { gridCaller, gridContracts, gridHarness, object } from '../../fixtures/record-grid.fixtures';
+import type { ContractNode, RecordContract } from '../../../src/record-contract/index.js';
+import { recordContractPointer } from '../../../src/record-contract/index.js';
+import { buildCatalogue } from '../../../src/record-graphql/catalogue.js';
+import { queryPlan } from '../../../src/record-graphql/collection.js';
+import { compileCollectionPipeline } from '../../../src/record-graphql/mongo.js';
+import type { GridQuery, GridStorageRequest } from '../../../src/record-graphql/grid-types.js';
+import { gridCaller, gridContracts, gridHarness, object } from '../../fixtures/record-grid.fixtures.js';
 
 type ScalarNode = Extract<ContractNode, { kind: 'scalar' }>;
 const scalar = (scalarType: 'string' | 'number' | 'integer' | 'boolean', extensions?: object): ScalarNode => ({

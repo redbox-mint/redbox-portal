@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { runInThisContext } from 'node:vm';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { build } from 'esbuild';
+import ts from 'typescript';
 
 const packageDirectory = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -34,6 +36,37 @@ function retainedInputs(result) {
 }
 
 try {
+  // TypeScript's namespace re-exports infer directory imports in declarations.
+  // Validate the finalized ESM declarations, including those unneeded by the
+  // small runtime bundle below; import("...js") must never reach a consumer.
+  async function declarations(directory) {
+    const files = [];
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const file = join(directory, entry.name);
+      if (entry.isDirectory()) files.push(...(await declarations(file)));
+      else if (entry.name.endsWith('.d.ts')) files.push(file);
+    }
+    return files;
+  }
+  const program = ts.createProgram(await declarations(join(packageDirectory, 'dist/esm')), {
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    target: ts.ScriptTarget.ES2024,
+    strict: true,
+    skipLibCheck: false,
+    types: ['node'],
+    noEmit: true,
+  });
+  const diagnostics = ts.getPreEmitDiagnostics(program);
+  assert.equal(
+    diagnostics.length,
+    0,
+    ts.formatDiagnosticsWithColorAndContext(diagnostics, {
+      getCurrentDirectory: () => packageDirectory,
+      getCanonicalFileName: file => file,
+      getNewLine: () => '\n',
+    })
+  );
   const result = await build({
     ...options,
     stdin: {
@@ -125,12 +158,18 @@ try {
 
   const browser = await import(new URL('../dist/esm/browser.js', import.meta.url));
   const node = require('@researchdatabox/sails-ng-common');
+  assert.equal((await import('@researchdatabox/sails-ng-common')).default, node);
+  assert.equal(require('@researchdatabox/sails-ng-common/dist/src/logger.model').nothingLogger, node.nothingLogger);
   assert.deepEqual(
     Object.keys(browser).sort(),
     Object.keys(node).sort(),
     'browser and Node named exports must stay compatible'
   );
   const runtime = await import(new URL('../dist/esm/handlebars-runtime.js', import.meta.url));
+  const parser = await import(new URL('../dist/esm/markdown-parser.js', import.meta.url));
+  const browserParser = await import(new URL('../dist/esm/markdown-parser.browser.js', import.meta.url));
+  assert.equal(parser.getMarkdownParser, browserParser.getMarkdownParser);
+  assert.equal(parser.loadMarkdownParser, browserParser.loadMarkdownParser);
   assert.equal(runtime.handlebarsInstance().compile, undefined);
   assert.equal(typeof node.handlebarsInstance().compile, 'function');
   require('handlebars').registerHelper('directCompilerHook', value => `direct:${value}`);
@@ -146,9 +185,9 @@ try {
   try {
     assert.equal(compiler.compile('{{directCompilerHook name}}')({ name: 'Ada' }), 'direct:Ada');
     assert.equal(compiler.compile('{{> explicitCompilerPartial}}')({ name: 'Ada' }), 'hook:Ada');
-    const partialSpec = Function(`return ${compiler.precompile('{{> explicitCompilerPartial}}')}`)();
+    const partialSpec = runInThisContext(`(${compiler.precompile('{{> explicitCompilerPartial}}')})`);
     assert.equal(runtime.handlebarsTemplate(partialSpec)({ name: 'Ada' }), 'hook:Ada');
-    const spec = Function(`return ${compiler.precompile('{{explicitCompilerHook name}}')}`)();
+    const spec = runInThisContext(`(${compiler.precompile('{{explicitCompilerHook name}}')})`);
     const originalFunction = globalThis.Function;
     try {
       globalThis.Function = () => {
@@ -196,10 +235,12 @@ try {
       '-e',
       `
     import assert from 'node:assert/strict';
-    import { handlebarsInstance as full } from '@researchdatabox/sails-ng-common';
+    import { handlebarsInstance as full, nothingLogger } from '@researchdatabox/sails-ng-common';
+    import { nothingLogger as deepLogger } from '@researchdatabox/sails-ng-common/dist/src/logger.model';
     import { handlebarsInstance as runtime, handlebarsHelperDefinitions, loadMarkdownParser }
       from '@researchdatabox/sails-ng-common/handlebars-runtime';
     assert.equal(runtime().compile, undefined);
+    assert.equal(deepLogger, nothingLogger);
     assert.equal(full().helpers, runtime().helpers);
     assert.equal(runtime().helpers.markdownToHtml, handlebarsHelperDefinitions.markdownToHtml);
     await loadMarkdownParser();

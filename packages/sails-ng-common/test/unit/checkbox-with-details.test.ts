@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readCheckboxWithDetailsRows } from '../../src';
+import { readCheckboxWithDetailsRows } from '../../src/index.js';
 
 describe('readCheckboxWithDetailsRows', () => {
   it('keeps the selection without inventing answers from malformed details', () => {

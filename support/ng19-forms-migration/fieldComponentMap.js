@@ -6,12 +6,10 @@ function applyCommonMapping(field) {
   return {
     editOnly: field?.editOnly ?? '',
     viewOnly: field?.viewOnly ?? '',
-    visible: field?.visible ?? '',
     roles: field?.roles ?? '',
     showHeader: field?.showHeader ?? '',
     showRole: field?.showRole ?? '',
     variableSubstitutionFields: field?.variableSubstitutionFields ?? '',
-    disabledExpression: field?.disabledExpression ?? '',
     id: field?.definition?.id ?? '',
     label: field?.definition?.label ?? '',
     name: field?.definition?.name ?? '',

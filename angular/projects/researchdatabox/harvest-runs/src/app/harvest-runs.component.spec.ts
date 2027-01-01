@@ -3,7 +3,16 @@ import { BsDatepickerModule } from 'ngx-bootstrap/datepicker';
 import { APP_BASE_HREF } from '@angular/common';
 import { ComponentFixture, TestBed, fakeAsync, flushMicrotasks } from '@angular/core/testing';
 import { FormsModule } from '@angular/forms';
-import { ConfigService, RecordService, getStubConfigService, getStubRecordService, LoggerService, RedboxPortalCoreModule, TranslationService, getStubTranslationService } from '@researchdatabox/portal-ng-common';
+import {
+  ConfigService,
+  RecordService,
+  getStubConfigService,
+  getStubRecordService,
+  LoggerService,
+  RedboxPortalCoreModule,
+  TranslationService,
+  getStubTranslationService,
+} from '@researchdatabox/portal-ng-common';
 import { HarvestRunApiService, HarvestRunDetail } from './harvest-run-api.service';
 import { HarvestRunsComponent } from './harvest-runs.component';
 
@@ -14,27 +23,116 @@ describe('HarvestRunsComponent', () => {
   let apiService: jasmine.SpyObj<HarvestRunApiService>;
 
   beforeEach(async () => {
-    apiService = jasmine.createSpyObj<HarvestRunApiService>('HarvestRunApiService', ['waitForInit', 'getStatistics', 'listRuns', 'getRun', 'listRunEvents', 'listRunChunks', 'getBrandingAndPortalUrl']);
+    apiService = jasmine.createSpyObj<HarvestRunApiService>('HarvestRunApiService', [
+      'waitForInit',
+      'getStatistics',
+      'listRuns',
+      'getRun',
+      'listRunEvents',
+      'listRunChunks',
+      'getBrandingAndPortalUrl',
+    ]);
     apiService.waitForInit.and.resolveTo(apiService);
-    apiService.getStatistics.and.resolveTo({ runsLast7Days: 25, failedLast7Days: 3, runningNow: 2, lastSuccessfulRun: { completedAt: new Date(Date.now() - 2 * 3600000).toISOString(), sourceName: 'Global source' } });
+    apiService.getStatistics.and.resolveTo({
+      runsLast7Days: 25,
+      failedLast7Days: 3,
+      runningNow: 2,
+      lastSuccessfulRun: { completedAt: new Date(Date.now() - 2 * 3600000).toISOString(), sourceName: 'Global source' },
+    });
     apiService.getBrandingAndPortalUrl.and.returnValue('base/default/rdmp');
     apiService.listRuns.and.resolveTo({
       summary: { numFound: 1, page: 1, start: 0 },
-      records: [{ id: 'run-1', sourceRunId: 'run-a', sourceName: 'source-a', recordType: 'rdmp', status: 'running', totalProcessed: 2, created: 1, updated: 1, deleted: 0, unchanged: 0, failed: 0, chunksProcessed: 1, duplicateChunks: 0 }]
+      records: [
+        {
+          id: 'run-1',
+          sourceRunId: 'run-a',
+          sourceName: 'source-a',
+          recordType: 'rdmp',
+          status: 'running',
+          totalProcessed: 2,
+          created: 1,
+          updated: 1,
+          deleted: 0,
+          unchanged: 0,
+          failed: 0,
+          chunksProcessed: 1,
+          duplicateChunks: 0,
+        },
+      ],
     });
     detail = {
-      run: { id: 'run-1', sourceRunId: 'run-a', sourceName: 'source-a', recordType: 'rdmp', status: 'running', totalProcessed: 2, created: 1, updated: 1, deleted: 0, unchanged: 0, failed: 0, chunksProcessed: 1, duplicateChunks: 0 },
-      chunks: [{ id: 'chunk-1', contentHash: 'hash-1', status: 'processed', recordCount: 2, totalProcessed: 2, created: 1, updated: 1, deleted: 0, unchanged: 0, failed: 0, duplicate: false, submittedAt: '2026-05-25T10:00:00Z' }],
+      run: {
+        id: 'run-1',
+        sourceRunId: 'run-a',
+        sourceName: 'source-a',
+        recordType: 'rdmp',
+        status: 'running',
+        totalProcessed: 2,
+        created: 1,
+        updated: 1,
+        deleted: 0,
+        unchanged: 0,
+        failed: 0,
+        chunksProcessed: 1,
+        duplicateChunks: 0,
+      },
+      chunks: [
+        {
+          id: 'chunk-1',
+          contentHash: 'hash-1',
+          status: 'processed',
+          recordCount: 2,
+          totalProcessed: 2,
+          created: 1,
+          updated: 1,
+          deleted: 0,
+          unchanged: 0,
+          failed: 0,
+          duplicate: false,
+          submittedAt: '2026-05-25T10:00:00Z',
+        },
+      ],
       chunksTotal: 1,
-      events: [{ id: 'event-1', harvestId: 'harvest-1', oid: 'oid-1', operation: 'upsert', outcome: 'updated', status: true, message: 'Updated successfully', createdAt: '2026-05-25T10:01:00Z' }],
+      events: [
+        {
+          id: 'event-1',
+          harvestId: 'harvest-1',
+          oid: 'oid-1',
+          operation: 'upsert',
+          outcome: 'updated',
+          status: true,
+          message: 'Updated successfully',
+          createdAt: '2026-05-25T10:01:00Z',
+        },
+      ],
       eventsTotal: 42,
-      aggregateCounts: { totalProcessed: 2, created: 1, updated: 1, deleted: 0, unchanged: 0, failed: 0, chunksProcessed: 1, duplicateChunks: 0 }
+      aggregateCounts: {
+        totalProcessed: 2,
+        created: 1,
+        updated: 1,
+        deleted: 0,
+        unchanged: 0,
+        failed: 0,
+        chunksProcessed: 1,
+        duplicateChunks: 0,
+      },
     };
     apiService.listRunChunks.and.resolveTo({ summary: { numFound: 42, page: 2, start: 20 }, records: detail.chunks });
     apiService.getRun.and.resolveTo(detail);
     apiService.listRunEvents.and.resolveTo({
       summary: { numFound: 1, page: 1, start: 0 },
-      records: [{ id: 'event-1', harvestId: 'harvest-1', oid: 'oid-1', operation: 'upsert', outcome: 'updated', status: true, message: 'Updated successfully', createdAt: '2026-05-25T10:01:00Z' }]
+      records: [
+        {
+          id: 'event-1',
+          harvestId: 'harvest-1',
+          oid: 'oid-1',
+          operation: 'upsert',
+          outcome: 'updated',
+          status: true,
+          message: 'Updated successfully',
+          createdAt: '2026-05-25T10:01:00Z',
+        },
+      ],
     });
 
     await TestBed.configureTestingModule({
@@ -43,10 +141,13 @@ describe('HarvestRunsComponent', () => {
       providers: [
         LoggerService,
         { provide: ConfigService, useValue: getStubConfigService() },
-        { provide: RecordService, useValue: getStubRecordService({ types: [{ name: 'rdmp' }, { name: 'dataRecord' }] }) },
+        {
+          provide: RecordService,
+          useValue: getStubRecordService({ types: [{ name: 'rdmp' }, { name: 'dataRecord' }] }),
+        },
         {
           provide: APP_BASE_HREF,
-          useValue: 'base'
+          useValue: 'base',
         },
         {
           provide: TranslationService,
@@ -74,14 +175,14 @@ describe('HarvestRunsComponent', () => {
             'harvest-runs-outcome-all': 'All outcomes',
             'harvest-runs-outcome-failed': 'Failed',
             'harvest-runs-filter-harvest-id': 'Harvest ID (exact match)',
-            'harvest-runs-no-matching-events': 'No events match these filters.'
-          })
+            'harvest-runs-no-matching-events': 'No events match these filters.',
+          }),
         },
         {
           provide: HarvestRunApiService,
-          useValue: apiService
-        }
-      ]
+          useValue: apiService,
+        },
+      ],
     }).compileComponents();
 
     TestBed.inject(TranslationService).getCurrentLanguage = () => 'en';
@@ -94,11 +195,14 @@ describe('HarvestRunsComponent', () => {
     detail.events[0].status = false;
     detail.events[0].message = 'Failure '.repeat(40) + '\nsecond line';
     fixture.autoDetectChanges(true);
-    await component.waitForInit(); await fixture.whenStable();
+    await component.waitForInit();
+    await fixture.whenStable();
     expect(apiService.getRun).not.toHaveBeenCalled();
     expect(apiService.listRunEvents).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('.hr-detail')).toBeNull();
-    await component.selectRun('run-1'); await fixture.whenStable(); fixture.detectChanges();
+    await component.selectRun('run-1');
+    await fixture.whenStable();
+    fixture.detectChanges();
     expect(apiService.getRun).toHaveBeenCalledTimes(1);
     const disclosure = fixture.nativeElement.querySelector('.hr-message details');
     expect(disclosure.open).toBeFalse();
@@ -109,7 +213,11 @@ describe('HarvestRunsComponent', () => {
 
   it('requests runs and statistics while record-type filter options are still loading', fakeAsync(() => {
     let resolveTypes!: (types: Array<{ name: string }>) => void;
-    spyOn(TestBed.inject(RecordService), 'getAllTypes').and.returnValue(new Promise(resolve => { resolveTypes = resolve; }));
+    spyOn(TestBed.inject(RecordService), 'getAllTypes').and.returnValue(
+      new Promise(resolve => {
+        resolveTypes = resolve;
+      })
+    );
     fixture.detectChanges();
     flushMicrotasks();
     expect(apiService.listRuns).toHaveBeenCalled();
@@ -127,7 +235,15 @@ describe('HarvestRunsComponent', () => {
   }));
 
   it('keeps the translated header and a disabled refresh control while data is pending', () => {
-    component.earlyHeader = { title: 'Collectes', description: 'Description traduite', adminLabel: 'Administration', breadcrumbLabel: 'Fil', section: 'Données', refresh: 'Actualiser', adminUrl: '/default/rdmp/admin' };
+    component.earlyHeader = {
+      title: 'Collectes',
+      description: 'Description traduite',
+      adminLabel: 'Administration',
+      breadcrumbLabel: 'Fil',
+      section: 'Données',
+      refresh: 'Actualiser',
+      adminUrl: '/default/rdmp/admin',
+    };
     (component as any).brandingAndPortalUrl = '/default/rdmp';
     spyOn(component, 'ngOnInit').and.stub();
     fixture.detectChanges();
@@ -149,7 +265,11 @@ describe('HarvestRunsComponent', () => {
     await component.waitForInit();
     await fixture.whenStable();
     const stats = fixture.nativeElement.querySelector('.hr-global-stats');
-    expect(Array.from(stats.querySelectorAll('.rb-admin-stat b')).map((el: any) => el.textContent.trim()).slice(0, 3)).toEqual(['25', '2', '3']);
+    expect(
+      Array.from(stats.querySelectorAll('.rb-admin-stat b'))
+        .map((el: any) => el.textContent.trim())
+        .slice(0, 3)
+    ).toEqual(['25', '2', '3']);
     expect(stats.querySelector('.hr-global-stat--danger')).toBeTruthy();
     expect(stats.textContent).toContain('Global source');
     expect(stats.querySelector('time').textContent).toContain('2');
@@ -160,10 +280,13 @@ describe('HarvestRunsComponent', () => {
   it('hides filters for an empty list and retains them for a filtered empty result', async () => {
     apiService.listRuns.and.resolveTo({ summary: { numFound: 0, page: 1, start: 0 }, records: [] });
     fixture.autoDetectChanges(true);
-    await component.waitForInit(); await fixture.whenStable(); fixture.detectChanges();
+    await component.waitForInit();
+    await fixture.whenStable();
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.harvest-runs-filters')).toBeNull();
     component.filters.status = 'failed';
-    await component.applyFilters(); fixture.detectChanges();
+    await component.applyFilters();
+    fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.harvest-runs-filters')).not.toBeNull();
   });
 
@@ -181,12 +304,22 @@ describe('HarvestRunsComponent', () => {
   });
 
   it('shows zero counts and a dash without an alert when the brand has no runs', async () => {
-    apiService.getStatistics.and.resolveTo({ runsLast7Days: 0, failedLast7Days: 0, runningNow: 0, lastSuccessfulRun: null });
+    apiService.getStatistics.and.resolveTo({
+      runsLast7Days: 0,
+      failedLast7Days: 0,
+      runningNow: 0,
+      lastSuccessfulRun: null,
+    });
     fixture.autoDetectChanges(true);
     await component.waitForInit();
     await fixture.whenStable();
     const stats = fixture.nativeElement.querySelector('.hr-global-stats');
-    expect(Array.from(stats.querySelectorAll('b')).map((el: any) => el.textContent.trim())).toEqual(['0', '0', '0', '—']);
+    expect(Array.from(stats.querySelectorAll('b')).map((el: any) => el.textContent.trim())).toEqual([
+      '0',
+      '0',
+      '0',
+      '—',
+    ]);
     expect(stats.querySelector('.hr-global-stat--danger')).toBeNull();
     expect(stats.querySelector('time')).toBeNull();
   });
@@ -199,7 +332,12 @@ describe('HarvestRunsComponent', () => {
     expect(component.statistics).toBeNull();
     expect(component.statisticsError).toBeTruthy();
     expect(component.listResponse.records.length).toBe(1);
-    apiService.getStatistics.and.resolveTo({ runsLast7Days: 0, failedLast7Days: 0, runningNow: 0, lastSuccessfulRun: null });
+    apiService.getStatistics.and.resolveTo({
+      runsLast7Days: 0,
+      failedLast7Days: 0,
+      runningNow: 0,
+      lastSuccessfulRun: null,
+    });
     await component.refreshRuns();
     expect(component.statisticsError).toBe('');
     expect(component.statistics?.runsLast7Days).toBe(0);
@@ -209,9 +347,18 @@ describe('HarvestRunsComponent', () => {
     fixture.autoDetectChanges(true);
     await component.waitForInit();
     let resolveOld!: (value: any) => void;
-    apiService.getStatistics.and.returnValue(new Promise(resolve => { resolveOld = resolve; }));
+    apiService.getStatistics.and.returnValue(
+      new Promise(resolve => {
+        resolveOld = resolve;
+      })
+    );
     const first = component.refreshRuns();
-    apiService.getStatistics.and.resolveTo({ runsLast7Days: 42, failedLast7Days: 0, runningNow: 0, lastSuccessfulRun: null });
+    apiService.getStatistics.and.resolveTo({
+      runsLast7Days: 42,
+      failedLast7Days: 0,
+      runningNow: 0,
+      lastSuccessfulRun: null,
+    });
     await component.refreshRuns();
     resolveOld({ runsLast7Days: 7, failedLast7Days: 0, runningNow: 0, lastSuccessfulRun: null });
     await first;
@@ -275,7 +422,7 @@ describe('HarvestRunsComponent', () => {
       dateFrom: '',
       dateTo: '',
       page: 1,
-      pageSize: 20
+      pageSize: 20,
     });
   });
 
@@ -292,7 +439,11 @@ describe('HarvestRunsComponent', () => {
   });
   it('ignores repeated clicks on the selected run, including while it is loading', async () => {
     let resolveDetail!: (value: HarvestRunDetail) => void;
-    apiService.getRun.and.returnValue(new Promise(resolve => { resolveDetail = resolve; }));
+    apiService.getRun.and.returnValue(
+      new Promise(resolve => {
+        resolveDetail = resolve;
+      })
+    );
     const pending = component.selectRun('run-1');
     await component.selectRun('run-1');
     expect(apiService.getRun).toHaveBeenCalledTimes(1);
@@ -314,7 +465,11 @@ describe('HarvestRunsComponent', () => {
 
   it('keeps the latest selection when an older detail request finishes last', async () => {
     let resolveOld!: (value: HarvestRunDetail) => void;
-    apiService.getRun.and.returnValue(new Promise(resolve => { resolveOld = resolve; }));
+    apiService.getRun.and.returnValue(
+      new Promise(resolve => {
+        resolveOld = resolve;
+      })
+    );
     const pending = component.selectRun('run-1');
     const latest = { ...detail, run: { ...detail.run, id: 'run-2' } };
     apiService.getRun.and.resolveTo(latest);
@@ -334,14 +489,23 @@ describe('HarvestRunsComponent', () => {
     await component.onEventPageChanged({ page: 2, itemsPerPage: 20 });
     await pending;
     await component.onEventPageChanged({ page: 2, itemsPerPage: 20 });
-    expect(apiService.listRunEvents).toHaveBeenCalledOnceWith('run-1', { outcome: '', harvestId: '', page: 2, pageSize: 20 });
+    expect(apiService.listRunEvents).toHaveBeenCalledOnceWith('run-1', {
+      outcome: '',
+      harvestId: '',
+      page: 2,
+      pageSize: 20,
+    });
     expect(apiService.getRun).toHaveBeenCalledTimes(1);
   });
 
   it('discards events from a previous run when the selection changes', async () => {
     await component.selectRun('run-1');
     let resolveEvents!: (value: Awaited<ReturnType<HarvestRunApiService['listRunEvents']>>) => void;
-    apiService.listRunEvents.and.returnValue(new Promise(resolve => { resolveEvents = resolve; }));
+    apiService.listRunEvents.and.returnValue(
+      new Promise(resolve => {
+        resolveEvents = resolve;
+      })
+    );
     const pending = component.onEventPageChanged({ page: 2, itemsPerPage: 20 });
     const latest = { ...detail, run: { ...detail.run, id: 'run-2' } };
     apiService.getRun.and.resolveTo(latest);
@@ -360,7 +524,11 @@ describe('HarvestRunsComponent', () => {
     await fixture.whenStable();
 
     let resolveEvents!: (value: Awaited<ReturnType<HarvestRunApiService['listRunEvents']>>) => void;
-    apiService.listRunEvents.and.returnValue(new Promise(resolve => { resolveEvents = resolve; }));
+    apiService.listRunEvents.and.returnValue(
+      new Promise(resolve => {
+        resolveEvents = resolve;
+      })
+    );
     const links: HTMLAnchorElement[] = Array.from(fixture.nativeElement.querySelectorAll('pagination a'));
     links.find(link => link.textContent?.trim() === '2')!.click();
     fixture.detectChanges();
@@ -372,7 +540,12 @@ describe('HarvestRunsComponent', () => {
     await fixture.whenStable();
 
     expect(fixture.nativeElement.querySelector('pagination .active').textContent.trim()).toBe('2');
-    expect(apiService.listRunEvents).toHaveBeenCalledOnceWith('run-1', { outcome: '', harvestId: '', page: 2, pageSize: 20 });
+    expect(apiService.listRunEvents).toHaveBeenCalledOnceWith('run-1', {
+      outcome: '',
+      harvestId: '',
+      page: 2,
+      pageSize: 20,
+    });
   });
 
   it('ignores earlier event results when a new filter is applied during loading', async () => {
@@ -380,7 +553,10 @@ describe('HarvestRunsComponent', () => {
     await component.waitForInit();
     await component.selectRun('run-1');
     let finishOlder: (response: any) => void = () => {};
-    apiService.listRunEvents.and.returnValues(new Promise(resolve => finishOlder = resolve), Promise.resolve({ summary: { numFound: 0, page: 1, start: 0 }, records: [] }));
+    apiService.listRunEvents.and.returnValues(
+      new Promise(resolve => (finishOlder = resolve)),
+      Promise.resolve({ summary: { numFound: 0, page: 1, start: 0 }, records: [] })
+    );
     component.eventFilters.harvestId = 'older';
     const older = component.applyEventFilters();
     component.eventFilters.harvestId = 'newer';
@@ -407,7 +583,10 @@ describe('HarvestRunsComponent', () => {
     await fixture.whenStable();
 
     expect(apiService.listRunEvents).toHaveBeenCalledOnceWith('run-1', {
-      outcome: 'failed', harvestId: 'source:id/123', page: 1, pageSize: 20
+      outcome: 'failed',
+      harvestId: 'source:id/123',
+      page: 1,
+      pageSize: 20,
     });
     expect(apiService.getRun).toHaveBeenCalledTimes(1);
     expect(fixture.nativeElement.textContent).toContain('No events match these filters.');
@@ -420,13 +599,25 @@ describe('HarvestRunsComponent', () => {
     await component.applyEventFilters();
     component.eventFilters.harvestId = 'unsaved';
     await component.onEventPageChanged({ page: 2, itemsPerPage: 20 });
-    expect(apiService.listRunEvents.calls.mostRecent().args).toEqual(['run-1', {
-      outcome: 'failed', harvestId: 'id-1', page: 2, pageSize: 20
-    }]);
+    expect(apiService.listRunEvents.calls.mostRecent().args).toEqual([
+      'run-1',
+      {
+        outcome: 'failed',
+        harvestId: 'id-1',
+        page: 2,
+        pageSize: 20,
+      },
+    ]);
     await component.clearEventFilters();
-    expect(apiService.listRunEvents.calls.mostRecent().args).toEqual(['run-1', {
-      outcome: '', harvestId: '', page: 1, pageSize: 20
-    }]);
+    expect(apiService.listRunEvents.calls.mostRecent().args).toEqual([
+      'run-1',
+      {
+        outcome: '',
+        harvestId: '',
+        page: 1,
+        pageSize: 20,
+      },
+    ]);
     expect(apiService.getRun).toHaveBeenCalledTimes(1);
   });
 
@@ -457,9 +648,16 @@ describe('HarvestRunsComponent', () => {
   });
 
   it('includes the specific failure code and details in the event message', () => {
-    expect(component.getEventMessage({ ...detail.events[0], outcome: 'failed', status: false,
-      errorCode: 'VALIDATION_ERROR', message: 'Record invalid', details: 'Title is required'
-    })).toBe('VALIDATION_ERROR Record invalid Title is required');
+    expect(
+      component.getEventMessage({
+        ...detail.events[0],
+        outcome: 'failed',
+        status: false,
+        errorCode: 'VALIDATION_ERROR',
+        message: 'Record invalid',
+        details: 'Title is required',
+      })
+    ).toBe('VALIDATION_ERROR Record invalid Title is required');
   });
 
   it('loads the next chunk page without refetching detail and suppresses pagination recreation events', async () => {
@@ -469,7 +667,11 @@ describe('HarvestRunsComponent', () => {
     await component.selectRun('run-1');
     await fixture.whenStable();
     let resolveChunks!: (value: Awaited<ReturnType<HarvestRunApiService['listRunChunks']>>) => void;
-    apiService.listRunChunks.and.returnValue(new Promise(resolve => { resolveChunks = resolve; }));
+    apiService.listRunChunks.and.returnValue(
+      new Promise(resolve => {
+        resolveChunks = resolve;
+      })
+    );
     const section: HTMLElement = fixture.nativeElement.querySelector('.hr-chunks');
     const links = Array.from(section.querySelectorAll('pagination a'));
     (links.find(link => link.textContent?.trim() === '2') as HTMLAnchorElement).click();
@@ -489,7 +691,11 @@ describe('HarvestRunsComponent', () => {
   it('keeps chunks from the latest selection when an older chunk page finishes', async () => {
     await component.selectRun('run-1');
     let resolveChunks!: (value: Awaited<ReturnType<HarvestRunApiService['listRunChunks']>>) => void;
-    apiService.listRunChunks.and.returnValue(new Promise(resolve => { resolveChunks = resolve; }));
+    apiService.listRunChunks.and.returnValue(
+      new Promise(resolve => {
+        resolveChunks = resolve;
+      })
+    );
     const pending = component.onChunkPageChanged({ page: 2, itemsPerPage: 20 });
     await component.selectRun('run-2');
     resolveChunks({ summary: { numFound: 0, page: 2, start: 20 }, records: [] });
@@ -518,7 +724,11 @@ describe('HarvestRunsComponent', () => {
     await component.waitForInit();
     await fixture.whenStable();
     let resolveRuns!: (value: Awaited<ReturnType<HarvestRunApiService['listRuns']>>) => void;
-    apiService.listRuns.and.returnValue(new Promise(resolve => { resolveRuns = resolve; }));
+    apiService.listRuns.and.returnValue(
+      new Promise(resolve => {
+        resolveRuns = resolve;
+      })
+    );
     const section: HTMLElement = fixture.nativeElement.querySelector('.hr-section');
     const links = Array.from(section.querySelectorAll('pagination a'));
     (links.find(link => link.textContent?.trim() === '2') as HTMLAnchorElement).click();
@@ -534,7 +744,11 @@ describe('HarvestRunsComponent', () => {
 
   it('discards an older filtered run list when a newer request finishes first', async () => {
     let resolveRuns!: (value: Awaited<ReturnType<HarvestRunApiService['listRuns']>>) => void;
-    apiService.listRuns.and.returnValue(new Promise(resolve => { resolveRuns = resolve; }));
+    apiService.listRuns.and.returnValue(
+      new Promise(resolve => {
+        resolveRuns = resolve;
+      })
+    );
     const pending = component.applyFilters();
     apiService.listRuns.and.resolveTo({ summary: { numFound: 0, page: 1, start: 0 }, records: [] });
     await component.clearFilters();
@@ -553,15 +767,24 @@ describe('HarvestRunsComponent', () => {
     const el: HTMLElement = fixture.nativeElement;
     const chunks = el.querySelector('details.hr-chunks') as HTMLDetailsElement;
     expect(chunks.open).toBeFalse();
-    expect(el.querySelector('#harvest-records')!.compareDocumentPosition(chunks) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      el.querySelector('#harvest-records')!.compareDocumentPosition(chunks) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     expect(chunks.textContent).toContain('Created: 1');
     await component.viewChunkRecords(detail.chunks[0], true);
     fixture.detectChanges();
     expect(el.querySelector('.hr-scope strong')?.textContent).toBe('0');
-    expect(apiService.listRunEvents.calls.mostRecent().args).toEqual(['run-1', {
-      outcome: 'failed', harvestId: '', chunkId: 'chunk-1', page: 1, pageSize: 20
-    }]);
-    await component.onEventPageChanged({page: 2, itemsPerPage: 20});
+    expect(apiService.listRunEvents.calls.mostRecent().args).toEqual([
+      'run-1',
+      {
+        outcome: 'failed',
+        harvestId: '',
+        chunkId: 'chunk-1',
+        page: 1,
+        pageSize: 20,
+      },
+    ]);
+    await component.onEventPageChanged({ page: 2, itemsPerPage: 20 });
     expect(apiService.listRunEvents.calls.mostRecent().args[1]?.chunkId).toBe('chunk-1');
     await component.clearEventFilters();
     expect(apiService.listRunEvents.calls.mostRecent().args[1]?.chunkId).toBeUndefined();
@@ -573,12 +796,17 @@ describe('HarvestRunsComponent', () => {
   it('does not invent a duration for unfinished or invalid chunk timestamps', () => {
     const chunk = detail.chunks[0];
     expect(component.getChunkDuration(chunk)).toBe('—');
-    expect(component.getChunkDuration({...chunk, completedAt: '2026-05-25T10:00:01.500Z'})).toBe('1.5 s');
-    expect(component.getChunkDuration({...chunk, completedAt: '2026-05-25T09:59:00Z'})).toBe('—');
+    expect(component.getChunkDuration({ ...chunk, completedAt: '2026-05-25T10:00:01.500Z' })).toBe('1.5 s');
+    expect(component.getChunkDuration({ ...chunk, completedAt: '2026-05-25T09:59:00Z' })).toBe('—');
   });
 
   it('discloses expired detail while keeping original summary counts', async () => {
-    detail.run.historyRetention = {prunedAt: '2026-10-30T00:00:00Z', successfulDays: 90, failedDays: 365, complete: false};
+    detail.run.historyRetention = {
+      prunedAt: '2026-10-30T00:00:00Z',
+      successfulDays: 90,
+      failedDays: 365,
+      complete: false,
+    };
     detail.events = [];
     detail.eventsTotal = 0;
     fixture.autoDetectChanges(true);
@@ -597,13 +825,25 @@ describe('HarvestRunsComponent', () => {
     expect(component.activeOutcome).toBeNull();
 
     await component.filterByOutcome('failed');
-    expect(apiService.listRunEvents.calls.mostRecent().args).toEqual(['run-1', {
-      outcome: 'failed', harvestId: '', page: 1, pageSize: 20
-    }]);
+    expect(apiService.listRunEvents.calls.mostRecent().args).toEqual([
+      'run-1',
+      {
+        outcome: 'failed',
+        harvestId: '',
+        page: 1,
+        pageSize: 20,
+      },
+    ]);
     expect(component.selectedChunk).toBeNull();
     expect(component.activeOutcome).toBe('failed');
-    expect(component.getSummaryCounts().map(count => count.outcome))
-      .toEqual(['', 'created', 'updated', 'unchanged', 'deleted', 'failed']);
+    expect(component.getSummaryCounts().map(count => count.outcome)).toEqual([
+      '',
+      'created',
+      'updated',
+      'unchanged',
+      'deleted',
+      'failed',
+    ]);
   });
 
   it('returns to the first event page when retention removes the requested page, keeping filters', async () => {
@@ -620,7 +860,7 @@ describe('HarvestRunsComponent', () => {
     await component.onEventPageChanged({ page: 3, itemsPerPage: 20 });
     expect(apiService.listRunEvents.calls.allArgs()).toEqual([
       ['run-1', { outcome: 'failed', harvestId: '', chunkId: 'chunk-1', page: 3, pageSize: 20 }],
-      ['run-1', { outcome: 'failed', harvestId: '', chunkId: 'chunk-1', page: 1, pageSize: 20 }]
+      ['run-1', { outcome: 'failed', harvestId: '', chunkId: 'chunk-1', page: 1, pageSize: 20 }],
     ]);
     expect(component.eventResponse.summary.page).toBe(1);
     expect(component.eventResponse.records).toEqual(detail.events);
@@ -635,7 +875,10 @@ describe('HarvestRunsComponent', () => {
       Promise.resolve({ summary: { numFound: 21, page: 1, start: 0 }, records: detail.chunks })
     );
     await component.onChunkPageChanged({ page: 3, itemsPerPage: 20 });
-    expect(apiService.listRunChunks.calls.allArgs()).toEqual([['run-1', 3, 20], ['run-1', 1, 20]]);
+    expect(apiService.listRunChunks.calls.allArgs()).toEqual([
+      ['run-1', 3, 20],
+      ['run-1', 1, 20],
+    ]);
     expect(component.chunkResponse.summary.page).toBe(1);
     expect(component.chunkResponse.records).toEqual(detail.chunks);
   });
@@ -688,13 +931,25 @@ describe('HarvestRunsComponent', () => {
     expect(fixture.nativeElement.querySelector('.rb-admin-empty')).toBeTruthy();
   });
   it('hides all-zero statistics only when the runs list is also empty', async () => {
-    apiService.getStatistics.and.resolveTo({ runsLast7Days: 0, failedLast7Days: 0, runningNow: 0, lastSuccessfulRun: null });
+    apiService.getStatistics.and.resolveTo({
+      runsLast7Days: 0,
+      failedLast7Days: 0,
+      runningNow: 0,
+      lastSuccessfulRun: null,
+    });
     apiService.listRuns.and.resolveTo({ summary: { numFound: 0, page: 1, start: 0 }, records: [] });
-    fixture.autoDetectChanges(true); await component.waitForInit(); await fixture.whenStable();
+    fixture.autoDetectChanges(true);
+    await component.waitForInit();
+    await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('.hr-global-stats')).toBeNull();
-    apiService.getStatistics.and.resolveTo({ runsLast7Days: 1, failedLast7Days: 0, runningNow: 0, lastSuccessfulRun: null });
-    await component.refreshRuns(); await fixture.whenStable();
+    apiService.getStatistics.and.resolveTo({
+      runsLast7Days: 1,
+      failedLast7Days: 0,
+      runningNow: 0,
+      lastSuccessfulRun: null,
+    });
+    await component.refreshRuns();
+    await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('.hr-global-stats')).not.toBeNull();
   });
-
 });

@@ -1,10 +1,10 @@
 import { firstValueFrom } from 'rxjs';
 import { createHash } from 'node:crypto';
-import { Cookie } from 'express-session';
+import type { RecordPipelineInput } from './records/Records.js';
 import type { FormConfigOutline, AllFormComponentDefinitionOutlines } from '@researchdatabox/sails-ng-common';
-import type { RecordModel } from './model';
-import type { WorkflowStepModel } from './model/storage/WorkflowStepModel';
-import { ConstructFormConfigVisitor } from './visitor/construct.visitor';
+import type { RecordModel } from './model/index.js';
+import type { WorkflowStepModel } from './model/storage/WorkflowStepModel.js';
+import { ConstructFormConfigVisitor } from './visitor/construct.visitor.js';
 
 /** Server-held permission issued only by an existing-record edit route. */
 export interface RecordRouteForm {
@@ -69,60 +69,39 @@ export function isRouteFormFingerprint(fingerprint: string | undefined): fingerp
   return fingerprint?.startsWith(ROUTE_FORM_FINGERPRINT_PREFIX) === true;
 }
 
-function grantKey(req: Sails.Req, oid: string, selector: GrantSelector): string {
+export interface RouteFormStore {
+  put(key: string, value: RecordRouteForm): Promise<void>;
+  get(key: string): Promise<RecordRouteForm | undefined>;
+}
+
+function grantKey(sessionId: string, oid: string, selector: GrantSelector): string {
   return (
     'redbox-route-form:' +
     createHash('sha256')
-      .update(JSON.stringify([req.sessionID, oid, selector]))
+      .update(JSON.stringify([sessionId, oid, selector]))
       .digest('hex')
   );
 }
 
-/** Independent store entries avoid whole-session last-write-wins races between tabs. */
-export async function storeRouteForm(req: Sails.Req, grant: RecordRouteForm): Promise<void> {
-  if (!req.sessionID || !req.sessionStore || !req.session) return;
-  const expires = Date.now() + Math.min(req.session.cookie?.maxAge ?? 86_400_000, 86_400_000);
-  const cookie = new Cookie();
-  cookie.expires = new Date(expires);
+export async function storeRouteForm(sessionId: string, grant: RecordRouteForm, store: RouteFormStore): Promise<void> {
+  if (!sessionId || !grant.username) throw new Error('A signed-in session is required for alternate forms.');
   const selector = grant.fingerprint ? { fingerprint: grant.fingerprint } : { formName: grant.formName };
-  await new Promise<void>((resolve, reject) => {
-    req.sessionStore.set(
-      grantKey(req, grant.oid, selector),
-      {
-        cookie,
-        branding: grant.brandId,
-        portal: '',
-        user: {},
-        redirUrl: '',
-        logoutUrl: '',
-        lang: '',
-        authenticated: false,
-        data: null,
-        recordRouteForm: grant,
-        recordRouteFormExpires: expires,
-      },
-      error => (error ? reject(error) : resolve())
-    );
-  });
+  await store.put(grantKey(sessionId, grant.oid, selector), grant);
 }
 
 export async function readRouteForm(
-  req: Sails.Req,
+  sessionId: string | undefined,
+  username: string,
   oid: string,
-  selector: GrantSelector
+  selector: GrantSelector,
+  store: RouteFormStore
 ): Promise<RecordRouteForm | undefined> {
-  if (!req.sessionID || !req.sessionStore || !req.session) return undefined;
-  return new Promise((resolve, reject) => {
-    req.sessionStore.get(grantKey(req, oid, selector), (error, entry) => {
-      if (error) return reject(error);
-      const grant = entry?.recordRouteForm;
-      resolve(
-        (entry?.recordRouteFormExpires ?? 0) > Date.now() && grant?.oid === oid && grant.username === req.user?.username
-          ? grant
-          : undefined
-      );
-    });
-  });
+  if (!sessionId || !username || !oid) return;
+  const grant = await store.get(grantKey(sessionId, oid, selector));
+  if (!grant || grant.oid !== oid || grant.username !== username) return;
+  if ('fingerprint' in selector ? grant.fingerprint !== selector.fingerprint : grant.formName !== selector.formName)
+    return;
+  return grant;
 }
 
 /** Follow schema containment only; metadata/default values cannot declare save targets. */
@@ -174,7 +153,13 @@ export function routeFormFingerprintRecord(record: RecordModel, formName: string
   return { ...record, metaMetadata: { ...record.metaMetadata, form: formName } };
 }
 
+export type RouteFormInputs = Pick<
+  RecordPipelineInput,
+  'config' | 'log' | 'branding' | 'recordTypes' | 'workflows' | 'forms'
+>;
+
 export async function routeFormAllowed(
+  input: RouteFormInputs,
   record: RecordModel,
   formName: string,
   canTransition: (step: unknown) => boolean,
@@ -182,22 +167,23 @@ export async function routeFormAllowed(
 ): Promise<boolean> {
   const meta = record.metaMetadata;
   if (!meta?.brandId || !meta.type || !record.workflow?.stage) return false;
-  const brand = BrandingService.getBrandById(String(meta.brandId));
-  const recordType = await firstValueFrom(RecordTypesService.get(brand, String(meta.type)));
+  const brand = input.branding.getBrandById(String(meta.brandId));
+  if (!brand || !input.workflows.getAllForRecordTypeIncludingHidden) return false;
+  const recordType = await firstValueFrom(input.recordTypes.get(brand, String(meta.type)));
   if (!recordType) return false;
-  const steps = await firstValueFrom(WorkflowStepsService.getAllForRecordTypeIncludingHidden(recordType));
+  const steps = await firstValueFrom(input.workflows.getAllForRecordTypeIncludingHidden(recordType));
   // Records persist config.workflow.stage, which can differ from the step name.
   // Missing configured stages retain the legacy name default. Never select an
   // unrelated same-name step, or guess between indistinguishable definitions.
   const current = resolvePersistedWorkflowStep(steps, String(record.workflow.stage), meta.form);
   if (!current) return false;
-  const form = await firstValueFrom(FormsService.getFormByName(formName, true, String(meta.brandId)));
+  const form = await firstValueFrom(input.forms.getFormByName(formName, true, String(meta.brandId)));
   const configuredType = String(form?.configuration?.type ?? '').trim();
   if (
     form?.name !== formName ||
     !form.configuration ||
     (configuredType && configuredType !== meta.type) ||
-    (form.branding && String(form.branding) !== String(meta.brandId))
+    (form.branding && form.branding !== String(meta.brandId))
   )
     return false;
 
@@ -217,9 +203,9 @@ export async function routeFormAllowed(
   // A hidden form can perform a direct transition without persisting its own
   // stage. Its server-configured save target must be reachable instead.
   if (!owners.some(step => step.hidden)) return false;
-  const constructed = await new ConstructFormConfigVisitor(sails.log).start({
+  const constructed = await new ConstructFormConfigVisitor(input.log).start({
     data: { ...form.configuration, name: formName },
-    reusableFormDefs: sails.config.reusableFormDefinitions,
+    reusableFormDefs: input.config.reusableFormDefinitions,
     formMode: 'edit',
   });
   const targets = saveTargets(constructed);

@@ -1,9 +1,9 @@
 import { expect } from 'chai';
 import { Cause, Clock, Effect, Fiber, Layer } from 'effect';
 import * as TestClock from 'effect/testing/TestClock';
-import type { RaidPublishingConfigData } from '../../../src/configmodels/RaidPublishing';
-import { RaidHttpError, RaidTimeoutError } from '../../../src/services/raid-v2/errors';
-import { mintRaidProgram, runRaidProgram } from '../../../src/services/raid-v2/runtime';
+import type { RaidPublishingConfigData } from '../../../src/configmodels/RaidPublishing.js';
+import { RaidHttpError, RaidTimeoutError } from '../../../src/services/raid-v2/errors.js';
+import { mintRaidProgram, runRaidProgram } from '../../../src/services/raid-v2/runtime.js';
 import {
   RaidAuditTag,
   RaidConfigTag,
@@ -12,7 +12,7 @@ import {
   RaidQueueTag,
   RaidRecordRepositoryTag,
   RaidRunContextTag,
-} from '../../../src/services/raid-v2/tags';
+} from '../../../src/services/raid-v2/tags.js';
 
 const makeConfig = (): RaidPublishingConfigData => ({
   enabled: true,

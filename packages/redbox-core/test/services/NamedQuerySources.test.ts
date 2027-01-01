@@ -1,14 +1,15 @@
-import { createRecordYoga } from '../../src/record-graphql/schema';
+import { createRecordYoga } from '../../src/record-graphql/schema.js';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as sinon from 'sinon';
 import type { GraphqlNamedQueryDefinition } from '@researchdatabox/sails-ng-common';
-import type { NamedQueryAttributes } from '../../src/waterline-models/NamedQuery';
-import { NamedQueryWLDef } from '../../src/waterline-models/NamedQuery';
-import { Services, readNamedQueryConfig } from '../../src/services/NamedQueryService';
-import { DATABASE_NAMED_QUERY_FIELDS, NamedQueryDefinitionError } from '../../src/services/named-query/definition';
-import { createMockSails, createQueryObject, setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import type { NamedQueryDefinitionRow } from '../../src/persistence/reference/ReferenceRepositories.js';
+import { readNamedQueryConfig, type NamedQueriesInput } from '../../src/queries/NamedQueries.js';
+import { GraphqlNamedQueryValidationError } from '../../src/services/named-query/graphql-validation.js';
+import { namedQueryFixture } from './namedQueryFixture.js';
+import { DATABASE_NAMED_QUERY_FIELDS, NamedQueryDefinitionError } from '../../src/services/named-query/definition.js';
 
 const graphql: GraphqlNamedQueryDefinition = {
   source: 'graphql',
@@ -42,51 +43,61 @@ const brand = { id: 'brand-1', name: 'brand-1', css: '', roles: [] };
 const caller = { brand, portal: 'rdmp', user: { username: 'author' }, roles: [] };
 
 describe('named query source persistence boundaries', () => {
-  let service: Services.NamedQueryService;
-  let mockSails: ReturnType<typeof createMockSails>;
-  let store: Map<string, NamedQueryAttributes>;
-  let model: { create: sinon.SinonStub; findOne: sinon.SinonStub; find: sinon.SinonStub; updateOne: sinon.SinonStub };
+  let service: ReturnType<typeof namedQueryFixture>;
+  let store: Map<string, NamedQueryDefinitionRow>;
+  let input: NamedQueriesInput;
+  let error: sinon.SinonStub;
+  let sources: sinon.SinonStub;
   beforeEach(() => {
-    mockSails = createMockSails();
-    setupServiceTestGlobals(mockSails);
     store = new Map();
-    model = {
-      create: sinon.stub().callsFake((attrs: Partial<NamedQueryAttributes>) => {
-        const row = {
-          ...attrs,
-          id: attrs.id ?? 'id',
-          name: attrs.name ?? '',
-          branding: attrs.branding ?? '',
-          key: `${attrs.branding}_${attrs.name}`,
-        };
-        store.set(row.key, row);
-        return createQueryObject(row);
-      }),
-      findOne: sinon.stub().callsFake(({ key }: { key: string }) => Promise.resolve(store.get(key))),
-      find: sinon.stub().callsFake(() => createQueryObject([...store.values()])),
-      updateOne: sinon.stub().callsFake(({ where: { key } }: { where: { key: string } }) => ({
-        set: (attrs: Partial<NamedQueryAttributes>) => {
-          const existing = store.get(key);
-          const row = existing ? { ...existing, ...attrs } : undefined;
-          if (row) store.set(key, row);
-          return createQueryObject(row);
+    error = sinon.stub();
+    sources = sinon.stub().resolves([]);
+    input = {
+      config: {},
+      log: { ...nothingLogger, error },
+      savedGrids: { sources },
+      defaultPortal: 'rdmp',
+      recordGraphql: {
+        getReadSchema: async () => schema,
+        getBootstrapReadSchema: async (scope, portal) => {
+          assert.equal(scope, brand);
+          assert.equal(portal, 'rdmp');
+          return schema;
         },
-      })),
+        execute: sinon.stub().throws(),
+      },
+      queries: {
+        findByKey: async key => store.get(key) ?? null,
+        listForBrand: async id => [...store.values()].filter(row => row.branding === id),
+        createDefinition: async values => {
+          const name = String(values.name);
+          const branding = String(values.branding);
+          const key = `${branding}_${name}`;
+          const row = { ...values, id: key, name, branding, key };
+          store.set(key, row);
+          return row;
+        },
+        reviseDefinition: async (key, values, reviewed) => {
+          const previous = store.get(key);
+          assert.ok(previous);
+          assert.deepEqual(previous, reviewed);
+          const row = { ...previous, ...values };
+          store.set(key, row);
+          return row;
+        },
+        removeByKey: async key => {
+          const row = store.get(key);
+          store.delete(key);
+          return row ?? null;
+        },
+      },
+      usage: async () => ({}),
+      execute: sinon.stub().throws(),
+      target: name => ({ name, scope: { type: 'field', fieldPath: 'metaMetadata.brandId' } }),
     };
-    Reflect.set(globalThis, 'NamedQuery', model);
-    Reflect.set(globalThis, 'RecordGraphqlService', {
-      getReadSchema: async () => schema,
-      getBootstrapReadSchema: async () => schema,
-    });
-    service = new Services.NamedQueryService();
-    sinon.stub(service, 'getUsage').resolves({});
+    service = namedQueryFixture(input);
   });
-  afterEach(() => {
-    cleanupServiceTestGlobals();
-    Reflect.deleteProperty(globalThis, 'NamedQuery');
-    Reflect.deleteProperty(globalThis, 'RecordGraphqlService');
-    sinon.restore();
-  });
+  afterEach(() => sinon.restore());
 
   for (const source of [undefined, 'database'] as const) {
     it(`preserves ${source ?? 'legacy omitted'} database source and all meaningful JSON through reload/edit/save`, async () => {
@@ -96,17 +107,17 @@ describe('named query source persistence boundaries', () => {
         key: 'brand-1_legacy',
         branding: brand.id,
         ...(source ? { source } : {}),
-        collectionName: 'user',
-        brandIdFieldPath: 'branding',
+        collectionName: 'record',
+        brandIdFieldPath: 'metaMetadata.brandId',
         mongoQuery: '{ "hook": { "$custom": true } }',
-        queryParams: '[ ]',
+        queryParams: '{ }',
         resultObjectMapping: '{ "title": "{{#if custom}}x{{/if}}" }',
         sort: '[ { "createdAt": "DESC" } ]',
         relatedRecordFilters: '[ ]',
         expandRelations: true,
       };
       store.set(stored.key, stored);
-      const reloaded = await new Services.NamedQueryService().getNamedQueryConfig(brand, 'legacy');
+      const reloaded = await namedQueryFixture(input).getNamedQueryConfig(brand, 'legacy');
       assert.ok(reloaded);
       await service.update(brand, 'legacy', reloaded);
       const saved = store.get(stored.key)!;
@@ -134,12 +145,18 @@ describe('named query source persistence boundaries', () => {
     assert.ok(!('valid' in listed));
     assert.equal(listed.source, 'graphql');
     assert.deepEqual(listed.graphql, graphql.graphql);
-    const reloaded = await new Services.NamedQueryService().getNamedQueryConfig(brand, 'graphql');
+    const reloaded = await namedQueryFixture(input).getNamedQueryConfig(brand, 'graphql');
     assert.ok(reloaded && reloaded.source === 'graphql');
     assert.deepEqual(reloaded.graphql, graphql.graphql);
     reloaded.graphql.document = reloaded.graphql.document.replace('query Lookup', 'query Changed');
     reloaded.graphql.operationName = 'Changed';
-    await service.update(brand, 'graphql', reloaded, caller, (await service.reviewUpdate(brand, 'graphql', reloaded, caller)).confirmation);
+    await service.update(
+      brand,
+      'graphql',
+      reloaded,
+      caller,
+      (await service.reviewUpdate(brand, 'graphql', reloaded, caller)).confirmation
+    );
     assert.equal(scope.called, false);
     assert.equal((await service.getNamedQueryConfig(brand, 'graphql'))?.source, 'graphql');
     assert.equal(JSON.parse(store.get('brand-1_graphql')!.graphql!).document, reloaded.graphql.document);
@@ -148,11 +165,23 @@ describe('named query source persistence boundaries', () => {
 
   it('clears inactive execution fields when either source is replaced', async () => {
     await service.create(brand, 'switch', database);
-    await service.update(brand, 'switch', graphql, caller, (await service.reviewUpdate(brand, 'switch', graphql, caller)).confirmation);
+    await service.update(
+      brand,
+      'switch',
+      graphql,
+      caller,
+      (await service.reviewUpdate(brand, 'switch', graphql, caller)).confirmation
+    );
     assert.equal(store.get('brand-1_switch')?.mongoQuery, null);
     const gql = await service.getNamedQueryConfig(brand, 'switch');
     assert.ok(gql && !Object.hasOwn(gql, 'mongoQuery'));
-    await service.update(brand, 'switch', database, undefined, (await service.reviewUpdate(brand, 'switch', database)).confirmation);
+    await service.update(
+      brand,
+      'switch',
+      database,
+      undefined,
+      (await service.reviewUpdate(brand, 'switch', database)).confirmation
+    );
     assert.equal(store.get('brand-1_switch')?.graphql, null);
     const db = await service.getNamedQueryConfig(brand, 'switch');
     assert.ok(db && db.source !== 'graphql');
@@ -177,12 +206,11 @@ describe('named query source persistence boundaries', () => {
       await assert.rejects(service.create(brand, 'invalid', invalid), NamedQueryDefinitionError);
       store.set('brand-1_invalid', { id: 'invalid', name: 'invalid', branding: brand.id });
       await assert.rejects(service.update(brand, 'invalid', invalid), NamedQueryDefinitionError);
-      assert.equal(model.create.called, false);
-      assert.equal(model.updateOne.called, false);
+      assert.deepEqual([...store.values()], [{ id: 'invalid', name: 'invalid', branding: brand.id }]);
     });
 
   it('imports both sources, individually reports invalid files and leaves valid/existing definitions intact', async () => {
-    const root = await fs.mkdtemp(path.resolve('.tmp-t03-bootstrap-'));
+    const root = await fs.mkdtemp(path.resolve('.tmp-named-query-bootstrap-'));
     await fs.mkdir(path.join(root, 'namedqueries'));
     const fixtures = {
       database,
@@ -195,18 +223,20 @@ describe('named query source persistence boundaries', () => {
     try {
       for (const [name, value] of Object.entries(fixtures))
         await fs.writeFile(path.join(root, 'namedqueries', `${name}.json`), JSON.stringify(value));
-      mockSails.config.bootstrap = { ...mockSails.config.bootstrap, bootstrapDataPath: root };
+      input.config.bootstrap = { bootstrapDataPath: root };
+      input.config.namedQuery = { queries: { database: { ...database, collectionName: 'user' } } };
       await service.bootstrapData(brand);
       assert.deepEqual([...store.keys()].sort(), ['brand-1_database', 'brand-1_graphql']);
-      assert.equal(mockSails.log.error.callCount, 4);
+      assert.equal(store.get('brand-1_database')?.collectionName, 'record');
+      assert.equal(error.callCount, 4);
       for (const name of ['unknown', 'malformed', 'contradictory', 'schemaInvalid'])
-        assert.ok(mockSails.log.error.calledWithMatch(`Failed to bootstrap named query from file: ${name}.json`));
-      const schemaFailure = mockSails.log.error
+        assert.ok(error.calledWithMatch(`Failed to bootstrap named query from file: ${name}.json`));
+      const schemaFailure = error
         .getCalls()
         .find((call: sinon.SinonSpyCall) => String(call.args[0]).includes('schemaInvalid.json'));
       assert.match(String(schemaFailure?.args[1]), /GRAPHQL_SCHEMA at graphql.document/);
       assert.ok(!String(schemaFailure?.args[1]).includes('removedField'));
-      const restarted = new Services.NamedQueryService();
+      const restarted = namedQueryFixture(input);
       assert.deepEqual((await restarted.getNamedQueryConfig(brand, 'graphql'))?.source, 'graphql');
       const original = store.get('brand-1_graphql');
       await restarted.bootstrapData(brand);
@@ -234,11 +264,79 @@ describe('named query source persistence boundaries', () => {
     assert.equal(execute.called, false);
   });
 
-  it('registers source-specific storage without required database fields or a source default', () => {
-    const attributes = NamedQueryWLDef.attributes;
-    for (const field of ['mongoQuery', 'queryParams', 'collectionName', 'resultObjectMapping'])
-      assert.notEqual(attributes[field].required, true);
-    assert.equal(attributes.source.defaultsTo, undefined);
-    assert.equal(attributes.graphql.type, 'string');
+  it('seeds configured queries without a file directory and keeps administrator changes', async () => {
+    input.config.bootstrap = { bootstrapDataPath: 'absent-named-query-test-directory' };
+    input.config.namedQuery = { queries: { installed: database, custom: database } };
+    await service.create(brand, 'custom', { ...database, description: 'local changes' });
+    await service.bootstrapData(brand);
+    assert.equal(store.get('brand-1_installed')?.collectionName, 'record');
+    assert.equal(store.get('brand-1_custom')?.description, 'local changes');
+  });
+
+  it('validates GraphQL saves against the caller and checks only new explorer links', async () => {
+    const linked = structuredClone(graphql);
+    const id = '0123456789abcdef01234567';
+    linked.graphql.provenance = { explorerId: id, explorerRevision: 3, explorerPortal: caller.portal };
+    await assert.rejects(service.create(brand, 'q', linked), GraphqlNamedQueryValidationError);
+    await assert.rejects(
+      service.create(brand, 'q', linked, {
+        ...caller,
+        brand: { ...brand, id: 'other' },
+      }),
+      GraphqlNamedQueryValidationError
+    );
+    await assert.rejects(
+      service.create(brand, 'q', linked, {
+        ...caller,
+        brand: { ...brand, name: 'other' },
+      }),
+      GraphqlNamedQueryValidationError
+    );
+    assert.equal(sources.called, false);
+    sources.resolves([{ id, revision: 2 }]);
+    await assert.rejects(service.create(brand, 'q', linked, caller), { code: 'revision-conflict' });
+    assert.equal(store.size, 0);
+    sources.resolves([{ id, revision: 3 }]);
+    await service.create(brand, 'q', linked, caller);
+    assert.deepEqual(sources.lastCall.args, [{ brandId: brand.id, portal: caller.portal }, [id]]);
+    sources.resetHistory();
+    sources.resolves([]);
+    await service.update(brand, 'q', { ...linked, description: 'edited after deletion' }, caller);
+    assert.equal(sources.called, false);
+    assert.equal(store.get('brand-1_q')?.description, 'edited after deletion');
+  });
+
+  it('keeps an unknown stored source visible for deletion without allowing execution', async () => {
+    const row = await service.create(brand, 'broken', database);
+    Reflect.set(row, 'source', 'unknown');
+    await service.create(brand, 'ok', graphql, caller);
+    const [broken, ok] = await service.list(brand);
+    assert.equal(broken.valid, false);
+    assert.equal(ok.source, 'graphql');
+    await assert.rejects(service.getNamedQueryConfig(brand, 'broken'), NamedQueryDefinitionError);
+    await service.delete(brand, 'broken');
+    assert.deepEqual([...store.keys()], ['brand-1_ok']);
+  });
+
+  it('requires review to repair malformed stored JSON and refuses to execute it', async () => {
+    const row = await service.create(brand, 'repair', database);
+    row.mongoQuery = '{';
+    await assert.rejects(service.getNamedQueryConfig(brand, 'repair'), /Invalid stored named-query JSON/);
+    await assert.rejects(service.update(brand, 'repair', database), { code: 'NAMED_QUERY_CONFIRMATION_REQUIRED' });
+    const review = await service.reviewUpdate(brand, 'repair', database);
+    await service.update(brand, 'repair', database, undefined, review.confirmation);
+    assert.equal(store.get('brand-1_repair')?.mongoQuery, '{}');
+  });
+
+  it('limits confirmations to an application instance unless explicitly given a shared secret', async () => {
+    await service.create(brand, 'q', database);
+    const { confirmation } = await service.reviewUpdate(brand, 'q', graphql, caller);
+    await assert.rejects(namedQueryFixture(input).update(brand, 'q', graphql, caller, confirmation), {
+      code: 'NAMED_QUERY_CONFIRMATION_REQUIRED',
+    });
+    const shared = { ...input, confirmationSecret: 'fixture-shared-key' };
+    const review = await namedQueryFixture(shared).reviewUpdate(brand, 'q', graphql, caller);
+    await namedQueryFixture(shared).update(brand, 'q', graphql, caller, review.confirmation);
+    assert.equal(store.get('brand-1_q')?.source, 'graphql');
   });
 });

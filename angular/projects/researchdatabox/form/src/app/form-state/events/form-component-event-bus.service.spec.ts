@@ -441,7 +441,7 @@ describe('FormComponentEventBus', () => {
       // We intentionally trigger a subscriber error in AC34 and want to
       // validate bus resilience without failing the entire test run.
       originalOnUnhandledError = rxjsConfig.onUnhandledError;
-      rxjsConfig.onUnhandledError = () => { };
+      rxjsConfig.onUnhandledError = () => {};
     });
 
     afterAll(() => {
@@ -722,9 +722,9 @@ describe('FormComponentEventBus', () => {
   describe('Performance (R15.11, R15.24)', () => {
     it('should have O(1) publish cost relative to unrelated subscribers', done => {
       // Subscribe to different event types
-      bus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).subscribe(() => { });
-      bus.select$(FormComponentEventType.FIELD_FOCUS_REQUEST).subscribe(() => { });
-      bus.select$(FormComponentEventType.FIELD_UI_ATTRIBUTE_CHANGED).subscribe(() => { });
+      bus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).subscribe(() => {});
+      bus.select$(FormComponentEventType.FIELD_FOCUS_REQUEST).subscribe(() => {});
+      bus.select$(FormComponentEventType.FIELD_UI_ATTRIBUTE_CHANGED).subscribe(() => {});
 
       const startTime = performance.now();
 

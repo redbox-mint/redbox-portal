@@ -1,0 +1,41 @@
+:host {
+  display: block;
+  overflow-wrap: anywhere;
+  container: inspection / inline-size;
+}
+
+h3 { margin: .8rem 0 .4rem; }
+
+.fc-inspection-values {
+  display: grid;
+  gap: .55rem;
+  margin: .6rem 0 .8rem;
+}
+
+dt { font-weight: 600; }
+dd { margin: 0; }
+ul { padding-inline-start: 1.25rem; }
+
+.fc-inspection-version {
+  border: 1px solid var(--dc-border);
+  border-radius: .5rem;
+  margin: .65rem 0;
+  padding: .2rem .8rem .7rem;
+}
+
+@container inspection (min-width: 360px) {
+  .fc-inspection-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .8rem;
+    align-items: start;
+  }
+}
+
+.fc-validator-count {
+  display: inline-block;
+  margin-inline-start: .35rem;
+  padding-inline: .35rem;
+  border: 1px solid currentColor;
+  border-radius: .25rem;
+}

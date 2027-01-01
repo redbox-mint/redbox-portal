@@ -21,7 +21,9 @@ export const CELL_TEXT = {
 export type CellText = (key: keyof typeof CELL_TEXT) => string;
 const defaultText: CellText = key => CELL_TEXT[key];
 
-export function displayScalar(value: JsonValue | undefined, type?: FieldType, t: CellText = defaultText): string {
+type ScalarValue = Exclude<JsonValue, object>;
+
+export function displayScalar(value: ScalarValue | undefined, type?: FieldType, t: CellText = defaultText): string {
   if (value === undefined) return t('missing');
   if (value === null) return t('null');
   if (value === '') return t('empty-text');
@@ -29,14 +31,13 @@ export function displayScalar(value: JsonValue | undefined, type?: FieldType, t:
   // Number.toString is the shortest representation that roundtrips to the same JS value.
   if (typeof value === 'number') return Object.is(value, -0) ? '-0' : String(value);
   // Only advertised timestamps receive date treatment; date-like strings remain text.
-  if (type === 'datetime' && typeof value === 'string' && Number.isFinite(Date.parse(value)))
-    return new Date(value).toISOString();
-  return String(value);
+  if (type === 'datetime' && Number.isFinite(Date.parse(value))) return new Date(value).toISOString();
+  return value;
 }
 export function cellSummary(value: JsonValue | undefined, type?: FieldType, t: CellText = defaultText): string {
   if (Array.isArray(value)) {
     if (!value.length) return t('empty-list');
-    if (value.some(item => item !== null && typeof item === 'object'))
+    if (!value.every((item): item is ScalarValue => item === null || typeof item !== 'object'))
       return `${value.length} ${value.length === 1 ? t('item') : t('items')} · ${t('view-details')}`;
     const first = value
       .slice(0, 2)

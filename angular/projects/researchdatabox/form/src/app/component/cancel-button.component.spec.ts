@@ -1,16 +1,17 @@
 import { TestBed } from '@angular/core/testing';
 import { CancelButtonComponent } from './cancel-button.component';
 import { SimpleInputComponent } from './simple-input.component';
-import {createFormAndWaitForReady, createTestbedModule, DynamicAssetOptions} from '../helpers.spec';
+import { createFormAndWaitForReady, createTestbedModule, DynamicAssetOptions } from '../helpers.spec';
 import {
-  CancelButtonComponentName, CancelButtonFieldComponentDefinitionFrame,
-  FormConfigFrame, isTypeFieldDefinitionName,
+  CancelButtonComponentName,
+  CancelButtonFieldComponentDefinitionFrame,
+  FormConfigFrame,
+  isTypeFieldDefinitionName,
 } from '@researchdatabox/sails-ng-common';
-import {FormComponentEventBus, FormComponentEventType, FormStateFacade} from '../form-state';
-import {Location} from "@angular/common";
-import {Store} from '@ngrx/store';
-import {submitFormStarted} from '../form-state/state/form.actions';
-
+import { FormComponentEventBus, FormComponentEventType, FormStateFacade } from '../form-state';
+import { Location } from '@angular/common';
+import { Store } from '@ngrx/store';
+import { submitFormStarted } from '../form-state/state/form.actions';
 
 let formConfig: FormConfigFrame;
 
@@ -101,19 +102,23 @@ describe('CancelButtonComponent', () => {
     const redirectLocationProvided = '/@branding/@portal/dashboard/dataPublication/provided/@oid';
     const redirectLocationResolved = '/brand-1/portal-1/dashboard/dataPublication/provided/oid-123';
     const dynamicAssetOptions: DynamicAssetOptions = {
-      entries: [{
-        urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-123',
-        callable: (keyString, _key, context) => {
-          if (keyString === 'componentDefinitions__1__component__config__redirectLocation') {
-            return redirectLocationProvided;
-          }
-          throw new Error(`Unknown key: ${keyString}`);
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-123',
+          callable: (keyString, _key, context) => {
+            if (keyString === 'componentDefinitions__1__component__config__redirectLocation') {
+              return redirectLocationProvided;
+            }
+            throw new Error(`Unknown key: ${keyString}`);
+          },
         },
-      }]
+      ],
     };
     const formConfigRedirect = structuredClone(formConfig);
     const cancelButtonComp = formConfigRedirect.componentDefinitions[1].component;
-    if (!isTypeFieldDefinitionName<CancelButtonFieldComponentDefinitionFrame>(cancelButtonComp, CancelButtonComponentName)) {
+    if (
+      !isTypeFieldDefinitionName<CancelButtonFieldComponentDefinitionFrame>(cancelButtonComp, CancelButtonComponentName)
+    ) {
       throw new Error(`Expected ${CancelButtonComponentName}, got ${JSON.stringify(cancelButtonComp)}`);
     }
     if (cancelButtonComp.config) {
@@ -121,13 +126,17 @@ describe('CancelButtonComponent', () => {
       cancelButtonComp.config.redirectDelaySeconds = 2;
     }
 
-    const {fixture, formComponent} = await createFormAndWaitForReady(
-      formConfigRedirect, {oid: 'oid-123', editMode: true} as any, undefined, dynamicAssetOptions);
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      formConfigRedirect,
+      { oid: 'oid-123', editMode: true } as any,
+      undefined,
+      dynamicAssetOptions
+    );
     if (formComponent.formDefMap) {
-      if (!formComponent.formDefMap.formConfigMeta){
+      if (!formComponent.formDefMap.formConfigMeta) {
         formComponent.formDefMap.formConfigMeta = {};
       }
-      if (!formComponent.formDefMap.formConfigMeta['contextVariables']){
+      if (!formComponent.formDefMap.formConfigMeta['contextVariables']) {
         formComponent.formDefMap.formConfigMeta['contextVariables'] = {};
       }
       const contextVariables = formComponent.formDefMap.formConfigMeta['contextVariables'] as Record<string, unknown>;
@@ -137,9 +146,7 @@ describe('CancelButtonComponent', () => {
 
     const eventBus = TestBed.inject(FormComponentEventBus);
     const events: any[] = [];
-    const sub = eventBus
-      .select$(FormComponentEventType.FORM_REDIRECT_REQUESTED)
-      .subscribe(e => events.push(e));
+    const sub = eventBus.select$(FormComponentEventType.FORM_REDIRECT_REQUESTED).subscribe(e => events.push(e));
 
     try {
       const location = fixture.debugElement.injector.get(Location);
@@ -166,19 +173,23 @@ describe('CancelButtonComponent', () => {
     const redirectLocationTemplate = '/@branding/@portal/dashboard/dataRecord';
     const redirectLocationResolved = '/brand-1/portal-1/dashboard/dataRecord';
     const dynamicAssetOptions: DynamicAssetOptions = {
-      entries: [{
-        urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-123',
-        callable: (keyString) => {
-          if (keyString === 'componentDefinitions__1__component__config__redirectLocation') {
-            return '';
-          }
-          throw new Error(`Unknown key: ${keyString}`);
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/oid-123',
+          callable: keyString => {
+            if (keyString === 'componentDefinitions__1__component__config__redirectLocation') {
+              return '';
+            }
+            throw new Error(`Unknown key: ${keyString}`);
+          },
         },
-      }]
+      ],
     };
     const formConfigRedirect = structuredClone(formConfig);
     const cancelButtonComp = formConfigRedirect.componentDefinitions[1].component;
-    if (!isTypeFieldDefinitionName<CancelButtonFieldComponentDefinitionFrame>(cancelButtonComp, CancelButtonComponentName)) {
+    if (
+      !isTypeFieldDefinitionName<CancelButtonFieldComponentDefinitionFrame>(cancelButtonComp, CancelButtonComponentName)
+    ) {
       throw new Error(`Expected ${CancelButtonComponentName}, got ${JSON.stringify(cancelButtonComp)}`);
     }
     if (cancelButtonComp.config) {
@@ -186,13 +197,17 @@ describe('CancelButtonComponent', () => {
       cancelButtonComp.config.redirectDelaySeconds = 0;
     }
 
-    const {fixture, formComponent} = await createFormAndWaitForReady(
-      formConfigRedirect, {oid: 'oid-123', editMode: true} as any, undefined, dynamicAssetOptions);
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      formConfigRedirect,
+      { oid: 'oid-123', editMode: true } as any,
+      undefined,
+      dynamicAssetOptions
+    );
     if (formComponent.formDefMap) {
-      if (!formComponent.formDefMap.formConfigMeta){
+      if (!formComponent.formDefMap.formConfigMeta) {
         formComponent.formDefMap.formConfigMeta = {};
       }
-      if (!formComponent.formDefMap.formConfigMeta['contextVariables']){
+      if (!formComponent.formDefMap.formConfigMeta['contextVariables']) {
         formComponent.formDefMap.formConfigMeta['contextVariables'] = {};
       }
       const contextVariables = formComponent.formDefMap.formConfigMeta['contextVariables'] as Record<string, unknown>;
@@ -202,9 +217,7 @@ describe('CancelButtonComponent', () => {
 
     const eventBus = TestBed.inject(FormComponentEventBus);
     const events: any[] = [];
-    const sub = eventBus
-      .select$(FormComponentEventType.FORM_REDIRECT_REQUESTED)
-      .subscribe(e => events.push(e));
+    const sub = eventBus.select$(FormComponentEventType.FORM_REDIRECT_REQUESTED).subscribe(e => events.push(e));
 
     try {
       const location = fixture.debugElement.injector.get(Location);

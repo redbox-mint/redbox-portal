@@ -1,6 +1,8 @@
 import i18next from 'i18next';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { TestBed } from '@angular/core/testing';
+import { outputToObservable } from '@angular/core/rxjs-interop';
+import { firstValueFrom } from 'rxjs';
 import { By } from '@angular/platform-browser';
 import { TypeaheadDirective, TypeaheadModule } from 'ngx-bootstrap/typeahead';
 import {
@@ -83,7 +85,14 @@ describe('bounded lookup input integration', () => {
       await settle();
       fixture.detectChanges();
     }
-    return { fixture, component, input, directive, type };
+    async function focusAndWaitForLookup() {
+      // ngx-bootstrap schedules focus and debounce separately, then emits the result state for both empty and populated lists.
+      const result = firstValueFrom(outputToObservable(directive.typeaheadNoResults));
+      input.dispatchEvent(new Event('focus'));
+      await result;
+      fixture.detectChanges();
+    }
+    return { fixture, component, input, directive, type, focusAndWaitForLookup };
   }
   const page = (label: string, more = false, count = 1): NamedQueryLookupResult<TypeaheadOption> => ({
     source: 'graphql',
@@ -128,9 +137,7 @@ describe('bounded lookup input integration', () => {
         { label: 'Default choice', value: 'default' },
       ]);
       const view = await render(0, 25, undefined, source);
-      view.input.dispatchEvent(new Event('focus'));
-      await settle();
-      view.fixture.detectChanges();
+      await view.focusAndWaitForLookup();
       expect(search).toHaveBeenCalled();
       expect(search.calls.mostRecent().args[source === 'static' ? 0 : 1]).toBe('');
       expect(view.directive.isOpen).toBeTrue();
@@ -155,9 +162,7 @@ describe('bounded lookup input integration', () => {
       } as const;
       const search = spyOn(TestBed.inject(TypeaheadDataService), methods[source]).and.resolveTo([]);
       const view = await render(0, 25, undefined, source);
-      view.input.dispatchEvent(new Event('focus'));
-      await settle();
-      view.fixture.detectChanges();
+      await view.focusAndWaitForLookup();
       expect(search).toHaveBeenCalled();
       expect(view.directive.isOpen).toBeFalse();
       expect(view.input.getAttribute('aria-expanded')).toBe('false');

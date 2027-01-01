@@ -3,7 +3,7 @@ import { expect } from 'chai';
 import {
   mapAjvErrorsToRecordSchemaProblems,
   RecordSchemaValidationProblemMapperConfigurationError,
-} from '../../../src/record-contract/ajv-error-mapper';
+} from '../../../src/record-contract/ajv-error-mapper.js';
 
 describe('AJV-like record-schema error mapping', function () {
   it('snapshots stable codes, nested pointers, escaped property tokens, and the generic fallback', function () {

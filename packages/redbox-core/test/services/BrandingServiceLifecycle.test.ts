@@ -1,12 +1,25 @@
+import { createRequire } from 'node:module';
+import { sourceDirectory } from '../support/source-paths.js';
+import { brandingInput } from '../helpers/brandingInputs.js';
+const require = createRequire(import.meta.url);
+
+const collaborators: any = {};
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { installIdentityRepositoryMock } from '../helpers/identityMock.js';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
+import sinon from 'sinon';
+import { stubCacheEntryRepository } from '../helpers/cacheRepository.js';
+import type { JsonValue } from '../../src/persistence/cache/CacheEntryRepository.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper.js';
 
 function buildWoff2(variant = 64): Buffer {
   const name = variant === 64 ? 'regular' : variant === 65 ? 'bold' : 'italic';
-  return fs.readFileSync(path.resolve(__dirname, '../../../../test/resources/fonts/test-font-' + name + '.woff2'));
+  return fs.readFileSync(
+    path.resolve(sourceDirectory(import.meta.dirname), '../../../../test/resources/fonts/test-font-' + name + '.woff2')
+  );
 }
 
 interface FakeRow {
@@ -85,11 +98,10 @@ describe('BrandingService lifecycle', function () {
   let disk: FakeDisk;
   let brands: FakeRow[];
   let histories: FakeRow[];
-  let previews: Map<string, { data: Record<string, unknown>; ts_added: number }>;
+  let cacheRepository: ReturnType<typeof stubCacheEntryRepository>;
+  let previews: Map<string, { data?: JsonValue }>;
   let brandWrites = 0;
   let historyWrites = 0;
-  let transactionCalls = 0;
-  let datastoreMode: 'none' | 'tx' | 'unsupported' = 'none';
   let failNextBrandUpdate = false;
   let updateError: { code?: string; commit?: boolean } | undefined;
   let failNextHistoryCreate: null | 'unique' = null;
@@ -98,10 +110,6 @@ describe('BrandingService lifecycle', function () {
     hasActiveCustomTypeface(branding: string): boolean;
     getAdminState(branding: string): Promise<Record<string, unknown>>;
     listVersions(branding: string): Promise<Array<Record<string, unknown>>>;
-    uploadImage(input: Record<string, unknown>): Promise<any>;
-    resetDraft(input: Record<string, unknown>): Promise<any>;
-    draftImage(branding: string, kind: string): Promise<any>;
-    previewImage(branding: string, portal: string, token: string, kind: string): Promise<any>;
     saveDraft(input: Record<string, unknown>): Promise<Record<string, unknown>>;
     uploadTypefaceFace(input: Record<string, unknown>): Promise<Record<string, unknown>>;
     removeTypefaceFace(input: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -129,7 +137,9 @@ describe('BrandingService lifecycle', function () {
   }
 
   beforeEach(function () {
-    const mockSails = createMockSails({
+    const identity = installIdentityRepositoryMock();
+    sinon.stub(identity, 'list').resolves([]);
+    const fixture = createDomainFixture({
       config: {
         appPath: '/app',
         http: { rootContext: '' },
@@ -138,28 +148,24 @@ describe('BrandingService lifecycle', function () {
         branding: {},
       },
     });
-    setupServiceTestGlobals(mockSails);
+    installRepositoryFixtures();
     disk = new FakeDisk();
     brands = [brandFixture()];
     histories = [];
     previews = new Map();
     brandWrites = 0;
     historyWrites = 0;
-    transactionCalls = 0;
-    datastoreMode = 'none';
     failNextBrandUpdate = false;
     updateError = undefined;
     failNextHistoryCreate = null;
     let historySeq = 100;
 
-    (global as unknown as Record<string, unknown>).StorageManagerService = { primaryDisk: () => disk };
-    const logoModule = require('../../src/services/BrandingLogoService');
-    (global as any).BrandingLogoService = new logoModule.Services.BrandingLogo();
+    collaborators.StorageManagerService = { primaryDisk: () => disk };
     const themeCss = require('../../src/services/BrandingThemeCssService');
-    (global as unknown as Record<string, unknown>).BrandingThemeCssService = new themeCss.Services.BrandingThemeCss();
+    collaborators.BrandingThemeCssService = new themeCss.Services.BrandingThemeCss();
     const typeface = require('../../src/services/BrandingTypefaceService');
-    (global as unknown as Record<string, unknown>).BrandingTypefaceService = new typeface.Services.BrandingTypeface();
-    (global as unknown as Record<string, unknown>).BrandingConfig = {
+    collaborators.BrandingTypefaceService = new typeface.Services.BrandingTypeface(brandingInput(fixture, disk));
+    repositoryFixtures.BrandingConfig = {
       findOne: (criteria: Record<string, unknown>) =>
         brandQuery(structuredClone(brands.find(row => matches(row, criteria)) ?? null)),
       find: () => Promise.resolve(brands.map(row => ({ ...row }))),
@@ -178,27 +184,11 @@ describe('BrandingService lifecycle', function () {
           return { ...row };
         },
         usingConnection: function () {
-          return this;
+          throw new Error('must not attach a transaction connection');
         },
       }),
-      getDatastore: () => {
-        if (datastoreMode === 'none') return undefined;
-        if (datastoreMode === 'unsupported') {
-          return {
-            transaction: async () => {
-              throw new Error('The adapter does not support transactional operations');
-            },
-          };
-        }
-        return {
-          transaction: async (work: (conn: unknown) => Promise<unknown>) => {
-            transactionCalls += 1;
-            return work({});
-          },
-        };
-      },
     };
-    (global as unknown as Record<string, unknown>).BrandingConfigHistory = {
+    repositoryFixtures.BrandingConfigHistory = {
       find: (criteria: Record<string, unknown>) => {
         const rows = histories.filter(row => matches(row, criteria));
         return {
@@ -213,13 +203,6 @@ describe('BrandingService lifecycle', function () {
       },
       findOne: (criteria: Record<string, unknown>) =>
         Promise.resolve(histories.find(row => matches(row, criteria)) ?? null),
-      updateOne: (criteria: Record<string, unknown>) => ({
-        set: async (patch: Record<string, unknown>) => {
-          const row = histories.find(row => matches(row, criteria));
-          if (row) Object.assign(row, patch);
-          return row;
-        },
-      }),
       create: async (values: Record<string, unknown>) => {
         if (failNextHistoryCreate === 'unique') {
           failNextHistoryCreate = null;
@@ -243,36 +226,30 @@ describe('BrandingService lifecycle', function () {
         historyWrites += 1;
       },
     };
-    (global as unknown as Record<string, unknown>).CacheEntry = {
-      create: async (values: { name: string; data: Record<string, unknown>; ts_added: number }) => {
-        previews.set(values.name, { data: values.data, ts_added: values.ts_added });
-        return values;
-      },
-      findOne: async (criteria: { name: string }) =>
-        previews.has(criteria.name)
-          ? {
-              id: criteria.name,
-              ts_added: previews.get(criteria.name)?.ts_added,
-              data: previews.get(criteria.name)?.data,
-            }
-          : null,
-      destroy: async (criteria: { id: string }) => {
-        previews.delete(criteria.id);
-      },
-    };
+    cacheRepository = stubCacheEntryRepository();
+    cacheRepository.create.callsFake(async values => {
+      previews.set(values.name, { data: values.data });
+    });
+    cacheRepository.findByName.callsFake(async name =>
+      previews.has(name)
+        ? { id: name, name, ts_added: Math.floor(Date.now() / 1000), data: previews.get(name)?.data }
+        : null
+    );
+    cacheRepository.deleteById.callsFake(async id => {
+      previews.delete(id);
+    });
     const { Services } = require('../../src/services/BrandingService');
-    service = new Services.Branding();
+    service = new Services.Branding(brandingInput(fixture, disk));
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as unknown as Record<string, unknown>).BrandingLogoService;
-    delete (global as unknown as Record<string, unknown>).BrandingConfig;
-    delete (global as unknown as Record<string, unknown>).BrandingConfigHistory;
-    delete (global as unknown as Record<string, unknown>).CacheEntry;
-    delete (global as unknown as Record<string, unknown>).BrandingThemeCssService;
-    delete (global as unknown as Record<string, unknown>).BrandingTypefaceService;
-    delete (global as unknown as Record<string, unknown>).StorageManagerService;
+    restoreRepositoryFixtures();
+    delete repositoryFixtures.BrandingConfig;
+    delete repositoryFixtures.BrandingConfigHistory;
+    sinon.restore();
+    delete collaborators.BrandingThemeCssService;
+    delete collaborators.BrandingTypefaceService;
+    delete collaborators.StorageManagerService;
   });
 
   async function conflictOf(
@@ -292,7 +269,7 @@ describe('BrandingService lifecycle', function () {
       revision: number;
       variables: Record<string, unknown>;
       typeface: { mode: string; faces: Record<string, unknown> };
-      dirty: { colours: boolean; typeface: boolean };
+      dirty: { colours: boolean; typeface: boolean; logo: boolean; favicon: boolean };
     };
     versions: Array<Record<string, unknown>>;
     healthWarnings: Array<Record<string, unknown>>;
@@ -303,271 +280,12 @@ describe('BrandingService lifecycle', function () {
         revision: number;
         variables: Record<string, unknown>;
         typeface: { mode: string; faces: Record<string, unknown> };
-        dirty: { colours: boolean; typeface: boolean };
+        dirty: { colours: boolean; typeface: boolean; logo: boolean; favicon: boolean };
       };
       versions: Array<Record<string, unknown>>;
       healthWarnings: Array<Record<string, unknown>>;
     };
   }
-
-  it('isolates both image drafts, previews draft bytes and versions image-only publications and restores', async function () {
-    brands[0].logo = {
-      storageKey: 'legacy-logo',
-      sha256: require('crypto').createHash('sha256').update('live').digest('hex'),
-      contentType: 'image/png',
-    };
-    disk.objects.set('legacy-logo', Buffer.from('live'));
-    const initial = (await service.getAdminState('default')) as any;
-    expect(initial.active.images.logo).to.deep.equal(brands[0].logo);
-    for (const kind of ['logo', 'favicon']) {
-      await service.uploadImage({
-        branding: 'default',
-        kind,
-        fileBuffer: Buffer.from('draft-' + kind),
-        contentType: 'image/png',
-        expectedDraftRevision: kind === 'logo' ? 0 : 1,
-      });
-    }
-    expect(disk.objects.get('legacy-logo')?.toString()).to.equal('live');
-    expect((brands[0].logo as any).storageKey).to.equal('legacy-logo');
-    expect(brands[0].favicon).to.equal(undefined);
-    const state = (await service.getAdminState('default')) as any;
-    expect(state.draft.dirty).to.include({ logo: true, favicon: true });
-    expect((await service.draftImage('default', 'logo')).buffer.toString()).to.equal('draft-logo');
-    expect((service as any)._exportedMethods).to.include('previewImage');
-    const preview = (await service.preview('default', 'portal', 2)) as any;
-    expect(preview.images.logo).to.equal(`/default/portal/app/branding/draft/images/logo?preview=${preview.token}`);
-    await service.fetchPreview(preview.token); // CSS consumption must not consume images.
-    expect((await service.previewImage('default', 'portal', preview.token, 'logo')).buffer.toString()).to.equal(
-      'draft-logo'
-    );
-    for (const [brand, portal] of [
-      ['other', 'portal'],
-      ['default', 'other'],
-    ]) {
-      try {
-        await service.previewImage(brand, portal, preview.token, 'logo');
-        throw new Error('expected rejection');
-      } catch (error) {
-        expect((error as Error).message).to.contain('Preview image not found');
-      }
-    }
-    const first = (await service.publish(
-      'default',
-      'portal',
-      {},
-      { expectedVersion: 0, expectedDraftRevision: 2 }
-    )) as any;
-    expect(first.state.active.images).to.deep.equal(state.draft.images);
-    expect(first.state.versions[0].images).to.deep.equal(state.draft.images);
-    const firstHash = first.hash;
-    await service.uploadImage({
-      branding: 'default',
-      kind: 'logo',
-      fileBuffer: Buffer.from('next'),
-      contentType: 'image/png',
-      expectedDraftRevision: 3,
-    });
-    const second = (await service.publish(
-      'default',
-      'portal',
-      {},
-      { expectedVersion: 1, expectedDraftRevision: 4 }
-    )) as any;
-    expect(second.version).to.equal(2); // Same CSS, different logo must publish.
-    expect(second.hash).to.equal(firstHash);
-    const restored = (await service.restore({
-      branding: 'default',
-      versionId: first.state.versions[0].id,
-      expectedVersion: 2,
-      expectedDraftRevision: 5,
-    })) as any;
-    expect(restored.state.active.images).to.deep.equal(state.draft.images);
-    expect(restored.state.draft.dirty.logo).to.equal(false);
-    expect(restored.state.versions[0].images).to.deep.equal(state.draft.images);
-    const versionPreview = (await service.previewVersion({
-      branding: 'default',
-      portal: 'portal',
-      versionId: first.state.versions[0].id,
-    })) as any;
-    expect((await service.previewImage('default', 'portal', versionPreview.token, 'logo')).buffer.toString()).to.equal(
-      'draft-logo'
-    );
-    await service.resetDraft({ branding: 'default', expectedVersion: 3, expectedDraftRevision: 6 });
-    expect((await service.previewImage('default', 'portal', preview.token, 'logo')).buffer.toString()).to.equal(
-      'draft-logo'
-    );
-    (previews.get(`branding-preview-images:${preview.token}`) as any).ts_added = 0;
-    try {
-      await service.previewImage('default', 'portal', preview.token, 'logo');
-      throw new Error('expected expiry');
-    } catch (error) {
-      expect((error as Error).message).to.contain('Preview image expired');
-    }
-  });
-
-  it('resets every saved draft field atomically, survives a storage partial failure and retries cleanup', async function () {
-    await service.publish('default', 'portal', {}, { expectedVersion: 0, expectedDraftRevision: 0 });
-    const published = structuredClone(brands[0]);
-    await service.uploadTypefaceFace({
-      branding: 'default',
-      slot: 'regular',
-      bytes: buildWoff2(),
-      expectedDraftRevision: 1,
-    });
-    await service.saveDraft({ branding: 'default', variables: { primary: '#abcdef' }, expectedDraftRevision: 2 });
-    const staged = await service.uploadImage({
-      branding: 'default',
-      kind: 'logo',
-      fileBuffer: Buffer.from('draft'),
-      contentType: 'image/png',
-      expectedDraftRevision: 3,
-    });
-    const key = staged.draft.images.logo.storageKey;
-    updateError = {};
-    let failure: any;
-    try {
-      await service.resetDraft({ branding: 'default', expectedVersion: 1, expectedDraftRevision: 4 });
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure.message).to.equal('update failed');
-    expect(brands[0].variables).to.deep.equal({ primary: '#abcdef' });
-    expect((brands[0].draftTypeface as any).mode).to.equal('custom');
-    expect((brands[0].draftImages as any).logo.storageKey).to.equal(key);
-    expect(disk.objects.has(key)).to.equal(true);
-    updateError = undefined;
-    const remove = disk.delete.bind(disk);
-    disk.delete = async () => {
-      throw new Error('storage temporarily unavailable');
-    };
-    const reset = await service.resetDraft({ branding: 'default', expectedVersion: 1, expectedDraftRevision: 4 });
-    expect(reset.draft.variables).to.deep.equal(published.variables);
-    expect(reset.draft.typeface.mode).to.equal('default');
-    expect(reset.draft.images).to.deep.equal(reset.active.images);
-    expect(reset.draft.dirty).to.deep.equal({ colours: false, typeface: false, logo: false, favicon: false });
-    expect(brands[0].imageCleanup).to.include(key);
-    expect(brands[0].css).to.equal(published.css);
-    expect(histories).to.have.lengthOf(1);
-    disk.delete = remove;
-    await service.resetDraft({ branding: 'default', expectedVersion: 1, expectedDraftRevision: 5 });
-    expect(disk.objects.has(key)).to.equal(false);
-    expect(brands[0].imageCleanup).to.deep.equal([]);
-  });
-
-  it('retries a committed reset after its response is lost without advancing revision again', async function () {
-    await service.uploadImage({
-      branding: 'default',
-      kind: 'logo',
-      fileBuffer: Buffer.from('draft'),
-      contentType: 'image/png',
-      expectedDraftRevision: 0,
-    });
-    updateError = { commit: true };
-    try {
-      await service.resetDraft({ branding: 'default', expectedVersion: 0, expectedDraftRevision: 1 });
-    } catch (error) {
-      expect((error as Error).message).to.equal('response lost');
-    }
-    expect(brands[0].draftRevision).to.equal(2);
-    updateError = undefined;
-    const retry = await service.resetDraft({ branding: 'default', expectedVersion: 0, expectedDraftRevision: 1 });
-    expect(retry.draft.revision).to.equal(2);
-    expect(retry.draft.dirty.logo).to.equal(false);
-    expect(disk.objects.size).to.equal(0);
-  });
-
-  it('refuses image publication and restore if persisted bytes are missing or corrupt', async function () {
-    const staged = await service.uploadImage({
-      branding: 'default',
-      kind: 'logo',
-      fileBuffer: Buffer.from('draft'),
-      contentType: 'image/png',
-      expectedDraftRevision: 0,
-    });
-    const key = staged.draft.images.logo.storageKey;
-    // Prime the reader cache: publish must still verify persisted bytes freshly.
-    await service.draftImage('default', 'logo');
-    disk.objects.set(key, Buffer.from('corrupt'));
-    let failure: any;
-    try {
-      await service.publish('default', 'portal', {}, { expectedVersion: 0, expectedDraftRevision: 1 });
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure.code).to.equal('branding-invalid');
-    expect(histories).to.have.lengthOf(0);
-    expect(brands[0].version).to.equal(0);
-    disk.objects.set(key, Buffer.from('draft'));
-    const published = (await service.publish(
-      'default',
-      'portal',
-      {},
-      { expectedVersion: 0, expectedDraftRevision: 1 }
-    )) as any;
-    disk.objects.delete(key);
-    try {
-      await service.restore({
-        branding: 'default',
-        versionId: published.state.versions[0].id,
-        expectedVersion: 1,
-        expectedDraftRevision: 2,
-      });
-    } catch (error) {
-      failure = error;
-    }
-    expect(failure.code).to.equal('branding-invalid');
-    expect(brands[0].version).to.equal(1);
-    expect(histories).to.have.lengthOf(1);
-  });
-
-  it('keeps image mutations brand-scoped and rejects stale counters before storing', async function () {
-    brands.push(brandFixture({ id: 'brand-2', name: 'other' }));
-    const other = structuredClone(brands[1]);
-    const failed = await conflictOf(
-      service.uploadImage({
-        branding: 'default',
-        kind: 'logo',
-        fileBuffer: Buffer.from('draft'),
-        contentType: 'image/png',
-        expectedDraftRevision: 4,
-      })
-    );
-    expect(failed.code).to.equal('branding-conflict');
-    expect(disk.objects.size).to.equal(0);
-    await service.uploadImage({
-      branding: 'default',
-      kind: 'favicon',
-      fileBuffer: Buffer.from('draft'),
-      contentType: 'image/png',
-      expectedDraftRevision: 0,
-    });
-    await service.resetDraft({ branding: 'default', expectedVersion: 0, expectedDraftRevision: 1 });
-    expect(brands[1]).to.deep.equal(other);
-  });
-
-  it('captures existing live images in a legacy active version before promotion', async function () {
-    brands[0].version = 1;
-    brands[0].logo = { storageKey: 'legacy-logo', contentType: 'image/png' };
-    disk.objects.set('legacy-logo', Buffer.from('live'));
-    histories.push(historyFixture(1));
-    await service.uploadImage({
-      branding: 'default',
-      kind: 'logo',
-      fileBuffer: Buffer.from('draft'),
-      contentType: 'image/png',
-      expectedDraftRevision: 0,
-    });
-    await service.publish('default', 'portal', {}, { expectedVersion: 1, expectedDraftRevision: 1 });
-    expect((histories[0].images as any).logo.storageKey).to.equal('legacy-logo');
-    await service.restore({
-      branding: 'default',
-      versionId: histories[0].id,
-      expectedVersion: 2,
-      expectedDraftRevision: 2,
-    });
-    expect((brands[0].logo as any).storageKey).to.equal('legacy-logo');
-  });
 
   it('increments revision once per colour mutation and rejects stale or missing revisions', async function () {
     const state = adminStateOf(
@@ -583,6 +301,8 @@ describe('BrandingService lifecycle', function () {
     expect(brands[0].variables).to.deep.equal({ primary: '#ffffff' });
     const missing = await conflictOf(service.saveDraft({ branding: 'default', variables: {} }));
     expect(missing.code).to.equal('branding-conflict');
+    expect(brandWrites).to.equal(1);
+    expect(historyWrites).to.equal(0);
   });
 
   it('previews and publishes the focus colours and reloads the normalized stored value', async function () {
@@ -1059,7 +779,7 @@ describe('BrandingService lifecycle', function () {
     expect((await service.listVersions('default')).map(entry => entry.version)).to.deep.equal([4, 3, 2]);
   });
 
-  it('maps version-allocation conflicts to 409 and supports transactions', async function () {
+  it('maps version-allocation conflicts to 409 without attempting transactions', async function () {
     await service.publish('default', 'portal', { id: 'u1' }, { expectedVersion: 0, expectedDraftRevision: 0 });
     await service.saveDraft({ branding: 'default', variables: { primary: '#ffffff' }, expectedDraftRevision: 1 });
     // A concurrent publisher wins the next version: the duplicate insert maps to 409.
@@ -1070,7 +790,6 @@ describe('BrandingService lifecycle', function () {
     );
     expect(conflict.code).to.equal('branding-conflict');
     expect(brands[0].version).to.equal(1);
-    datastoreMode = 'tx';
     await service.saveDraft({ branding: 'default', variables: { primary: '#ffffff' }, expectedDraftRevision: 2 });
     const published = await service.publish(
       'default',
@@ -1079,8 +798,6 @@ describe('BrandingService lifecycle', function () {
       { expectedVersion: 1, expectedDraftRevision: 3 }
     );
     expect(published.version).to.equal(3);
-    expect(transactionCalls).to.be.greaterThan(0);
-    datastoreMode = 'unsupported';
     await service.saveDraft({ branding: 'default', variables: { primary: '#000000' }, expectedDraftRevision: 4 });
     const fallback = await service.publish(
       'default',
@@ -1091,7 +808,7 @@ describe('BrandingService lifecycle', function () {
     expect(fallback.version).to.equal(4);
   });
 
-  it('cleans up the history row when the active update fails without transactions', async function () {
+  it('cleans up history after a definite failure without a transaction', async function () {
     await service.publish('default', 'portal', { id: 'u1' }, { expectedVersion: 0, expectedDraftRevision: 0 });
     await service.saveDraft({ branding: 'default', variables: { primary: '#ffffff' }, expectedDraftRevision: 1 });
     failNextBrandUpdate = true;
@@ -1229,5 +946,35 @@ describe('BrandingService lifecycle', function () {
     );
     expect(defaulted.draft.typeface.mode).to.equal('default');
     expect(defaulted.draft.revision).to.equal(4);
+  });
+  it('awaits both draft and retained-version preview writes and propagates their failures', async function () {
+    const failure = new Error('synthetic preview write failure');
+    await service.saveDraft({ branding: 'default', variables: { primary: '#ffffff' }, expectedDraftRevision: 0 });
+    await service.publish('default', 'portal', null, { expectedVersion: 0, expectedDraftRevision: 1 });
+    const versionId = histories[0].id;
+    for (const createPreview of [
+      () => service.preview('default', 'portal', Number(brands[0].draftRevision)),
+      () => service.previewVersion({ branding: 'default', portal: 'portal', versionId }),
+    ]) {
+      let rejectWrite!: (error: Error) => void;
+      cacheRepository.create.returns(
+        new Promise<void>((_resolve, reject) => {
+          rejectWrite = reject;
+        })
+      );
+      let finished = false;
+      const result = createPreview().finally(() => {
+        finished = true;
+      });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(finished).to.equal(false);
+      rejectWrite(failure);
+      try {
+        await result;
+        throw new Error('Expected preview failure');
+      } catch (error) {
+        expect(error).to.equal(failure);
+      }
+    }
   });
 });

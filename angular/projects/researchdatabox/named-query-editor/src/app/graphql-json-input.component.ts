@@ -1,4 +1,12 @@
-import { ChangeDetectionStrategy, Component, EventEmitter, Input, OnChanges, Output, SimpleChanges } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  EventEmitter,
+  Input,
+  OnChanges,
+  Output,
+  SimpleChanges,
+} from '@angular/core';
 
 import { FormsModule } from '@angular/forms';
 import { I18NextPipe } from '@researchdatabox/portal-ng-common';
@@ -31,7 +39,7 @@ let nextId = 0;
         class="btn btn-sm btn-outline-secondary mt-1"
         (click)="unset()"
         [attr.aria-label]="('named-query-unset-value' | i18next) + ': ' + label"
-        >
+      >
         {{ 'named-query-unset-value' | i18next }}
       </button>
     }`,

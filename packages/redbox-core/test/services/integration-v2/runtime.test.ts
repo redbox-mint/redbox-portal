@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import * as Effect from 'effect/Effect';
-import { runEffectProgram } from '../../../src/services/integration-v2/runtime';
+import { runEffectProgram } from '../../../src/services/integration-v2/runtime.js';
 
 describe('integration Effect runtime', function () {
   it('returns successful values', async function () {

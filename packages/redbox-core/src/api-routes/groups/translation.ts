@@ -1,4 +1,4 @@
-import { apiRoute } from '../route-factory';
+import { apiRoute } from '../route-factory.js';
 import {
   apiActionResponseSchema,
   arrayField,
@@ -8,7 +8,7 @@ import {
   objectField,
   responseField,
   stringField,
-} from '../schemas/common';
+} from '../schemas/common.js';
 
 const translationKeyTailDescription = 'Translation key path tail; may include slash-delimited segments.';
 

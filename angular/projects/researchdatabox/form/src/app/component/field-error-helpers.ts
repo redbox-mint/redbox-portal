@@ -1,6 +1,8 @@
 import { FormValidatorComponentErrors } from '@researchdatabox/sails-ng-common';
 
-export function getPrimaryError(errors: FormValidatorComponentErrors[] | null | undefined): FormValidatorComponentErrors | null {
+export function getPrimaryError(
+  errors: FormValidatorComponentErrors[] | null | undefined
+): FormValidatorComponentErrors | null {
   if (!Array.isArray(errors) || errors.length === 0) {
     return null;
   }

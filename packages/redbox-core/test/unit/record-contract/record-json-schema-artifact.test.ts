@@ -1,23 +1,26 @@
 import { createHash } from 'crypto';
 import { expect } from 'chai';
 
-import { RedboxCanonicalJsonError, serializeRedboxCanonicalJsonV1 } from '../../../src/record-contract/canonical-json';
+import {
+  RedboxCanonicalJsonError,
+  serializeRedboxCanonicalJsonV1,
+} from '../../../src/record-contract/canonical-json.js';
 import {
   compileRecordJsonSchemaArtifact,
   identifyRecordJsonSchema,
   normalizeRecordJsonSchemaDocument,
   RecordJsonSchemaDocumentLimitError,
   RecordJsonSchemaIdentityError,
-} from '../../../src/record-contract/record-json-schema-artifact';
-import { recordSchema } from '../../../src/config/recordSchema.config';
-import { createCoreRecordContractContributors } from '../../../src/record-contract/core-contributors';
-import { RecordContractContributorRegistry } from '../../../src/record-contract/contributor-registry';
-import { RecordContractCompiler } from '../../../src/record-contract/record-contract-compiler';
+} from '../../../src/record-contract/record-json-schema-artifact.js';
+import { recordSchema } from '../../../src/config/recordSchema.config.js';
+import { createCoreRecordContractContributors } from '../../../src/record-contract/core-contributors.js';
+import { RecordContractContributorRegistry } from '../../../src/record-contract/contributor-registry.js';
+import { RecordContractCompiler } from '../../../src/record-contract/record-contract-compiler.js';
 import {
   renderRecordJsonSchema,
   type RecordJsonSchemaDocument,
-} from '../../../src/record-contract/json-schema-renderer';
-import { recordContractPointer } from '../../../src/record-contract/json-pointer';
+} from '../../../src/record-contract/json-schema-renderer.js';
+import { recordContractPointer } from '../../../src/record-contract/json-pointer.js';
 import type {
   ContractNode,
   ContractNodeAnnotations,
@@ -25,8 +28,8 @@ import type {
   RecordContractDiagnostic,
   RecordContractPublicContext,
   RecordContractValidationSummary,
-} from '../../../src/record-contract/types';
-import { createRecordContractFixture } from '../../fixtures/record-contract.fixtures';
+} from '../../../src/record-contract/types.js';
+import { createRecordContractFixture } from '../../fixtures/record-contract.fixtures.js';
 
 const context: RecordContractPublicContext = {
   brand: 'default',

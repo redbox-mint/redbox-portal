@@ -27,14 +27,13 @@ import { ConfigService } from './config.service';
 import { UtilityService } from './utility.service';
 import { RB_HTTP_INTERCEPTOR_AUTH_CSRF } from './csrf.interceptor';
 
-
 /**
  * Convenience base class for services that use HTTP client.
- * 
- * Notes: 
- * 
+ *
+ * Notes:
+ *
  * Beware when using typed responses, as per: https://angular.io/guide/http#requesting-a-typed-response
- * 
+ *
  * ```To specify the response object type, first define an interface with the required properties. Use an interface rather than a class, because the response is a plain object that cannot be automatically converted to an instance of a class.```
  *
  *
@@ -59,17 +58,17 @@ export class HttpClientService implements Service {
   ) {
     this.initSubject = new Subject();
     if (_isEmpty(this.rootContext)) {
-      this.rootContext = ""
+      this.rootContext = '';
     }
-    this.baseUrl = "";
-    this.brandingAndPortalUrl = "";
-    this.baseUrlWithContext = "";
+    this.baseUrl = '';
+    this.brandingAndPortalUrl = '';
+    this.baseUrlWithContext = '';
   }
 
   /**
-   * Returns the config block 
-   * 
-   * @returns 
+   * Returns the config block
+   *
+   * @returns
    */
   public getConfig() {
     return this.config;
@@ -81,7 +80,7 @@ export class HttpClientService implements Service {
 
   /**
    * Returns itself when all dependent services/components/data is/are available.
-   * 
+   *
    * @returns itself
    */
   public async waitForInit(): Promise<any> {
@@ -98,7 +97,7 @@ export class HttpClientService implements Service {
   }
   /**
    * Default checks if we've loaded the config. Extensions can add more conditions as needed.
-   * 
+   *
    * @returns true if service is ready
    */
   public isInitializing(): boolean {

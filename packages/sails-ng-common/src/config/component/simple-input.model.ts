@@ -1,109 +1,119 @@
-import type { MetadataValueTypes } from '../form-config.outline';
+import type { MetadataValueTypes } from '../form-config.outline.js';
 
-import {    FieldModelConfig,    FieldModelDefinition} from "../field-model.model";
-import {FormComponentDefinition} from "../form-component.model";
-import {FormConfigVisitorOutline} from "../visitor/base.outline";
+import { FieldModelConfig, FieldModelDefinition } from '../field-model.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
-    FieldComponentConfigKind,
-    FieldComponentDefinitionKind,
-    FieldModelConfigKind,
-    FieldModelDefinitionKind, FormComponentDefinitionKind
-} from "../shared.outline";
+  FieldComponentConfigKind,
+  FieldComponentDefinitionKind,
+  FieldModelConfigKind,
+  FieldModelDefinitionKind,
+  FormComponentDefinitionKind,
+} from '../shared.outline.js';
 import {
-    SimpleInputComponentName,
-    SimpleInputFieldComponentConfigOutline,
-    SimpleInputFieldComponentConfigType,
-    SimpleInputFieldComponentDefinitionOutline,
-    SimpleInputFieldModelConfigOutline,
-    SimpleInputFieldModelDefinitionOutline,
-    SimpleInputFormComponentDefinitionOutline,
-    SimpleInputModelName,
-    SimpleInputModelValueType
-} from "./simple-input.outline";
-import {FieldComponentConfig, FieldComponentDefinition} from "../field-component.model";
-import {AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline";
-
+  SimpleInputComponentName,
+  SimpleInputFieldComponentConfigOutline,
+  SimpleInputFieldComponentConfigType,
+  SimpleInputFieldComponentDefinitionOutline,
+  SimpleInputFieldModelConfigOutline,
+  SimpleInputFieldModelDefinitionOutline,
+  SimpleInputFormComponentDefinitionOutline,
+  SimpleInputModelName,
+  SimpleInputModelValueType,
+} from './simple-input.outline.js';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
 
 /* Simple Input Component */
 
+export class SimpleInputFieldComponentConfig
+  extends FieldComponentConfig
+  implements SimpleInputFieldComponentConfigOutline
+{
+  type?: SimpleInputFieldComponentConfigType = 'text';
+  hiddenValueTypes?: MetadataValueTypes;
+  placeholder?: string = '';
+  maxLength?: number;
 
-export class SimpleInputFieldComponentConfig extends FieldComponentConfig implements SimpleInputFieldComponentConfigOutline {
-    type?: SimpleInputFieldComponentConfigType = "text";
-    hiddenValueTypes?: MetadataValueTypes;
-    placeholder?: string = '';
-    maxLength?: number;
-
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 }
 
+export class SimpleInputFieldComponentDefinition
+  extends FieldComponentDefinition
+  implements SimpleInputFieldComponentDefinitionOutline
+{
+  class = SimpleInputComponentName;
+  config?: SimpleInputFieldComponentConfigOutline;
 
-export class SimpleInputFieldComponentDefinition extends FieldComponentDefinition implements SimpleInputFieldComponentDefinitionOutline {
-    class = SimpleInputComponentName;
-    config?: SimpleInputFieldComponentConfigOutline;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitSimpleInputFieldComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitSimpleInputFieldComponentDefinition(this);
+  }
 }
-
 
 /* Simple Input Model */
 
-
-export class SimpleInputFieldModelConfig extends FieldModelConfig<SimpleInputModelValueType> implements SimpleInputFieldModelConfigOutline {
-    constructor() {
-        super();
-    }
+export class SimpleInputFieldModelConfig
+  extends FieldModelConfig<SimpleInputModelValueType>
+  implements SimpleInputFieldModelConfigOutline
+{
+  constructor() {
+    super();
+  }
 }
 
+export class SimpleInputFieldModelDefinition
+  extends FieldModelDefinition<SimpleInputModelValueType>
+  implements SimpleInputFieldModelDefinitionOutline
+{
+  class = SimpleInputModelName;
+  config?: SimpleInputFieldModelConfigOutline;
 
-export class SimpleInputFieldModelDefinition extends FieldModelDefinition<SimpleInputModelValueType> implements SimpleInputFieldModelDefinitionOutline {
-    class = SimpleInputModelName;
-    config?: SimpleInputFieldModelConfigOutline;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitSimpleInputFieldModelDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitSimpleInputFieldModelDefinition(this);
+  }
 }
 
 /* Simple Input Form Component */
 
-export class SimpleInputFormComponentDefinition extends FormComponentDefinition implements SimpleInputFormComponentDefinitionOutline {
-    public component!: SimpleInputFieldComponentDefinitionOutline;
-    public model?: SimpleInputFieldModelDefinitionOutline;
-    public layout?: AvailableFieldLayoutDefinitionOutlines;
+export class SimpleInputFormComponentDefinition
+  extends FormComponentDefinition
+  implements SimpleInputFormComponentDefinitionOutline
+{
+  public component!: SimpleInputFieldComponentDefinitionOutline;
+  public model?: SimpleInputFieldModelDefinitionOutline;
+  public layout?: AvailableFieldLayoutDefinitionOutlines;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitSimpleInputFormComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitSimpleInputFormComponentDefinition(this);
+  }
 }
 
 export const SimpleInputMap = [
-    {kind: FieldComponentConfigKind, def: SimpleInputFieldComponentConfig},
-    {kind: FieldComponentDefinitionKind, def: SimpleInputFieldComponentDefinition, class: SimpleInputComponentName},
-    {kind: FieldModelConfigKind, def: SimpleInputFieldModelConfig},
-    {kind: FieldModelDefinitionKind, def: SimpleInputFieldModelDefinition, class: SimpleInputModelName},
-    {kind: FormComponentDefinitionKind, def: SimpleInputFormComponentDefinition, class:SimpleInputComponentName},
+  { kind: FieldComponentConfigKind, def: SimpleInputFieldComponentConfig },
+  { kind: FieldComponentDefinitionKind, def: SimpleInputFieldComponentDefinition, class: SimpleInputComponentName },
+  { kind: FieldModelConfigKind, def: SimpleInputFieldModelConfig },
+  { kind: FieldModelDefinitionKind, def: SimpleInputFieldModelDefinition, class: SimpleInputModelName },
+  { kind: FormComponentDefinitionKind, def: SimpleInputFormComponentDefinition, class: SimpleInputComponentName },
 ];
 export const SimpleInputDefaults = {
-    [FormComponentDefinitionKind]: {
-        [SimpleInputComponentName]: {
-            [FieldComponentDefinitionKind]: SimpleInputComponentName,
-            [FieldModelDefinitionKind]: SimpleInputModelName,
-        },
+  [FormComponentDefinitionKind]: {
+    [SimpleInputComponentName]: {
+      [FieldComponentDefinitionKind]: SimpleInputComponentName,
+      [FieldModelDefinitionKind]: SimpleInputModelName,
     },
+  },
 };

@@ -1,14 +1,22 @@
 import { isUndefined as _isUndefined, isNull as _isNull, set as _set } from 'lodash-es';
-import { Component, ViewContainerRef, ViewChild, TemplateRef, ComponentRef, inject, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  ViewContainerRef,
+  ViewChild,
+  TemplateRef,
+  ComponentRef,
+  inject,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import { FormBaseWrapperComponent } from './base-wrapper.component';
 import {
   FieldLayoutDefinitionFrame,
   FormFieldComponentStatus,
-  DefaultLayoutName
-} from "@researchdatabox/sails-ng-common";
-import { FormFieldBaseComponent, FormFieldCompMapEntry, TranslationService } from "@researchdatabox/portal-ng-common";
+  DefaultLayoutName,
+} from '@researchdatabox/sails-ng-common';
+import { FormFieldBaseComponent, FormFieldCompMapEntry, TranslationService } from '@researchdatabox/portal-ng-common';
 
-import { FormService } from "../form.service";
+import { FormService } from '../form.service';
 
 /**
  * Default Form Component Layout
@@ -34,71 +42,122 @@ import { FormService } from "../form.service";
 @Component({
   selector: 'redbox-form-default-component-layout',
   template: `
-  @if (componentDefinition) {
-    <div class="rb-form-field-layout" [class.rb-checkbox-detail-layout]="formFieldCompMapEntry?.labelSuffix">
-      @if ((getStringProperty('label') || hasHelpText) && isVisible) {
-        <label class="form-label rb-form-field-label" [attr.for]="labelableControlId">
-          @if (getStringProperty('label')) {
-            <span [innerHtml]="getStringProperty('label') | i18next" [title]="tooltip | i18next" [ngClass]="labelCssClasses"></span>
-          }
-          @if (formFieldCompMapEntry?.labelSuffix; as suffix) {
-            <span> — {{ suffix | i18next }}</span>
-          }
-          @if (isRequired) {
-            <span
-              class="form-field-required-indicator"
-            [innerHTML]="getStringProperty('labelRequiredStr')"></span>
-          }
+    @if (componentDefinition) {
+      <div class="rb-form-field-layout" [class.rb-checkbox-detail-layout]="formFieldCompMapEntry?.labelSuffix">
+        @if ((getStringProperty('label') || hasHelpText) && isVisible) {
+          <div class="form-label">
+            <label class="rb-form-field-label" [attr.for]="labelableControlId">
+              <span [attr.id]="layoutLabelId">
+                @if (getStringProperty('label')) {
+                  <span
+                    [innerHtml]="getStringProperty('label') | i18next"
+                    [title]="tooltip | i18next"
+                    [ngClass]="labelCssClasses"
+                  ></span>
+                }
+                @if (formFieldCompMapEntry?.labelSuffix; as suffix) {
+                  <span> — {{ suffix | i18next }}</span>
+                }
+              </span>
+              @if (isRequired) {
+                <span class="form-field-required-indicator" [innerHTML]="getStringProperty('labelRequiredStr')"></span>
+              }
+            </label>
+            @if (hasHelpText && !formFieldCompMapEntry?.labelSuffix) {
+              <button
+                type="button"
+                class="btn btn-default"
+                (click)="toggleHelpTextVisibility()"
+                [attr.aria-label]="'help' | i18next"
+                [attr.aria-labelledby]="layoutLabelId && helpId ? helpId + '-caption ' + layoutLabelId : null"
+                [attr.aria-expanded]="helpTextVisible"
+                [attr.aria-controls]="helpId"
+              >
+                <span class="glyphicon glyphicon-question-sign" aria-hidden="true"></span>
+                <span class="visually-hidden" [attr.id]="helpId ? helpId + '-caption' : null">{{
+                  'help' | i18next
+                }}</span>
+              </button>
+            }
+          </div>
           @if (hasHelpText && !formFieldCompMapEntry?.labelSuffix) {
-            <ng-container *ngTemplateOutlet="helpButton" />
+            <span
+              class="help-block"
+              [attr.id]="helpId"
+              [hidden]="!helpTextVisible"
+              [innerHtml]="getStringProperty('helpText') | i18next"
+            ></span>
           }
-        </label>
-        @if (hasHelpText && helpTextVisible && !formFieldCompMapEntry?.labelSuffix) {
-          <span class="help-block" [innerHtml]="getStringProperty('helpText') | i18next"></span>
         }
-      }
-      <div class="rb-form-field-control">
-        <ng-container #componentContainer  ></ng-container>
+        <div class="rb-form-field-control">
+          <ng-container #componentContainer></ng-container>
+        </div>
+        @if (formFieldCompMapEntry?.labelSuffix && hasHelpText && isVisible) {
+          <ng-container *ngTemplateOutlet="helpButton" />
+          @if (helpTextVisible) {
+            <span
+              class="help-block rb-checkbox-detail-help"
+              [innerHtml]="getStringProperty('helpText') | i18next"
+            ></span>
+          }
+        }
       </div>
-      @if (formFieldCompMapEntry?.labelSuffix && hasHelpText && isVisible) {
-        <ng-container *ngTemplateOutlet="helpButton" />
-        @if (helpTextVisible) {
-          <span class="help-block rb-checkbox-detail-help" [innerHtml]="getStringProperty('helpText') | i18next"></span>
+      <ng-template #helpButton>
+        <button
+          type="button"
+          class="btn btn-default"
+          [class.rb-checkbox-detail-help-button]="formFieldCompMapEntry?.labelSuffix"
+          (click)="toggleHelpTextVisibility()"
+          [attr.aria-label]="'help' | i18next"
+          [attr.aria-expanded]="helpTextVisible"
+        >
+          <span class="glyphicon glyphicon-question-sign" aria-hidden="true"></span>
+        </button>
+      </ng-template>
+      <!-- instead of rendering the 'before' and 'after' templates around the componentContainer, we supply named templates so the component can render these as it sees fit -->
+      <ng-template #beforeComponentTemplate> </ng-template>
+      <ng-template #afterComponentTemplate>
+        @if (isVisible && formComponent.editMode()) {
+          <redbox-field-error-summary
+            [errors]="visibleValidationErrors ?? []"
+            [fieldName]="componentName"
+            [errorId]="layoutErrorId"
+          ></redbox-field-error-summary>
         }
-      }
-    </div>
-    <ng-template #helpButton>
-      <button type="button" class="btn btn-default" [class.rb-checkbox-detail-help-button]="formFieldCompMapEntry?.labelSuffix"
-        (click)="toggleHelpTextVisibility()"
-        [attr.aria-label]="'help' | i18next" [attr.aria-expanded]="helpTextVisible">
-        <span class="glyphicon glyphicon-question-sign" aria-hidden="true"></span>
-      </button>
-    </ng-template>
-    <!-- instead of rendering the 'before' and 'after' templates around the componentContainer, we supply named templates so the component can render these as it sees fit -->
-    <ng-template #beforeComponentTemplate>
-    </ng-template>
-    <ng-template #afterComponentTemplate>
-      @if (isVisible && formComponent.editMode()) {
-        <redbox-field-error-summary [errors]="visibleValidationErrors ?? []" [fieldName]="componentName"></redbox-field-error-summary>
-      }
-    </ng-template>
-  }
+      </ng-template>
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  styles: [`
-    .rb-form-field-layout.rb-checkbox-detail-layout {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-      align-items: center;
-      column-gap: 0.5rem;
-      row-gap: 0.35rem;
-      margin-bottom: 0;
-    }
-    .rb-checkbox-detail-layout .form-label { grid-column: 1; grid-row: 1; }
-    .rb-checkbox-detail-help-button { grid-column: 2; grid-row: 1; padding: 0.1rem 0.35rem; }
-    .rb-checkbox-detail-layout .rb-form-field-control { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
-    .rb-checkbox-detail-help { grid-column: 1 / -1; grid-row: 3; }
-  `],
+  styles: [
+    `
+      .rb-form-field-layout.rb-checkbox-detail-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        column-gap: 0.5rem;
+        row-gap: 0.35rem;
+        margin-bottom: 0;
+      }
+      .rb-checkbox-detail-layout .form-label {
+        grid-column: 1;
+        grid-row: 1;
+      }
+      .rb-checkbox-detail-help-button {
+        grid-column: 2;
+        grid-row: 1;
+        padding: 0.1rem 0.35rem;
+      }
+      .rb-checkbox-detail-layout .rb-form-field-control {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        min-width: 0;
+      }
+      .rb-checkbox-detail-help {
+        grid-column: 1 / -1;
+        grid-row: 3;
+      }
+    `,
+  ],
   standalone: false,
   // Note: No need for host property here if using @HostBinding
 })
@@ -158,22 +217,29 @@ export class DefaultLayoutComponent<ValueType> extends FormFieldBaseComponent<Va
   protected override async setComponentReady(): Promise<void> {
     await this.untilViewIsInitialised();
     if (!this.componentContainer) {
-      throw new Error(`${this.logName}: componentContainer is not defined. Cannot create the wrapper component for name ${JSON.stringify(this.name)} formFieldCompMapEntry ${JSON.stringify(this.formFieldCompMapEntry?.compConfigJson)}`);
+      throw new Error(
+        `${this.logName}: componentContainer is not defined. Cannot create the wrapper component for name ${JSON.stringify(this.name)} formFieldCompMapEntry ${JSON.stringify(this.formFieldCompMapEntry?.compConfigJson)}`
+      );
     }
     if (!this.formFieldCompMapEntry) {
-      throw new Error(`${this.logName}: formFieldCompMapEntry is not defined. Cannot create the wrapper component for name ${JSON.stringify(this.name)}.`);
+      throw new Error(
+        `${this.logName}: formFieldCompMapEntry is not defined. Cannot create the wrapper component for name ${JSON.stringify(this.name)}.`
+      );
     }
     if (this.formFieldCompMapEntry && (this.beforeComponentTemplate || this.afterComponentTemplate)) {
       this.formFieldCompMapEntry.componentTemplateRefMap = {
         before: this.beforeComponentTemplate,
-        after: this.afterComponentTemplate
+        after: this.afterComponentTemplate,
       };
     }
     // Using the wrapper will also set the component instance in the definition map properly
     this.wrapperComponentRef = this.componentContainer.createComponent(FormBaseWrapperComponent<ValueType>);
-    const wrapperComponent = await this.wrapperComponentRef.instance.initWrapperComponent(this.formFieldCompMapEntry, true);
+    const wrapperComponent = await this.wrapperComponentRef.instance.initWrapperComponent(
+      this.formFieldCompMapEntry,
+      true
+    );
     if (wrapperComponent !== null) {
-      this.formFieldCompMapEntry.component = wrapperComponent
+      this.formFieldCompMapEntry.component = wrapperComponent;
     }
     // finally set the status to 'READY'
     await super.setComponentReady();
@@ -181,6 +247,11 @@ export class DefaultLayoutComponent<ValueType> extends FormFieldBaseComponent<Va
 
   override ngAfterViewInit() {
     this.status.set(FormFieldComponentStatus.INIT_VIEW_READY);
+  }
+
+  protected get helpId(): string | null {
+    const path = this.formFieldCompMapEntry?.lineagePaths?.angularComponentsJsonPointer;
+    return path ? 'rb-field-help-' + encodeURIComponent(path) : null;
   }
 
   public toggleHelpTextVisibility() {
@@ -206,7 +277,11 @@ export class DefaultLayoutComponent<ValueType> extends FormFieldBaseComponent<Va
 
   protected get labelCssClasses(): string {
     const classMap = this.componentDefinition?.config?.cssClassesMap;
-    if (classMap && typeof classMap === 'object' && typeof (classMap as Record<string, unknown>)['label'] === 'string') {
+    if (
+      classMap &&
+      typeof classMap === 'object' &&
+      typeof (classMap as Record<string, unknown>)['label'] === 'string'
+    ) {
       return (classMap as Record<string, string>)['label'];
     }
     return '';

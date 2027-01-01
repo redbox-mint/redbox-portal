@@ -18,11 +18,28 @@
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 import { Injectable, computed, Signal, Inject } from '@angular/core';
-import { get as _get, isEmpty as _isEmpty, isUndefined as _isUndefined, set as _set, isArray as _isArray, clone as _clone, each as _each, isEqual as _isEqual, isNull as _isNull, first as _first, join as _join, extend as _extend, template as _template, concat as _concat, find as _find, trim as _trim } from 'lodash-es';
+import {
+  get as _get,
+  isEmpty as _isEmpty,
+  isUndefined as _isUndefined,
+  set as _set,
+  isArray as _isArray,
+  clone as _clone,
+  each as _each,
+  isEqual as _isEqual,
+  isNull as _isNull,
+  first as _first,
+  join as _join,
+  extend as _extend,
+  template as _template,
+  concat as _concat,
+  find as _find,
+  trim as _trim,
+} from 'lodash-es';
 import { DateTime } from 'luxon';
 import { Initable } from './initable.interface';
 import { LoggerService } from './logger.service';
-import { guessType } from "@researchdatabox/sails-ng-common/runtime";
+import { guessType } from '@researchdatabox/sails-ng-common/runtime';
 /**
  * Utility service...
  *
@@ -31,12 +48,9 @@ import { guessType } from "@researchdatabox/sails-ng-common/runtime";
  */
 @Injectable()
 export class UtilityService {
-
   private dynamicImportCache: Map<string, Promise<any>> = new Map();
 
-  constructor(
-    @Inject(LoggerService) private loggerService: LoggerService
-  ) { }
+  constructor(@Inject(LoggerService) private loggerService: LoggerService) {}
 
   /**
    * returns concatenated string
@@ -130,15 +144,14 @@ export class UtilityService {
     return fieldValues;
   }
 
-
   public logSubscribeDebugToConsole(data: any, config: any, field: any) {
-    this.loggerService.log("Logging subscription information")
-    this.loggerService.log("The data is:")
-    this.loggerService.log(JSON.stringify(data))
-    this.loggerService.log("Config is:")
-    this.loggerService.log(JSON.stringify(config))
-    this.loggerService.log("Field is:")
-    this.loggerService.log(JSON.stringify(field))
+    this.loggerService.log('Logging subscription information');
+    this.loggerService.log('The data is:');
+    this.loggerService.log(JSON.stringify(data));
+    this.loggerService.log('Config is:');
+    this.loggerService.log(JSON.stringify(config));
+    this.loggerService.log('Field is:');
+    this.loggerService.log(JSON.stringify(field));
     return data;
   }
 
@@ -279,7 +292,6 @@ export class UtilityService {
     return result;
   }
 
-
   /**
    * Splits a string into an array by it's delimiter
    *
@@ -381,7 +393,10 @@ export class UtilityService {
   }
 
   public runTemplate(data: any, config: any, field: any = undefined) {
-    const imports = _extend({ data: data, config: config, DateTime: DateTime, numberFormat: this.numberFormat, field: field }, this);
+    const imports = _extend(
+      { data: data, config: config, DateTime: DateTime, numberFormat: this.numberFormat, field: field },
+      this
+    );
     const templateData = { imports: imports };
     const template = _template(config.template, templateData);
     const templateRes = template();
@@ -410,7 +425,11 @@ export class UtilityService {
    * @param charsToTrim
    * @returns
    */
-  trimStringSignal(source: Signal<string>, defaultValue: string = '', charsToTrim: string | undefined = undefined): Signal<string> {
+  trimStringSignal(
+    source: Signal<string>,
+    defaultValue: string = '',
+    charsToTrim: string | undefined = undefined
+  ): Signal<string> {
     return computed(() => {
       // get the source and convert it to a string (use nullish coalescing to convert null & undefined to empty string)
       const value = source()?.toString() ?? '';
@@ -426,20 +445,22 @@ export class UtilityService {
    * @param params The query string parts.
    */
   public async getDynamicImport(
-    brandingAndPortalUrl: string, urlPath: string[], params?: { [key: string]: any }
+    brandingAndPortalUrl: string,
+    urlPath: string[],
+    params?: { [key: string]: any }
   ): Promise<any> {
     if (!brandingAndPortalUrl) {
-      throw new Error("Must provide brandingAndPortalUrl");
+      throw new Error('Must provide brandingAndPortalUrl');
     }
     const path = (urlPath || []).join('/');
     const url = new URL(`${brandingAndPortalUrl}/${path}`);
-    url.searchParams.set('apiVersion', "2.0");
+    url.searchParams.set('apiVersion', '2.0');
 
     Object.entries(params ?? {}).forEach(([key, value]) => {
       // Remove any existing url param with matching key, set to the key value pair in params.
-      if (guessType(value) === "object") {
+      if (guessType(value) === 'object') {
         url.searchParams.set(key, JSON.stringify(value));
-      } else if (guessType(value) === "array") {
+      } else if (guessType(value) === 'array') {
         // Remove any existing param key, and append each array entry as a separate param.
         url.searchParams.delete(key);
         (value as Array<unknown>).forEach(val => url.searchParams.append(key, String(val)));
@@ -460,7 +481,7 @@ export class UtilityService {
     url.searchParams.set('ts', new Date().getTime().toString());
     this.loggerService.debug(`getDynamicImport importUrl ${url.toString()}`);
 
-    const modulePromise = this.importModule(url.toString()).catch((error) => {
+    const modulePromise = this.importModule(url.toString()).catch(error => {
       this.dynamicImportCache.delete(cacheKey);
       throw error;
     });
@@ -476,7 +497,10 @@ export class UtilityService {
     return import(url);
   }
 
-  public formFieldConfigName(compMapEntry: { compConfigJson?: { name?: string }, name?: string } | undefined, defaultName?: string) {
-    return compMapEntry?.compConfigJson?.name || compMapEntry?.name || defaultName || "";
+  public formFieldConfigName(
+    compMapEntry: { compConfigJson?: { name?: string | null }; name?: string } | undefined,
+    defaultName?: string
+  ) {
+    return compMapEntry?.compConfigJson?.name || compMapEntry?.name || defaultName || '';
   }
 }

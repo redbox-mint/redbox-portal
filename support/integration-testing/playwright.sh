@@ -62,7 +62,8 @@ if [[ "$action" == clean ]]; then
   remove_owned_data
   exit 0
 fi
-mkdir -p .tmp/playwright/{attachments,email,logs,coverage} .tmp/junit/backend-playwright
+# Direct Compose runs use this bind source even for a filtered selection.
+mkdir -p .tmp/playwright/{attachments,email,logs,coverage} .tmp/playwright-harness .tmp/junit/backend-playwright
 node - "$mode" "$project" <<'NODE'
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
@@ -124,9 +125,11 @@ else
     mkdir -p .tmp/playwright/{attachments,email}
   fi
   # Force preparation when up is requested, even if the container configuration is unchanged.
-  "${compose[@]}" up -d --force-recreate --wait "$service" 2>&1 | tee .tmp/playwright/logs/compose-up.log
+  "${compose[@]}" up -d --force-recreate --wait --wait-timeout 2100 "$service" 2>&1 | tee .tmp/playwright/logs/compose-up.log
   container_id="$("${compose[@]}" ps -q "$service")"
 fi
+rm -f .tmp/playwright/logs/observed-host.json
+docker logs "$container_id" 2>&1 | node support/integration-testing/playwright-host.cjs --assert-started
 image_id="$(docker inspect --format '{{.Image}}' "$container_id")"
 revision="$(git rev-parse HEAD)"
 portal_node_version="$("${compose[@]}" exec -T "$service" node --version)"
@@ -134,7 +137,7 @@ node - "$mode" "$project" "$image_id" "$revision" "$portal_node_version" "$((SEC
 const fs = require('node:fs');
 const [mode, project, imageId, revision, portalNodeVersion, setupSeconds] = process.argv.slice(2);
 const state = { mode, project, imageId, revision, portalNodeVersion, setupDurationMs: Number(setupSeconds) * 1000,
-  baseURL: `http://localhost:${process.env.RBPORTAL_PLAYWRIGHT_PORT || 1500}`,
+  baseURL: process.env.PLAYWRIGHT_BASE_URL || `http://localhost:${process.env.RBPORTAL_PLAYWRIGHT_PORT || 1500}`,
   stubURL: `http://localhost:${process.env.RBPORTAL_PLAYWRIGHT_STUB_PORT || 8787}`,
   browserStubURL: `http://playwright-stubs:${process.env.RBPORTAL_PLAYWRIGHT_STUB_PORT || 8787}`,
   scenariosEnabled: process.env.RBPORTAL_PLAYWRIGHT_SCENARIOS === 'true', observedAt: new Date().toISOString() };
@@ -153,5 +156,8 @@ if [[ "$action" == up ]]; then
   printf 'Playwright stack ready: http://localhost:%s (mode=%s, project=%s)\n' "${RBPORTAL_PLAYWRIGHT_PORT:-1500}" "$mode" "$project"
   printf 'Inspect provider requests with: docker compose -p %s -f %s exec playwright-stubs node -e '\''fetch("http://localhost:8787/control/requests").then(r=>r.text()).then(console.log)'\''\n' "$project" "$compose_file"
   exit 0
+fi
+if (($# == 0)); then
+  npm run build:playwright-harness
 fi
 "${compose[@]}" run --rm --no-deps "$runner" "$@"

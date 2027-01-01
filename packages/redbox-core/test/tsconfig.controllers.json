@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "verbatimModuleSyntax": false,
+    "composite": false,
+    "noEmit": true,
+    "rootDir": "..",
+    "types": ["node", "mocha"]
+  },
+  "include": ["http/fastify/fixtures/controllers.types.ts", "http/fastify/routeConfig.d.ts", "http/fastify/*.test.ts"]
+}

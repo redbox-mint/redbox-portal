@@ -1,13 +1,12 @@
-import { RecordModel } from '../../model/storage/RecordModel';
-import { UserModel } from '../../model/storage/UserModel';
-import { RoleModel } from '../../model/storage/RoleModel';
-import { FigsharePublishingConfigData } from '../../configmodels/FigsharePublishing';
+import type { RecordModel } from '../../model/storage/RecordModel.js';
+import type { UserModel } from '../../model/storage/UserModel.js';
+import type { RoleModel } from '../../model/storage/RoleModel.js';
+import type { FigsharePublishingConfigData } from '../../configmodels/FigsharePublishing.js';
 
 // ── Utility aliases ──────────────────────────────────────────────────
 
 /** @deprecated Prefer a specific interface. Retained only for truly unstructured data. */
 export type AnyRecord = Record<string, unknown>;
-
 
 // Re-export model types used across figshare modules
 export type { RecordModel, UserModel, RoleModel };
@@ -198,20 +197,10 @@ export interface AssetSyncResult {
 // ── Sync-state & planning ────────────────────────────────────────────
 
 export type FigsharePublicationStatus =
-  | 'idle'
-  | 'pending'
-  | 'syncing'
-  | 'awaiting_upload_completion'
-  | 'published'
-  | 'failed';
+  'idle' | 'pending' | 'syncing' | 'awaiting_upload_completion' | 'published' | 'failed';
 
 export type FigsharePhase =
-  | 'preparePublication'
-  | 'syncMetadata'
-  | 'syncAssets'
-  | 'syncEmbargo'
-  | 'publishIfNeeded'
-  | 'writeBack';
+  'preparePublication' | 'syncMetadata' | 'syncAssets' | 'syncEmbargo' | 'publishIfNeeded' | 'writeBack';
 
 export interface FigshareSyncState {
   status: FigsharePublicationStatus;
@@ -305,7 +294,7 @@ function parseRecordFieldPath(path: string): string[] | undefined {
   if (typeof path !== 'string' || path.trim() === '') {
     return undefined;
   }
-  const segments = path.split('.').map((segment) => segment.trim());
+  const segments = path.split('.').map(segment => segment.trim());
   for (const trimmed of segments) {
     if (trimmed === '' || isUnsafeRecordFieldPathSegment(trimmed)) {
       return undefined;

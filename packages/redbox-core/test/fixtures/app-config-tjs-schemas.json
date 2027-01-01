@@ -1,0 +1,2047 @@
+{
+  "systemMessage": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "title": "Enabled",
+        "type": "boolean",
+        "default": false
+      },
+      "title": {
+        "title": "Message Title",
+        "type": "string",
+        "default": ""
+      },
+      "message": {
+        "description": "The system message to display",
+        "title": "Message Body",
+        "type": "textarea",
+        "default": ""
+      },
+      "dismissalDurationHours": {
+        "title": "Dismissal Duration (hours)",
+        "type": "number",
+        "default": 8
+      },
+      "style": {
+        "title": "Style",
+        "enum": ["critical", "info", "warning"],
+        "type": "string",
+        "default": "info"
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "authorizedDomainsEmails": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "description": "Domains and email addresses will only be checked when this feature is enabled.",
+        "title": "Enabled",
+        "type": "boolean",
+        "default": false
+      },
+      "domainsAaf": {
+        "description": "Users logged in via AAF will be allowed to access this website if their email address has one of these domains.",
+        "title": "Authorized Domains for AAF",
+        "items": {
+          "type": "string",
+          "default": ""
+        },
+        "type": "array",
+        "default": []
+      },
+      "emailsAaf": {
+        "description": "Users logged in via AAF will be allowed to access this website if their email address is an exact match to one of these emails.",
+        "title": "Authorized Emails for AAF",
+        "items": {
+          "type": "string",
+          "default": ""
+        },
+        "type": "array",
+        "default": []
+      },
+      "domainsOidc": {
+        "description": "Users logged in via OIDC will be allowed to access this website if their email address has one of these domains.",
+        "title": "Authorized Domains for OIDC",
+        "items": {
+          "type": "string",
+          "default": ""
+        },
+        "type": "array",
+        "default": []
+      },
+      "emailsOidc": {
+        "description": "Users logged in via OIDC will be allowed to access this website if their email address is an exact match to one of these emails.",
+        "title": "Authorized Emails for OIDC",
+        "items": {
+          "type": "string",
+          "default": ""
+        },
+        "type": "array",
+        "default": []
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "menu": {
+    "description": "Menu configuration model for brand-aware menu rendering",
+    "type": "object",
+    "properties": {
+      "items": {
+        "description": "Menu items to display",
+        "title": "Menu Items",
+        "type": "array",
+        "items": {
+          "$ref": "#/definitions/MenuItem"
+        },
+        "default": []
+      },
+      "showSearch": {
+        "description": "Whether to show the search bar in the menu",
+        "title": "Show Search Bar",
+        "default": true,
+        "type": "boolean"
+      }
+    },
+    "definitions": {
+      "MenuItem": {
+        "description": "Represents a single menu item with optional children for dropdowns",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Optional unique identifier for testing/override purposes",
+            "title": "ID",
+            "type": "string"
+          },
+          "labelKey": {
+            "description": "Translation key for the menu item label",
+            "title": "Label Key",
+            "type": "string"
+          },
+          "href": {
+            "description": "URL path (relative to brand/portal) or absolute URL if external is true",
+            "title": "URL",
+            "type": "string"
+          },
+          "external": {
+            "description": "If true, opens in new tab with rel=\"noopener noreferrer\"",
+            "title": "External Link",
+            "default": false,
+            "type": "boolean"
+          },
+          "requiresAuth": {
+            "description": "If true, item is only shown when user is authenticated",
+            "title": "Requires Authentication",
+            "default": true,
+            "type": "boolean"
+          },
+          "hideWhenAuth": {
+            "description": "If true, item is hidden when user is authenticated (for anonymous-only items)",
+            "title": "Hide When Authenticated",
+            "default": false,
+            "type": "boolean"
+          },
+          "requiredRoles": {
+            "description": "Role names required to see this item (user must have at least one)",
+            "title": "Required Roles",
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featureFlag": {
+            "description": "Optional feature flag key (evaluated via configuration.appmode)",
+            "title": "Feature Flag",
+            "type": "string"
+          },
+          "visibleWhenTranslationExists": {
+            "description": "If true, item is hidden when translation equals the key (no translation exists)",
+            "title": "Visible When Translation Exists",
+            "default": false,
+            "type": "boolean"
+          },
+          "children": {
+            "description": "Child menu items (for dropdown menus)",
+            "title": "Children",
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/MenuItem"
+            }
+          }
+        }
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "homePanels": {
+    "description": "Home panel configuration model for brand-aware researcher home page rendering",
+    "type": "object",
+    "properties": {
+      "panels": {
+        "description": "Home panels to display on the researcher home page",
+        "title": "Home Panels",
+        "type": "array",
+        "items": {
+          "$ref": "#/definitions/HomePanel"
+        },
+        "default": []
+      }
+    },
+    "definitions": {
+      "HomePanel": {
+        "description": "Represents a single home panel with heading and items",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Optional unique identifier for the panel",
+            "title": "ID",
+            "type": "string"
+          },
+          "titleKey": {
+            "description": "Translation key for the panel heading",
+            "title": "Title Key",
+            "type": "string"
+          },
+          "iconClass": {
+            "description": "Icon class for the panel header (e.g., 'icon-checklist' or 'fa fa-rocket')",
+            "title": "Icon Class",
+            "type": "string"
+          },
+          "columnClass": {
+            "description": "Optional CSS class for the panel column (defaults to 'col-md-3 homepanel')",
+            "title": "Column Class",
+            "default": "col-md-3 homepanel",
+            "type": "string"
+          },
+          "items": {
+            "description": "Items to display within this panel",
+            "title": "Items",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/HomePanelItem"
+            }
+          }
+        }
+      },
+      "HomePanelItem": {
+        "description": "Represents a single item within a home panel (mirrors menu link behavior)",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Optional unique identifier for testing/override purposes",
+            "title": "ID",
+            "type": "string"
+          },
+          "labelKey": {
+            "description": "Translation key for the item label",
+            "title": "Label Key",
+            "type": "string"
+          },
+          "href": {
+            "description": "URL path (relative to brand/portal) or absolute URL if external is true",
+            "title": "URL",
+            "type": "string"
+          },
+          "external": {
+            "description": "If true, opens in new tab with rel=\"noopener noreferrer\"",
+            "title": "External Link",
+            "default": false,
+            "type": "boolean"
+          },
+          "requiresAuth": {
+            "description": "If true, item is only shown when user is authenticated",
+            "title": "Requires Authentication",
+            "default": true,
+            "type": "boolean"
+          },
+          "hideWhenAuth": {
+            "description": "If true, item is hidden when user is authenticated (for anonymous-only items)",
+            "title": "Hide When Authenticated",
+            "default": false,
+            "type": "boolean"
+          },
+          "requiredRoles": {
+            "description": "Role names required to see this item (user must have at least one)",
+            "title": "Required Roles",
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featureFlag": {
+            "description": "Optional feature flag key (evaluated via configuration.appmode)",
+            "title": "Feature Flag",
+            "type": "string"
+          },
+          "visibleWhenTranslationExists": {
+            "description": "If true, item is hidden when translation equals the key (no translation exists)",
+            "title": "Visible When Translation Exists",
+            "default": false,
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "adminSidebar": {
+    "description": "Admin sidebar configuration model for brand-aware admin navigation rendering",
+    "type": "object",
+    "properties": {
+      "header": {
+        "$ref": "#/definitions/AdminSidebarHeader",
+        "description": "Header configuration for the sidebar",
+        "title": "Header"
+      },
+      "sections": {
+        "description": "Collapsible sections in the admin sidebar",
+        "title": "Sections",
+        "type": "array",
+        "items": {
+          "$ref": "#/definitions/AdminSidebarSection"
+        },
+        "default": []
+      },
+      "footerLinks": {
+        "description": "Footer links at the bottom of the sidebar",
+        "title": "Footer Links",
+        "type": "array",
+        "items": {
+          "$ref": "#/definitions/AdminSidebarItem"
+        },
+        "default": []
+      }
+    },
+    "definitions": {
+      "AdminSidebarHeader": {
+        "description": "Header configuration for the admin sidebar",
+        "type": "object",
+        "properties": {
+          "titleKey": {
+            "description": "Translation key for the sidebar title",
+            "title": "Title Key",
+            "default": "menu-admin",
+            "type": "string"
+          },
+          "iconClass": {
+            "description": "Icon class for the sidebar header (e.g., 'fa fa-cog')",
+            "title": "Icon Class",
+            "default": "fa fa-cog",
+            "type": "string"
+          }
+        }
+      },
+      "AdminSidebarSection": {
+        "description": "Represents a collapsible section in the admin sidebar",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Unique identifier for the section (used for collapse target IDs)",
+            "title": "ID",
+            "type": "string"
+          },
+          "titleKey": {
+            "description": "Translation key for the section heading",
+            "title": "Title Key",
+            "type": "string"
+          },
+          "defaultExpanded": {
+            "description": "Whether the section is expanded by default",
+            "title": "Default Expanded",
+            "default": true,
+            "type": "boolean"
+          },
+          "requiredRoles": {
+            "description": "Role names required to see this section (user must have at least one)",
+            "title": "Required Roles",
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requiresAuth": {
+            "description": "If true, section is only shown when user is authenticated",
+            "title": "Requires Authentication",
+            "default": true,
+            "type": "boolean"
+          },
+          "hideWhenAuth": {
+            "description": "If true, section is hidden when user is authenticated (for anonymous-only sections)",
+            "title": "Hide When Authenticated",
+            "default": false,
+            "type": "boolean"
+          },
+          "featureFlag": {
+            "description": "Optional feature flag key (evaluated via configuration.appmode)",
+            "title": "Feature Flag",
+            "type": "string"
+          },
+          "items": {
+            "description": "Items within this section",
+            "title": "Items",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/AdminSidebarItem"
+            }
+          }
+        }
+      },
+      "AdminSidebarItem": {
+        "description": "Represents a single item within an admin sidebar section\nMirrors the link behavior from menu/home panel items",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Optional unique identifier for testing/override purposes",
+            "title": "ID",
+            "type": "string"
+          },
+          "labelKey": {
+            "description": "Translation key for the item label",
+            "title": "Label Key",
+            "type": "string"
+          },
+          "href": {
+            "description": "URL path (relative to brand/portal) or absolute URL if external is true",
+            "title": "URL",
+            "type": "string"
+          },
+          "external": {
+            "description": "If true, opens in new tab with rel=\"noopener noreferrer\"",
+            "title": "External Link",
+            "default": false,
+            "type": "boolean"
+          },
+          "requiresAuth": {
+            "description": "If true, item is only shown when user is authenticated",
+            "title": "Requires Authentication",
+            "default": true,
+            "type": "boolean"
+          },
+          "hideWhenAuth": {
+            "description": "If true, item is hidden when user is authenticated (for anonymous-only items)",
+            "title": "Hide When Authenticated",
+            "default": false,
+            "type": "boolean"
+          },
+          "requiredRoles": {
+            "description": "Role names required to see this item (user must have at least one)",
+            "title": "Required Roles",
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featureFlag": {
+            "description": "Optional feature flag key (evaluated via configuration.appmode)",
+            "title": "Feature Flag",
+            "type": "string"
+          },
+          "visibleWhenTranslationExists": {
+            "description": "If true, item is hidden when translation equals the key (no translation exists)",
+            "title": "Visible When Translation Exists",
+            "default": false,
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "figsharePublishing": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": false
+      },
+      "administrationEnabled": {
+        "type": "boolean",
+        "default": false
+      },
+      "processing": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "coalesceMs": {
+            "type": "number"
+          },
+          "leaseMs": {
+            "type": "number"
+          },
+          "heartbeatMs": {
+            "type": "number"
+          },
+          "maxAttempts": {
+            "type": "number"
+          },
+          "retryBaseMs": {
+            "type": "number"
+          },
+          "observationMs": {
+            "type": "number"
+          },
+          "cleanupMs": {
+            "type": "number"
+          },
+          "serviceUsername": {
+            "type": "string"
+          },
+          "serviceUserType": {
+            "type": "string"
+          }
+        }
+      },
+      "impersonation": {
+        "type": "object",
+        "properties": {
+          "operations": {
+            "type": "object",
+            "properties": {
+              "metadata": {
+                "$ref": "#/definitions/FigshareActor"
+              },
+              "publish": {
+                "$ref": "#/definitions/FigshareActor"
+              },
+              "create": {
+                "$ref": "#/definitions/FigshareActor"
+              },
+              "recovery": {
+                "$ref": "#/definitions/FigshareActor"
+              },
+              "assets": {
+                "$ref": "#/definitions/FigshareActor"
+              },
+              "embargo": {
+                "$ref": "#/definitions/FigshareActor"
+              },
+              "read": {
+                "$ref": "#/definitions/FigshareActor"
+              }
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "institutionalIdPath": {
+            "type": "string"
+          },
+          "emailPath": {
+            "type": "string"
+          },
+          "allowEmailFallback": {
+            "type": "boolean"
+          }
+        }
+      },
+      "connection": {
+        "$ref": "#/definitions/FigshareConnectionConfig"
+      },
+      "article": {
+        "type": "object",
+        "properties": {
+          "itemType": {
+            "$ref": "#/definitions/FigshareArticleItemType"
+          },
+          "groupId": {
+            "type": "number"
+          },
+          "publishMode": {
+            "enum": ["afterUploadsComplete", "immediate", "manual"],
+            "type": "string"
+          },
+          "republishOnMetadataChange": {
+            "type": "boolean",
+            "default": true
+          },
+          "republishOnAssetChange": {
+            "type": "boolean",
+            "default": true
+          },
+          "curationLock": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "default": false
+              },
+              "statusField": {
+                "type": "string",
+                "default": ""
+              },
+              "targetValue": {
+                "type": "string",
+                "default": "public"
+              }
+            }
+          }
+        }
+      },
+      "record": {
+        "type": "object",
+        "properties": {
+          "articleIdPath": {
+            "type": "string",
+            "default": "metadata.figshare_article_id"
+          },
+          "dataLocationsPath": {
+            "type": "string",
+            "default": "metadata.dataLocations"
+          },
+          "statusPath": {
+            "type": "string",
+            "default": "metadata.figshareStatus"
+          },
+          "errorPath": {
+            "type": "string",
+            "default": "metadata.figshareError"
+          },
+          "syncStatePath": {
+            "type": "string",
+            "default": "metadata.figshareSyncState"
+          },
+          "allFilesUploadedPath": {
+            "type": "string",
+            "default": ""
+          }
+        }
+      },
+      "selection": {
+        "type": "object",
+        "properties": {
+          "attachmentMode": {
+            "enum": ["all", "selectedOnly"],
+            "type": "string"
+          },
+          "urlMode": {
+            "enum": ["all", "selectedOnly"],
+            "type": "string"
+          },
+          "selectedFlagPath": {
+            "type": "string",
+            "default": "selected"
+          }
+        }
+      },
+      "authors": {
+        "type": "object",
+        "properties": {
+          "contributorPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "metadata.contributor_ci",
+              "metadata.contributor_data_manager",
+              "metadata.dataOwner",
+              "metadata.chiefInvestigator",
+              "metadata.contributors"
+            ]
+          },
+          "uniqueBy": {
+            "enum": ["email", "none", "orcid", "username"],
+            "type": "string"
+          },
+          "externalNameField": {
+            "type": "string",
+            "default": "text_full_name"
+          },
+          "maxInlineAuthors": {
+            "type": "number",
+            "default": 50
+          },
+          "emailTransform": {
+            "type": "object",
+            "properties": {
+              "prefix": {
+                "type": "string",
+                "default": ""
+              },
+              "domainOverride": {
+                "type": "string",
+                "default": ""
+              }
+            }
+          },
+          "lookup": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "matchBy": {
+                  "type": "string",
+                  "const": "email"
+                },
+                "value": {
+                  "$ref": "#/definitions/ValueBinding"
+                }
+              }
+            }
+          }
+        }
+      },
+      "metadata": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "$ref": "#/definitions/ValueBinding"
+          },
+          "description": {
+            "$ref": "#/definitions/ValueBinding"
+          },
+          "keywords": {
+            "$ref": "#/definitions/ValueBinding"
+          },
+          "funding": {
+            "$ref": "#/definitions/ValueBinding"
+          },
+          "license": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "$ref": "#/definitions/ValueBinding"
+              },
+              "matchBy": {
+                "enum": ["nameExact", "urlContains", "valueExact"],
+                "type": "string"
+              },
+              "required": {
+                "type": "boolean",
+                "default": true
+              }
+            }
+          },
+          "categories": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "$ref": "#/definitions/ValueBinding"
+              }
+            }
+          },
+          "relatedResource": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "$ref": "#/definitions/ValueBinding"
+              },
+              "doi": {
+                "$ref": "#/definitions/ValueBinding"
+              }
+            }
+          },
+          "customFields": {
+            "type": "array",
+            "items": {},
+            "default": []
+          }
+        }
+      },
+      "categories": {
+        "type": "object",
+        "properties": {
+          "mappingTable": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sourceCode": {
+                  "type": "string"
+                },
+                "figshareCategoryId": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "allowUnmapped": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "assets": {
+        "type": "object",
+        "properties": {
+          "enableHostedFiles": {
+            "type": "boolean",
+            "default": true
+          },
+          "enableLinkFiles": {
+            "type": "boolean",
+            "default": true
+          },
+          "staging": {
+            "type": "object",
+            "properties": {
+              "disk": {
+                "type": "string",
+                "default": "figshare-staging"
+              },
+              "keyPrefix": {
+                "type": "string",
+                "default": "figshare/"
+              },
+              "cleanupPolicy": {
+                "enum": ["deleteAfterSuccess", "retainForRetry"],
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "embargo": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "enum": ["none", "recordDriven"],
+            "type": "string"
+          },
+          "forceSync": {
+            "type": "boolean",
+            "default": false
+          },
+          "accessRights": {
+            "type": "object",
+            "properties": {
+              "accessRights": {
+                "$ref": "#/definitions/ValueBinding"
+              },
+              "embargoType": {
+                "$ref": "#/definitions/ValueBinding"
+              },
+              "fullEmbargoUntil": {
+                "$ref": "#/definitions/ValueBinding"
+              },
+              "reason": {
+                "$ref": "#/definitions/ValueBinding"
+              }
+            }
+          }
+        }
+      },
+      "queue": {
+        "type": "object",
+        "properties": {
+          "publishAfterUploadDelay": {
+            "type": "string",
+            "default": "in 2 minutes"
+          },
+          "uploadedFilesCleanupDelay": {
+            "type": "string",
+            "default": "in 5 minutes"
+          }
+        }
+      },
+      "workflow": {
+        "type": "object",
+        "properties": {
+          "transitionJob": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "default": false
+              },
+              "namedQuery": {
+                "type": "string",
+                "default": ""
+              },
+              "targetStep": {
+                "type": "string",
+                "default": ""
+              },
+              "paramMap": {
+                "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E"
+              },
+              "figshareTargetFieldKey": {
+                "type": "string",
+                "default": ""
+              },
+              "figshareTargetFieldValue": {
+                "type": "string",
+                "default": ""
+              },
+              "username": {
+                "type": "string",
+                "default": ""
+              },
+              "userType": {
+                "type": "string",
+                "default": ""
+              }
+            }
+          }
+        }
+      },
+      "writeBack": {
+        "type": "object",
+        "properties": {
+          "articleId": {
+            "type": "string",
+            "default": "metadata.figshare_article_id"
+          },
+          "articleUrls": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": ["metadata.figshare_article_location"]
+          },
+          "extraFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/WriteBackBinding"
+            }
+          }
+        }
+      }
+    },
+    "definitions": {
+      "FigshareActor": {
+        "enum": ["owner", "token"],
+        "type": "string"
+      },
+      "FigshareConnectionConfig": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "frontEndUrl": {
+            "type": "string"
+          },
+          "token": {
+            "description": "Do not commit raw API tokens. Prefer an environment-variable reference such as\n`$FIGSHARE_TOKEN` or the deployment secret manager used by this environment.",
+            "type": "string"
+          },
+          "timeoutMs": {
+            "type": "number"
+          },
+          "operationTimeouts": {
+            "type": "object",
+            "properties": {
+              "metadataMs": {
+                "type": "number"
+              },
+              "uploadInitMs": {
+                "type": "number"
+              },
+              "uploadPartMs": {
+                "type": "number"
+              },
+              "publishMs": {
+                "type": "number"
+              }
+            }
+          },
+          "retry": {
+            "type": "object",
+            "properties": {
+              "maxAttempts": {
+                "type": "number"
+              },
+              "baseDelayMs": {
+                "type": "number"
+              },
+              "maxDelayMs": {
+                "type": "number"
+              },
+              "retryOnStatusCodes": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "retryOnMethods": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "FigshareArticleItemType": {
+        "enum": [
+          "code",
+          "dataset",
+          "figure",
+          "fileset",
+          "media",
+          "metadata",
+          "paper",
+          "poster",
+          "presentation",
+          "thesis"
+        ],
+        "type": "string"
+      },
+      "ValueBinding": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/PathBinding"
+          },
+          {
+            "$ref": "#/definitions/HandlebarsBinding"
+          },
+          {
+            "$ref": "#/definitions/JsonataBinding"
+          },
+          {
+            "$ref": "#/definitions/CrosswalkBinding"
+          }
+        ]
+      },
+      "PathBinding": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "path"
+          },
+          "path": {
+            "type": "string"
+          },
+          "defaultValue": {}
+        }
+      },
+      "HandlebarsBinding": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "handlebars"
+          },
+          "template": {
+            "type": "string"
+          },
+          "defaultValue": {}
+        }
+      },
+      "JsonataBinding": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "jsonata"
+          },
+          "expression": {
+            "type": "string"
+          },
+          "defaultValue": {}
+        }
+      },
+      "CrosswalkBinding": {
+        "description": "Resolves the codes produced by `source` through the approved revision of a\nFigshare crosswalk. `source` is deliberately a simple binding: a crosswalk\nnever nests another crosswalk.",
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "crosswalk"
+          },
+          "source": {
+            "$ref": "#/definitions/SimpleValueBinding"
+          },
+          "sourceVocabularyId": {
+            "type": "string"
+          },
+          "crosswalkId": {
+            "type": "string"
+          },
+          "outputs": {
+            "$ref": "#/definitions/FigshareCrosswalkOutput"
+          },
+          "defaultValue": {}
+        }
+      },
+      "SimpleValueBinding": {
+        "description": "The binding kinds that read a value straight out of the evaluation target.",
+        "anyOf": [
+          {
+            "$ref": "#/definitions/PathBinding"
+          },
+          {
+            "$ref": "#/definitions/HandlebarsBinding"
+          },
+          {
+            "$ref": "#/definitions/JsonataBinding"
+          }
+        ]
+      },
+      "FigshareCrosswalkOutput": {
+        "description": "What a crosswalk binding emits for each resolved mapping.",
+        "enum": ["categoryId", "label", "sourceId"],
+        "type": "string"
+      },
+      "Record<string,unknown>": {
+        "type": "object"
+      },
+      "WriteBackBinding": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "enum": ["article", "assetSyncResult", "publishResult"],
+            "type": "string"
+          },
+          "sourcePath": {
+            "type": "string"
+          },
+          "targetPath": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "oniPublishing": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": true
+      },
+      "defaultSite": {
+        "type": "string",
+        "default": "public"
+      },
+      "rootCollection": {
+        "$ref": "#/definitions/OniRootCollectionConfig"
+      },
+      "metadata": {
+        "$ref": "#/definitions/OniMetadataConfig"
+      },
+      "selection": {
+        "$ref": "#/definitions/OniSelectionConfig"
+      },
+      "writeBack": {
+        "$ref": "#/definitions/OniWriteBackConfig"
+      },
+      "sites": {
+        "$ref": "#/definitions/Record%3Cstring%2COniPublishingSiteConfig%3E"
+      },
+      "mapping": {
+        "$ref": "#/definitions/OniDatasetMappingConfig"
+      }
+    },
+    "definitions": {
+      "OniRootCollectionConfig": {
+        "type": "object",
+        "properties": {
+          "targetRepoNamespace": {
+            "type": "string"
+          },
+          "rootCollectionId": {
+            "type": "string"
+          },
+          "targetRepoColId": {
+            "type": "string"
+          },
+          "targetRepoColName": {
+            "type": "string"
+          },
+          "targetRepoColDescription": {
+            "type": "string"
+          },
+          "dsType": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "enableDatasetToUseDefaultLicense": {
+            "type": "boolean"
+          },
+          "defaultLicense": {
+            "$ref": "#/definitions/OniPublishingLicense"
+          }
+        }
+      },
+      "OniPublishingLicense": {
+        "type": "object",
+        "properties": {
+          "@id": {
+            "type": "string"
+          },
+          "@type": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "OniMetadataConfig": {
+        "type": "object",
+        "properties": {
+          "jsonldFilename": {
+            "type": "string"
+          },
+          "writeLegacyJsonld": {
+            "type": "boolean"
+          },
+          "htmlPreviewFilename": {
+            "type": "string"
+          },
+          "datapubFilename": {
+            "type": "string"
+          },
+          "organization": {
+            "$ref": "#/definitions/OniOrganizationConfig"
+          },
+          "defaultIriPrefs": {
+            "$ref": "#/definitions/OniDefaultIriPrefs"
+          }
+        }
+      },
+      "OniOrganizationConfig": {
+        "type": "object",
+        "properties": {
+          "@id": {
+            "type": "string"
+          },
+          "@type": {
+            "type": "string"
+          },
+          "identifier": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "OniDefaultIriPrefs": {
+        "type": "object",
+        "properties": {
+          "about": {
+            "$ref": "#/definitions/Record%3Cstring%2Cstring%3E"
+          },
+          "spatialCoverage": {
+            "type": "string"
+          },
+          "funder": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "citation": {
+            "type": "string"
+          },
+          "contact": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          }
+        }
+      },
+      "Record<string,string>": {
+        "type": "object"
+      },
+      "OniSelectionConfig": {
+        "type": "object",
+        "properties": {
+          "dataRecordOidPath": {
+            "type": "string"
+          },
+          "dataLocationsPath": {
+            "type": "string"
+          },
+          "metadataOnlyPath": {
+            "type": "string"
+          },
+          "selectedFlagPath": {
+            "type": "string"
+          },
+          "attachmentMode": {
+            "enum": ["all", "selectedOnly"],
+            "type": "string"
+          },
+          "allowUnclassified": {
+            "description": "Opt in only for forms that do not collect information security classifications.",
+            "type": "boolean"
+          },
+          "logicalPathTemplate": {
+            "type": "string"
+          }
+        }
+      },
+      "OniWriteBackConfig": {
+        "type": "object",
+        "properties": {
+          "citationUrlPath": {
+            "type": "string"
+          },
+          "citationDoiPath": {
+            "type": "string"
+          },
+          "publicationErrorPath": {
+            "type": "string"
+          },
+          "doiUrlPlaceholder": {
+            "type": "string"
+          }
+        }
+      },
+      "Record<string,OniPublishingSiteConfig>": {
+        "type": "object"
+      },
+      "OniDatasetMappingConfig": {
+        "type": "object",
+        "properties": {
+          "rootDataset": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/OniDatasetFieldMapping"
+            }
+          },
+          "graphEntities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/OniGraphEntityMapping"
+            }
+          },
+          "context": {
+            "$ref": "#/definitions/Record%3Cstring%2Cunknown%3E"
+          },
+          "validation": {
+            "type": "object",
+            "properties": {
+              "requiredRootFields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "OniDatasetFieldMapping": {
+        "type": "object",
+        "properties": {
+          "property": {
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/definitions/OniValueBinding"
+          },
+          "omitEmpty": {
+            "type": "boolean"
+          },
+          "arrayMode": {
+            "enum": ["first", "preserve", "wrap"],
+            "type": "string"
+          }
+        }
+      },
+      "OniValueBinding": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "path"
+              },
+              "path": {
+                "type": "string"
+              },
+              "defaultValue": {}
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "handlebars"
+              },
+              "template": {
+                "type": "string"
+              },
+              "defaultValue": {}
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "jsonata"
+              },
+              "expression": {
+                "type": "string"
+              },
+              "defaultValue": {}
+            }
+          }
+        ]
+      },
+      "OniGraphEntityMapping": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/definitions/OniValueBinding"
+          },
+          "type": {
+            "$ref": "#/definitions/OniValueBinding"
+          },
+          "sourcePath": {
+            "type": "string"
+          },
+          "itemMode": {
+            "enum": ["array", "single"],
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/OniDatasetFieldMapping"
+            }
+          },
+          "linkToDataset": {
+            "type": "object",
+            "properties": {
+              "property": {
+                "type": "string"
+              },
+              "mode": {
+                "enum": ["append", "set"],
+                "type": "string"
+              }
+            }
+          },
+          "omitIfEmpty": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Record<string,unknown>": {
+        "type": "object"
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "doiPublishing": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": false
+      },
+      "defaultProfile": {
+        "type": "string",
+        "default": ""
+      },
+      "connection": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string",
+            "default": "https://api.test.datacite.org"
+          },
+          "username": {
+            "type": "string",
+            "default": ""
+          },
+          "password": {
+            "type": "string",
+            "default": ""
+          },
+          "timeoutMs": {
+            "type": "number",
+            "default": 30000
+          },
+          "retry": {
+            "type": "object",
+            "properties": {
+              "maxAttempts": {
+                "type": "number",
+                "default": 3
+              },
+              "baseDelayMs": {
+                "type": "number",
+                "default": 500
+              },
+              "maxDelayMs": {
+                "type": "number",
+                "default": 4000
+              },
+              "retryOnStatusCodes": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "default": [408, 429, 500, 502, 503, 504]
+              },
+              "retryOnMethods": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": ["get", "put", "patch", "delete"]
+              }
+            }
+          }
+        }
+      },
+      "operations": {
+        "type": "object",
+        "properties": {
+          "createEvent": {
+            "type": "string",
+            "const": "publish"
+          },
+          "updateEvent": {
+            "type": "string",
+            "const": "publish"
+          },
+          "allowDeleteDraft": {
+            "type": "boolean",
+            "default": true
+          },
+          "allowStateChange": {
+            "type": "boolean",
+            "default": true
+          }
+        }
+      },
+      "profiles": {
+        "$ref": "#/definitions/Record%3Cstring%2CDoiProfile%3E"
+      }
+    },
+    "definitions": {
+      "Record<string,DoiProfile>": {
+        "type": "object"
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "siem": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": false
+      },
+      "destinations": {
+        "type": "array",
+        "items": {
+          "$ref": "#/definitions/SiemDestinationConfig"
+        },
+        "default": []
+      },
+      "events": {
+        "$ref": "#/definitions/SiemEventSelectionConfig"
+      },
+      "redaction": {
+        "$ref": "#/definitions/SiemRedactionConfig"
+      },
+      "delivery": {
+        "$ref": "#/definitions/SiemDeliveryConfig"
+      }
+    },
+    "definitions": {
+      "SiemDestinationConfig": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "adapterType": {
+            "$ref": "#/definitions/SiemAdapterType"
+          },
+          "endpointUrl": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          },
+          "headers": {
+            "$ref": "#/definitions/Record%3Cstring%2Cstring%3E"
+          },
+          "timeoutMs": {
+            "type": "number"
+          },
+          "retry": {
+            "$ref": "#/definitions/SiemRetryConfig"
+          }
+        }
+      },
+      "SiemAdapterType": {
+        "enum": ["cef", "leef", "otel-otlp-logs", "splunk-hec-json", "syslog-rfc5424-json"],
+        "type": "string"
+      },
+      "Record<string,string>": {
+        "type": "object"
+      },
+      "SiemRetryConfig": {
+        "type": "object",
+        "properties": {
+          "retryDelayMs": {
+            "type": "number"
+          },
+          "retryBackoffMultiplier": {
+            "type": "number"
+          },
+          "maxAttempts": {
+            "type": "number"
+          }
+        }
+      },
+      "SiemEventSelectionConfig": {
+        "type": "object",
+        "properties": {
+          "categories": {
+            "$ref": "#/definitions/Record%3CSiemEventCategory%2Cboolean%3E"
+          },
+          "severity": {
+            "$ref": "#/definitions/Record%3Cstring%2CSiemSeverity%3E"
+          }
+        }
+      },
+      "Record<SiemEventCategory,boolean>": {
+        "type": "object",
+        "properties": {
+          "authorization": {
+            "type": "boolean"
+          },
+          "authentication": {
+            "type": "boolean"
+          },
+          "userManagement": {
+            "type": "boolean"
+          },
+          "recordLifecycle": {
+            "type": "boolean"
+          },
+          "integrationAudit": {
+            "type": "boolean"
+          },
+          "attachmentAccess": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Record<string,SiemSeverity>": {
+        "type": "object"
+      },
+      "SiemRedactionConfig": {
+        "type": "object",
+        "properties": {
+          "denylistedPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "maxPayloadBytes": {
+            "type": "number"
+          },
+          "includeActorEmail": {
+            "type": "boolean"
+          },
+          "includeIpAddress": {
+            "type": "boolean"
+          },
+          "includeUserAgent": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SiemDeliveryConfig": {
+        "type": "object",
+        "properties": {
+          "batchSize": {
+            "type": "number"
+          },
+          "maxAttempts": {
+            "type": "number"
+          },
+          "deadLetterRetentionDays": {
+            "type": "number"
+          },
+          "retryDelayMs": {
+            "type": "number"
+          },
+          "retryBackoffMultiplier": {
+            "type": "number"
+          },
+          "nonBlocking": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "integrationNotification": {
+    "type": "object",
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "raidPublishing": {
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "type": "boolean",
+        "default": false
+      },
+      "connection": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "timeoutMs": {
+            "type": "number"
+          },
+          "oauth": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "clientId": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              },
+              "password": {
+                "type": "string"
+              },
+              "timeoutMs": {
+                "type": "number"
+              },
+              "expirySkewMs": {
+                "type": "number"
+              }
+            }
+          },
+          "retry": {
+            "type": "object",
+            "properties": {
+              "maxAttempts": {
+                "type": "number"
+              },
+              "baseDelayMs": {
+                "type": "number"
+              },
+              "maxDelayMs": {
+                "type": "number"
+              },
+              "jitter": {
+                "type": "boolean"
+              },
+              "retryOnStatusCodes": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "durableRetry": {
+        "type": "object",
+        "properties": {
+          "jobName": {
+            "type": "string",
+            "default": "RaidMintRetryJob"
+          },
+          "schedule": {
+            "type": "string",
+            "default": "in 5 minutes"
+          },
+          "maxAttempts": {
+            "type": "number",
+            "default": 5
+          }
+        }
+      },
+      "saveBodyInMeta": {
+        "type": "boolean",
+        "default": true
+      },
+      "raidFieldName": {
+        "type": "string",
+        "default": "raidUrl"
+      },
+      "orcidBaseUrl": {
+        "type": "string",
+        "default": "https://orcid.org/"
+      },
+      "types": {
+        "$ref": "#/definitions/Record%3Cstring%2Cany%3E"
+      },
+      "mapping": {
+        "$ref": "#/definitions/Record%3Cstring%2CRecord%3Cstring%2CRaidMappingField%3E%3E"
+      }
+    },
+    "definitions": {
+      "Record<string,any>": {
+        "type": "object"
+      },
+      "Record<string,Record<string,RaidMappingField>>": {
+        "type": "object"
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "webAnalytics": {
+    "description": "Branding-aware web analytics configuration.\n\nA single analytics provider can be enabled per branding. The provider is\nselected via the {@link WebAnalytics.provider} enum and rendered in the page\n`<head>` by `views/default/default/analytics.ejs`. The `contentSecurityPolicy`\npolicy also reads this config to allow-list the provider's required domains.",
+    "type": "object",
+    "properties": {
+      "enabled": {
+        "title": "Enabled",
+        "type": "boolean",
+        "default": false
+      },
+      "provider": {
+        "description": "The analytics provider to load.",
+        "title": "Provider",
+        "enum": ["googleAnalytics", "googleTagManager"],
+        "type": "string",
+        "default": "googleAnalytics"
+      },
+      "trackingId": {
+        "description": "The provider tracking identifier. For Google Analytics 4 this is the\nmeasurement ID (e.g. `G-XXXXXXXXXX`); for Google Tag Manager this is the\ncontainer ID (e.g. `GTM-XXXXXXX`).",
+        "title": "Tracking / Measurement / Container ID",
+        "type": "string",
+        "default": ""
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  },
+  "pdfgen": {
+    "description": "Configuration for PDF Generation (pdfgen)\nUsed to control PDF generation options in the system.",
+    "type": "object",
+    "properties": {
+      "enableChromeLogging": {
+        "description": "Enable verbose Chrome logging during PDF generation.\nSet to 'true' to enable logging.",
+        "title": "Enable Chrome Logging",
+        "type": "boolean",
+        "default": false
+      },
+      "appUrlOverride": {
+        "description": "Override the base application URL for PDF generation.\nIf set, this URL will be used instead of the default appUrl.",
+        "title": "App URL Override",
+        "type": "string",
+        "default": ""
+      },
+      "token": {
+        "description": "API token for PDF generation. Required for authentication.",
+        "title": "API Token",
+        "type": "string",
+        "default": ""
+      },
+      "sourceUrlBase": {
+        "description": "Base path for the source URL used to generate the PDF.\nWhen unset, the current brand name is used.",
+        "title": "Source URL Base",
+        "type": "string"
+      },
+      "waitForSelector": {
+        "description": "CSS selector to wait for before generating the PDF (page readiness).",
+        "title": "Wait For Selector",
+        "type": "string",
+        "default": ""
+      },
+      "pdfPrefix": {
+        "description": "Prefix for the generated PDF file name.",
+        "title": "PDF Prefix",
+        "type": "string",
+        "default": "pdf"
+      },
+      "readinessStrategy": {
+        "description": "Strategy to use to determine if the page is ready for PDF generation.",
+        "title": "Readiness Strategy",
+        "default": "networkIdle",
+        "enum": ["jsFlag", "networkIdle", "networkIdle+selector", "selector"],
+        "type": "string"
+      },
+      "readinessTimeout": {
+        "description": "Timeout in milliseconds to wait for the page to be ready.",
+        "title": "Readiness Timeout",
+        "default": 60000,
+        "type": "number"
+      },
+      "networkIdleTime": {
+        "description": "Time in milliseconds to wait for network idle if strategy is networkIdle.",
+        "title": "Network Idle Time",
+        "default": 2000,
+        "type": "number"
+      },
+      "waitForFunction": {
+        "description": "JS function to evaluate to check if the page is ready if strategy is jsFlag.",
+        "title": "Wait For Function",
+        "default": "",
+        "type": "string"
+      },
+      "maxRetries": {
+        "description": "Maximum number of retries for PDF generation.",
+        "title": "Max Retries",
+        "default": 2,
+        "type": "number"
+      },
+      "retryDelayMs": {
+        "description": "Delay in milliseconds before retrying PDF generation.",
+        "title": "Retry Delay (ms)",
+        "default": 5000,
+        "type": "number"
+      },
+      "retryBackoffMultiplier": {
+        "description": "Multiplier for retry delay (exponential backoff).",
+        "title": "Retry Backoff Multiplier",
+        "default": 2,
+        "type": "number"
+      },
+      "PDFOptions": {
+        "$ref": "#/definitions/PdfgenPDFOptions",
+        "description": "Puppeteer PDF options.",
+        "title": "PDF Options"
+      }
+    },
+    "definitions": {
+      "PdfgenPDFOptions": {
+        "type": "object",
+        "properties": {
+          "scale": {
+            "type": "number"
+          },
+          "displayHeaderFooter": {
+            "type": "boolean"
+          },
+          "headerTemplate": {
+            "type": "string"
+          },
+          "footerTemplate": {
+            "type": "string"
+          },
+          "printBackground": {
+            "type": "boolean"
+          },
+          "landscape": {
+            "type": "boolean"
+          },
+          "pageRanges": {
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/definitions/PaperFormat"
+          },
+          "width": {
+            "type": ["string", "number"]
+          },
+          "height": {
+            "type": ["string", "number"]
+          },
+          "preferCSSPageSize": {
+            "type": "boolean"
+          },
+          "margin": {
+            "$ref": "#/definitions/PdfgenPDFMargin"
+          },
+          "omitBackground": {
+            "type": "boolean"
+          },
+          "tagged": {
+            "type": "boolean"
+          },
+          "outline": {
+            "type": "boolean"
+          },
+          "timeout": {
+            "type": "number"
+          },
+          "waitForFonts": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PaperFormat": {
+        "description": "All the valid paper format types when printing a PDF.",
+        "enum": [
+          "A0",
+          "A1",
+          "A2",
+          "A3",
+          "A4",
+          "A5",
+          "A6",
+          "LEDGER",
+          "LEGAL",
+          "LETTER",
+          "Ledger",
+          "Legal",
+          "Letter",
+          "TABLOID",
+          "Tabloid",
+          "a0",
+          "a1",
+          "a2",
+          "a3",
+          "a4",
+          "a5",
+          "a6",
+          "ledger",
+          "legal",
+          "letter",
+          "tabloid"
+        ],
+        "type": "string"
+      },
+      "PdfgenPDFMargin": {
+        "type": "object",
+        "properties": {
+          "top": {
+            "type": ["string", "number"]
+          },
+          "bottom": {
+            "type": ["string", "number"]
+          },
+          "left": {
+            "type": ["string", "number"]
+          },
+          "right": {
+            "type": ["string", "number"]
+          }
+        }
+      }
+    },
+    "$schema": "http://json-schema.org/draft-07/schema#"
+  }
+}

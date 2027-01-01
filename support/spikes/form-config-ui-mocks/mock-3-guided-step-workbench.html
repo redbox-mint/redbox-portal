@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mock 3 — Guided Step-by-Step Workbench | ReDBox Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --rb-crimson: #b1101a;
+      --rb-maroon: #500005;
+      --rb-header-bg: #f4f4f4;
+      --rb-link: #337ab7;
+      --dc-border: #e5e7eb;
+      --dc-border-strong: #d1d5db;
+      --dc-surface: #ffffff;
+      --dc-surface-muted: #f9fafb;
+      --dc-surface-deeper: #f3f4f6;
+      --dc-text: #1f2937;
+      --dc-text-muted: #4b5563;
+      --dc-accent: #1d4ed8;
+      --dc-accent-soft: #eff6ff;
+      --dc-success-soft: #f0fdf4;
+      --dc-success: #15803d;
+      --dc-warning-soft: #fffbeb;
+      --dc-warning: #92400e;
+      --focus-yellow: #ffbf47;
+      --font-brand: 'Titillium Web', 'Helvetica Neue', Arial, sans-serif;
+      --font-sans: 'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: var(--font-sans); background: #fff; color: var(--dc-text); font-size: 15px; line-height: 1.55; }
+    :focus-visible { outline: 3px solid #111; box-shadow: 0 0 0 6px var(--focus-yellow); border-radius: 3px; }
+    .skip-link { position: absolute; left: -9999px; top: 8px; z-index: 100; background: var(--focus-yellow); color: #111; padding: 10px 16px; font-weight: 700; text-decoration: none; }
+    .skip-link:focus { left: 12px; }
+
+    /* Authentic ReDBox Chrome */
+    .header-area { background: var(--rb-header-bg); border-bottom: 1px solid #e5e5e5; font-size: 13px; color: #333; }
+    .rb-container { max-width: 1380px; margin: 0 auto; padding: 0 20px; }
+    .header-inner { display: flex; justify-content: space-between; align-items: center; height: 36px; }
+    .header-inner a { color: #222; text-decoration: none; margin-left: 12px; }
+    .site-branding-area { background: var(--rb-crimson); color: #fff; }
+    .branding-inner { display: flex; align-items: center; gap: 14px; height: 64px; }
+    .rb-logo-box { width: 38px; height: 38px; border-radius: 4px; background: rgba(255,255,255,0.16); border: 1.5px solid rgba(255,255,255,0.5); display: grid; place-items: center; font-family: var(--font-brand); font-weight: 700; font-size: 17px; }
+    .rb-wordmark { font-family: var(--font-brand); font-size: 26px; font-weight: 700; line-height: 1; }
+    .rb-tagline { font-size: 12px; opacity: 0.88; }
+    .mainmenu-area { background: var(--rb-maroon); font-family: var(--font-brand); }
+    .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; }
+    .nav-list a { display: block; padding: 11px 18px; color: #fff; text-decoration: none; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+    .nav-list a.active { background: var(--rb-crimson); }
+
+    .admin-layout { max-width: 1380px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 205px minmax(0, 1fr); gap: 20px; align-items: start; }
+    .admin-sidebar { border: 1px solid var(--dc-border); border-radius: 6px; background: var(--dc-surface-muted); overflow: hidden; }
+    .admin-sidebar-header { background: #222; color: #fff; padding: 10px 14px; font-weight: 700; font-size: 13.5px; }
+    .admin-sidebar-section-header { display: flex; justify-content: space-between; padding: 9px 14px; background: var(--dc-surface-deeper); border-top: 1px solid var(--dc-border); font-size: 12.5px; font-weight: 700; }
+    .admin-sidebar-links { padding: 6px 0; background: #fff; }
+    .admin-sidebar-link a { display: block; padding: 6px 14px 6px 18px; font-size: 13px; color: var(--dc-text-muted); text-decoration: none; border-left: 3px solid transparent; }
+    .admin-sidebar-link a.active { background: #fdf2f2; color: var(--rb-crimson); font-weight: 700; border-left-color: var(--rb-crimson); }
+
+    .panel { border: 1px solid #ddd; border-radius: 4px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.04); overflow: hidden; }
+    .panel-heading { background: var(--rb-crimson); color: #fff; padding: 11px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .panel-title { font-family: var(--font-brand); font-size: 18px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 10px; }
+    .panel-badge { font-family: var(--font-mono); font-size: 12px; background: rgba(255,255,255,0.2); padding: 2px 8px; border-radius: 4px; font-weight: 500; }
+
+    /* Stepper inside Panel */
+    .stepper { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); border-bottom: 1px solid var(--dc-border); background: var(--dc-surface-muted); }
+    .step-btn {
+      width: 100%; border: none; background: transparent; padding: 12px 10px; cursor: pointer;
+      display: flex; align-items: center; gap: 8px; text-align: left; font-family: inherit;
+      border-bottom: 3px solid transparent; color: var(--dc-text-muted); min-height: 48px; font-size: 13.5px;
+    }
+    .step-btn:hover { background: #fff; }
+    .step-btn[aria-current="step"] { background: #fff; color: var(--dc-text); border-bottom-color: var(--rb-crimson); font-weight: 700; }
+    .step-num { width: 24px; height: 24px; border-radius: 99px; display: grid; place-items: center; font-size: 12px; font-weight: 700; flex-shrink: 0; background: var(--dc-surface-deeper); color: var(--dc-text-muted); }
+    .step-btn.done .step-num { background: var(--dc-success-soft); color: var(--dc-success); }
+    .step-btn[aria-current="step"] .step-num { background: var(--rb-crimson); color: #fff; }
+
+    .panel-body { padding: 22px 24px; }
+    .stage-title { margin: 0 0 4px; font-family: var(--font-brand); font-size: 22px; font-weight: 700; }
+    .stage-desc { margin: 0 0 18px; color: var(--dc-text-muted); max-width: 72ch; }
+
+    .guidance { border-left: 4px solid #337ab7; background: var(--dc-accent-soft); padding: 12px 16px; border-radius: 0 4px 4px 0; margin-bottom: 18px; font-size: 14px; }
+    .guidance strong { display: block; margin-bottom: 2px; }
+
+    .subcard { border: 1px solid var(--dc-border-strong); border-radius: 4px; padding: 18px 20px; margin-bottom: 18px; background: #fff; }
+    .subcard-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+    .subcard-head h2 { margin: 0 0 2px; font-size: 17px; font-weight: 700; }
+    .subcard-head p { margin: 0; font-size: 13.5px; color: var(--dc-text-muted); }
+
+    .btn { font-family: inherit; font-size: 14px; font-weight: 600; padding: 8px 15px; min-height: 44px; border-radius: 4px; border: 1.5px solid var(--dc-border-strong); background: #fff; color: var(--dc-text); cursor: pointer; }
+    .btn:hover { background: var(--dc-surface-deeper); }
+    .btn-primary { background: #337ab7; border-color: #2e6da4; color: #fff; }
+    .btn-primary:hover { background: #286090; }
+
+    table.matrix { width: 100%; border-collapse: collapse; font-size: 14px; }
+    table.matrix th, table.matrix td { padding: 11px 10px; border-bottom: 1px solid var(--dc-border); text-align: left; }
+    table.matrix th { background: var(--dc-surface-muted); font-size: 13px; font-weight: 700; }
+    table.matrix code { font-family: var(--font-mono); font-size: 12.5px; background: var(--dc-surface-deeper); padding: 1px 5px; border-radius: 3px; }
+    .check-cell { text-align: center !important; }
+    .big-check { width: 20px; height: 20px; accent-color: #337ab7; cursor: pointer; }
+
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 3px; font-size: 12px; font-weight: 600; }
+    .pill-ok { background: var(--dc-success-soft); color: var(--dc-success); border: 1px solid #bbf7d0; }
+    .pill-warn { background: var(--dc-warning-soft); color: var(--dc-warning); border: 1px solid #fde68a; }
+    .pill-role { background: var(--dc-accent-soft); color: var(--dc-accent); }
+
+    .wizard-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 16px; border-top: 1px solid var(--dc-border); }
+    .step-panel { display: none; }
+    .step-panel.active { display: block; }
+    .field-item { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--dc-border-strong); border-radius: 4px; margin-bottom: 10px; }
+
+    @media (max-width: 1020px) {
+      .admin-layout { grid-template-columns: 1fr; }
+      .stepper { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <a href="#guided-main" class="skip-link">Skip to form configuration step</a>
+
+  <div class="header-area"><div class="rb-container header-inner"><div>Welcome <strong>Admin User</strong> <a href="#logout">Logout</a></div><div>English ▾</div></div></div>
+  <div class="site-branding-area"><div class="rb-container branding-inner"><div class="rb-logo-box" aria-hidden="true">RB</div><div><div class="rb-wordmark">ReDBox</div><div class="rb-tagline">Research Data Management Portal</div></div></div></div>
+  <nav class="mainmenu-area" aria-label="Main portal navigation"><div class="rb-container"><ul class="nav-list"><li><a href="#home">Home</a></li><li><a href="#plan">Plan</a></li><li><a href="#organise">Organise</a></li><li><a href="#manage">Manage</a></li><li><a href="#publish">Publish</a></li><li><a href="#admin" class="active" aria-current="page">Admin</a></li></ul></div></nav>
+
+  <div class="admin-layout">
+    <aside class="admin-sidebar" aria-label="Admin navigation">
+      <div class="admin-sidebar-header">⚙ Admin Console</div>
+      <div class="admin-sidebar-section-header"><span>Configuration</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#app">App Config</a></div>
+        <div class="admin-sidebar-link"><a href="#dash">Dashboard Config</a></div>
+        <div class="admin-sidebar-link"><a href="#forms" class="active" aria-current="page">Form Configuration</a></div>
+        <div class="admin-sidebar-link"><a href="#brand">Branding</a></div>
+        <div class="admin-sidebar-link"><a href="#i18n">Translations</a></div>
+        <div class="admin-sidebar-link"><a href="#vocab">Vocabularies</a></div>
+      </div>
+      <div class="admin-sidebar-section-header"><span>Users &amp; Access</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#users">Manage Users</a></div>
+        <div class="admin-sidebar-link"><a href="#roles">Manage Roles</a></div>
+      </div>
+    </aside>
+
+    <main id="guided-main">
+      <section class="panel" aria-labelledby="p3-title">
+        <div class="panel-heading">
+          <h1 id="p3-title" class="panel-title">
+            Form Configuration — Guided Step-by-Step Workbench
+            <span class="panel-badge">rdmp-1.0-draft</span>
+          </h1>
+          <span style="font-size:12.5px; opacity:0.92;">Mock 3 of 5 · WCAG 2.2 AAA Guided Wizard</span>
+        </div>
+
+        <ol class="stepper" aria-label="Configuration steps">
+          <li><button class="step-btn done" type="button" data-s="2"><span class="step-num">✓</span><span>1. Form &amp; Workflow</span></button></li>
+          <li><button class="step-btn done" type="button" data-s="2" id="st-2"><span class="step-num">2</span><span>2. Sections &amp; Fields</span></button></li>
+          <li><button class="step-btn done" type="button" data-s="4"><span class="step-num">✓</span><span>3. Rules &amp; Logic</span></button></li>
+          <li><button class="step-btn" type="button" aria-current="step" data-s="4" id="st-4"><span class="step-num">4</span><span>4. Validation &amp; Save</span></button></li>
+          <li><button class="step-btn" type="button" data-s="4"><span class="step-num">5</span><span>5. Review &amp; Publish</span></button></li>
+        </ol>
+
+        <div class="panel-body">
+          <div id="sp-4" class="step-panel active">
+            <h2 class="stage-title">Step 4: Validation Groups &amp; Server Save Operations</h2>
+            <p class="stage-desc">Configure what researchers must complete when saving a draft versus submitting for review. ReDBox enforces these operations authoritatively on the server.</p>
+
+            <div class="guidance" role="note">
+              <strong>Plain-language server validation</strong>
+              Blocking groups prevent saves until fixed. Advisory groups (<code>SuggestedValidationSummary</code>) show helpful recommendations without blocking submission.
+            </div>
+
+            <div class="subcard">
+              <div class="subcard-head">
+                <div>
+                  <h2>Save button operations</h2>
+                  <p>Map each save button to validation groups, permitted roles, and workflow transitions.</p>
+                </div>
+                <button class="btn" type="button">+ Add save operation</button>
+              </div>
+              <table class="matrix">
+                <thead>
+                  <tr><th>Operation</th><th>Validation Groups</th><th>Allowed Roles</th><th>Target Step</th><th>Enforcement</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Save draft</strong> (<code>saveDraft</code>)</td>
+                    <td><code>minimumCreate</code></td>
+                    <td><span class="pill pill-role">Researcher</span> <span class="pill pill-role">Admin</span></td>
+                    <td>Stay in <code>draft</code></td>
+                    <td><span class="pill pill-ok">Enforced</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Submit for review</strong> (<code>submit</code>)</td>
+                    <td><code>minimumCreate</code>, <code>submit</code></td>
+                    <td><span class="pill pill-role">Researcher</span></td>
+                    <td>Transition → <code>review</code></td>
+                    <td><span class="pill pill-ok">Enforced</span></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Quality suggestions</strong> (<code>advisory</code>)</td>
+                    <td><code>advisory</code> (initialMembership: none)</td>
+                    <td>All editors</td>
+                    <td>Non-blocking</td>
+                    <td><span class="pill pill-warn">Advisory</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="subcard">
+              <div class="subcard-head">
+                <div>
+                  <h2>Field-to-group assignment matrix</h2>
+                  <p>Tick which fields are validated for each save operation — no raw JSON arrays needed.</p>
+                </div>
+              </div>
+              <table class="matrix">
+                <thead>
+                  <tr><th>Field</th><th>Validator</th><th class="check-cell">Save draft</th><th class="check-cell">Submit</th><th class="check-cell">Advisory</th></tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Project title</strong> (<code>title</code>)</td>
+                    <td>Required, max 200 chars</td>
+                    <td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="Project title on Save draft" /></td>
+                    <td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="Project title on Submit" /></td>
+                    <td class="check-cell"><input class="big-check" type="checkbox" aria-label="Project title advisory" /></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Fields of Research</strong> (<code>foR_codes</code>)</td>
+                    <td>At least 1 ANZSRC code</td>
+                    <td class="check-cell"><input class="big-check" type="checkbox" aria-label="FoR on Save draft" /></td>
+                    <td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="FoR on Submit" /></td>
+                    <td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="FoR advisory" /></td>
+                  </tr>
+                  <tr>
+                    <td><strong>Contributors</strong> (<code>contributors</code>)</td>
+                    <td><code>aggregateMaxLength</code> (250)</td>
+                    <td class="check-cell"><input class="big-check" type="checkbox" aria-label="Contributors on Save draft" /></td>
+                    <td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="Contributors on Submit" /></td>
+                    <td class="check-cell"><input class="big-check" type="checkbox" aria-label="Contributors advisory" /></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="wizard-foot">
+              <button class="btn" type="button" id="back-2">← Back to Step 2: Sections &amp; Fields</button>
+              <button class="btn btn-primary" type="button">Continue to Step 5: Review &amp; Publish →</button>
+            </div>
+          </div>
+
+          <div id="sp-2" class="step-panel">
+            <h2 class="stage-title">Step 2: Sections &amp; Fields</h2>
+            <p class="stage-desc">Reorder and configure fields using clear buttons and 44px+ accessible targets—no drag-and-drop required.</p>
+            <div class="subcard">
+              <div class="subcard-head">
+                <div><h2>Section 1: About Project</h2><p>Locale key: <code>@rdmp-tab-about</code></p></div>
+                <button class="btn btn-primary" type="button">+ Add field</button>
+              </div>
+              <div class="field-item">
+                <div><strong>1. Project title</strong> (<code>SimpleInput</code>) — Required for Save draft &amp; Submit</div>
+                <div style="display:flex; gap:8px;"><button class="btn" type="button">Move down ↓</button><button class="btn" type="button">Edit</button></div>
+              </div>
+              <div class="field-item">
+                <div><strong>2. Fields of Research (ANZSRC 2020)</strong> (<code>TypeaheadInput</code>) — Vocab: <code>anzsrc-2020-for</code></div>
+                <div style="display:flex; gap:8px;"><button class="btn" type="button">Move up ↑</button><button class="btn" type="button">Move down ↓</button><button class="btn" type="button">Edit</button></div>
+              </div>
+            </div>
+            <div class="wizard-foot">
+              <button class="btn" type="button">← Back to Step 1</button>
+              <button class="btn btn-primary" type="button" id="next-4">Continue to Step 4: Validation &amp; Save →</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const sp2 = document.getElementById('sp-2'), sp4 = document.getElementById('sp-4');
+    const st2 = document.getElementById('st-2'), st4 = document.getElementById('st-4');
+    function go(n) {
+      sp2.classList.toggle('active', n === 2); sp4.classList.toggle('active', n === 4);
+      st2.setAttribute('aria-current', n === 2 ? 'step' : 'false');
+      st4.setAttribute('aria-current', n === 4 ? 'step' : 'false');
+    }
+    st2.addEventListener('click', () => go(2)); st4.addEventListener('click', () => go(4));
+    document.getElementById('back-2').addEventListener('click', () => go(2));
+    document.getElementById('next-4').addEventListener('click', () => go(4));
+  </script>
+</body>
+</html>

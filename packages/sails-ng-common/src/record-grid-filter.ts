@@ -1,4 +1,4 @@
-import type { NamedQueryJson } from './named-query.model';
+import type { NamedQueryJson } from './named-query.model.js';
 
 export type RecordGridScalarType = 'STRING' | 'NUMBER' | 'INTEGER' | 'BOOLEAN' | 'DATETIME';
 export type RecordGridOperator = 'eq' | 'contains' | 'iprefix' | 'gt' | 'lt' | 'between' | 'in' | 'exists';

@@ -6,7 +6,6 @@ import { TranslationStub } from './email-templates.testing';
 
 describe('PreviewFrameComponent', () => {
   let fixture: ComponentFixture<PreviewFrameComponent>;
-  let component: PreviewFrameComponent;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -17,7 +16,6 @@ describe('PreviewFrameComponent', () => {
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(PreviewFrameComponent);
-    component = fixture.componentInstance;
   });
 
   function render(preview: PreviewFrameComponent['preview'], mode: 'rendered' | 'text' = 'rendered'): void {
@@ -27,7 +25,13 @@ describe('PreviewFrameComponent', () => {
   }
 
   it('renders HTML in a fully sandboxed iframe without scripts or same-origin access', () => {
-    render({ subject: 'Hello', html: '<p>Body</p>', frameUrl: '/default/rdmp/app/email-templates/preview-frame/' + 'a'.repeat(43), sanitiserRemovals: [], diagnostics: [] });
+    render({
+      subject: 'Hello',
+      html: '<p>Body</p>',
+      frameUrl: '/default/rdmp/app/email-templates/preview-frame/' + 'a'.repeat(43),
+      sanitiserRemovals: [],
+      diagnostics: [],
+    });
     const iframe = fixture.nativeElement.querySelector('iframe') as HTMLIFrameElement;
     expect(iframe).toBeTruthy();
     expect(iframe.hasAttribute('sandbox')).toBeTrue();
@@ -41,7 +45,13 @@ describe('PreviewFrameComponent', () => {
   });
 
   it('ET-07 rejects arbitrary frame URLs and never puts email HTML into srcdoc', () => {
-    render({ subject: 'Hello', html: '<p>Body</p>', frameUrl: 'javascript:alert(1)', sanitiserRemovals: [], diagnostics: [] });
+    render({
+      subject: 'Hello',
+      html: '<p>Body</p>',
+      frameUrl: 'javascript:alert(1)',
+      sanitiserRemovals: [],
+      diagnostics: [],
+    });
     expect(fixture.nativeElement.querySelector('iframe')).toBeNull();
   });
 
@@ -89,7 +99,8 @@ describe('PreviewFrameComponent', () => {
     expect(htmlToText('<ul><li>One</li><li>Two</li></ul>Line<br>Next')).toBe('• One\n• Two\nLine\nNext');
   });
   it('ET-12 preserves PRE line breaks, indentation, blank lines and repeated spaces', () => {
-    expect(htmlToText('<p>Prose   spaces</p><pre>first\n    indented    spaced\n\n\nlast</pre><p>After</p>')).toBe('Prose spaces\n\nfirst\n    indented    spaced\n\n\nlast\n\nAfter');
+    expect(htmlToText('<p>Prose   spaces</p><pre>first\n    indented    spaced\n\n\nlast</pre><p>After</p>')).toBe(
+      'Prose spaces\n\nfirst\n    indented    spaced\n\n\nlast\n\nAfter'
+    );
   });
-
 });

@@ -1,23 +1,18 @@
+import { createReportingRuntime, type ReportingRuntimeInput } from '../../src/reporting/runtime.js';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { expect } from 'chai';
 import { of } from 'rxjs';
-import * as sinon from 'sinon';
+import sinon from 'sinon';
 import { type FormConfigFrame } from '@researchdatabox/sails-ng-common';
-import { createCoreRecordContractContributors, RecordContractCompiler } from '../../src/record-contract';
-import { SharedReadCatalogueCache } from '../../src/record-catalogue/compiler-cache';
-import { configuredRecordSchemaContributorRegistry } from '../../src/record-catalogue/contributor-state';
-import { MongoReportingProvider } from '../../src/reporting/mongo';
-import { runtimeReportingRegistry } from '../../src/reporting/runtime';
-import { reportingPrincipal } from '../../src/reporting/authorization';
-import { Services as ReportingServices } from '../../src/services/ReportingService';
-import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
-import { BrandingModel, RoleModel } from '../../src/model';
-import { configuration, installReportingTestSails, principal, storedRecord } from './fixtures';
+import { RecordContractCompiler } from '../../src/record-contract/index.js';
+import { SharedReadCatalogueCache } from '../../src/record-catalogue/compiler-cache.js';
+import { MongoReportingProvider } from '../../src/reporting/mongo.js';
+import { reportingPrincipal } from '../../src/reporting/authorization.js';
+import { Reporting } from '../../src/services/ReportingService.js';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor.js';
+import { BrandingModel, RoleModel } from '../../src/model/storage/index.js';
+import { runtimeInput, makeRegistry, principal, storedRecord } from './fixtures.js';
 
-const makeContributorState = () => ({
-  registrations: createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' as const })),
-  registrationIssues: [],
-  componentTypes: [],
-});
 const reporting = {
   source: 'catalogue',
   exposure: 'all-safe',
@@ -26,28 +21,18 @@ const reporting = {
 } as const;
 
 describe('Reporting catalogue caches', () => {
-  const globals = ['FormsService', 'RecordTypesService', 'WorkflowStepsService'];
-  let restoreSails: () => void;
-  let previous: Map<string, unknown>;
+  let input: ReportingRuntimeInput;
+  let runtimeReportingRegistry: ReturnType<typeof createReportingRuntime>['registry'];
   let stage: string;
   let form: FormConfigFrame;
   let forms: sinon.SinonStub;
   let compile: sinon.SinonSpy;
   let construct: sinon.SinonSpy;
   beforeEach(() => {
-    restoreSails = installReportingTestSails();
-    previous = new Map(globals.map(name => [name, Reflect.get(globalThis, name)]));
-    sails.config = {
-      ...sails.config,
-      auth: { ...sails.config.auth, defaultPortal: 'cache-test' },
-      recordGraphql: { ...sails.config.recordGraphql, enabled: false },
-      reporting: configuration,
-      recordtype: {
-        rdmp: { packageType: 'rdmp', reporting: { ...reporting, allowedRoles: [...reporting.allowedRoles] } },
-      },
-      recordContractContributorState: makeContributorState(),
-      reusableFormDefinitions: {},
-    };
+    input = runtimeInput();
+    input.config.auth = { defaultPortal: 'cache-test' };
+    input.config.recordtype.rdmp.reporting = { ...reporting, allowedRoles: [...reporting.allowedRoles] };
+    runtimeReportingRegistry = createReportingRuntime(input).registry;
     stage = 'draft';
     form = {
       name: 'rdmp-view',
@@ -66,32 +51,28 @@ describe('Reporting catalogue caches', () => {
       .callsFake((name: string, _edit: boolean, branding: string) =>
         of({ name, branding, configuration: structuredClone(form) })
       );
-    Reflect.set(globalThis, 'FormsService', { getFormByName: forms });
-    Reflect.set(globalThis, 'RecordTypesService', {
+    input.sources.forms.getFormByName = forms;
+    input.sources.types = {
       get: (_brand: BrandingModel, name: string) => {
         if (name !== 'rdmp') throw new Error('Unrelated record type should never load.');
         return of({ id: 'type-a', name });
       },
-    });
-    Reflect.set(globalThis, 'WorkflowStepsService', {
+    } as unknown as ReportingRuntimeInput['sources']['types'];
+    input.sources.workflows = {
       getAllForRecordTypeIncludingHidden: () => of([{ name: stage, hidden: true, config: { form: 'rdmp-view' } }]),
-    });
+    } as unknown as ReportingRuntimeInput['sources']['workflows'];
     compile = sinon.spy(RecordContractCompiler.prototype, 'compile');
     construct = sinon.spy(ConstructFormConfigVisitor.prototype, 'start');
   });
   afterEach(() => {
     sinon.restore();
-    restoreSails();
-    for (const [name, value] of previous) {
-      if (value === undefined) Reflect.deleteProperty(globalThis, name);
-      else Reflect.set(globalThis, name, value);
-    }
   });
 
   it('shares builds on the service and Mongo provider passes and rechecks live configuration on each resolution', async () => {
     const aggregate = sinon.stub().returns({ toArray: async () => [{ count: 1 }] });
     const provider = new MongoReportingProvider({ aggregate }, runtimeReportingRegistry);
-    const service = new ReportingServices.Reporting({
+    const service = new Reporting({
+      log: nothingLogger,
       registry: runtimeReportingRegistry,
       provider: () => provider,
       records: { getMeta: async () => storedRecord(), hasViewAccess: () => true },
@@ -115,7 +96,7 @@ describe('Reporting catalogue caches', () => {
     expect(compile.callCount).to.equal(2);
     expect(construct.callCount).to.equal(2);
 
-    sails.config.reusableFormDefinitions = { replacement: [title] };
+    input.config.reusableFormDefinitions = { replacement: [title] };
     await service.getReportingSchema(principal, scope);
     expect(compile.callCount).to.equal(3);
     expect(construct.callCount).to.equal(3);
@@ -125,7 +106,7 @@ describe('Reporting catalogue caches', () => {
     expect(compile.callCount).to.equal(4);
     expect(construct.callCount).to.equal(4);
 
-    sails.config.recordContractContributorState = makeContributorState();
+    input.registry = makeRegistry();
     await service.getReportingSchema(principal, scope);
     expect(compile.callCount).to.equal(5);
     expect(construct.callCount).to.equal(4);
@@ -138,8 +119,8 @@ describe('Reporting catalogue caches', () => {
     expect(compile.callCount).to.equal(5);
     expect(construct.callCount).to.equal(5);
 
-    const previousReporting = sails.config.recordtype.rdmp.reporting!;
-    sails.config.recordtype.rdmp.reporting = {
+    const previousReporting = input.config.recordtype.rdmp.reporting!;
+    input.config.recordtype.rdmp.reporting = {
       ...previousReporting,
       exposure: 'allowlist',
       include: ['metadata:/title'],
@@ -166,7 +147,7 @@ describe('Reporting catalogue caches', () => {
       brand: principal.brand,
       portal: 'cache-test',
       recordType: 'rdmp',
-      registry: configuredRecordSchemaContributorRegistry()!,
+      registry: input.registry,
       candidates: [{ recordType: 'rdmp', workflowStep: stage, form: form.name, configuration: form }],
       reusableFormDefinitions: {},
     };

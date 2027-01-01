@@ -8,26 +8,70 @@ The generated site complements this wiki. Wiki pages explain architecture, workf
 
 ## Local commands
 
-Install the repository's pinned dependencies before generating documentation.
+From a clean checkout, use Node 26.12.1 and npm 11.20.0. Install the pinned
+root and Angular dependencies and build the packages that the documentation
+compiler imports. Generate both sets of reference files before running the
+checks.
 
 ```bash
 npm ci --ignore-scripts --strict-peer-deps
+npm --prefix angular ci --ignore-scripts --strict-peer-deps
+npm run compile:raido
+npm run compile:rva
+npm run compile:sails-ng-common
+npm run compile:agenda-sqs
+npm run compile:core
+npm run doc:api
 npm run docs:generate
-npm run docs:serve
+npm run docs:check
+npm run docs:test
 ```
 
-`docs:generate` writes the composed site to `.tmp/generated-docs-site`. If `npm run doc:api` has already populated `support/docs/generated/api`, those REST artifacts are copied beneath `.tmp/generated-docs-site/api`; otherwise the site contains a reminder page.
+`doc:api` writes the REST artefacts into `support/docs/generated/api`.
+`docs:generate` copies them into `.tmp/generated-docs-site/api` and writes the
+catalogue and schema alongside them. `docs:check` reads those generated outputs.
+Use `npm run docs:serve` to preview the generated site.
 
 Use `npm run docs:audit` when only the advisory health artifacts are required. It writes:
 
 - `.tmp/documentation-health/documentation-health.json`
 - `.tmp/documentation-health/documentation-health.md`
 
-Use `npm run docs:test` for lifecycle parsing and inheritance tests.
+The audit verifies that every deprecated core package entrypoint has a documented public replacement.
+[Core import migration](Core-Import-Migration.md)
+
+After generating the REST and composed references, use `npm run docs:test` for lifecycle parsing, reference regression controls and example synchronization tests. `docs:generate` and `docs:audit` also run `npm run docs:examples` and compile the
+standalone fixtures through public package imports. Build the core packages before
+these checks.
+
+`docs:examples` discovers every fenced `ts` or `typescript` block in nonignored
+Markdown/MDX documentation under `wiki`, `doc`, `docs` and `documentation`
+directories, all repository READMEs, and the API2 migration guide. It type-checks
+each block as an isolated TypeScript module, preserving relative import locations
+and resolving public package exports without source aliases. Include imports and
+input declarations in complete examples. Diagnostics point to the original page
+and line. The gate writes checked/opted-out counts, every block and any diagnostics
+to `.tmp/documentation-health/typescript-examples.json`.
+
+For an intentionally partial snippet, put an explicit reason immediately before
+its fence, for example `<!-- docs-example:skip partial: Method body; the containing service supplies the operation inputs. -->`.
+For historical snippets, use `docs-example:skip legacy: <reason>` and label the
+immediately preceding prose paragraph **legacy**. Each marker exempts only the
+next block. An unmarked block is checked even on a historical page. Type-check
+suppression comments are rejected in checked examples; missing imports or removed
+exports must be fixed or explicitly identified as partial/legacy.
+
+If a complete snippet needs dependencies from an Angular or other repository
+workspace, use `<!-- docs-example:context path/to/workspace/source-directory -->`
+immediately before its fence. The directory must exist inside the repository.
+The block is still checked strictly, using normal package resolution from that
+directory; it is not opted out. The manifest records the context and diagnostics
+still identify the original Markdown page and line. The translation editor import
+list uses its actual Angular application directory this way.
 
 ## Classification metadata
 
-Only explicitly classified contracts are published. Add `@extensionPoint` to a supported service, controller, hook protocol, form contract, or form component. Combine it with `@experimental` or `@deprecated` for those lifecycle states. Mark non-public contracts with `@internal`. Registered surfaces without a lifecycle tag remain unpublished and appear as `unclassified` in the health report.
+Only explicitly classified contracts are published. The extractor reads v6 declarations and owned domains directly; removed shim registries and controller base classes are not catalogue inputs. Add `@extensionPoint` to a supported owned domain, v6 extension/lifecycle protocol, form contract, or form component. Combine it with `@experimental` or `@deprecated` for those lifecycle states. Mark non-public contracts with `@internal`. Registered surfaces without a lifecycle tag remain unpublished and appear as `unclassified` in the health report.
 
 The `@extensionPoint` text should explain how hooks extend or replace the contract. Use `@remarks` for important caveats and canonical GitHub Wiki URLs in `@see` tags for longer guidance. Validated examples live in `support/documentation/examples` rather than source comments.
 
@@ -55,51 +99,46 @@ form fingerprints, and the typed 409/412/428 response variants. Run both
 `npm run validate:api-routes` and `npm run docs:audit` after changing these
 contracts.
 
-The REST reference also describes the named-query editor's target discovery,
-field guidance, draft validation/description/preview and saved-query description
-routes, plus the report-owned query description and report validation/preview
-routes. Their descriptions distinguish advisory guidance from execution paths,
-list server-owned preview limits/refusals and explain `deadlineEnforced` for
-native record reads versus compatible saved custom queries. Regenerate the REST
-reference with `npm run doc:api` before composing it with `npm run docs:generate`.
-
 The TypeDoc reflection model is an internal intermediate under `.tmp/documentation-intermediate` and is not published.
 
 ## CI and publication
 
-Branch and pull-request builds generate the documentation-health JSON and Markdown as CircleCI artifacts. Findings are advisory and do not fail the build. On `master`, CircleCI generates both documentation products, composes the complete site, records the source commit and generation timestamp, and publishes `.tmp/generated-docs-site` to `gh-pages` using the repository-pinned publishing dependency.
+Branch and pull-request builds generate the documentation-health JSON and Markdown as CircleCI artifacts. Health findings are advisory. Public-contract, example-compilation and generated-link checks fail the build when they disagree. On `master`, CircleCI generates both documentation products, composes the complete site, records the source commit and generation timestamp, and publishes `.tmp/generated-docs-site` to `gh-pages` using the repository-pinned publishing dependency.
 
-## Related-record resolution reference
+## Query and related-record contracts
 
-After changing related-record contracts, generate the independent REST reference
-**before** composing the site:
+After changing [named-query sources](Configuring-Named-Queries.md),
+[report bindings](Configuring-Reports.md) or
+[related-record resolution](Configuring-Related-Records.md), run the REST
+generation step before composing the reference. Check editor, preview and
+review routes against the Fastify declarations. For form display and service
+examples see the [related-record recipe](Form-Configuration-Recipe-Populate-From-Related-Record.md)
+and [service consumers](Services-Architecture.md#related-record-consumers).
 
-```bash
-npm run validate:api-routes
-npm run doc:api
-npm run docs:generate
-npm run docs:audit
-```
+## API2 reference validation
 
-The REST registry supplies the resolved GET and unsaved-reference refresh POST,
-strict request bodies, safe status/result schemas and private/no-store responses.
-The extension reference derives the three RecordsService related-metadata helper
-signatures; the form schema derives `relatedDisplay` from current contracts.
-`RelatedObjectDataComponent` is currently reported as unclassified (no lifecycle
-tag), so its dedicated generated contract page and member documentation are not
-published. Its implemented `relationId`/`required` configuration is documented in
-the wiki recipe; regeneration alone does not repair that source classification gap. Internal bootstrap/view markers are not user
-configuration. Runtime limits and deployment instructions remain in
-[Configuring Related Records](Configuring-Related-Records.md), with
-[form expressions and transient displays](Form-Configuration-Recipe-Populate-From-Related-Record.md)
-and [consumer examples](Services-Architecture.md#related-record-consumers).
+Run both `npm run doc:api` and `npm run docs:generate` after changing public
+transport or extension contracts, then `npm run docs:audit` and `npm run docs:test`.
+The validated hook example uses `RedboxExtensionV2` and concrete application inputs;
+the contributor example exports a contributor for explicit binding. The catalogue
+includes public controller, route, context, hook/fallback and offline factory/work contracts; its validated hook
+example uses `ApplicationModule` without an application global. `ApplicationModule`
+still has an advisory missing lifecycle classification and is not published as a
+separate surface. Advisory findings remain visible and do not constitute runtime
+qualification. `npm run docs:check` fails for missing or private published protocols, stale member
+contracts, or generated OpenAPI differing from the executable declarations and
+normalized controller targets. It also checks local generated-site links. Protocol
+coverage includes every public export from the authoring contract files; adding one
+requires lifecycle documentation. See the [API2 migration guide](../specs/fastify-migration/extension-api2.md)
+and [FM-041 compile-gate evidence](../specs/fastify-migration/evidence/FM-041.md#review-round-2--compatibility-logging-and-workspace-compilation).
+Run `npm run docs:examples` directly after updating wiki or migration-guide
+examples. The wiki and generated reference checks for the selected runtime are
+recorded in [G7 evidence](../specs/fastify-migration/evidence/FM-048.md).
 
-Generated output is evidence of the current source contracts, not a replacement
-for runtime permission, transition or persistence tests. Health findings remain
-advisory. Review any source documentation gaps in the health report; do not change
-unrelated packages or mark untested runtime behavior complete during regeneration.
-The named-query reference now includes source-discriminated definitions, scoped GraphQL
-schema assistance, detached explorer preparation and signed breaking-update review.
-Regenerate both REST and composed references when changing those contracts. The standard
-Mocha CI runner typechecks the cold-bootstrap/restart fixtures before running any tests;
-a lifecycle type error intentionally fails the run before Mocha.
+Operators/API clients must also review [all intentional v6 behavior changes](V6-Client-Compatibility.md).
+Generated extension references do not replace the upgrade and recovery runbook.
+
+When `doc:api` specializes paths with `--branding` / `--portal`, set the same
+`DOCS_API_BRANDING` / `DOCS_API_PORTAL` values for `docs:check` and `docs:test`.
+CI generates before testing and checks the published `default/rdmp` reference
+with those explicit values.

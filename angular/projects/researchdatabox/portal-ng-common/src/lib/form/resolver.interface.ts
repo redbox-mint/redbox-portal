@@ -1,5 +1,5 @@
-import { FormFieldBaseComponent } from "./form-field-base.component";
-import { FormFieldModel } from "./base.model";
+import { FormFieldBaseComponent } from './form-field-base.component';
+import { FormFieldModel } from './base.model';
 
 export interface FormComponentResolver {
   getComponentClass(componentName: string): Promise<typeof FormFieldBaseComponent<unknown>>;

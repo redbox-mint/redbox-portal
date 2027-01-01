@@ -1,3 +1,4 @@
+import { cachedRelatedDisplayDeclarations, bindRelatedDisplayContract } from './related-records/display-descriptors.js';
 import { createHash } from 'node:crypto';
 import { isRecordFormFingerprint, type RecordFormFingerprint } from '@researchdatabox/sails-ng-common';
 
@@ -135,4 +136,90 @@ export function formatRecordGridFingerprint(parts: readonly unknown[]): RecordFo
     hashes.push(result.value);
   }
   return formatRecordFormFingerprint(hashes);
+}
+
+interface RecordFingerprintWorkflowStep {
+  name?: unknown;
+  starting?: boolean;
+  hidden?: boolean;
+  config?: unknown;
+}
+interface RecordFingerprintInput {
+  loadForm(name: string, brand: string): Promise<import('./persistence/rows/index.js').FormAttributes | null>;
+  loadWorkflowSteps(type: Record<string, unknown>): Promise<readonly RecordFingerprintWorkflowStep[]>;
+  readonly reusableFormDefinitions?: unknown;
+  readonly validatorDefinitions?: unknown;
+}
+/** Configuration composition shared by delivery and authoritative save checks. */
+export async function resolveRecordFormFingerprint(
+  input: RecordFingerprintInput,
+  record: Record<string, unknown>,
+  recordType: Record<string, unknown>,
+  sourceForm?: import('./persistence/rows/index.js').FormAttributes
+): Promise<string | undefined> {
+  const metaMetadata = (
+    record.metaMetadata && typeof record.metaMetadata === 'object' && !Array.isArray(record.metaMetadata)
+      ? record.metaMetadata
+      : {}
+  ) as Record<string, unknown>;
+  const formName = String(metaMetadata.form ?? '').trim();
+  const brandId = String(metaMetadata.brandId ?? '').trim();
+  if (!formName || !brandId) return undefined;
+  const suppliedFormName = String(sourceForm?.name ?? '').trim();
+  const suppliedBrandId = String(sourceForm?.branding ?? '').trim();
+  if (sourceForm && (suppliedFormName !== formName || (!!suppliedBrandId && suppliedBrandId !== brandId))) {
+    return undefined;
+  }
+  const form = sourceForm ?? (await input.loadForm(formName, brandId));
+  if (!form) return undefined;
+  const workflowSteps = (await input.loadWorkflowSteps(recordType)) ?? [];
+  const workflowFormContract = workflowSteps
+    .map(step => {
+      const workflowStep = step as unknown as RecordFingerprintWorkflowStep;
+      return {
+        name: String(workflowStep.name ?? '').trim(),
+        starting: workflowStep['starting'] === true,
+        hidden: workflowStep['hidden'] === true,
+        config: workflowStep.config ?? {},
+      };
+    })
+    .sort((first, second) => first.name.localeCompare(second.name));
+  const fingerprintInput = {
+    recordType: String(recordType.name ?? '').trim(),
+    recordValidation: recordType.recordValidation,
+    currentWorkflow: {
+      stage: String((record.workflow as Record<string, unknown> | undefined)?.stage ?? '').trim() || undefined,
+      form: String(metaMetadata.form ?? '').trim(),
+    },
+    workflowFormContract,
+    form: {
+      // An unchanged form may have a new row ID after bootstrap.
+      name: form.name,
+      branding: form.branding,
+      configuration: form.configuration
+        ? {
+            ...form.configuration,
+            type:
+              String(form.configuration.type ?? '').trim() || String(metaMetadata.type ?? recordType.name ?? '').trim(),
+          }
+        : form.configuration,
+    },
+    reusableFormDefinitions: input.reusableFormDefinitions ?? {},
+    validatorDefinitions: input.validatorDefinitions ?? [],
+  };
+  const configurationFingerprint = formatRecordFormFingerprint(fingerprintInput);
+  if (!configurationFingerprint) return undefined;
+  const declarations = cachedRelatedDisplayDeclarations(
+    configurationFingerprint,
+    form.configuration as import('@researchdatabox/sails-ng-common').FormConfigFrame,
+    (input.reusableFormDefinitions ?? {}) as import('@researchdatabox/sails-ng-common').ReusableFormDefinitions
+  );
+  // Legacy forms return the exact existing digest, without a second hash or compilation.
+  if (!declarations) return configurationFingerprint;
+  const relatedContract = bindRelatedDisplayContract(
+    declarations,
+    String(recordType.name ?? ''),
+    (recordType.relatedTo ?? []) as import('./config/recordtype.config.js').RecordRelation[]
+  );
+  return formatRecordFormFingerprint({ ...fingerprintInput, relatedRecords: relatedContract });
 }

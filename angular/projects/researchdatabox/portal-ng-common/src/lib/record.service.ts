@@ -70,9 +70,7 @@ import {
   type RecordConcurrencyResolution,
   sanitizeRecordConcurrencyMetadata,
 } from '@researchdatabox/sails-ng-common/record-concurrency.model';
-import {
-  type RecordAttachment,
-} from '@researchdatabox/sails-ng-common/dist/src/config/component/pdf-list.outline';
+import { type RecordAttachment } from '@researchdatabox/sails-ng-common/dist/src/config/component/pdf-list.outline';
 
 /** Select declared relations and optionally replace their unsaved reference values. */
 export type RelatedMetadataRefreshRequest =
@@ -113,13 +111,7 @@ export interface RecordMutationConcurrencyOptions {
 }
 
 export type RecordActionConcurrencyOutcome =
-  | 'none'
-  | 'stale'
-  | 'precondition-required'
-  | 'form-changed'
-  | 'deleted'
-  | 'authorization-lost'
-  | 'unknown';
+  'none' | 'stale' | 'precondition-required' | 'form-changed' | 'deleted' | 'authorization-lost' | 'unknown';
 
 const recordSaveLifecyclePhases: ReadonlySet<RecordSaveLifecyclePhase> = new Set([
   'pre-save',
@@ -359,20 +351,36 @@ export class RecordService extends HttpClientService {
   /** Errors reject; an unavailable optional source is a successful typed result. */
   public async resolveRelatedMetadata(request: RelatedMetadataRefreshRequest): Promise<RelatedMetadata> {
     const options = this.getHttpOptions() as { headers?: HttpHeaders; context?: HttpContext };
-    const response = await firstValueFrom(this.http.post<{ data: { relatedMetadata: RelatedMetadata } }>(
-      `${this.brandingAndPortalUrl}/record/relatedMetadata/resolve`, request,
-      { ...options, headers: (options.headers ?? new HttpHeaders()).set('X-ReDBox-Api-Version', '2.0'), observe: 'body' as const, responseType: 'json' as const }
-    ).pipe(timeout(30_000)));
+    const response = await firstValueFrom(
+      this.http
+        .post<{ data: { relatedMetadata: RelatedMetadata } }>(
+          `${this.brandingAndPortalUrl}/record/relatedMetadata/resolve`,
+          request,
+          {
+            ...options,
+            headers: (options.headers ?? new HttpHeaders()).set('X-ReDBox-Api-Version', '2.0'),
+            observe: 'body' as const,
+            responseType: 'json' as const,
+          }
+        )
+        .pipe(timeout(30_000))
+    );
     return response.data.relatedMetadata;
   }
 
   public async getRecordWithRelatedMetadata(oid: string, relations: string[]): Promise<ResolvedRecord> {
     const options = this.getHttpOptions() as { headers?: HttpHeaders; context?: HttpContext };
-    const response = await firstValueFrom(this.http.get<{ data: ResolvedRecord }>(
-      `${this.brandingAndPortalUrl}/api/records/resolved/${encodeURIComponent(oid)}`,
-      { ...options, headers: (options.headers ?? new HttpHeaders()).set('X-ReDBox-Api-Version', '2.0'), observe: 'body' as const, responseType: 'json' as const,
-        params: new HttpParams().set('relations', relations.join(',')) }
-    ).pipe(timeout(30_000)));
+    const response = await firstValueFrom(
+      this.http
+        .get<{ data: ResolvedRecord }>(`${this.brandingAndPortalUrl}/api/records/resolved/${encodeURIComponent(oid)}`, {
+          ...options,
+          headers: (options.headers ?? new HttpHeaders()).set('X-ReDBox-Api-Version', '2.0'),
+          observe: 'body' as const,
+          responseType: 'json' as const,
+          params: new HttpParams().set('relations', relations.join(',')),
+        })
+        .pipe(timeout(30_000))
+    );
     return response.data;
   }
 
@@ -505,13 +513,18 @@ export class RecordService extends HttpClientService {
   public getVersionedPdfStatus(oid: string, revision: number, prefix: string) {
     const url = `${this.brandingAndPortalUrl}/record/pdfStatus/${encodeURIComponent(oid)}`;
     const params = new HttpParams().set('revision', revision).set('prefix', prefix);
-    return this.http.get<{ data?: { pdf?: RecordPdfStatus }; pdf?: RecordPdfStatus }>(url, {
-      params, context: this.getHttpOptions()?.context
-    }).pipe(map(response => {
-      const pdf = response?.data?.pdf ?? response?.pdf;
-      if (!pdf) throw new Error('Record PDF status is unavailable.');
-      return pdf;
-    }));
+    return this.http
+      .get<{ data?: { pdf?: RecordPdfStatus }; pdf?: RecordPdfStatus }>(url, {
+        params,
+        context: this.getHttpOptions()?.context,
+      })
+      .pipe(
+        map(response => {
+          const pdf = response?.data?.pdf ?? response?.pdf;
+          if (!pdf) throw new Error('Record PDF status is unavailable.');
+          return pdf;
+        })
+      );
   }
 
   public async getRecordIntegrationStatus(
@@ -767,18 +780,29 @@ export class RecordService extends HttpClientService {
 
     // Bound verification reads so stalled requests release the UI for recovery.
     // Unsubscription cancels the client request; mutation timeouts remain uncertain.
-    const result$ = this.http.get(listDeletedRecordsUrl.toString()).pipe(timeout(30_000), map(res => res));
+    const result$ = this.http.get(listDeletedRecordsUrl.toString()).pipe(
+      timeout(30_000),
+      map(res => res)
+    );
     let result: any = await firstValueFrom(result$);
     return result;
   }
 
-  public async bulkDeletedRecords(action: 'restore' | 'destroy', records: { oid: string; revision: number }[]): Promise<any> {
+  public async bulkDeletedRecords(
+    action: 'restore' | 'destroy',
+    records: { oid: string; revision: number }[]
+  ): Promise<any> {
     const results: { oid: string; status: string; reason: string }[] = [];
     const items: { oid: string; entityTag: string }[] = [];
     if (!records.length || records.length > 100) throw new TypeError('Invalid batch size');
     for (const record of records) {
       try {
-        const resolved = await this.resolveListMutationConcurrency(record.oid, 'deleted', { revision: record.revision }, createSaveRequestId());
+        const resolved = await this.resolveListMutationConcurrency(
+          record.oid,
+          'deleted',
+          { revision: record.revision },
+          createSaveRequestId()
+        );
         if (resolved instanceof RecordActionResult || !resolved.entityTag) {
           results.push({ oid: record.oid, status: 'failed', reason: 'record-changed' });
         } else {
@@ -791,16 +815,35 @@ export class RecordService extends HttpClientService {
     if (items.length) {
       try {
         const options = this.getHttpOptions() as { headers?: HttpHeaders; context?: HttpContext };
-        const response = await firstValueFrom(this.http.post<any>(`${this.brandingAndPortalUrl}/admin/deletedRecords/bulk`, { action, items }, { headers: options.headers, context: options.context, observe: 'body', responseType: 'json' }).pipe(timeout(120_000)));
+        const response = await firstValueFrom(
+          this.http
+            .post<any>(
+              `${this.brandingAndPortalUrl}/admin/deletedRecords/bulk`,
+              { action, items },
+              { headers: options.headers, context: options.context, observe: 'body', responseType: 'json' }
+            )
+            .pipe(timeout(120_000))
+        );
         const body = response?.data ?? response;
         for (const item of items) {
-          const result = Array.isArray(body?.results) ? body.results.find((result: any) => result.oid === item.oid) : undefined;
-          results.push(result && ['succeeded', 'failed', 'unknown'].includes(result.status)
-            ? result : { oid: item.oid, status: 'unknown', reason: 'outcome-unknown' });
+          const result = Array.isArray(body?.results)
+            ? body.results.find((result: any) => result.oid === item.oid)
+            : undefined;
+          results.push(
+            result && ['succeeded', 'failed', 'unknown'].includes(result.status)
+              ? result
+              : { oid: item.oid, status: 'unknown', reason: 'outcome-unknown' }
+          );
         }
       } catch (error) {
         const refused = error instanceof HttpErrorResponse && [400, 401, 403].includes(error.status);
-        results.push(...items.map(item => ({ oid: item.oid, status: refused ? 'failed' : 'unknown', reason: refused ? 'request-refused' : 'outcome-unknown' })));
+        results.push(
+          ...items.map(item => ({
+            oid: item.oid,
+            status: refused ? 'failed' : 'unknown',
+            reason: refused ? 'request-refused' : 'outcome-unknown',
+          }))
+        );
       }
     }
     return { results };
@@ -895,7 +938,11 @@ export class RecordService extends HttpClientService {
   public async getDashboardSettings(kind: 'workflow' | 'view', owner: string): Promise<DashboardRuntimeSettings> {
     const url = `${this.brandingAndPortalUrl}/dashboard/settings/${kind}/${encodeURIComponent(owner)}`;
     const requestOptions = this.getHttpOptions();
-    const result$ = this.http.get<Record<string, unknown>>(url, { context: requestOptions?.context, observe: 'body', responseType: 'json' });
+    const result$ = this.http.get<Record<string, unknown>>(url, {
+      context: requestOptions?.context,
+      observe: 'body',
+      responseType: 'json',
+    });
     const result = await firstValueFrom(result$);
     return (_get(result, 'data') ?? result) as DashboardRuntimeSettings;
   }
@@ -1048,16 +1095,26 @@ export class RecordService extends HttpClientService {
           : await firstValueFrom(this.http.delete<unknown>(url, httpOptions).pipe(timeout(30_000)));
       return RecordActionResult.fromHttpResponse(response, requestId);
     } catch (error) {
-      const result = RecordActionResult.fromHttpError(error instanceof TimeoutError ? new HttpErrorResponse({ status: 0, error }) : error, requestId);
+      const result = RecordActionResult.fromHttpError(
+        error instanceof TimeoutError ? new HttpErrorResponse({ status: 0, error }) : error,
+        requestId
+      );
       // v1 display errors remain useful when an older endpoint returns a 500.
       // Preserve bounded plain text without turning an uncertain write into a refusal.
       if (error instanceof HttpErrorResponse && error.status >= 500) {
         const body = error.error;
-        if (body && typeof body === 'object' && !Array.isArray(body)
-            && typeof body.message === 'string' && typeof body.details === 'string') {
+        if (
+          body &&
+          typeof body === 'object' &&
+          !Array.isArray(body) &&
+          typeof body.message === 'string' &&
+          typeof body.details === 'string'
+        ) {
           const message = body.message.slice(0, 500).trim();
           const generic = /^(an error (has occurred|occurred)|internal server error)[.!]?$/i;
-          result.message = [generic.test(message) ? '' : message, body.details.slice(0, 500).trim()].filter(Boolean).join(': ');
+          result.message = [generic.test(message) ? '' : message, body.details.slice(0, 500).trim()]
+            .filter(Boolean)
+            .join(': ');
         }
       }
       return result;
@@ -1092,12 +1149,14 @@ export class RecordService extends HttpClientService {
         ? `${this.brandingAndPortalUrl}/record/delete/${oid}`
         : `${this.brandingAndPortalUrl}/record/metadata/${oid}`;
     const response = await firstValueFrom(
-      this.http.get<unknown>(readUrl, {
-        headers,
-        context: base.context,
-        observe: 'response',
-        responseType: 'json',
-      }).pipe(timeout(30_000))
+      this.http
+        .get<unknown>(readUrl, {
+          headers,
+          context: base.context,
+          observe: 'response',
+          responseType: 'json',
+        })
+        .pipe(timeout(30_000))
     );
     const current = RecordActionResult.readConcurrency(response.body, response.headers);
     if (
@@ -1227,11 +1286,15 @@ export class RecordActionResult implements RecordSaveResult {
       const concurrencyOutcome = RecordActionResult.classifyTypedOutcome(status, meta.outcome, typedProblems);
       const [problem] = typedProblems;
       const unversionedCreateFormConflict =
-        intent === 'create' && concurrencyOutcome === 'form-changed' &&
+        intent === 'create' &&
+        concurrencyOutcome === 'form-changed' &&
         (meta.oid === undefined || meta.oid === '') &&
         (meta.success === undefined || meta.success === false) &&
-        meta.problems?.length === 1 && problem?.kind === 'conflict' && problem.phase === 'pre-save' &&
-        problem.issues.length === 1 && problem.issues[0].code === 'form-definition-changed';
+        meta.problems?.length === 1 &&
+        problem?.kind === 'conflict' &&
+        problem.phase === 'pre-save' &&
+        problem.issues.length === 1 &&
+        problem.issues[0].code === 'form-definition-changed';
       const concurrencyResult = RecordActionResult.mergeResponseConcurrency(
         meta.concurrency,
         headers,
@@ -1254,13 +1317,14 @@ export class RecordActionResult implements RecordSaveResult {
         const attachmentStatus = attachments?.['status'];
         const items = attachments?.['items'];
         result.completion = {
-          attachments: (
-            (attachmentStatus === 'not-required' || attachmentStatus === 'completed' ||
-              attachmentStatus === 'incomplete' || attachmentStatus === 'unknown') &&
+          attachments:
+            (attachmentStatus === 'not-required' ||
+              attachmentStatus === 'completed' ||
+              attachmentStatus === 'incomplete' ||
+              attachmentStatus === 'unknown') &&
             Array.isArray(items)
-          )
-            ? { status: attachmentStatus, items: items as RecordSaveResult['completion']['attachments']['items'] }
-            : { status: 'unknown', items: [] },
+              ? { status: attachmentStatus, items: items as RecordSaveResult['completion']['attachments']['items'] }
+              : { status: 'unknown', items: [] },
         };
       }
       return result;
@@ -1475,9 +1539,13 @@ export class RecordActionResult implements RecordSaveResult {
       return conflictCodes.has('record-lifecycle-operation-conflict') ? 'stale' : null;
     }
     if (status === 403 && outcome === 'not-saved') {
-      return problems.some(problem => problem.kind === 'authorization' && problem.issues.some(
-        issue => issue.code === 'record-validation-edit-unauthorized'
-      )) ? 'authorization-lost' : 'none';
+      return problems.some(
+        problem =>
+          problem.kind === 'authorization' &&
+          problem.issues.some(issue => issue.code === 'record-validation-edit-unauthorized')
+      )
+        ? 'authorization-lost'
+        : 'none';
     }
     return 'none';
   }
@@ -1493,10 +1561,14 @@ export class RecordActionResult implements RecordSaveResult {
     // A rejected create has no record version. Express can still attach its
     // own weak ETag to the JSON error document.
     const rawMetadata = RecordActionResult.plainRecord(value) ?? {};
-    const hasRecordVersion = ['entityTag', 'revision', 'currentRevision', 'expectedRevision']
-      .some(key => Object.prototype.hasOwnProperty.call(rawMetadata, key));
-    const representationTag = unversionedFormConflict && !hasRecordVersion &&
-      typeof headerTag === 'string' && /^W\/"[a-f0-9]+-[A-Za-z0-9+/]+"$/.test(headerTag);
+    const hasRecordVersion = ['entityTag', 'revision', 'currentRevision', 'expectedRevision'].some(key =>
+      Object.prototype.hasOwnProperty.call(rawMetadata, key)
+    );
+    const representationTag =
+      unversionedFormConflict &&
+      !hasRecordVersion &&
+      typeof headerTag === 'string' &&
+      /^W\/"[a-f0-9]+-[A-Za-z0-9+/]+"$/.test(headerTag);
     let malformed = headerSupplied && !isRecordEntityTag(headerTag) && !representationTag;
     if (isRecordEntityTag(headerTag) && metadata.entityTag && metadata.entityTag !== headerTag) {
       malformed = true;

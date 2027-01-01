@@ -1,0 +1,16 @@
+.qt-rule-group.qt-rule-nested { margin-inline-start: 5px; border-inline-start: 3px solid var(--dc-success, #166534); background: var(--dc-success-soft, #f0fdf4); }
+.qt-condition { padding: 6px; border: 1px solid var(--dc-border, #adbac8); background: white; }
+.qt-condition-controls { display: grid; gap: 7px; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.qt-remove { margin-inline-start: auto; }
+.qt-answer-chips { margin-block: 5px; }
+button.qt-answer-chip { border-style: dashed; border-radius: 999px; }
+button.qt-answer-chip[aria-pressed='true'] {
+  border-style: solid;
+  color: var(--dc-accent, #174c8c);
+  background: var(--dc-accent-soft, #eff6ff);
+}
+
+@media (max-width: 480px) { .qt-condition-controls { display: grid; gap: 7px; grid-template-columns: minmax(0, 1fr); } }
+
+.qt-rule-sentence { white-space: pre-line; }
+button.qt-answer-chip { border-radius: 12px; max-width: 100%; white-space: normal; text-align: start; }

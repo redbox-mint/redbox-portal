@@ -206,7 +206,12 @@ describe('FormConflictPresenterComponent', () => {
       { cause: 'permission-lost' as const, status: 'permission-lost' as const, title: 'permission is no longer' },
       { cause: 'record-stale' as const, status: 'retrying' as const, title: 'Merging your changes' },
     ]) {
-      fixture.componentRef.setInput('conflict', { ...conflict, cause: variant.cause, status: variant.status, latest: null });
+      fixture.componentRef.setInput('conflict', {
+        ...conflict,
+        cause: variant.cause,
+        status: variant.status,
+        latest: null,
+      });
       fixture.componentRef.setInput('review', null);
       fixture.detectChanges();
       expect(fixture.nativeElement.textContent).toContain(variant.title);

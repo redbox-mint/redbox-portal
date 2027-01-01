@@ -1,9 +1,15 @@
 import * as path from 'path';
 import * as fs from 'fs';
-import { Project, SyntaxKind } from 'ts-morph';
-import { Generator, GeneratorOptions } from '../utils/generator';
-import { RedboxPaths } from '../utils/paths';
-import { updateRoutes, updateAuth } from '../utils/config-helper';
+import { Project } from 'ts-morph';
+import { Generator, GeneratorOptions } from '../utils/generator.js';
+import { RedboxPaths } from '../utils/paths.js';
+import { identifier } from '../utils/identifier.js';
+import {
+  updateRoutes,
+  updateAuth,
+  updateControllerIndex,
+  updateControllerRegistration,
+} from '../utils/config-helper.js';
 
 export interface AngularAppGeneratorOptions extends GeneratorOptions {
   name: string;
@@ -22,6 +28,9 @@ export class AngularAppGenerator extends Generator {
   constructor(options: AngularAppGeneratorOptions) {
     super(options);
     this.name = options.name.toLowerCase();
+    identifier(this.name);
+    if (!/^[a-z][a-z0-9-]*$/.test(this.name)) throw new Error('Invalid Angular app name.');
+    identifier(`admin-${options.ejsView}`);
     this.ejsView = options.ejsView;
     this.auth = options.auth;
     this.paths = options.paths;
@@ -49,36 +58,33 @@ export class AngularAppGenerator extends Generator {
 
   private scaffoldAngularApp(): void {
     const projectRoot = path.join(this.paths.angular, 'projects', 'researchdatabox', this.name);
-    const srcRoot = path.join(projectRoot, 'src');
-    const appRoot = path.join(srcRoot, 'app');
 
     const files = {
-      'tsconfig.app.json': JSON.stringify({
-        "extends": "../../../tsconfig.json",
-        "compilerOptions": {
-          "outDir": "../../../dist/out-tsc",
-          "types": []
+      'tsconfig.app.json': JSON.stringify(
+        {
+          extends: '../../../tsconfig.json',
+          compilerOptions: {
+            outDir: '../../../dist/out-tsc',
+            types: [],
+          },
+          files: ['src/main.ts'],
+          include: ['src/**/*.d.ts'],
         },
-        "files": [
-          "src/main.ts"
-        ],
-        "include": [
-          "src/**/*.d.ts"
-        ]
-      }, null, 2),
-      'tsconfig.spec.json': JSON.stringify({
-        "extends": "../../../tsconfig.json",
-        "compilerOptions": {
-          "outDir": "../../../dist/out-tsc",
-          "types": [
-            "jasmine"
-          ]
+        null,
+        2
+      ),
+      'tsconfig.spec.json': JSON.stringify(
+        {
+          extends: '../../../tsconfig.json',
+          compilerOptions: {
+            outDir: '../../../dist/out-tsc',
+            types: ['jasmine'],
+          },
+          include: ['src/**/*.spec.ts', 'src/**/*.d.ts'],
         },
-        "include": [
-          "src/**/*.spec.ts",
-          "src/**/*.d.ts"
-        ]
-      }, null, 2),
+        null,
+        2
+      ),
       'src/main.ts': `import { platformBrowser } from '@angular/platform-browser';
 import { ${this.toClassName(this.name)}Module } from './app/${this.name}.module';
 
@@ -181,61 +187,59 @@ export class ${this.toClassName(this.name)}Component {
     }
 
     angularJson.projects[projectName] = {
-      "projectType": "application",
-      "schematics": {
-        "@schematics/angular:component": {
-          "style": "scss"
-        }
+      projectType: 'application',
+      schematics: {
+        '@schematics/angular:component': {
+          style: 'scss',
+        },
       },
-      "root": `projects/researchdatabox/${this.name}`,
-      "sourceRoot": `projects/researchdatabox/${this.name}/src`,
-      "prefix": "app",
-      "architect": {
-        "build": {
-          "builder": "@angular-devkit/build-angular:application",
-          "options": {
-            "outputPath": {
-              "base": `../assets/angular/${this.name}`
+      root: `projects/researchdatabox/${this.name}`,
+      sourceRoot: `projects/researchdatabox/${this.name}/src`,
+      prefix: 'app',
+      architect: {
+        build: {
+          builder: '@angular-devkit/build-angular:application',
+          options: {
+            outputPath: {
+              base: `../assets/angular/${this.name}`,
             },
-            "index": `projects/researchdatabox/${this.name}/src/index.html`,
-            "polyfills": [],
-            "tsConfig": `projects/researchdatabox/${this.name}/tsconfig.app.json`,
-            "inlineStyleLanguage": "scss",
-            "assets": [
+            index: `projects/researchdatabox/${this.name}/src/index.html`,
+            polyfills: [],
+            tsConfig: `projects/researchdatabox/${this.name}/tsconfig.app.json`,
+            inlineStyleLanguage: 'scss',
+            assets: [
               `projects/researchdatabox/${this.name}/src/favicon.ico`,
-              `projects/researchdatabox/${this.name}/src/assets`
+              `projects/researchdatabox/${this.name}/src/assets`,
             ],
-            "styles": [
-              `projects/researchdatabox/${this.name}/src/styles.scss`
-            ],
-            "scripts": [],
-            "browser": `projects/researchdatabox/${this.name}/src/main.ts`
+            styles: [`projects/researchdatabox/${this.name}/src/styles.scss`],
+            scripts: [],
+            browser: `projects/researchdatabox/${this.name}/src/main.ts`,
           },
-          "configurations": {
-            "production": {
-              "budgets": [
+          configurations: {
+            production: {
+              budgets: [
                 {
-                  "type": "initial",
-                  "maximumWarning": "500kb",
-                  "maximumError": "1mb"
+                  type: 'initial',
+                  maximumWarning: '500kb',
+                  maximumError: '1mb',
                 },
                 {
-                  "type": "anyComponentStyle",
-                  "maximumWarning": "2kb",
-                  "maximumError": "4kb"
-                }
+                  type: 'anyComponentStyle',
+                  maximumWarning: '2kb',
+                  maximumError: '4kb',
+                },
               ],
-              "outputHashing": "all"
+              outputHashing: 'all',
             },
-            "development": {
-              "optimization": false,
-              "extractLicenses": false,
-              "sourceMap": true
-            }
+            development: {
+              optimization: false,
+              extractLicenses: false,
+              sourceMap: true,
+            },
           },
-          "defaultConfiguration": "production"
-        }
-      }
+          defaultConfiguration: 'production',
+        },
+      },
     };
 
     this.writeFile(angularJsonPath, JSON.stringify(angularJson, null, 2));
@@ -248,7 +252,7 @@ export class ${this.toClassName(this.name)}Component {
     if (!viewPath.startsWith(path.resolve(baseDir) + path.sep)) {
       throw new Error(`EJS view name resolves outside the admin views directory: ${safeViewName}`);
     }
-    
+
     const content = `<% let appName = '${this.name}'; %>
 <div class="row admin-layout">
   <div class="col-md-3 col-lg-2">
@@ -257,15 +261,15 @@ export class ${this.toClassName(this.name)}Component {
   <div class="col-md-9 col-lg-10 admin-main-content">
     <${this.name} <% if (typeof contentSecurityPolicyNonce !== "undefined" && contentSecurityPolicyNonce) {%>ngCspNonce="<%= contentSecurityPolicyNonce %>"<% } %>>
       <div class="col-xs-12">
-        <img class="center-block" src="<%= BrandingService.getRootContext() %>/images/loading.svg" alt="<%= TranslationService.t('loading-alt-text') %>">
+        <img class="center-block" src="<%= page.root %>/images/loading.svg" alt="<%= page.t('loading-alt-text') %>">
       </div>
     </${this.name}>
   </div>
 </div>
 
-<script src="<%= BrandingService.getRootContext() %>/angular/<%=appName%>/browser/main<%=CacheService.getNgAppFileHash(appName, 'main', '-') %>.js"
+<script src="<%= page.root %>/angular/<%=appName%>/browser/main<%=page.bundleHash(appName, 'main', '-') %>.js"
    type="module"></script>
-<link rel="stylesheet" href="<%= BrandingService.getRootContext() %>/angular/<%= appName %>/browser/styles<%=CacheService.getNgAppFileHash(appName, 'styles', '-')%>.css">
+<link rel="stylesheet" href="<%= page.root %>/angular/<%= appName %>/browser/styles<%=page.bundleHash(appName, 'styles', '-')%>.css">
 `;
 
     this.writeFile(viewPath, content);
@@ -274,52 +278,71 @@ export class ${this.toClassName(this.name)}Component {
   private async updateRouteConfig(): Promise<void> {
     const route = `/:branding/:portal/admin/${this.name}`; // Defaulting to admin path
     const safeViewName = this.getSafeEjsViewName();
-    
-    // We can't use updateRoutes directly because it assumes a controller.action string
-    // But here we want a RouteTargetObject with locals.view
-    
-    const routesPath = path.join(this.paths.coreTypes, 'src', 'config', 'routes.config.ts');
-    if (!fs.existsSync(routesPath)) return;
 
-    const sourceFile = this.project.addSourceFileAtPath(routesPath);
-    const routesVar = sourceFile.getVariableDeclaration('routes');
-    if (!routesVar) return;
+    const action = identifier(`admin-${safeViewName}`);
+    const className = identifier(`${this.toClassName(this.name)}Page`, 'class');
+    const controllerName = `${className}Controller`;
+    const content = `import type { FastifyRequest, FastifyReply } from 'fastify';
+import { defineController } from '@researchdatabox/redbox-core/http';
 
-    const initializer = routesVar.getInitializerIfKind(SyntaxKind.ObjectLiteralExpression);
-    if (!initializer) return;
-
-    if (!initializer.getProperty(`'${route}'`) && !initializer.getProperty(`"${route}"`)) {
-        initializer.addPropertyAssignment({
-            name: `'${route}'`,
-            initializer: `{
-                controller: 'RenderViewController',
-                action: 'render',
-                locals: { 'view': 'admin/${safeViewName}' }
-            }`
-        });
-    }
-
-    sourceFile.formatText();
+export interface ${className}Input {
+  /** Bind the application-owned native page renderer and its session CSRF operation. */
+  render(request: FastifyRequest, reply: FastifyReply, view: string, title: string): Promise<unknown>;
+}
+export class ${className} {
+  constructor(private readonly input: ${className}Input) {}
+  async ${action}(request: FastifyRequest, reply: FastifyReply): Promise<unknown> {
+    return this.input.render(request, reply, ${JSON.stringify(`admin/${safeViewName}`)}, ${JSON.stringify(this.toClassName(this.name))});
+  }
+}
+export const controller = defineController({
+  name: ${JSON.stringify(controllerName)}, actions: [${JSON.stringify(action)}],
+  create: (input: ${className}Input) => new ${className}(input),
+});
+`;
+    await updateRoutes({
+      project: this.project,
+      paths: this.paths,
+      route: `get ${route}`,
+      controllerName,
+      action,
+      webservice: false,
+      dryRun: this.dryRun,
+    });
+    this.writeFile(path.join(this.paths.coreTypes, 'src/controllers', `${controllerName}.ts`), content);
     if (!this.dryRun) {
-        await sourceFile.save();
-        console.log(`  [UPDATE] ${path.relative(this.root, routesPath)}`);
+      await updateControllerIndex({
+        project: this.project,
+        paths: this.paths,
+        controllerName,
+        webservice: false,
+        dryRun: false,
+      });
+      await updateControllerRegistration({
+        project: this.project,
+        paths: this.paths,
+        controllerName,
+        className,
+        webservice: false,
+      });
     }
   }
 
   private async updateAuthConfig(): Promise<void> {
     const route = `/:branding/:portal/admin/${this.name}`;
     await updateAuth({
-        project: this.project,
-        paths: this.paths,
-        root: this.root,
-        route: route,
-        auth: this.auth!,
-        dryRun: this.dryRun
+      project: this.project,
+      paths: this.paths,
+      root: this.root,
+      route: route,
+      auth: this.auth!,
+      dryRun: this.dryRun,
     });
   }
 
   private toClassName(name: string): string {
-    return name.split('-').map(s => s.charAt(0).toUpperCase() + s.slice(1)).join('');
+    const symbol = identifier(name);
+    return symbol.charAt(0).toUpperCase() + symbol.slice(1);
   }
 
   private getSafeEjsViewName(): string {

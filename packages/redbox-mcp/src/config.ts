@@ -45,7 +45,7 @@ export const mcpConfigSchema = z
       URL.canParse(config.resourceUrl) &&
       config.resourceUrl !== `${new URL(config.resourceUrl).origin}/${config.brand}/mcp`
     )
-      context.addIssue({ code: 'custom', path: ['resourceUrl'], message: 'The hook endpoint must be /<brand>/mcp' });
+      context.addIssue({ code: 'custom', path: ['resourceUrl'], message: 'The endpoint must be /<brand>/mcp' });
   });
 export type McpConfig = z.infer<typeof mcpConfigSchema>;
 /** The deployment environment is authoritative, including over customer hook overrides. */
@@ -53,34 +53,16 @@ export function mcpDeploymentEnabled(environment: NodeJS.ProcessEnv = process.en
   return environment.REDBOX_MCP_ENABLED?.trim().toLowerCase() === 'true';
 }
 
-export function resolveMcpConfig(configuration: unknown, brandName: string) {
+export function resolveMcpConfig(configuration: unknown, brandName: string, enabled = mcpDeploymentEnabled()) {
   return mcpConfigSchema.safeParse({
     ...(configuration && typeof configuration === 'object' ? configuration : {}),
     // The environment is a deployment ceiling; each brand must opt in independently.
-    ...(!mcpDeploymentEnabled() ? { enabled: false } : {}),
+    ...(!enabled ? { enabled: false } : {}),
     // Bind the resource to the request's brand, never a caller-supplied tool or token claim.
     ...(configuration && typeof configuration === 'object' && Reflect.get(configuration, 'brand') === brandName
       ? {}
       : { brand: undefined }),
   });
-}
-
-/** No global/default-brand lookup: inherited settings must explicitly bind to this existing brand. */
-export function brandMcpSettings(brandName: unknown): { mcp: unknown; mcpSetup: unknown } | undefined {
-  if (!mcpDeploymentEnabled() || !mcpBrandName.safeParse(brandName).success || typeof brandName !== 'string')
-    return undefined;
-  const brand = BrandingService.getBrand(brandName);
-  if (!brand || brand.name !== brandName || typeof sails.config.brandingAware !== 'function') return undefined;
-  const configuration = sails.config.brandingAware(brandName);
-  const settings = configuration && Reflect.get(configuration, 'mcp');
-  if (
-    !settings ||
-    typeof settings !== 'object' ||
-    Reflect.get(settings, 'brand') !== brandName ||
-    Reflect.get(settings, 'enabled') !== true
-  )
-    return undefined;
-  return { mcp: settings, mcpSetup: Reflect.get(configuration, 'mcpSetup') ?? mcpSetup };
 }
 
 const publicClient = z.strictObject({

@@ -1,4 +1,4 @@
-import type { EditorContextSchema, EditorDiagnostic, SchemaTarget, FieldCompleteness } from './schema-assist.model';
+import type { EditorContextSchema, EditorDiagnostic, SchemaTarget, FieldCompleteness } from './schema-assist.model.js';
 
 export type EmailContextKind = 'record' | 'integration';
 

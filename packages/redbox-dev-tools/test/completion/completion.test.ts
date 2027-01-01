@@ -1,6 +1,8 @@
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
 const { expect } = require('chai');
-const loadTs = require('../support/load-ts.cjs');
-const completionModule = loadTs(module, '../../src/completion');
+const completionModule = require('../../src/completion');
 
 describe('completion scripts', () => {
   it('should generate bash completion script', () => {
@@ -34,6 +36,8 @@ describe('completion scripts', () => {
   });
 
   it('should throw for unsupported shell', () => {
-    expect(() => completionModule.generateCompletionScript('unknown-shell')).to.throw("Unsupported shell 'unknown-shell'");
+    expect(() => completionModule.generateCompletionScript('unknown-shell')).to.throw(
+      "Unsupported shell 'unknown-shell'"
+    );
   });
 });

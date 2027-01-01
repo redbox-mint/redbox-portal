@@ -1,95 +1,104 @@
-This guide provides step-by-step instructions on how to set up and run RedBox Portal using Docker. The setup described below is intended for evaluation purposes. If you plan to use RedBox Portal in a production environment, please see the **Considerations for Production Use** section at the end of this guide.
+# Installation Guide
 
-## Prerequisites
 
-Before you begin, ensure you have the following installed on your machine:
+V6 starts the Fastify host with `node app.mjs` on Node 26.12.1. The qualified
+MongoDB floor is the 8.0 line at **8.0.38** with FCV 8.0. The other qualified
+version is **9.0.4** with FCV 9.0. Select an immutable, qualified image and exact
+API2 extension artifacts. G7 covers local qualification of candidate revision 5.
+The upgrade/rollback rehearsal and institutional production acceptance are pending.
+[G7 closure](../specs/fastify-migration/evidence/FM-048.md) · [Database matrix](../specs/fastify-migration/evidence/FM-046.md#deployment-matrix)
 
-- Docker: [Install Docker](https://docs.docker.com/get-docker/)
-- Docker Compose: [Install Docker Compose](https://docs.docker.com/compose/install/)
+Document parsing for generation requires Linux and `/usr/bin/prlimit` from
+`util-linux`. The parser starts with limits on address space and core dumps.
+The application image includes this executable. For a manual deployment,
+verify it is available to the service user before enabling document parsing.
 
-## Installation Steps for Evaluation
+## Evaluation and development
 
-1. **Prepare the Docker Compose File**: Create a `docker-compose.yml` file in your desired directory and copy the following content into the file:
+Install Docker/Compose, use the repository's exact pins, and follow
+[Development](Development-Guide.md). The checked-in
+`support/development/docker-compose.yml` supplies the selected application and
+providers. For a local build:
 
-   ```yaml
-   version: '3.1'
-   networks:
-     main:
-   services:
-     redboxportal:
-       image: qcifengineering/redbox-portal:develop
-       ports:
-         - "1500:1500"
-       user: node
-       expose:
-         - "1500"
-       environment:
-         - NODE_ENV=docker
-         - PORT=1500
-         - sails_record__baseUrl__mint=https://demo.redboxresearchdata.com.au/mint
-       networks:
-         main:
-           aliases:
-             - rbportal
-       entrypoint: /bin/bash -c "cd /opt/redbox-portal && node app.js"
-     mongodb:
-       image: mongo:latest
-       volumes:
-         - "./devdata:/devdata:delegated"
-         - "./.dev/mongo/data/db:/data/db:delegated"
-         - "./.dev/log/mongo:/var/log/mongo:delegated"
-       networks:
-         main:
-           aliases:
-             - mongodb
-       ports:
-         - "27017:27017"
-     solr:
-       image: solr:latest
-       expose:
-         - "8983"
-       ports:
-         - "8983:8983"
-       networks:
-         main:
-          aliases:
-            - solr
-       entrypoint:
-         - docker-entrypoint.sh
-         - solr-precreate
-         - redbox
-   ```
+```sh
+npm run compile:all
+export REDBOX_SESSION_SECRET="$(openssl rand -hex 32)"
+npm run dev:run:build
+```
 
-2. **Launch the Services**: Navigate to the directory containing your `docker-compose.yml` file and run the following command to start all services for evaluation:
+The image starts Fastify as the `node` user with its baked command.
+Use explicit deployment modules and real secrets as described in
+[Configuration](Configuration-Guide.md). Serve the configured public URL/root
+context through the approved reverse proxy and configure trusted proxies and
+browser origins explicitly.
 
-   ```bash
-   docker-compose up -d
-   ```
+## Qualified deployment scope
 
-   This command will start the necessary containers for the RedBox Portal, MongoDB, and Solr services.
+Run one portal process using Docker or a single PM2 fork. The tested listener
+uses HTTP/1.1 directly or behind Nginx, which can terminate TLS and forward
+HTTP/1.1 upstream. MongoDB qualification covers standalone and independent
+core/storage servers or replica sets as listed in the matrix. Portal replica
+continuity, PM2 cluster mode, direct TLS or HTTP/2, and untested topologies are
+outside the qualified scope. [Deployment boundaries](../specs/fastify-migration/evidence/FM-046.md#qualification-boundaries)
 
-3. **Verify the Installation**: Access the RedBox Portal web interface through:
+## Startup, probes, and shutdown
 
-   ```
-   http://localhost:1500
-   ```
+Before Fastify binds its listener, connection attempts fail. Once bound,
+`GET /healthz` reports process liveness and `GET /readyz` reports traffic
+readiness. Both use exact, unprefixed paths, even with a configured root context.
+Readiness returns 503 until activation opens admission and during shutdown while
+the listener can still respond.
 
-   Adjust the URL based on your server's configuration if necessary.
+The image probes `/readyz` on `REDBOX_PORT` (default 1500). It allows 180 seconds
+of startup grace, checks every 30 seconds with a five-second probe timeout, and
+marks the container unhealthy after five counted failures. Give separate startup
+probes their own budget. Allow stop grace beyond the host's `server.stopDeadlineMs`
+(30 seconds by default) and the configured queue drain timeout. The Docker and
+PM2 examples allow 45 seconds. Check for a successful drain before starting
+maintenance. Restart Companion in a fresh process after full stop.
 
-## Considerations for Production Use
+## Existing installation upgrade
 
-When moving from an evaluation setup to a production environment, consider the following:
+Plan the maintenance window around the current client and session requirements.
+FM-049 and FM-050 track rehearsal from the preceding v6 image.
+[Client compatibility](V6-Client-Compatibility.md) · [Fastify rehearsal status](../specs/fastify-migration/tasks.md#p8--rehearsal-and-handoff)
 
-- **Data Persistence**: Ensure data volumes used by Docker are backed up regularly. Consider using Docker volume plugins that support external storage systems.
+Stop every writer and take a consistent checkpoint of all databases, sessions,
+queues, byte stores, configuration and exact artifacts. Prepare indexes and run
+initialization using the selected Fastify build.
 
-- **Security**: Implement network security measures such as firewalls and network segmentation. Secure your Docker daemon and use Docker security features like user namespaces and seccomp profiles.
+```sh
+REDBOX_APPLICATION_CONFIG=/etc/redbox/application.cjs node app.mjs --maintenance=indexes:inspect
+REDBOX_APPLICATION_CONFIG=/etc/redbox/application.cjs node app.mjs --maintenance=indexes:ensure
+REDBOX_APPLICATION_CONFIG=/etc/redbox/application.cjs node app.mjs --initialize-only
+```
 
-- **HTTPS Support**: Set up an Nginx reverse proxy with SSL/TLS to secure communications with the RedBox Portal. Obtain a valid SSL certificate and configure Nginx to use it.
+Inspect exits 2 for required operator action and 1 for operational error. Ensure
+never silently drops conflicting indexes. Review duplicate records and reconcile
+any released-v5 nonunique OID index with all writers stopped. MongoDB engine/FCV
+upgrades are separate vendor-supported operations. Existing volumes never rerun
+empty-volume init scripts. [Index preparation](Persistence-Index-Preparation.md) · [Record OID index reconciliation](Concurrent-Record-Modifications.md#storage-adapters-and-hooks)
 
-- **Resource Management**: Allocate sufficient resources (CPU, memory, storage) based on your expected load. Monitor resource usage and adjust as necessary.
+Require a fresh login after cutover and rollback, using fresh session signing
+roots with no preceding-host verifier. Retain unfinished transfer state for trusted
+reconciliation. Mixed-version rolling operation and starting v5 against v6-written
+state are unsupported. Recovery restores the complete quiescent checkpoint and
+its matching image/hooks/configuration. Keep ingress closed until authentication,
+brand permissions, reads/writes, providers and successful drain are verified.
+Start the Fastify build with its baked command or `node app.mjs` under the
+selected supervisor. Wait for `GET /readyz` before restoring traffic.
 
-- **Logging and Monitoring**: Set up logging and monitoring for your Docker containers and RedBox Portal application to identify and troubleshoot issues promptly.
+Persistent primary objects, GridFS, branding fonts, staging and Companion temporary
+files must outlive containers. Configure resource/stop limits for the deployment;
+a failed drain remains a failed stop. See [maintenance](../specs/sails-retirement/maintenance-v6.md).
 
-- **Regular Updates**: Keep your Docker images, RedBox Portal application, and all dependencies up to date to ensure you have the latest features and security patches.
+The [Docker example](../deployment-examples/docker/docker-compose.yml) requires
+an immutable v6 `RBPORTAL_IMAGE`, canonical `REDBOX_PUBLIC_URL` and session secret.
+Adapt its explicit `deployment.cjs` for the selected institution extensions,
+authentication and disks. Start Mongo/Solr, then run
+`docker compose run --rm redboxportal node app.mjs --maintenance=indexes:ensure`
+before starting the portal. The [PM2 template](../ecosystem.template) likewise
+selects `app.mjs`, an explicit configuration path and current environment
+inputs; it requires the same qualified Node26 runtime and index preparation.
 
-By following these considerations, you can ensure a stable and secure production environment for your RedBox Portal deployment.
+Prisma is the sole application persistence backend, including cache; GridFS bytes use the MongoDB driver. Remove retired backend selectors and Waterline settings before startup. [Persistence migration](Persistence-Migration.md) · [Backup and recovery](Cache-Persistence-Recovery.md)

@@ -10,13 +10,14 @@ test.beforeEach(async ({ page }) => {
 });
 
 const api = '/default/rdmp/app/email-templates';
+const rdmpSchema = (target: URL) =>
+  target.pathname === `${api}/context-schema` && target.searchParams.get('recordType') === 'rdmp';
 const templateId = 'test';
 const template = `${api}/templates/${templateId}`;
 
 // The normal integration configuration supplies this template and the admin
 // account. All lifecycle requests go to the real application and MongoDB.
 test.describe('email template administration', () => {
-
   test('A21 previews a record, validates, publishes, restores and preserves a conflicting edit', async ({ page }) => {
     test.setTimeout(120_000);
     const pageErrors: string[] = [];
@@ -186,15 +187,36 @@ test.describe('stage 4 email editor regressions', () => {
   }
   async function clean(page: import('@playwright/test').Page, id: string) {
     let current = await state(page, id);
-    if (current.draft) expect((await page.request.delete(`${url(id)}/draft`, { headers, data: { expectedDraftRevision: current.draft.draftRevision } })).ok()).toBeTruthy();
+    if (current.draft)
+      expect(
+        (
+          await page.request.delete(`${url(id)}/draft`, {
+            headers,
+            data: { expectedDraftRevision: current.draft.draftRevision },
+          })
+        ).ok()
+      ).toBeTruthy();
     current = await state(page, id);
-    if (current.live) expect((await page.request.post(`${url(id)}/reset`, { headers, data: { expectedLiveToken: current.live.token } })).ok()).toBeTruthy();
+    if (current.live)
+      expect(
+        (await page.request.post(`${url(id)}/reset`, { headers, data: { expectedLiveToken: current.live.token } })).ok()
+      ).toBeTruthy();
   }
   async function publishFixture(page: import('@playwright/test').Page) {
-    const saved = await page.request.put(`${template}/draft`, { headers, data: { content: content('<p>Published fixture</p>'), expectedDraftRevision: null } });
+    const saved = await page.request.put(`${template}/draft`, {
+      headers,
+      data: { content: content('<p>Published fixture</p>'), expectedDraftRevision: null },
+    });
     expect(saved.ok()).toBeTruthy();
     const draft = (await saved.json()).draft;
-    expect((await page.request.post(`${template}/publish`, { headers, data: { expectedDraftRevision: draft.draftRevision, expectedLiveToken: null } })).ok()).toBeTruthy();
+    expect(
+      (
+        await page.request.post(`${template}/publish`, {
+          headers,
+          data: { expectedDraftRevision: draft.draftRevision, expectedLiveToken: null },
+        })
+      ).ok()
+    ).toBeTruthy();
   }
   async function open(page: import('@playwright/test').Page, id = 'test') {
     await page.goto(`/default/rdmp/admin/email-templates#/templates/${id}`);
@@ -203,8 +225,8 @@ test.describe('stage 4 email editor regressions', () => {
   async function hold(page: import('@playwright/test').Page, pattern: string, method = 'GET') {
     let started!: () => void;
     let release!: () => void;
-    const startedPromise = new Promise<void>(resolve => started = resolve);
-    const gate = new Promise<void>(resolve => release = resolve);
+    const startedPromise = new Promise<void>(resolve => (started = resolve));
+    const gate = new Promise<void>(resolve => (release = resolve));
     await page.route(pattern, async route => {
       if (route.request().method() !== method) return route.continue();
       const response = await route.fetch();
@@ -232,20 +254,27 @@ test.describe('stage 4 email editor regressions', () => {
     try {
       await page.goto('/default/rdmp/admin/email-templates#/templates/integrationRecovery');
       await gate.started;
-      await page.evaluate(() => location.hash = '#/templates/publicationReview');
+      await page.evaluate(() => (location.hash = '#/templates/publicationReview'));
       await expect(page.locator('#et-subject')).toHaveValue(second.suppliedDefault.subject);
       gate.release();
       await expect(page.locator('#et-subject')).toHaveValue(second.suppliedDefault.subject);
       await page.locator('#et-subject').fill('B working copy');
       await page.getByRole('button', { name: 'Save draft', exact: true }).click();
       await expect.poll(async () => (await state(page, 'publicationReview')).draft?.subject).toBe('B working copy');
-      expect((await state(page, 'publicationReview')).draft.body.replace(/\r\n/g, '\n')).toBe(second.suppliedDefault.body.replace(/\r\n/g, '\n'));
-    } finally { gate.release(); }
+      expect((await state(page, 'publicationReview')).draft.body.replace(/\r\n/g, '\n')).toBe(
+        second.suppliedDefault.body.replace(/\r\n/g, '\n')
+      );
+    } finally {
+      gate.release();
+    }
   });
 
   test('ET-02 browser Back during save drains newer typing before Forward', async ({ page }) => {
     await page.goto('/default/rdmp/admin/email-templates');
-    await page.locator('tr[data-template-id="test"]').getByRole('button', { name: /Customise/ }).click();
+    await page
+      .locator('tr[data-template-id="test"]')
+      .getByRole('button', { name: /Customise/ })
+      .click();
     const gate = await hold(page, `**${template}/draft`, 'PUT');
     try {
       await page.locator('#et-body').fill('First request');
@@ -259,13 +288,15 @@ test.describe('stage 4 email editor regressions', () => {
       await page.goForward();
       await expect(page.locator('#et-body')).toHaveValue('Newer typing during save');
       expect((await state(page)).draft.body).toBe('Newer typing during save');
-    } finally { gate.release(); }
+    } finally {
+      gate.release();
+    }
   });
 
   test('ET-03 direct template hash navigation preserves pending autosave', async ({ page }) => {
     await open(page);
     await page.locator('#et-body').fill('Pending hash navigation edit');
-    await page.evaluate(() => location.hash = '#/templates/publicationReview');
+    await page.evaluate(() => (location.hash = '#/templates/publicationReview'));
     await expect(page.locator('.et-template-id')).toHaveText('publicationReview');
     expect((await state(page)).draft.body).toBe('Pending hash navigation edit');
     await page.goBack();
@@ -280,7 +311,8 @@ test.describe('stage 4 email editor regressions', () => {
     await page.locator('#et-body').fill('Must retain failed save');
     await expect(page.locator('.et-footer-status')).toContainText('Draft not saved');
     await page.getByRole('button', { name: /Reset to default/ }).click();
-    const resetButton = page.getByRole('dialog', { name: 'Reset to the supplied default?', exact: true })
+    const resetButton = page
+      .getByRole('dialog', { name: 'Reset to the supplied default?', exact: true })
       .getByRole('button', { name: 'Reset to default', exact: true });
     await resetButton.click();
     await expect(page.locator('#et-body')).toHaveValue('Must retain failed save');
@@ -304,21 +336,30 @@ test.describe('stage 4 email editor regressions', () => {
       gate.release();
       await expect(page.locator('dialog[open]')).toHaveCount(0);
       await expect(page.locator('#et-body')).toHaveValue('<p>Publishing original</p>');
-    } finally { gate.release(); }
+    } finally {
+      gate.release();
+    }
   });
 
   test('ET-06 a conflict is retained for its template and does not poison the next editor', async ({ page }) => {
     await open(page);
     const current = await state(page);
-    expect((await page.request.put(`${template}/draft`, { headers, data: { expectedDraftRevision: current.draft?.draftRevision ?? null, content: content('<p>Other admin</p>') } })).ok()).toBeTruthy();
+    expect(
+      (
+        await page.request.put(`${template}/draft`, {
+          headers,
+          data: { expectedDraftRevision: current.draft?.draftRevision ?? null, content: content('<p>Other admin</p>') },
+        })
+      ).ok()
+    ).toBeTruthy();
     await page.locator('#et-body').fill('Held conflicting work');
     await expect(page.locator('#et-conflict-body')).toHaveValue('Held conflicting work');
-    await page.evaluate(() => location.hash = '#/templates/publicationReview');
+    await page.evaluate(() => (location.hash = '#/templates/publicationReview'));
     await expect(page.locator('#et-body')).toBeVisible();
     await page.locator('#et-body').fill('Independent B draft');
     await page.getByRole('button', { name: 'Save draft', exact: true }).click();
     await expect.poll(async () => (await state(page, 'publicationReview')).draft?.body).toBe('Independent B draft');
-    await page.evaluate(() => location.hash = '#/templates/test');
+    await page.evaluate(() => (location.hash = '#/templates/test'));
     await expect(page.locator('#et-conflict-body')).toHaveValue('Held conflicting work');
   });
 
@@ -326,14 +367,22 @@ test.describe('stage 4 email editor regressions', () => {
     await open(page);
     const initial = await state(page);
     const remote = content('<p>Other admin latest draft A</p>');
-    expect((await page.request.put(`${template}/draft`, { headers, data: {
-      expectedDraftRevision: initial.draft?.draftRevision ?? null, content: remote,
-    } })).ok()).toBeTruthy();
+    expect(
+      (
+        await page.request.put(`${template}/draft`, {
+          headers,
+          data: {
+            expectedDraftRevision: initial.draft?.draftRevision ?? null,
+            content: remote,
+          },
+        })
+      ).ok()
+    ).toBeTruthy();
     await page.locator('#et-body').fill('Held conflicting content from A');
     await expect(page.locator('#et-conflict-body')).toHaveValue('Held conflicting content from A');
-    await page.evaluate(() => location.hash = '#/templates/publicationReview');
+    await page.evaluate(() => (location.hash = '#/templates/publicationReview'));
     await expect(page.locator('.et-template-id')).toHaveText('publicationReview');
-    await page.evaluate(() => location.hash = '#/templates/test');
+    await page.evaluate(() => (location.hash = '#/templates/test'));
     await expect(page.locator('#et-conflict-body')).toHaveValue('Held conflicting content from A');
     const revision = (await state(page)).draft.draftRevision;
     const saves: string[] = [];
@@ -342,29 +391,39 @@ test.describe('stage 4 email editor regressions', () => {
     });
     const gate = await hold(page, `**${template}`);
     try {
-      await page.locator('dialog[open]').getByRole('button', { name: /Reload/ }).click();
+      await page
+        .locator('dialog[open]')
+        .getByRole('button', { name: /Reload/ })
+        .click();
       await gate.started;
-      await page.evaluate(() => location.hash = '#/templates/publicationReview');
+      await page.evaluate(() => (location.hash = '#/templates/publicationReview'));
       await expect(page).toHaveURL(/#\/templates\/test$/);
       await expect(page.locator('.et-template-id')).toHaveText('test');
       expect((await state(page)).draft.body).toBe(remote.body);
       gate.release();
       await expect(page.locator('#et-body')).toHaveValue(remote.body);
       await expect(page.locator('dialog[open]')).toHaveCount(0);
-      await page.evaluate(() => location.hash = '#/templates/publicationReview');
+      await page.evaluate(() => (location.hash = '#/templates/publicationReview'));
       await expect(page.locator('.et-template-id')).toHaveText('publicationReview');
       const after = await state(page);
       expect(after.draft.body).toBe(remote.body);
       expect(after.draft.draftRevision).toBe(revision);
       expect(saves).toEqual([]);
-    } finally { gate.release(); }
+    } finally {
+      gate.release();
+    }
   });
 
   test('ET-07 and ET-14 style preview uses its own CSP and relaxed JSON is sent strictly', async ({ page }) => {
     await open(page);
     await page.locator('#et-subject').fill('Record {{record.metadata.title}}');
     await page.locator('#et-body').fill('<p style="color:rgb(255,0,0);font-size:32px">Styled email</p>');
-    const request = page.waitForRequest(request => request.url().endsWith('/preview') && request.method() === 'POST' && request.postDataJSON().context.includes('Relaxed title'));
+    const request = page.waitForRequest(
+      request =>
+        request.url().endsWith('/preview') &&
+        request.method() === 'POST' &&
+        request.postDataJSON().context.includes('Relaxed title')
+    );
     await page.locator('#et-context').fill("{record: {metadata: {title: 'Relaxed title',}}, }");
     expect(JSON.parse((await request).postDataJSON().context).record.metadata.title).toBe('Relaxed title');
     await expect(page.locator('.et-preview-subject-text')).toHaveText('Record Relaxed title');
@@ -382,7 +441,9 @@ test.describe('stage 4 email editor regressions', () => {
   test('schema warnings remain advisory through publication', async ({ page }) => {
     await open(page);
     await page.locator('#et-body').fill('{{record.metadata}}');
-    await expect(page.locator('#et-body-diagnostics .et-diagnostic-warning')).toContainText('record.metadata is a group of fields');
+    await expect(page.locator('#et-body-diagnostics .et-diagnostic-warning')).toContainText(
+      'record.metadata is a group of fields'
+    );
     await expect(page.locator('#et-body-diagnostics')).toContainText('Warning:');
     await expect(page.locator('.et-publish')).toBeEnabled();
     await page.locator('.et-publish').click();
@@ -399,7 +460,8 @@ test.describe('stage 4 email editor regressions', () => {
     const probes: Array<{ recordType: string; stage: string; precision: string }> = [];
     let selected: { recordType: string; stage: string; path: string; name: string } | undefined;
     function findArray(node: any, path: string[] = []): { path: string; name: string } | undefined {
-      if ((node?.type === 'array' || node?.type?.includes?.('array')) && path.length) return { path: path.join('.'), name: path[path.length - 1] };
+      if ((node?.type === 'array' || node?.type?.includes?.('array')) && path.length)
+        return { path: path.join('.'), name: path[path.length - 1] };
       for (const [key, value] of Object.entries(node?.properties ?? {})) {
         const found = findArray(value, [...path, key]);
         if (found) return found;
@@ -408,7 +470,10 @@ test.describe('stage 4 email editor regressions', () => {
     }
     for (const target of recordTypes) {
       for (const stage of target.stages) {
-        const response = await page.request.get(`${api}/context-schema`, { headers, params: { recordType: target.id, stage: stage.id } });
+        const response = await page.request.get(`${api}/context-schema`, {
+          headers,
+          params: { recordType: target.id, stage: stage.id },
+        });
         expect(response.ok()).toBeTruthy();
         const result = await response.json();
         probes.push({ recordType: target.id, stage: stage.id, precision: result.precision });
@@ -416,7 +481,9 @@ test.describe('stage 4 email editor regressions', () => {
         if (field && !selected) selected = { recordType: target.id, stage: stage.id, ...field };
       }
     }
-    await test.info().attach('real-schema-array-probe', { body: JSON.stringify(probes, null, 2), contentType: 'application/json' });
+    await test
+      .info()
+      .attach('real-schema-array-probe', { body: JSON.stringify(probes, null, 2), contentType: 'application/json' });
     expect(selected, 'The disposable portal fixtures must expose a real metadata array').toBeTruthy();
     const field = selected!;
     await open(page);
@@ -429,9 +496,14 @@ test.describe('stage 4 email editor regressions', () => {
     await row.locator('.et-field-name').click();
     const body = await page.locator('#et-body').inputValue();
     expect(body).toContain(`{{#each ${field.path}}}`);
-    const response = await page.request.post(`${template}/validate`, { headers, data: {
-      content: content(body), recordType: field.recordType, stage: field.stage,
-    } });
+    const response = await page.request.post(`${template}/validate`, {
+      headers,
+      data: {
+        content: content(body),
+        recordType: field.recordType,
+        stage: field.stage,
+      },
+    });
     expect(response.ok()).toBeTruthy();
     const validation = await response.json();
     expect(validation.diagnostics.filter((d: any) => ['UNKNOWN_FIELD', 'EACH_NOT_ARRAY'].includes(d.code))).toEqual([]);
@@ -549,7 +621,9 @@ test.describe('stage 4 email editor regressions', () => {
     await page.locator('#et-fields-search').fill('email');
     await expect(page.locator('.et-field-key').first()).toContainText('email');
     // Search paths carry zero-width break hints after each dot.
-    const paths = (await page.locator('.et-field-key').allTextContents()).map(text => text.replace(/\u200b/g, '').trim());
+    const paths = (await page.locator('.et-field-key').allTextContents()).map(text =>
+      text.replace(/\u200b/g, '').trim()
+    );
     const primary = paths.indexOf('record.metadata.contributors[].email');
     expect(primary).toBeGreaterThanOrEqual(0);
     // The legacy `imports` alias mirrors the context, so its copy follows the primary path.
@@ -599,7 +673,9 @@ test.describe('stage 4 email editor regressions', () => {
     await subject.fill('Plan {{oid}} is ready');
 
     const context = page.locator('#et-context');
-    await context.fill("{record: {metadata: {contributors: 'Ann'}, workflow: {stage: 'draft', stageLabel: 'Draft', phase: 2}}, }");
+    await context.fill(
+      "{record: {metadata: {contributors: 'Ann'}, workflow: {stage: 'draft', stageLabel: 'Draft', phase: 2}}, }"
+    );
     await expect(page.locator('.et-context-issues')).toBeVisible();
     await shot(page, '07-context-json-schema-differences', page.locator('.et-context'));
     await context.blur();
@@ -616,10 +692,37 @@ test.describe('stage 4 email editor regressions', () => {
 
     await page.unroute('**/app/email-templates/context-schema?**');
     page.on('dialog', dialog => dialog.accept());
+    // The v6 integration profile compiles RDMP. Partial coverage still uses the record schema.
+    const response = page.waitForResponse(res => rdmpSchema(new URL(res.url())));
+    await page.reload();
+    await page.locator('#et-schema-type').selectOption('rdmp');
+    const compiled = await (await response).json();
+    expect(compiled).toMatchObject({
+      recordType: 'rdmp',
+      stage: 'draft',
+      precision: 'record-schema',
+      completeness: 'partial',
+    });
+    await expect(page.locator('#et-schema-status')).toContainText('Using the record schema for rdmp · draft');
+
+    // Exercise the alternate form-config UI with the same field names but no inferred leaf types.
+    const fields = Object.keys(compiled.schema.properties.record.properties.metadata.properties);
+    expect(fields.length).toBeGreaterThan(0);
+    await page.route(rdmpSchema, async route => {
+      const fallback = structuredClone(compiled);
+      fallback.precision = 'form-config';
+      fallback.schema.properties.record.properties.metadata = {
+        type: 'object',
+        additionalProperties: true,
+        properties: Object.fromEntries(fields.map(name => [name, {}])),
+      };
+      await route.fulfill({ json: fallback });
+    });
     await page.reload();
     await page.locator('#et-schema-type').selectOption('rdmp');
     await expect(page.locator('#et-schema-status')).toContainText('Field list from the rdmp form config');
     await page.locator('.et-help summary').click();
+    await expect(page.locator('.et-help-precision')).toContainText('may be incomplete');
     await shot(page, '11-form-config-precision', page.locator('email-templates-schema-target'));
     await shot(page, '12-field-tree-form-config', page.locator('.et-fields'));
   });

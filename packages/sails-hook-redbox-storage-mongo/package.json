@@ -2,29 +2,24 @@
   "name": "@researchdatabox/sails-hook-redbox-storage-mongo",
   "version": "1.5.3",
   "description": "A MongoDB storage plugin for ReDBox.",
+  "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
     "dist",
     "README.md"
   ],
-  "sails": {
-    "isHook": true,
-    "hasModels": true,
-    "hasServices": true,
-    "hasConfig": true,
-    "hasMigrations": true
-  },
   "repository": {
     "type": "git",
     "url": "https://github.com/redbox-mint/sails-hook-redbox-storage-mongo.git"
   },
   "scripts": {
+    "build:entries": "node ../../support/build/write-native-module-entries.cjs",
     "compile": "npm run build",
-    "build": "tsc -p tsconfig.json",
-    "test": "TS_NODE_PROJECT=test/tsconfig.json mocha --require ts-node/register --require test/setup.ts --extension ts --recursive test",
-    "test:coverage": "TS_NODE_PROJECT=test/tsconfig.json nyc --no-clean --report-dir ./coverage/storage-mongo --reporter=lcov --reporter=text --exclude-after-remap=false mocha --require ts-node/register --require test/setup.ts --extension ts --recursive test",
-    "test:compile": "tsc -p test/tsconfig.json",
+    "build": "node ../../support/build/clean-backend-build.cjs && tsc -b && npm run build:entries",
+    "test": "npm run test:compile && mocha --no-config --fail-zero --require chai --require dist-test/test/setup.js --extension js --recursive dist-test/test",
+    "test:coverage": "npm run test:compile && c8 --all --src dist-test/src --include 'dist-test/src/**/*.js' --report-dir ./coverage/storage-mongo --reporter=lcov --reporter=text --exclude-after-remap=false --temp-directory ./coverage/.v8-storage-mongo mocha --no-config --fail-zero --require chai --require dist-test/test/setup.js --extension js --recursive dist-test/test",
+    "test:compile": "node ../redbox-dev-tools/bin/build-test-project.cjs test/tsconfig.json",
     "lint": "cd ../.. && oxlint packages/sails-hook-redbox-storage-mongo/src packages/sails-hook-redbox-storage-mongo/test",
     "lint:fix": "cd ../.. && oxlint packages/sails-hook-redbox-storage-mongo/src packages/sails-hook-redbox-storage-mongo/test --fix",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\"",
@@ -41,60 +36,31 @@
   "author": "QCIF Engineering dev@redboxresearchdata.com.au",
   "license": "GPL-3.0",
   "devDependencies": {
+    "@tsconfig/node24": "24.0.4",
     "@types/chai": "5.2.3",
     "@types/lodash": "4.17.24",
     "@types/mocha": "10.0.10",
-    "@tsconfig/node24": "24.0.4",
-    "@types/sinon": "21.0.1",
     "@types/node": "26.6.12",
+    "@types/sinon": "22.0.0",
     "chai": "6.3.0",
     "luxon": "3.7.2",
     "mocha": "12.0.3",
     "mongodb": "7.10.1",
     "nyc": "18.0.0",
-    "sails": "1.5.18",
-    "sinon": "22.0.0",
     "serialize-javascript": "7.1.6",
-    "ts-node": "10.9.2",
+    "sinon": "22.1.0",
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "@researchdatabox/redbox-core": "file:../redbox-core",
+    "@researchdatabox/redbox-core": "0.0.1-beta.9022",
     "json2csv": "5.0.7",
     "lodash": "4.18.1",
     "mongodb": "7.10.1",
-    "reflect-metadata": "0.2.2",
-    "uuid": "14.0.0"
+    "uuid": "14.0.2"
   },
   "peerDependencies": {
     "luxon": "3.7.2",
     "rxjs": "7.8.2"
-  },
-  "overrides": {
-    "on-headers": "1.1.0",
-    "serialize-javascript": "7.1.6",
-    "uuid": "14.0.0",
-    "compression": {
-      "on-headers": "1.1.0",
-      ".": "1.8.2"
-    },
-    "express-session": {
-      "on-headers": "1.1.0"
-    },
-    "body-parser@1": "1.20.9",
-    "body-parser@2": "2.4.0",
-    "multiparty": "4.3.0",
-    "browserslist": "4.28.7",
-    "baseline-browser-mapping": "2.11.0",
-    "qs": "6.17.1",
-    "brace-expansion@1": "1.1.21",
-    "brace-expansion@2": "2.1.7",
-    "brace-expansion@5": "5.0.12",
-    "js-yaml@3": "3.15.2",
-    "js-yaml@4": "4.3.2",
-    "@babel/core": "7.29.6",
-    "glob@>=9 <14": "14.0.9",
-    "minimatch@>=7 <11": "11.0.13"
   },
   "publishConfig": {
     "access": "public"
@@ -102,11 +68,37 @@
   "nyc": {
     "all": true,
     "include": [
-      "src/**/*.ts"
+      "dist-test/src/**/*.js"
     ],
     "reporter": [
       "lcov",
       "text"
     ]
+  },
+  "redbox": {
+    "extension": "./extension"
+  },
+  "exports": {
+    ".": {
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.js"
+      },
+      "import": {
+        "types": "./dist/esm-exports/index.d.ts",
+        "default": "./dist/esm-exports/index.js"
+      }
+    },
+    "./extension": {
+      "require": {
+        "types": "./dist/extension.d.cts",
+        "default": "./dist/extension.js"
+      },
+      "import": {
+        "types": "./dist/esm-exports/extension.d.ts",
+        "default": "./dist/esm-exports/extension.js"
+      }
+    },
+    "./package.json": "./package.json"
   }
 }

@@ -1,0 +1,43 @@
+<label [for]="controlId">{{ label }}</label>
+<div class="fc-chip-box">
+  @for (name of selected; track $index) {
+    @let item = choice(name);
+    @let conflict = conflicts.includes(name);
+    <span class="fc-chip" [class.fc-chip-denied]="denied && !conflict" [class.fc-choice-warning]="conflict || !item">
+      <span>{{ item?.label ?? name }}@if (conflict) { <small> (conflict)</small> }
+        @else if (denied) { <small> (denied)</small> }@if (!item) { <small> (unrecognised)</small> }</span>
+      <button type="button" [attr.aria-label]="'Remove ' + (item?.label ?? name) + ' from ' + label"
+        (click)="remove(name, input)"><span aria-hidden="true">×</span></button>
+    </span>
+  }
+  @let available = matches;
+  <input #input type="text" role="combobox" aria-autocomplete="list"
+    [id]="controlId"
+    [attr.aria-expanded]="open && available.length > 0"
+    [attr.aria-controls]="open && available.length ? controlId + '-list' : null"
+    [attr.aria-activedescendant]="open && available[active] ? optionId(active) : null"
+    [attr.aria-invalid]="invalid ? 'true' : null"
+    [attr.aria-describedby]="controlId + '-hint' + (describedBy ? ' ' + describedBy : '')"
+    [value]="search" placeholder="Search to add"
+    (click)="open = true"
+    (input)="filter(input.value)"
+    (blur)="close()"
+    (keydown)="onKey($event, input, list)"
+  />
+  <div #list [id]="controlId + '-list'" class="fc-chip-list" role="listbox"
+    [attr.aria-label]="label" [hidden]="!open || !available.length">
+    @if (open) {
+      @for (item of available; track item.name; let index = $index) {
+        <div role="option" [id]="optionId(index)" [attr.aria-selected]="active === index"
+          (mousedown)="$event.preventDefault()" (click)="add(item)">{{ item.label ?? item.name }}</div>
+      }
+    }
+  </div>
+  @if (open && !available.length) {
+    <p class="fc-muted" role="status">{{ search.trim() ? 'No matching options.' : 'No more options to add.' }}</p>
+  }
+</div>
+<p [class.fc-muted]="!warning" [class.fc-warning-status]="warning" [id]="controlId + '-hint'" [attr.role]="warning ? 'status' : null">{{ emptyText }}@if (selected.length) {
+  Use Backspace in the empty search to remove the last selection.
+}</p>
+<p class="fc-sr-only" role="status">{{ announcement }}</p>

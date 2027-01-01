@@ -13,7 +13,7 @@ if (mount) {
       disableTelemetry: true,
       fetchSpec: true,
       hideDownloadButtons: true,
-      scrollYOffset: 0
+      scrollYOffset: 0,
     },
     mount
   );
@@ -63,7 +63,9 @@ if (mount && window.frameElement && window.parent.location.origin === window.loc
     const offset = Math.max(0, Math.min(-frame.getBoundingClientRect().top, height - viewportHeight));
     mount.style.setProperty('--admin-api-sidebar-offset', offset + 'px');
     if (pendingSection) {
-      const section = Array.from(mount.querySelectorAll('[data-section-id]')).find(element => element.getAttribute('data-section-id').toLowerCase() === pendingSection.toLowerCase());
+      const section = Array.from(mount.querySelectorAll('[data-section-id]')).find(
+        element => element.getAttribute('data-section-id').toLowerCase() === pendingSection.toLowerCase()
+      );
       if (section) {
         const top = parentWindow.scrollY + frame.getBoundingClientRect().top + section.getBoundingClientRect().top;
         // Routing can expand a tag's operations after its heading first mounts.
@@ -79,7 +81,8 @@ if (mount && window.frameElement && window.parent.location.origin === window.loc
   function followReferenceLink(event) {
     const link = event.target.closest('a');
     const href = link?.getAttribute('href');
-    if (!href?.startsWith('#/') || event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    if (!href?.startsWith('#/') || event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+      return;
     // Follow Redoc routing after React has updated, across the iframe boundary.
     pendingSection = href.slice(1);
     if (link.closest('.menu-content')) {
@@ -93,7 +96,11 @@ if (mount && window.frameElement && window.parent.location.origin === window.loc
     scheduleUpdate();
   }
   function cancelNavigation(event) {
-    if (event.type === 'keydown' && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) return;
+    if (
+      event.type === 'keydown' &&
+      !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)
+    )
+      return;
     pendingSection = '';
     if (event.type !== 'pointerdown') selectedTag = '';
     scheduleUpdate();
@@ -114,17 +121,21 @@ if (mount && window.frameElement && window.parent.location.origin === window.loc
   contentObserver.observe(mount, { childList: true, subtree: true });
   parentWindow.addEventListener('scroll', followPageScroll, { passive: true });
   parentWindow.addEventListener('resize', scheduleUpdate);
-  window.addEventListener('pagehide', () => {
-    observer.disconnect();
-    contentObserver.disconnect();
-    for (const event of navigationEvents) {
-      parentWindow.removeEventListener(event, cancelNavigation);
-      window.removeEventListener(event, cancelNavigation);
-    }
-    mount.removeEventListener('click', followReferenceLink, true);
-    parentWindow.cancelAnimationFrame(pending);
-    parentWindow.removeEventListener('scroll', followPageScroll);
-    parentWindow.removeEventListener('resize', scheduleUpdate);
-  }, { once: true });
+  window.addEventListener(
+    'pagehide',
+    () => {
+      observer.disconnect();
+      contentObserver.disconnect();
+      for (const event of navigationEvents) {
+        parentWindow.removeEventListener(event, cancelNavigation);
+        window.removeEventListener(event, cancelNavigation);
+      }
+      mount.removeEventListener('click', followReferenceLink, true);
+      parentWindow.cancelAnimationFrame(pending);
+      parentWindow.removeEventListener('scroll', followPageScroll);
+      parentWindow.removeEventListener('resize', scheduleUpdate);
+    },
+    { once: true }
+  );
   scheduleUpdate();
 }

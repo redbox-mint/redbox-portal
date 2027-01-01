@@ -1,4 +1,4 @@
-import type { RecordContractPointer } from './types';
+import type { RecordContractPointer } from './types.js';
 import { escapeComponent, formatJsonPointer, parseJsonPointer, validateJsonPointer } from '@jsonjoy.com/json-pointer';
 
 /** Escape one reference token according to RFC 6901 section 4. */

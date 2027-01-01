@@ -1,0 +1,199 @@
+.qt-canvas {
+  height: clamp(240px, calc(100dvh - 16rem), 780px);
+  overflow: auto;
+  cursor: grab;
+  touch-action: none;
+  background-color: #edf3f9;
+  background-image: radial-gradient(#aebfcd 0.8px, transparent 0.8px);
+  background-size: 14px 14px;
+  border-block: 1px solid var(--qt-border);
+}
+.qt-canvas:active {
+  cursor: grabbing;
+}
+.qt-svg {
+  display: block;
+  margin-inline: auto;
+  max-width: none;
+  background: transparent;
+}
+.qt-node {
+  cursor: pointer;
+  color: #617588;
+}
+.qt-node-box {
+  fill: var(--qt-paper);
+  stroke: currentColor;
+  stroke-width: 2;
+}
+.qt-node-prompt {
+  color: var(--qt-ink);
+  background-color: var(--qt-paper);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 17px;
+}
+.qt-node-meta,
+.qt-node-outcome {
+  color: var(--qt-ink);
+  fill: currentColor;
+  font-weight: 700;
+  font-size: 12px;
+}
+.qt-badge {
+  fill: #e8f1fa;
+}
+.qt-route {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+#qt-arrow path {
+  fill: context-stroke;
+}
+#qt-open-arrow path {
+  fill: none;
+  stroke: context-stroke;
+  stroke-width: 1.5;
+}
+.qt-edge {
+  color: #536779;
+}
+.qt-edge-label {
+  color: var(--qt-ink);
+  fill: currentColor;
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: #edf3f9;
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.qt-ancestor {
+  color: var(--qt-blue);
+}
+.qt-descendant {
+  color: var(--qt-green);
+}
+.qt-ancestor :is(.qt-node-box, .qt-route) {
+  stroke-width: 4;
+}
+.qt-descendant :is(.qt-node-box, .qt-route) {
+  stroke-width: 3;
+  stroke-dasharray: 3 3;
+}
+.qt-descendant .qt-route {
+  marker-end: url(#qt-open-arrow);
+}
+.qt-node.qt-selected {
+  color: #142e47;
+}
+.qt-node.qt-selected .qt-node-box,
+.qt-node:focus-visible .qt-node-box {
+  stroke-width: 5;
+}
+.qt-node:focus-visible {
+  outline: none;
+  color: #005a9c;
+}
+.qt-invalid .qt-node-box {
+  stroke: #a6321f;
+  stroke-dasharray: 7 3;
+}
+.qt-route-path,
+.qt-node-path {
+  fill: none;
+  stroke: var(--qt-path);
+  stroke-dasharray: 10 5;
+  pointer-events: none;
+}
+.qt-route-path { stroke-width: 8; }
+.qt-node-path { stroke-width: 3; }
+.qt-dimmed .qt-node-box,
+.qt-dimmed .qt-route {
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+}
+.qt-dimmed .qt-node-box {
+  fill: #e3eaf2;
+}
+.qt-dimmed .qt-node-prompt {
+  background-color: #e3eaf2;
+}
+.qt-dimmed .qt-route {
+  stroke: #9aabba;
+}
+.qt-dimmed:not(.qt-path) .qt-route { marker-end: none; }
+.qt-legend {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.qt-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: 0.1rem 0.4rem;
+}
+.qt-legend span::before {
+  content: '';
+  inline-size: 1.55rem;
+}
+.qt-ancestor-key::before { border-block-start: 4px solid var(--qt-blue); }
+.qt-descendant-key::before { border-block-start: 3px dotted var(--qt-green); }
+.qt-dimmed-key::before { border-block-start: 2px dashed var(--qt-border); }
+.qt-path-key::before { border-block-start: 4px dashed var(--qt-path); }
+@media (forced-colors: active) {
+  .qt-legend span::before { forced-color-adjust: none; }
+}
+@media (forced-colors: active) {
+  .qt-dialog {
+    --qt-ink: CanvasText;
+    --qt-paper: Canvas;
+    --qt-border: CanvasText;
+    --qt-blue: Highlight;
+    --qt-green: CanvasText;
+    --qt-path: LinkText;
+  }
+  .qt-svg {
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+  .qt-canvas {
+    background: Canvas;
+  }
+  .qt-edge-label {
+    stroke: Canvas;
+  }
+  .qt-edge,
+  .qt-node {
+    color: CanvasText;
+  }
+  .qt-ancestor,
+  .qt-node:focus-visible,
+  .qt-node.qt-selected {
+    color: Highlight;
+  }
+  .qt-badge,
+  .qt-dimmed .qt-node-box {
+    fill: Canvas;
+  }
+  .qt-dimmed .qt-node-prompt {
+    background-color: Canvas;
+  }
+  .qt-dimmed .qt-route,
+  .qt-dimmed .qt-node-box {
+    stroke: GrayText;
+  }
+  .qt-dimmed-key::before { border-color: GrayText; }
+  .qt-invalid .qt-node-box {
+    stroke: LinkText;
+  }
+  .qt-dialog [aria-selected='true'],
+  .qt-dialog button[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+}

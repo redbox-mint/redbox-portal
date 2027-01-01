@@ -1,11 +1,10 @@
 {
   "extends": "../../../packages/redbox-core/tsconfig.json",
   "compilerOptions": {
-    "baseUrl": "../../..",
+    "composite": false,
+    "verbatimModuleSyntax": false,
     "noEmit": true,
-    "paths": {
-      "@researchdatabox/redbox-core": ["packages/redbox-core/src/index.ts"]
-    },
+    "paths": {},
     "rootDir": "../../..",
     "types": ["node"]
   },

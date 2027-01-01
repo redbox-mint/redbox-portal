@@ -6,7 +6,7 @@ import { FormComponentUIAttributeChangeEventProducer } from './form-component-ui
 import {
   FieldUIAttributeChangedEvent,
   FormComponentEventResult,
-  FormComponentEventType
+  FormComponentEventType,
 } from './form-component-event.types';
 
 describe('FormComponentUIAttributeChangeEventProducer', () => {
@@ -17,21 +17,15 @@ describe('FormComponentUIAttributeChangeEventProducer', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [LoggerService]
+      providers: [LoggerService],
     });
 
-    eventBus = jasmine.createSpyObj<FormComponentEventBus>(
-      'FormComponentEventBus', ['publish', 'scoped', 'select$']
-    );
-    scopedBus = jasmine.createSpyObj<ScopedEventBus>(
-      'ScopedEventBus', ['publish']
-    );
+    eventBus = jasmine.createSpyObj<FormComponentEventBus>('FormComponentEventBus', ['publish', 'scoped', 'select$']);
+    scopedBus = jasmine.createSpyObj<ScopedEventBus>('ScopedEventBus', ['publish']);
     eventBus.scoped.and.returnValue(scopedBus);
 
     appRef = TestBed.inject(ApplicationRef);
-    producer = TestBed.runInInjectionContext(
-      () => new FormComponentUIAttributeChangeEventProducer(eventBus)
-    );
+    producer = TestBed.runInInjectionContext(() => new FormComponentUIAttributeChangeEventProducer(eventBus));
   });
 
   afterEach(() => {
@@ -42,25 +36,22 @@ describe('FormComponentUIAttributeChangeEventProducer', () => {
    * Helper to build binding options for a regular component.
    * Returns the mutable `config` object so tests can simulate consumer mutations.
    */
-  function createBindingOptions(
-    fieldId = 'field-123',
-    configOverrides: Record<string, any> = {}
-  ) {
+  function createBindingOptions(fieldId = 'field-123', configOverrides: Record<string, any> = {}) {
     const componentDefinition = {
       config: {
         visible: true,
         readonly: false,
         disabled: false,
-        ...configOverrides
-      }
+        ...configOverrides,
+      },
     };
     const component = {
       componentDefinition,
-      formFieldConfigName: () => fieldId
+      formFieldConfigName: () => fieldId,
     } as unknown as FormFieldBaseComponent<unknown>;
     const definition = {
       compConfigJson: { name: fieldId },
-      component: { componentDefinition }
+      component: { componentDefinition },
     } as unknown as FormFieldCompMapEntry;
     return { component, definition, config: componentDefinition.config };
   }
@@ -70,26 +61,23 @@ describe('FormComponentUIAttributeChangeEventProducer', () => {
    * The layout's componentDefinition is stored on `definition.layout`
    * (mirroring how DefaultLayoutComponent sets itself up).
    */
-  function createLayoutBindingOptions(
-    fieldId = 'layout-123',
-    configOverrides: Record<string, any> = {}
-  ) {
+  function createLayoutBindingOptions(fieldId = 'layout-123', configOverrides: Record<string, any> = {}) {
     const componentDefinition = {
       config: {
         visible: true,
         readonly: false,
         disabled: false,
-        ...configOverrides
-      }
+        ...configOverrides,
+      },
     };
     const component = {
       componentDefinition,
-      formFieldConfigName: () => fieldId
+      formFieldConfigName: () => fieldId,
     } as unknown as FormFieldBaseComponent<unknown>;
     const definition = {
       compConfigJson: { name: fieldId },
       layout: { componentDefinition },
-      lineagePaths: { layoutJsonPointer: fieldId }
+      lineagePaths: { layoutJsonPointer: fieldId },
     } as unknown as FormFieldCompMapEntry;
     return { component, definition, config: componentDefinition.config };
   }
@@ -104,7 +92,8 @@ describe('FormComponentUIAttributeChangeEventProducer', () => {
 
   /** Extract all FIELD_UI_ATTRIBUTE_CHANGED calls from the general bus spy. */
   function uiAttrEvents(): FormComponentEventResult<FieldUIAttributeChangedEvent>[] {
-    return eventBus.publish.calls.allArgs()
+    return eventBus.publish.calls
+      .allArgs()
       .filter(a => a[0].type === FormComponentEventType.FIELD_UI_ATTRIBUTE_CHANGED)
       .map(a => a[0] as FormComponentEventResult<FieldUIAttributeChangedEvent>);
   }
@@ -185,11 +174,9 @@ describe('FormComponentUIAttributeChangeEventProducer', () => {
     render();
 
     // General bus: sourceId '*'
-    const generalCalls = eventBus.publish.calls.allArgs()
-      .filter(a =>
-        a[0].type === FormComponentEventType.FIELD_UI_ATTRIBUTE_CHANGED &&
-        a[0].sourceId === '*'
-      );
+    const generalCalls = eventBus.publish.calls
+      .allArgs()
+      .filter(a => a[0].type === FormComponentEventType.FIELD_UI_ATTRIBUTE_CHANGED && a[0].sourceId === '*');
     expect(generalCalls.length).toBe(1);
 
     // Scoped bus: sourceId === fieldId
@@ -233,11 +220,11 @@ describe('FormComponentUIAttributeChangeEventProducer', () => {
     const componentDefinition = { config: {} };
     const component = {
       componentDefinition,
-      formFieldConfigName: () => 'f9'
+      formFieldConfigName: () => 'f9',
     } as unknown as FormFieldBaseComponent<unknown>;
     const definition = {
       compConfigJson: { name: 'f9' },
-      component: { componentDefinition }
+      component: { componentDefinition },
     } as unknown as FormFieldCompMapEntry;
 
     producer.bind({ component, definition });
@@ -342,13 +329,13 @@ describe('FormComponentUIAttributeChangeEventProducer', () => {
     const componentConfig = { visible: true, readonly: false, disabled: false };
     const layoutInstance = {
       componentDefinition: { config: layoutConfig },
-      formFieldConfigName: () => 'dual-field-layout'
+      formFieldConfigName: () => 'dual-field-layout',
     } as unknown as FormFieldBaseComponent<unknown>;
     const definition = {
       compConfigJson: { name: 'dual-field' },
       component: { componentDefinition: { config: componentConfig } },
       layout: { componentDefinition: { config: layoutConfig } },
-      lineagePaths: { layoutJsonPointer: 'dual-field-layout' }
+      lineagePaths: { layoutJsonPointer: 'dual-field-layout' },
     } as unknown as FormFieldCompMapEntry;
 
     producer.bind({ isLayout: true, component: layoutInstance, definition });

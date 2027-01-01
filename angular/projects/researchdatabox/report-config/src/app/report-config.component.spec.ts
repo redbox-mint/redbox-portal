@@ -12,7 +12,6 @@ import {
   AdminOverflowDirective,
   AutocompleteComponent,
   CodeEditorComponent,
-  FieldTreeComponent,
   LoggerService,
   TranslationService,
 } from '@researchdatabox/portal-ng-common';
@@ -168,7 +167,10 @@ describe('Report configuration workspace', () => {
     await Promise.resolve();
     await Promise.resolve();
   };
-  const render = () => { fixture.detectChanges(); fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges(); };
+  const render = () => {
+    fixture.detectChanges();
+    fixture.debugElement.injector.get(ChangeDetectorRef).detectChanges();
+  };
   const query = (selector: string) => fixture.nativeElement.querySelector(selector) as HTMLElement;
   const text = () => fixture.nativeElement.textContent as string;
   const edit = async (value = report()) => {
@@ -178,7 +180,7 @@ describe('Report configuration workspace', () => {
   };
   const change = (selector: string, value: string) => {
     let filterEdit = false;
-    if (/^#filter-/.test(selector)) {
+    if (selector.startsWith('#filter-')) {
       component.openFilter(Number(selector.split('-').pop()));
       render();
       filterEdit = true;

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mock 4 — Split-View Live Preview &amp; Schema Workbench | ReDBox Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --rb-crimson: #b1101a;
+      --rb-maroon: #500005;
+      --rb-header-bg: #f4f4f4;
+      --dc-border: #e5e7eb;
+      --dc-border-strong: #d1d5db;
+      --dc-surface-muted: #f9fafb;
+      --dc-surface-deeper: #f3f4f6;
+      --dc-text: #1f2937;
+      --dc-text-muted: #4b5563;
+      --dc-text-subtle: #6b7280;
+      --dc-accent: #2563eb;
+      --dc-accent-soft: #eff6ff;
+      --dc-success-soft: #f0fdf4;
+      --dc-success: #15803d;
+      --dc-warning-soft: #fffbeb;
+      --dc-warning: #92400e;
+      --dc-danger-soft: #fef2f2;
+      --dc-danger: #b91c1c;
+      --font-brand: 'Titillium Web', 'Helvetica Neue', Arial, sans-serif;
+      --font-sans: 'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: var(--font-sans); background: #fff; color: var(--dc-text); font-size: 14px; line-height: 1.5; }
+    :focus-visible { outline: 2.5px solid var(--dc-accent); outline-offset: 2px; }
+    .skip-link { position: absolute; left: -9999px; top: 8px; z-index: 100; background: var(--rb-maroon); color: #fff; padding: 8px 14px; border-radius: 4px; font-weight: 600; text-decoration: none; }
+    .skip-link:focus { left: 12px; }
+
+    /* Authentic ReDBox Chrome */
+    .header-area { background: var(--rb-header-bg); border-bottom: 1px solid #e5e5e5; font-size: 13px; color: #333; }
+    .rb-container { max-width: 1380px; margin: 0 auto; padding: 0 20px; }
+    .header-inner { display: flex; justify-content: space-between; align-items: center; height: 36px; }
+    .header-inner a { color: #222; text-decoration: none; margin-left: 12px; }
+    .site-branding-area { background: var(--rb-crimson); color: #fff; }
+    .branding-inner { display: flex; align-items: center; gap: 14px; height: 64px; }
+    .rb-logo-box { width: 38px; height: 38px; border-radius: 4px; background: rgba(255,255,255,0.16); border: 1.5px solid rgba(255,255,255,0.5); display: grid; place-items: center; font-family: var(--font-brand); font-weight: 700; font-size: 17px; }
+    .rb-wordmark { font-family: var(--font-brand); font-size: 26px; font-weight: 700; line-height: 1; }
+    .rb-tagline { font-size: 12px; opacity: 0.88; }
+    .mainmenu-area { background: var(--rb-maroon); font-family: var(--font-brand); }
+    .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; }
+    .nav-list a { display: block; padding: 11px 18px; color: #fff; text-decoration: none; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+    .nav-list a.active { background: var(--rb-crimson); }
+
+    .admin-layout { max-width: 1380px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 205px minmax(0, 1fr); gap: 20px; align-items: start; }
+    .admin-sidebar { border: 1px solid var(--dc-border); border-radius: 6px; background: var(--dc-surface-muted); overflow: hidden; }
+    .admin-sidebar-header { background: #222; color: #fff; padding: 10px 14px; font-weight: 700; font-size: 13.5px; }
+    .admin-sidebar-section-header { display: flex; justify-content: space-between; padding: 9px 14px; background: var(--dc-surface-deeper); border-top: 1px solid var(--dc-border); font-size: 12.5px; font-weight: 700; }
+    .admin-sidebar-links { padding: 6px 0; background: #fff; }
+    .admin-sidebar-link a { display: block; padding: 6px 14px 6px 18px; font-size: 13px; color: var(--dc-text-muted); text-decoration: none; border-left: 3px solid transparent; }
+    .admin-sidebar-link a.active { background: #fdf2f2; color: var(--rb-crimson); font-weight: 700; border-left-color: var(--rb-crimson); }
+
+    .panel { border: 1px solid #ddd; border-radius: 4px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.04); overflow: hidden; }
+    .panel-heading { background: var(--rb-crimson); color: #fff; padding: 11px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .panel-title { font-family: var(--font-brand); font-size: 18px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 10px; }
+    .panel-badge { font-family: var(--font-mono); font-size: 12px; background: rgba(255,255,255,0.2); padding: 2px 8px; border-radius: 4px; font-weight: 500; }
+
+    .btn { font-family: inherit; font-size: 12.5px; font-weight: 600; padding: 5px 11px; border-radius: 4px; border: 1px solid var(--dc-border-strong); background: #fff; color: var(--dc-text); cursor: pointer; }
+    .btn:hover { background: var(--dc-surface-deeper); }
+    .btn-primary { background: #337ab7; border-color: #2e6da4; color: #fff; }
+    .btn-primary:hover { background: #286090; }
+
+    /* Split 50/50 inside Panel */
+    .split-grid { display: grid; grid-template-columns: 1fr 1fr; min-height: 600px; }
+    .pane-left { border-right: 1px solid var(--dc-border); display: flex; flex-direction: column; }
+    .subbar { padding: 8px 14px; background: var(--dc-surface-muted); border-bottom: 1px solid var(--dc-border); display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .seg-wrap { display: flex; gap: 4px; }
+    .seg-btn { border: 1px solid var(--dc-border-strong); background: #fff; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .seg-btn[aria-selected="true"] { background: #337ab7; border-color: #2e6da4; color: #fff; }
+
+    .code-box { background: #1e2430; color: #e5e7eb; padding: 14px 16px; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; flex: 1; }
+    .cl { display: flex; gap: 12px; padding: 0 4px; }
+    .cl.warn { background: rgba(245,158,11,0.16); border-left: 3px solid #f59e0b; }
+    .ln { color: #6b7280; width: 20px; text-align: right; flex-shrink: 0; }
+    .k { color: #93c5fd; } .s { color: #86efac; } .t { color: #fca5a5; } .c { color: #9ca3af; font-style: italic; }
+
+    .struct-box { padding: 14px; display: none; flex-direction: column; gap: 10px; flex: 1; background: #fff; }
+    .struct-box.active { display: flex; }
+    .code-box.hidden { display: none; }
+    .scard { border: 1px solid var(--dc-border); border-radius: 4px; padding: 10px 12px; background: var(--dc-surface-muted); }
+
+    .diag-tray { border-top: 1px solid var(--dc-border); padding: 10px 14px; background: #fff; }
+    .diag-title { font-size: 12px; font-weight: 700; margin-bottom: 8px; display: flex; justify-content: space-between; }
+    .diag-row { padding: 8px 10px; border-radius: 4px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+    .diag-row.w { background: var(--dc-warning-soft); border: 1px solid #fde68a; color: var(--dc-warning); }
+    .diag-row.ok { background: var(--dc-success-soft); border: 1px solid #bbf7d0; color: var(--dc-success); }
+
+    /* Right Live Preview */
+    .pane-right { display: flex; flex-direction: column; background: #f6f7f9; }
+    .sim-body { padding: 18px; flex: 1; }
+    .sim-card { background: #fff; border: 1px solid var(--dc-border-strong); border-radius: 4px; padding: 18px 20px; }
+    .sim-card h2 { margin: 0 0 4px; font-family: var(--font-brand); font-size: 19px; }
+    .banner { display: none; padding: 9px 12px; border-radius: 4px; font-size: 12.5px; margin-bottom: 12px; }
+    .banner.show { display: block; }
+    .banner.err { background: var(--dc-danger-soft); border: 1px solid #fecaca; color: var(--dc-danger); }
+    .banner.adv { background: var(--dc-warning-soft); border: 1px solid #fde68a; color: var(--dc-warning); }
+    .sf { margin-bottom: 12px; }
+    .sf label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+    .sf input, .sf textarea { width: 100%; padding: 7px 9px; border: 1px solid #ccc; border-radius: 4px; font-size: 13px; }
+    .sf.bad input { border-color: var(--dc-danger); background: #fffafa; }
+    .sf .emsg { display: none; color: var(--dc-danger); font-size: 12px; font-weight: 600; margin-top: 3px; }
+    .sf.bad .emsg { display: block; }
+
+    @media (max-width: 1080px) {
+      .admin-layout, .split-grid { grid-template-columns: 1fr; }
+      .pane-left { border-right: none; border-bottom: 1px solid var(--dc-border); }
+    }
+  </style>
+</head>
+<body>
+  <a href="#split-main" class="skip-link">Skip to Split Schema Workbench</a>
+
+  <div class="header-area"><div class="rb-container header-inner"><div>Welcome <strong>Admin User</strong> <a href="#logout">Logout</a></div><div>English ▾</div></div></div>
+  <div class="site-branding-area"><div class="rb-container branding-inner"><div class="rb-logo-box" aria-hidden="true">RB</div><div><div class="rb-wordmark">ReDBox</div><div class="rb-tagline">Research Data Management Portal</div></div></div></div>
+  <nav class="mainmenu-area" aria-label="Main portal navigation"><div class="rb-container"><ul class="nav-list"><li><a href="#home">Home</a></li><li><a href="#plan">Plan</a></li><li><a href="#organise">Organise</a></li><li><a href="#manage">Manage</a></li><li><a href="#publish">Publish</a></li><li><a href="#admin" class="active" aria-current="page">Admin</a></li></ul></div></nav>
+
+  <div class="admin-layout">
+    <aside class="admin-sidebar" aria-label="Admin navigation">
+      <div class="admin-sidebar-header">⚙ Admin Console</div>
+      <div class="admin-sidebar-section-header"><span>Configuration</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#app">App Config</a></div>
+        <div class="admin-sidebar-link"><a href="#dash">Dashboard Config</a></div>
+        <div class="admin-sidebar-link"><a href="#forms" class="active" aria-current="page">Form Configuration</a></div>
+        <div class="admin-sidebar-link"><a href="#brand">Branding</a></div>
+        <div class="admin-sidebar-link"><a href="#i18n">Translations</a></div>
+        <div class="admin-sidebar-link"><a href="#vocab">Vocabularies</a></div>
+      </div>
+      <div class="admin-sidebar-section-header"><span>Users &amp; Access</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#users">Manage Users</a></div>
+        <div class="admin-sidebar-link"><a href="#roles">Manage Roles</a></div>
+      </div>
+    </aside>
+
+    <main id="split-main">
+      <section class="panel" aria-labelledby="p4-title">
+        <div class="panel-heading">
+          <h1 id="p4-title" class="panel-title">
+            Form Configuration — Split-View Preview &amp; Schema Workbench
+            <span class="panel-badge">rdmp-1.0-draft</span>
+          </h1>
+          <span style="font-size:12.5px; opacity:0.92;">Mock 4 of 5 · Code/Structured + Live Tester</span>
+        </div>
+
+        <div class="split-grid">
+          <div class="pane-left">
+            <div class="subbar">
+              <div class="seg-wrap" role="tablist">
+                <button class="seg-btn" id="b-code" role="tab" aria-selected="true" type="button">TypeScript / JSON</button>
+                <button class="seg-btn" id="b-str" role="tab" aria-selected="false" type="button">Structured Fields</button>
+              </div>
+              <button class="btn" type="button">Diff vs deployed</button>
+            </div>
+
+            <div id="v-code" class="code-box">
+              <div class="cl"><span class="ln">1</span><span><span class="t">export const</span> rdmpDraft: <span class="t">FormConfigOutline</span> = {</span></div>
+              <div class="cl"><span class="ln">2</span><span>  <span class="k">name</span>: <span class="s">'rdmp-1.0-draft'</span>, <span class="k">type</span>: <span class="s">'rdmp'</span>,</span></div>
+              <div class="cl"><span class="ln">3</span><span>  <span class="k">serverSyncOnSave</span>: <span class="s">'preserveLocalEdits'</span>,</span></div>
+              <div class="cl"><span class="ln">4</span><span>  <span class="k">validationOperations</span>: {</span></div>
+              <div class="cl"><span class="ln">5</span><span>    <span class="k">submit</span>: { <span class="k">enabledValidationGroups</span>: [<span class="s">'minimumCreate'</span>, <span class="s">'submit'</span>],</span></div>
+              <div class="cl"><span class="ln">6</span><span>      <span class="k">roles</span>: [<span class="s">'Researcher'</span>], <span class="k">allowedTargetSteps</span>: [<span class="s">'review'</span>] }</span></div>
+              <div class="cl"><span class="ln">7</span><span>  },</span></div>
+              <div class="cl"><span class="ln">8</span><span>  <span class="k">componentDefinitions</span>: [</span></div>
+              <div class="cl"><span class="ln">9</span><span>    { <span class="k">name</span>: <span class="s">'title'</span>, <span class="k">component</span>: { <span class="k">class</span>: <span class="s">'SimpleInputComponent'</span> } },</span></div>
+              <div class="cl"><span class="ln">10</span><span>    { <span class="k">name</span>: <span class="s">'foR_codes'</span>, <span class="k">component</span>: { <span class="k">class</span>: <span class="s">'TypeaheadInputComponent'</span> } },</span></div>
+              <div class="cl warn"><span class="ln">11</span><span>    { <span class="k">name</span>: <span class="s">'ethics_protocol'</span>, <span class="k">listen</span>: <span class="s">'/ethics::field.value.changed'</span> } <span class="c">// ⚠</span></span></div>
+              <div class="cl"><span class="ln">12</span><span>  ]</span></div>
+              <div class="cl"><span class="ln">13</span><span>};</span></div>
+            </div>
+
+            <div id="v-str" class="struct-box">
+              <div class="scard"><strong>1. title</strong> · <code>SimpleInputComponent</code> · Groups: <code>minimumCreate, submit</code></div>
+              <div class="scard"><strong>2. foR_codes</strong> · <code>TypeaheadInputComponent</code> · Vocab: <code>anzsrc-2020-for</code></div>
+              <div class="scard" style="border-color:#f59e0b;"><strong>3. ethics_protocol</strong> · ⚠ Browser-only <code>::field.value.changed</code></div>
+            </div>
+
+            <div class="diag-tray">
+              <div class="diag-title"><span>ReDBox v6 Server Validation Lint</span><span style="color:var(--dc-warning);">1 warning · 4 passed</span></div>
+              <div class="diag-row w">
+                <span><strong>Line 11:</strong> Browser-only event route is non-authoritative in <code>enforce</code> mode.</span>
+                <button class="btn" type="button">Quick fix</button>
+              </div>
+              <div class="diag-row ok">
+                <span><strong>Operations valid:</strong> <code>submit</code> targets <code>review</code>; advisory groups use <code>initialMembership: 'none'</code>.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pane-right">
+            <div class="subbar">
+              <div style="display:flex; gap:6px;">
+                <select style="padding:4px 8px; border:1px solid var(--dc-border-strong); border-radius:4px; font-size:12.5px;"><option>Actor: Researcher</option><option>Actor: Librarian</option></select>
+                <select style="padding:4px 8px; border:1px solid var(--dc-border-strong); border-radius:4px; font-size:12.5px;"><option>Stage: draft</option><option>Stage: review</option></select>
+              </div>
+              <button class="btn btn-primary" id="run-val" type="button">Test “submit” validation</button>
+            </div>
+
+            <div class="sim-body">
+              <div class="sim-card">
+                <h2>Research Data Management Plan</h2>
+                <p style="margin:0 0 14px; font-size:12.5px; color:var(--dc-text-muted);">Live researcher preview — click <strong>Test “submit” validation</strong> to verify blocking &amp; advisory passes.</p>
+
+                <div id="b-err" class="banner err" role="alert"><strong>Blocking validation failed (<code>submit</code>):</strong> <code>foR_codes</code> requires at least 1 ANZSRC code.</div>
+                <div id="b-adv" class="banner adv" role="status"><strong>Advisory suggestion (non-blocking):</strong> Consider adding estimated dataset size (TB).</div>
+
+                <div class="sf"><label for="t-title">Project title *</label><input id="t-title" value="Southern Ocean Argo Float Salinity Dataset" /></div>
+                <div class="sf" id="t-for-wrap">
+                  <label for="t-for">Fields of Research (ANZSRC 2020) *</label>
+                  <input id="t-for" placeholder="Leave empty to trigger blocking submit error..." />
+                  <div class="emsg">Required for validation operation “submit”.</div>
+                </div>
+                <div class="sf"><label for="t-desc">Data summary (RichText · htmlSanitizationMode: sanitize)</label><textarea id="t-desc" rows="3">Autonomous float profiles collected across 2026–2028 in NetCDF-4 format.</textarea></div>
+
+                <div style="display:flex; justify-content:flex-end; gap:8px; padding-top:12px; border-top:1px solid var(--dc-border);">
+                  <button class="btn" id="b-rst" type="button">Reset</button>
+                  <button class="btn btn-primary" id="b-sub" type="button">Submit for review</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const bc = document.getElementById('b-code'), bs = document.getElementById('b-str');
+    const vc = document.getElementById('v-code'), vs = document.getElementById('v-str');
+    bc.addEventListener('click', () => { bc.setAttribute('aria-selected','true'); bs.setAttribute('aria-selected','false'); vc.classList.remove('hidden'); vs.classList.remove('active'); });
+    bs.addEventListener('click', () => { bc.setAttribute('aria-selected','false'); bs.setAttribute('aria-selected','true'); vc.classList.add('hidden'); vs.classList.add('active'); });
+    function testVal() {
+      const ok = document.getElementById('t-for').value.trim().length > 0;
+      document.getElementById('b-adv').classList.add('show');
+      document.getElementById('b-err').classList.toggle('show', !ok);
+      document.getElementById('t-for-wrap').classList.toggle('bad', !ok);
+    }
+    document.getElementById('run-val').addEventListener('click', testVal);
+    document.getElementById('b-sub').addEventListener('click', testVal);
+    document.getElementById('b-rst').addEventListener('click', () => {
+      document.getElementById('b-adv').classList.remove('show');
+      document.getElementById('b-err').classList.remove('show');
+      document.getElementById('t-for-wrap').classList.remove('bad');
+    });
+  </script>
+</body>
+</html>

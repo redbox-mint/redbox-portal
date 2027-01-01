@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mock 6 — Hybrid Form Configurator (Mocks 2 + 3 + 4) | ReDBox Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --rb-crimson: #b1101a;
+      --rb-maroon: #500005;
+      --rb-header-bg: #f4f4f4;
+      --rb-link: #337ab7;
+      --rb-link-hover: #23527c;
+      --dc-border: #e5e7eb;
+      --dc-border-strong: #d1d5db;
+      --dc-surface: #ffffff;
+      --dc-surface-muted: #f9fafb;
+      --dc-surface-deeper: #f3f4f6;
+      --dc-text: #1f2937;
+      --dc-text-muted: #4b5563;
+      --dc-text-subtle: #6b7280;
+      --dc-accent: #2563eb;
+      --dc-accent-soft: #eff6ff;
+      --dc-success-soft: #f0fdf4;
+      --dc-success: #15803d;
+      --dc-warning-soft: #fffbeb;
+      --dc-warning: #92400e;
+      --dc-danger-soft: #fef2f2;
+      --dc-danger: #b91c1c;
+      --focus-yellow: #ffbf47;
+      --font-brand: 'Titillium Web', 'Helvetica Neue', Arial, sans-serif;
+      --font-sans: 'Helvetica Neue', Helvetica, Arial, system-ui, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: var(--font-sans); background: #fff; color: var(--dc-text); font-size: 14px; line-height: 1.5; }
+
+    /* High-contrast accessible focus ring (from Mock 3) */
+    :focus-visible { outline: 2.5px solid #111; box-shadow: 0 0 0 5px var(--focus-yellow); border-radius: 3px; }
+    .skip-link { position: absolute; left: -9999px; top: 8px; z-index: 100; background: var(--focus-yellow); color: #111; padding: 10px 16px; font-weight: 700; text-decoration: none; }
+    .skip-link:focus { left: 12px; }
+
+    /* Authentic ReDBox Portal Chrome */
+    .header-area { background: var(--rb-header-bg); border-bottom: 1px solid #e5e5e5; font-size: 13px; color: #333; }
+    .rb-container { max-width: 1380px; margin: 0 auto; padding: 0 20px; }
+    .header-inner { display: flex; justify-content: space-between; align-items: center; height: 36px; }
+    .header-inner a { color: #222; text-decoration: none; margin-left: 12px; }
+    .site-branding-area { background: var(--rb-crimson); color: #fff; }
+    .branding-inner { display: flex; align-items: center; gap: 14px; height: 64px; }
+    .rb-logo-box { width: 38px; height: 38px; border-radius: 4px; background: rgba(255,255,255,0.16); border: 1.5px solid rgba(255,255,255,0.5); display: grid; place-items: center; font-family: var(--font-brand); font-weight: 700; font-size: 17px; }
+    .rb-wordmark { font-family: var(--font-brand); font-size: 26px; font-weight: 700; line-height: 1; }
+    .rb-tagline { font-size: 12px; opacity: 0.88; }
+    .mainmenu-area { background: var(--rb-maroon); font-family: var(--font-brand); }
+    .nav-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; }
+    .nav-list a { display: block; padding: 11px 18px; color: #fff; text-decoration: none; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
+    .nav-list a.active { background: var(--rb-crimson); }
+
+    /* Admin Two-Column Shell */
+    .admin-layout { max-width: 1380px; margin: 0 auto; padding: 20px; display: grid; grid-template-columns: 205px minmax(0, 1fr); gap: 20px; align-items: start; }
+    .admin-sidebar { border: 1px solid var(--dc-border); border-radius: 6px; background: var(--dc-surface-muted); overflow: hidden; }
+    .admin-sidebar-header { background: #222; color: #fff; padding: 10px 14px; font-weight: 700; font-size: 13.5px; }
+    .admin-sidebar-section-header { display: flex; justify-content: space-between; padding: 9px 14px; background: var(--dc-surface-deeper); border-top: 1px solid var(--dc-border); font-size: 12.5px; font-weight: 700; }
+    .admin-sidebar-links { padding: 6px 0; background: #fff; }
+    .admin-sidebar-link a { display: block; padding: 6px 14px 6px 18px; font-size: 13px; color: var(--dc-text-muted); text-decoration: none; border-left: 3px solid transparent; }
+    .admin-sidebar-link a.active { background: #fdf2f2; color: var(--rb-crimson); font-weight: 700; border-left-color: var(--rb-crimson); }
+
+    /* ReDBox Panel */
+    .panel { border: 1px solid #ddd; border-radius: 4px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.04); overflow: hidden; }
+    .panel-heading { background: var(--rb-crimson); color: #fff; padding: 11px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .panel-title { font-family: var(--font-brand); font-size: 18px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 10px; }
+    .panel-badge { font-family: var(--font-mono); font-size: 12px; background: rgba(255,255,255,0.2); padding: 2px 8px; border-radius: 4px; font-weight: 500; }
+
+    /* Top Control Bar */
+    .top-controls {
+      padding: 10px 16px; background: var(--dc-surface-muted); border-bottom: 1px solid var(--dc-border);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .ctrl-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .form-select { padding: 6px 10px; border: 1px solid var(--dc-border-strong); border-radius: 4px; background: #fff; font-size: 13px; color: var(--dc-text); }
+    .btn {
+      font-family: inherit; font-size: 13px; font-weight: 600; padding: 6px 13px; min-height: 36px;
+      border-radius: 4px; border: 1px solid var(--dc-border-strong); background: #fff; color: var(--dc-text); cursor: pointer;
+    }
+    .btn:hover { background: var(--dc-surface-deeper); }
+    .btn[aria-pressed="true"] { background: #1e2430; border-color: #1e2430; color: #fff; }
+    .btn-primary { background: #337ab7; border-color: #2e6da4; color: #fff; }
+    .btn-primary:hover { background: #286090; }
+
+    /* Guided Task Tabs (from Mock 3, compact & scannable) */
+    .work-tabs {
+      display: flex; border-bottom: 1px solid var(--dc-border); background: #fff; padding: 0 16px; gap: 6px; flex-wrap: wrap;
+    }
+    .work-tab {
+      border: none; background: transparent; padding: 12px 14px; font-family: inherit; font-size: 13.5px;
+      font-weight: 600; color: var(--dc-text-muted); cursor: pointer; border-bottom: 3px solid transparent;
+      display: flex; align-items: center; gap: 8px; min-height: 46px;
+    }
+    .work-tab:hover { color: var(--dc-text); background: var(--dc-surface-muted); }
+    .work-tab[aria-selected="true"] { color: var(--rb-crimson); border-bottom-color: var(--rb-crimson); font-weight: 700; }
+    .tab-num {
+      width: 21px; height: 21px; border-radius: 99px; background: var(--dc-surface-deeper); color: var(--dc-text-muted);
+      display: grid; place-items: center; font-size: 11.5px; font-weight: 700;
+    }
+    .work-tab[aria-selected="true"] .tab-num { background: var(--rb-crimson); color: #fff; }
+    .tab-badge { font-size: 11px; padding: 1px 6px; border-radius: 99px; background: var(--dc-warning-soft); color: var(--dc-warning); border: 1px solid #fde68a; }
+
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    /* Optional Slide-Down Source Code Drawer (from Mock 4) */
+    .source-drawer { display: none; background: #1e2430; color: #e5e7eb; border-bottom: 1px solid var(--dc-border); padding: 14px 18px; font-family: var(--font-mono); font-size: 12px; line-height: 1.6; }
+    .source-drawer.open { display: block; }
+    .source-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-family: var(--font-sans); font-size: 12px; color: #cbd5e1; }
+    .k { color: #93c5fd; } .s { color: #86efac; } .t { color: #fca5a5; } .c { color: #9ca3af; font-style: italic; }
+
+    /* TAB 1: Outline Tree + Contextual Inspector (Mock 2 core) */
+    .outline-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) 355px; min-height: 540px; }
+    .outline-pane { padding: 16px 18px; border-right: 1px solid var(--dc-border); }
+    .outline-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+    .fpills { display: flex; gap: 6px; flex-wrap: wrap; }
+    .fpill { border: 1px solid var(--dc-border-strong); background: #fff; color: var(--dc-text-muted); font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 99px; cursor: pointer; }
+    .fpill[aria-pressed="true"] { background: var(--dc-accent-soft); border-color: #93c5fd; color: var(--dc-accent); }
+
+    .tree { list-style: none; margin: 0; padding: 0; }
+    .node-row {
+      display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+      padding: 8px 10px; border-radius: 4px; border: 1.5px solid transparent; cursor: pointer;
+    }
+    .node-row:hover { background: var(--dc-surface-muted); }
+    .node-row.selected { background: var(--dc-accent-soft); border-color: #93c5fd; }
+    .node-row.has-warn { border-left: 3px solid #f59e0b; }
+    .d1 { padding-left: 24px; } .d2 { padding-left: 46px; } .d3 { padding-left: 68px; }
+    .node-main { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+    .node-label { font-weight: 700; font-size: 13.5px; }
+    .node-key { font-family: var(--font-mono); font-size: 12px; color: var(--dc-text-muted); }
+    .node-loc { font-family: var(--font-mono); font-size: 11px; color: var(--dc-text-subtle); }
+
+    .tags { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+    .tag { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 3px; background: var(--dc-surface-deeper); color: var(--dc-text-muted); border: 1px solid var(--dc-border); }
+    .tag.mono { font-family: var(--font-mono); font-weight: 500; }
+    .tag.ok { background: var(--dc-success-soft); color: var(--dc-success); border-color: #bbf7d0; }
+    .tag.warn { background: var(--dc-warning-soft); color: var(--dc-warning); border-color: #fde68a; }
+
+    .slash-bar {
+      margin: 10px 0 6px 46px; padding: 8px 12px; border: 1.5px dashed var(--dc-border-strong);
+      border-radius: 4px; background: var(--dc-surface-muted); font-size: 12.5px; color: var(--dc-text-muted);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    kbd { font-family: var(--font-mono); font-size: 11px; background: #fff; border: 1px solid var(--dc-border-strong); border-radius: 3px; padding: 0 5px; color: var(--dc-text); }
+
+    .detail-pane { padding: 16px; background: var(--dc-surface-muted); display: flex; flex-direction: column; gap: 12px; }
+    .detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--dc-border); }
+    .detail-path { font-family: var(--font-mono); font-size: 11px; color: var(--rb-crimson); font-weight: 600; word-break: break-all; }
+    .detail-title { font-size: 16px; font-weight: 700; margin: 2px 0 0; }
+    .move-btns { display: flex; gap: 4px; }
+    .move-btn { padding: 4px 8px; font-size: 12px; font-weight: 700; border: 1px solid var(--dc-border-strong); background: #fff; border-radius: 4px; cursor: pointer; }
+    .prop-box { background: #fff; border: 1px solid var(--dc-border); border-radius: 4px; padding: 12px; display: flex; flex-direction: column; gap: 9px; }
+    .prop-box h3 { margin: 0; font-size: 11.5px; font-weight: 700; color: var(--dc-text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
+    .fg { display: flex; flex-direction: column; gap: 3px; }
+    .fg label { font-size: 12px; font-weight: 700; }
+    .fg input, .fg select, .fg textarea { width: 100%; padding: 6px 8px; border: 1px solid var(--dc-border-strong); border-radius: 4px; font-size: 12.5px; background: #fff; }
+    .fg textarea { font-family: var(--font-mono); font-size: 11.5px; min-height: 54px; }
+
+    /* TAB 2: Validation & Save Operations Matrix (Mock 3 core) */
+    .matrix-pad { padding: 20px 22px; }
+    .guidance { border-left: 4px solid #337ab7; background: var(--dc-accent-soft); padding: 11px 15px; border-radius: 0 4px 4px 0; margin-bottom: 16px; font-size: 13.5px; }
+    .subcard { border: 1px solid var(--dc-border-strong); border-radius: 4px; padding: 16px 18px; margin-bottom: 16px; background: #fff; }
+    .subcard-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+    .subcard-head h2 { margin: 0; font-size: 16px; font-weight: 700; }
+    table.matrix { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    table.matrix th, table.matrix td { padding: 10px; border-bottom: 1px solid var(--dc-border); text-align: left; }
+    table.matrix th { background: var(--dc-surface-muted); font-size: 12.5px; font-weight: 700; }
+    table.matrix code { font-family: var(--font-mono); font-size: 12px; background: var(--dc-surface-deeper); padding: 1px 5px; border-radius: 3px; }
+    .check-cell { text-align: center !important; }
+    .big-check { width: 20px; height: 20px; accent-color: #337ab7; cursor: pointer; }
+
+    /* TAB 3: Live Preview & Validation Tester (Mock 4 core) */
+    .preview-pad { padding: 20px 22px; background: #f6f7f9; }
+    .sim-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; background: #fff; padding: 10px 14px; border: 1px solid var(--dc-border-strong); border-radius: 4px; }
+    .sim-sheet { max-width: 720px; margin: 0 auto; background: #fff; border: 1px solid var(--dc-border-strong); border-radius: 4px; padding: 20px 24px; }
+    .sim-sheet h2 { margin: 0 0 4px; font-family: var(--font-brand); font-size: 20px; }
+    .banner { display: none; padding: 10px 13px; border-radius: 4px; font-size: 13px; margin-bottom: 12px; }
+    .banner.show { display: block; }
+    .banner.err { background: var(--dc-danger-soft); border: 1px solid #fecaca; color: var(--dc-danger); }
+    .banner.adv { background: var(--dc-warning-soft); border: 1px solid #fde68a; color: var(--dc-warning); }
+    .sf { margin-bottom: 14px; }
+    .sf label { display: block; font-size: 13.5px; font-weight: 700; margin-bottom: 4px; }
+    .sf input, .sf textarea { width: 100%; padding: 8px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 13.5px; }
+    .sf.bad input { border-color: var(--dc-danger); background: #fffafa; }
+    .sf .emsg { display: none; color: var(--dc-danger); font-size: 12px; font-weight: 600; margin-top: 3px; }
+    .sf.bad .emsg { display: block; }
+
+    /* Persistent Bottom Server Validation Lint Strip (from Mock 4) */
+    .lint-strip {
+      border-top: 2px solid var(--dc-border); background: #fff; padding: 10px 16px;
+    }
+    .lint-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 12.5px; font-weight: 700; }
+    .lint-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+      padding: 8px 12px; border-radius: 4px; background: var(--dc-warning-soft); border: 1px solid #fde68a; color: var(--dc-warning); font-size: 12.5px;
+    }
+    .lint-item.fixed { background: var(--dc-success-soft); border-color: #bbf7d0; color: var(--dc-success); }
+    .lint-item code { font-family: var(--font-mono); font-size: 11.5px; }
+
+    @media (max-width: 1080px) {
+      .admin-layout, .outline-grid { grid-template-columns: 1fr; }
+      .outline-pane { border-right: none; border-bottom: 1px solid var(--dc-border); }
+    }
+  </style>
+</head>
+<body>
+  <a href="#hybrid-main" class="skip-link">Skip to Form Configuration workbench</a>
+
+  <!-- Authentic ReDBox Portal Header -->
+  <div class="header-area"><div class="rb-container header-inner"><div>Welcome <strong>Admin User</strong> <a href="#logout">Logout</a></div><div>English ▾</div></div></div>
+  <div class="site-branding-area"><div class="rb-container branding-inner"><div class="rb-logo-box" aria-hidden="true">RB</div><div><div class="rb-wordmark">ReDBox</div><div class="rb-tagline">Research Data Management Portal</div></div></div></div>
+  <nav class="mainmenu-area" aria-label="Main portal navigation"><div class="rb-container"><ul class="nav-list"><li><a href="#home">Home</a></li><li><a href="#plan">Plan</a></li><li><a href="#organise">Organise</a></li><li><a href="#manage">Manage</a></li><li><a href="#publish">Publish</a></li><li><a href="#admin" class="active" aria-current="page">Admin</a></li></ul></div></nav>
+
+  <!-- Authentic ReDBox Admin Shell -->
+  <div class="admin-layout">
+    <aside class="admin-sidebar" aria-label="Admin navigation">
+      <div class="admin-sidebar-header">⚙ Admin Console</div>
+      <div class="admin-sidebar-section-header"><span>Configuration</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#app">App Config</a></div>
+        <div class="admin-sidebar-link"><a href="#dash">Dashboard Config</a></div>
+        <div class="admin-sidebar-link"><a href="#forms" class="active" aria-current="page">Form Configuration</a></div>
+        <div class="admin-sidebar-link"><a href="#brand">Branding</a></div>
+        <div class="admin-sidebar-link"><a href="#i18n">Translations</a></div>
+        <div class="admin-sidebar-link"><a href="#vocab">Vocabularies</a></div>
+      </div>
+      <div class="admin-sidebar-section-header"><span>Users &amp; Access</span><span>▾</span></div>
+      <div class="admin-sidebar-links">
+        <div class="admin-sidebar-link"><a href="#users">Manage Users</a></div>
+        <div class="admin-sidebar-link"><a href="#roles">Manage Roles</a></div>
+      </div>
+    </aside>
+
+    <main id="hybrid-main">
+      <section class="panel" aria-labelledby="hybrid-title">
+        <div class="panel-heading">
+          <h1 id="hybrid-title" class="panel-title">
+            Form Configuration
+            <span class="panel-badge">rdmp-1.0-draft</span>
+          </h1>
+          <span style="font-size:12.5px; opacity:0.92;">Hybrid Proposal (Mocks 2 + 3 + 4)</span>
+        </div>
+
+        <!-- Global Form Picker + Source Toggle + Save -->
+        <div class="top-controls">
+          <div class="ctrl-group">
+            <label for="form-select" style="font-size:12.5px; font-weight:700;">Form:</label>
+            <select id="form-select" class="form-select">
+              <option selected>rdmp-1.0-draft (RDMP · Draft → Review)</option>
+              <option>rdmp-1.0-review (RDMP · Review → Published)</option>
+              <option>dataRecord-1.0-draft (Data Record)</option>
+            </select>
+            <button class="btn" id="btn-source" aria-pressed="false" type="button">&lt;/&gt; TypeScript / JSON</button>
+          </div>
+          <div class="ctrl-group">
+            <button class="btn" type="button">Diff vs deployed</button>
+            <button class="btn btn-primary" type="button">Save form config</button>
+          </div>
+        </div>
+
+        <!-- Collapsible TypeScript / JSON Drawer (from Mock 4) -->
+        <div id="source-drawer" class="source-drawer" role="region" aria-label="FormConfig TypeScript source">
+          <div class="source-head">
+            <span><strong>FormConfigOutline</strong> · Synced live with Structure &amp; Validation tabs</span>
+            <button class="btn" id="close-source" type="button" style="min-height:26px; padding:2px 8px; font-size:11.5px;">Close</button>
+          </div>
+          <div><span class="t">export const</span> rdmpDraft: <span class="t">FormConfigOutline</span> = { <span class="k">name</span>: <span class="s">'rdmp-1.0-draft'</span>, <span class="k">type</span>: <span class="s">'rdmp'</span>, <span class="k">serverSyncOnSave</span>: <span class="s">'preserveLocalEdits'</span>,</div>
+          <div>  <span class="k">validationOperations</span>: { <span class="k">submit</span>: { <span class="k">enabledValidationGroups</span>: [<span class="s">'minimumCreate'</span>, <span class="s">'submit'</span>], <span class="k">roles</span>: [<span class="s">'Researcher'</span>], <span class="k">allowedTargetSteps</span>: [<span class="s">'review'</span>] } },</div>
+          <div>  <span class="k">componentDefinitions</span>: [ { <span class="k">name</span>: <span class="s">'main_tabs'</span>, <span class="k">component</span>: { <span class="k">class</span>: <span class="s">'TabComponent'</span> }, ... } ] }; <span class="c">// 14 components</span></div>
+        </div>
+
+        <!-- 3 Focused Task Tabs (combining Mocks 2, 3, and 4) -->
+        <div class="work-tabs" role="tablist" aria-label="Form configuration views">
+          <button class="work-tab" id="wt-1" role="tab" aria-selected="true" type="button">
+            <span class="tab-num">1</span>
+            <span>Structure &amp; Fields</span>
+          </button>
+          <button class="work-tab" id="wt-2" role="tab" aria-selected="false" type="button">
+            <span class="tab-num">2</span>
+            <span>Validation &amp; Save Actions</span>
+          </button>
+          <button class="work-tab" id="wt-3" role="tab" aria-selected="false" type="button">
+            <span class="tab-num">3</span>
+            <span>Live Preview &amp; Test</span>
+            <span class="tab-badge" id="lint-tab-badge">1 lint warning</span>
+          </button>
+        </div>
+
+        <!-- TAB 1: Mock 2 Outline-First Editor + Inspector -->
+        <div id="wp-1" class="tab-panel active" role="tabpanel" aria-labelledby="wt-1">
+          <div class="outline-grid">
+            <div class="outline-pane">
+              <div class="outline-bar">
+                <div class="fpills">
+                  <button class="fpill" aria-pressed="true" type="button">All (14)</button>
+                  <button class="fpill" aria-pressed="false" type="button">Validators (6)</button>
+                  <button class="fpill" aria-pressed="false" type="button">Expressions (3)</button>
+                  <button class="fpill" aria-pressed="false" type="button">Role restricted (2)</button>
+                </div>
+                <input type="search" aria-label="Filter fields" placeholder="Jump to key or @locale…" style="padding:4px 9px; border:1px solid var(--dc-border-strong); border-radius:4px; font-size:12.5px; width:190px;" />
+              </div>
+
+              <ul class="tree" role="tree" aria-label="Form component hierarchy">
+                <li role="treeitem" aria-expanded="true">
+                  <div class="node-row" tabindex="0" data-path="/main_tabs" data-title="main_tabs" data-cls="TabComponent" data-loc="@rdmp-tabs" data-grp="all">
+                    <span>▾</span>
+                    <div class="node-main"><span class="node-label">Main Form Tabs</span><span class="node-key">main_tabs</span></div>
+                    <div class="tags"><span class="tag mono">Tab</span><span class="tag">3 tabs</span></div>
+                  </div>
+                  <ul class="tree" role="group">
+                    <li role="treeitem" aria-expanded="true">
+                      <div class="node-row d1" tabindex="0" data-path="/main_tabs/about_project" data-title="about_project" data-cls="TabContentComponent" data-loc="@rdmp-tab-about" data-grp="all">
+                        <span>▾</span>
+                        <div class="node-main"><span class="node-label">About Project</span><span class="node-loc">@rdmp-tab-about</span></div>
+                        <div class="tags"><span class="tag mono">TabContent</span></div>
+                      </div>
+                      <ul class="tree" role="group">
+                        <li role="treeitem">
+                          <div class="node-row d2" tabindex="0" data-path="/main_tabs/about_project/title" data-title="title" data-cls="SimpleInputComponent" data-loc="@rdmp-title-label" data-grp="minimumCreate, submit">
+                            <span>•</span>
+                            <div class="node-main"><span class="node-label">Project title</span><span class="node-key">title</span><span class="node-loc">@rdmp-title-label</span></div>
+                            <div class="tags"><span class="tag ok">minimumCreate</span><span class="tag mono">SimpleInput</span></div>
+                          </div>
+                        </li>
+                        <li role="treeitem">
+                          <div class="node-row d2" tabindex="0" data-path="/main_tabs/about_project/foR_codes" data-title="foR_codes" data-cls="TypeaheadInputComponent" data-loc="@rdmp-for-codes-label" data-grp="submit, advisory">
+                            <span>•</span>
+                            <div class="node-main"><span class="node-label">Fields of Research (ANZSRC)</span><span class="node-key">foR_codes</span></div>
+                            <div class="tags"><span class="tag ok">submit</span><span class="tag mono">TypeaheadInput</span></div>
+                          </div>
+                        </li>
+                        <li role="treeitem" aria-expanded="true">
+                          <div class="node-row d2 selected" tabindex="0" data-path="/main_tabs/about_project/contributors" data-title="contributors" data-cls="RepeatableComponent" data-loc="@rdmp-contributors-label" data-grp="submit">
+                            <span>▾</span>
+                            <div class="node-main"><span class="node-label">Project team &amp; ORCID</span><span class="node-key">contributors</span></div>
+                            <div class="tags"><span class="tag ok">aggregateMaxLength: 250</span><span class="tag mono">Repeatable</span></div>
+                          </div>
+                          <ul class="tree" role="group">
+                            <li role="treeitem">
+                              <div class="node-row d3" tabindex="0" data-path="/main_tabs/about_project/contributors/elementTemplate/name" data-title="name" data-cls="TypeaheadInputComponent" data-loc="@rdmp-contrib-name" data-grp="submit">
+                                <span>↳</span>
+                                <div class="node-main"><span class="node-label">Contributor name (ORCID)</span><span class="node-key">name</span></div>
+                                <div class="tags"><span class="tag mono">TypeaheadInput</span></div>
+                              </div>
+                            </li>
+                            <li role="treeitem">
+                              <div class="node-row d3" tabindex="0" data-path="/main_tabs/about_project/contributors/elementTemplate/role" data-title="role" data-cls="DropdownInputComponent" data-loc="@rdmp-contrib-role" data-grp="submit">
+                                <span>↳</span>
+                                <div class="node-main"><span class="node-label">Project role</span><span class="node-key">role</span></div>
+                                <div class="tags"><span class="tag mono">DropdownInput</span></div>
+                              </div>
+                            </li>
+                          </ul>
+                        </li>
+                        <li role="treeitem">
+                          <div class="node-row d2 has-warn" id="ethics-node" tabindex="0" data-path="/main_tabs/about_project/ethics_protocol" data-title="ethics_protocol" data-cls="QuestionTreeComponent" data-loc="@rdmp-ethics-label" data-grp="submit">
+                            <span>▸</span>
+                            <div class="node-main"><span class="node-label">Ethics protocol branching</span><span class="node-key">ethics_protocol</span></div>
+                            <div class="tags"><span class="tag warn" id="ethics-tag">⚠ browser-only expr</span><span class="tag">Edit only</span><span class="tag mono">QuestionTree</span></div>
+                          </div>
+                        </li>
+                      </ul>
+                      <div class="slash-bar">
+                        <span>Press <kbd>/</kbd> or click <strong>+ Add field</strong> to insert into <strong>About Project</strong></span>
+                        <button class="btn" type="button" style="min-height:28px; padding:2px 10px; font-size:12px;">+ Add field</button>
+                      </div>
+                    </li>
+                    <li role="treeitem" aria-expanded="false">
+                      <div class="node-row d1" tabindex="0" data-path="/main_tabs/data_storage" data-title="data_storage" data-cls="TabContentComponent" data-loc="@rdmp-tab-storage" data-grp="submit">
+                        <span>▸</span>
+                        <div class="node-main"><span class="node-label">Data &amp; Storage</span><span class="node-loc">@rdmp-tab-storage</span></div>
+                        <div class="tags"><span class="tag">5 fields</span><span class="tag mono">TabContent</span></div>
+                      </div>
+                    </li>
+                    <li role="treeitem" aria-expanded="false">
+                      <div class="node-row d1" tabindex="0" data-path="/main_tabs/sharing_access" data-title="sharing_access" data-cls="TabContentComponent" data-loc="@rdmp-tab-sharing" data-grp="publish">
+                        <span>▸</span>
+                        <div class="node-main"><span class="node-label">Sharing &amp; Access</span><span class="node-loc">@rdmp-tab-sharing</span></div>
+                        <div class="tags"><span class="tag">Librarian / Admin</span><span class="tag mono">TabContent</span></div>
+                      </div>
+                    </li>
+                  </ul>
+                </li>
+              </ul>
+            </div>
+
+            <!-- Right Inspector with explicit keyboard Move buttons -->
+            <aside class="detail-pane" aria-label="Selected field inspector">
+              <div class="detail-head">
+                <div>
+                  <div class="detail-path" id="d-path">/main_tabs/about_project/contributors</div>
+                  <h2 class="detail-title" id="d-title">contributors</h2>
+                </div>
+                <div class="move-btns" aria-label="Reorder node">
+                  <button class="move-btn" type="button" title="Move up (Alt+↑)">↑</button>
+                  <button class="move-btn" type="button" title="Move down (Alt+↓)">↓</button>
+                </div>
+              </div>
+
+              <div class="prop-box">
+                <h3>Component &amp; Label</h3>
+                <div class="fg"><label for="i-cls">Component class</label><input id="i-cls" value="RepeatableComponent" style="font-family:var(--font-mono);" /></div>
+                <div class="fg"><label for="i-loc">Localization key (i18n)</label><input id="i-loc" value="@rdmp-contributors-label" style="font-family:var(--font-mono);" /></div>
+              </div>
+
+              <div class="prop-box">
+                <h3>Constraints (allowModes &amp; Roles)</h3>
+                <label style="font-size:12.5px;"><input type="checkbox" checked /> Show in <strong>Edit</strong> mode</label>
+                <label style="font-size:12.5px;"><input type="checkbox" checked /> Show in <strong>View</strong> mode</label>
+                <div class="fg"><label for="i-roles">Allow roles</label><input id="i-roles" value="Researcher, Librarian, Admin" /></div>
+              </div>
+
+              <div class="prop-box">
+                <h3>Validation &amp; Expression</h3>
+                <div class="fg"><label for="i-grp">Validation groups</label><input id="i-grp" value="submit" style="font-family:var(--font-mono);" /></div>
+                <div class="fg"><label for="i-exp">Server-safe JSONata (<code>runOnFormReady: true</code>)</label><textarea id="i-exp">$count(formData.contributors) &gt;= 1</textarea></div>
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        <!-- TAB 2: Mock 3 Plain-Language Validation & Save Operations -->
+        <div id="wp-2" class="tab-panel" role="tabpanel" aria-labelledby="wt-2">
+          <div class="matrix-pad">
+            <div class="guidance">
+              <strong>Authoritative Server Validation (ReDBox v6):</strong> Blocking groups stop saves until fixed; advisory groups (<code>SuggestedValidationSummary</code>, <code>initialMembership: 'none'</code>) show non-blocking guidance.
+            </div>
+
+            <div class="subcard">
+              <div class="subcard-head">
+                <h2>Save button operations (<code>validationOperations</code>)</h2>
+                <button class="btn" type="button">+ Add save operation</button>
+              </div>
+              <table class="matrix">
+                <thead><tr><th>Operation</th><th>Validation Groups</th><th>Allowed Roles</th><th>Target Workflow Step</th><th>Mode</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Save draft</strong> (<code>saveDraft</code>)</td><td><code>minimumCreate</code></td><td>Researcher, Admin</td><td>Stay in <code>draft</code></td><td><span class="tag ok">Enforced</span></td></tr>
+                  <tr><td><strong>Submit for review</strong> (<code>submit</code>)</td><td><code>minimumCreate</code>, <code>submit</code></td><td>Researcher</td><td>Transition → <code>review</code></td><td><span class="tag ok">Enforced</span></td></tr>
+                  <tr><td><strong>Quality suggestions</strong> (<code>advisory</code>)</td><td><code>advisory</code></td><td>All editors</td><td>Non-blocking</td><td><span class="tag warn">Advisory</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="subcard">
+              <div class="subcard-head"><h2>Field-to-group validation matrix</h2></div>
+              <table class="matrix">
+                <thead><tr><th>Field</th><th>Validator</th><th class="check-cell">Save draft</th><th class="check-cell">Submit</th><th class="check-cell">Advisory</th></tr></thead>
+                <tbody>
+                  <tr><td><strong>Project title</strong> (<code>title</code>)</td><td>Required, max 200 chars</td><td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="title Save draft" /></td><td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="title Submit" /></td><td class="check-cell"><input class="big-check" type="checkbox" aria-label="title Advisory" /></td></tr>
+                  <tr><td><strong>Fields of Research</strong> (<code>foR_codes</code>)</td><td>At least 1 ANZSRC code</td><td class="check-cell"><input class="big-check" type="checkbox" aria-label="foR Save draft" /></td><td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="foR Submit" /></td><td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="foR Advisory" /></td></tr>
+                  <tr><td><strong>Contributors</strong> (<code>contributors</code>)</td><td><code>aggregateMaxLength</code> (250)</td><td class="check-cell"><input class="big-check" type="checkbox" aria-label="contributors Save draft" /></td><td class="check-cell"><input class="big-check" type="checkbox" checked aria-label="contributors Submit" /></td><td class="check-cell"><input class="big-check" type="checkbox" aria-label="contributors Advisory" /></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: Mock 4 Live Preview & Validation Operation Tester -->
+        <div id="wp-3" class="tab-panel" role="tabpanel" aria-labelledby="wt-3">
+          <div class="preview-pad">
+            <div class="sim-bar">
+              <div class="ctrl-group">
+                <select class="form-select" aria-label="Simulate actor role"><option>Actor: Researcher</option><option>Actor: Librarian</option><option>Actor: Admin</option></select>
+                <select class="form-select" aria-label="Simulate form mode"><option>Mode: Edit</option><option>Mode: View (Details)</option></select>
+                <select class="form-select" aria-label="Simulate workflow stage"><option>Stage: draft</option><option>Stage: review</option></select>
+              </div>
+              <button class="btn btn-primary" id="run-val" type="button">Run “submit” validation</button>
+            </div>
+
+            <div class="sim-sheet">
+              <h2>Research Data Management Plan</h2>
+              <p style="margin:0 0 14px; font-size:13px; color:var(--dc-text-muted);">Interactive sandbox — test blocking and advisory server validation rules before publishing.</p>
+
+              <div id="b-err" class="banner err" role="alert"><strong>Blocking validation failed (<code>submit</code>):</strong> <code>foR_codes</code> requires at least one ANZSRC 2020 code.</div>
+              <div id="b-adv" class="banner adv" role="status"><strong>Advisory suggestion (<code>SuggestedValidationSummary</code>):</strong> Consider adding estimated dataset size (TB).</div>
+
+              <div class="sf"><label for="s-title">Project title *</label><input id="s-title" value="Southern Ocean Argo Float Salinity Dataset" /></div>
+              <div class="sf" id="s-for-wrap">
+                <label for="s-for">Fields of Research (ANZSRC 2020) *</label>
+                <input id="s-for" placeholder="Leave blank to trigger blocking submit validation…" />
+                <div class="emsg">Required for operation “submit” (group: submit).</div>
+              </div>
+              <div class="sf"><label for="s-desc">Data summary (RichText · htmlSanitizationMode: sanitize)</label><textarea id="s-desc" rows="3">Autonomous float profiles collected across 2026–2028 in NetCDF-4 format.</textarea></div>
+
+              <div style="display:flex; justify-content:flex-end; gap:8px; padding-top:12px; border-top:1px solid var(--dc-border);">
+                <button class="btn" id="b-rst" type="button">Reset</button>
+                <button class="btn btn-primary" id="b-sub" type="button">Submit for review</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Persistent Bottom Server Validation Lint Strip (from Mock 4) -->
+        <div class="lint-strip" aria-label="ReDBox v6 Server Validation Diagnostics">
+          <div class="lint-head">
+            <span>ReDBox v6 Server Enforcement Lint</span>
+            <span id="lint-summary" style="color:var(--dc-warning);">1 warning · 4 checks passed</span>
+          </div>
+          <div id="lint-row" class="lint-item">
+            <span id="lint-msg"><strong>ethics_protocol:</strong> Browser-only event route <code>/ethics::field.value.changed</code> is not authoritative in <code>enforce</code> mode. Convert to a <code>formReady</code> expression over <code>formData</code>.</span>
+            <button class="btn" id="btn-fix" type="button" style="min-height:30px; padding:3px 10px; font-size:12px;">Quick fix → formReady</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // Workspace tabs
+    const tabs = [document.getElementById('wt-1'), document.getElementById('wt-2'), document.getElementById('wt-3')];
+    const panels = [document.getElementById('wp-1'), document.getElementById('wp-2'), document.getElementById('wp-3')];
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => {
+        tabs.forEach((x, j) => { x.setAttribute('aria-selected', j === i ? 'true' : 'false'); panels[j].classList.toggle('active', j === i); });
+      });
+    });
+
+    // Source drawer toggle
+    const bSrc = document.getElementById('btn-source'), drawer = document.getElementById('source-drawer');
+    function toggleSrc(force) {
+      const open = typeof force === 'boolean' ? force : !drawer.classList.contains('open');
+      drawer.classList.toggle('open', open);
+      bSrc.setAttribute('aria-pressed', open ? 'true' : 'false');
+    }
+    bSrc.addEventListener('click', () => toggleSrc());
+    document.getElementById('close-source').addEventListener('click', () => toggleSrc(false));
+
+    // Tree selection
+    const rows = document.querySelectorAll('.node-row');
+    rows.forEach((r, idx) => {
+      const sel = () => {
+        rows.forEach(x => x.classList.remove('selected'));
+        r.classList.add('selected');
+        document.getElementById('d-path').textContent = r.dataset.path;
+        document.getElementById('d-title').textContent = r.dataset.title;
+        document.getElementById('i-cls').value = r.dataset.cls;
+        document.getElementById('i-loc').value = r.dataset.loc;
+        document.getElementById('i-grp').value = r.dataset.grp;
+      };
+      r.addEventListener('click', sel);
+      r.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel(); }
+        if (e.key === 'ArrowDown' && rows[idx+1]) { e.preventDefault(); rows[idx+1].focus(); }
+        if (e.key === 'ArrowUp' && rows[idx-1]) { e.preventDefault(); rows[idx-1].focus(); }
+      });
+    });
+
+    // Quick-fix lint action
+    document.getElementById('btn-fix').addEventListener('click', () => {
+      const lr = document.getElementById('lint-row');
+      lr.classList.add('fixed');
+      document.getElementById('lint-msg').innerHTML = '<strong>All 5 server validation checks passed:</strong> <code>ethics_protocol</code> converted to authoritative <code>formReady</code> expression.';
+      document.getElementById('btn-fix').style.display = 'none';
+      document.getElementById('lint-summary').textContent = '0 warnings · 5 checks passed';
+      document.getElementById('lint-summary').style.color = 'var(--dc-success)';
+      document.getElementById('lint-tab-badge').style.display = 'none';
+      const et = document.getElementById('ethics-tag');
+      et.textContent = 'formReady ✓'; et.className = 'tag ok';
+      document.getElementById('ethics-node').classList.remove('has-warn');
+    });
+
+    // Live validation tester
+    function testVal() {
+      const ok = document.getElementById('s-for').value.trim().length > 0;
+      document.getElementById('b-adv').classList.add('show');
+      document.getElementById('b-err').classList.toggle('show', !ok);
+      document.getElementById('s-for-wrap').classList.toggle('bad', !ok);
+    }
+    document.getElementById('run-val').addEventListener('click', testVal);
+    document.getElementById('b-sub').addEventListener('click', testVal);
+    document.getElementById('b-rst').addEventListener('click', () => {
+      document.getElementById('b-adv').classList.remove('show');
+      document.getElementById('b-err').classList.remove('show');
+      document.getElementById('s-for-wrap').classList.remove('bad');
+    });
+  </script>
+</body>
+</html>

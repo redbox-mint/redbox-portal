@@ -1,0 +1,37 @@
+<form-config-component-controls [controls]="dateControls" [values]="config" [errors]="errors"
+  (changed)="component($event.key, $event.value)" (validation)="validation.emit($event)"></form-config-component-controls>
+<p class="fc-muted">
+  {{ dateOnly ? 'Calendar date. The stored answer is independent of timezone.' : 'Date and time storage. New defaults use ' + timezone + ' (' + effectiveOffset + ').' }}
+</p>
+@if (fullConfigOverrides) {
+  <p class="fc-guidance">The date picker uses additional settings from JSON. Display format {{ effectiveFormat }}. Week numbers {{ effectiveWeeks }}.</p>
+}
+@if (defaultKey) {
+  <fieldset class="fc-choice-group" aria-describedby="fc-date-default-help">
+    <legend class="fc-setting-legend">{{ defaultKey === 'newEntryValue' ? 'New item default' : 'Default answer' }}</legend>
+    <p id="fc-date-default-help" class="fc-muted">{{ defaultKey === 'newEntryValue' ? 'Starting answer for newly added items.' : 'Starting answer for new records.' }}</p>
+    @if (answer === undefined && !enterDefault) {
+      <p class="fc-muted">No default</p>
+      <button type="button" (click)="enterDefault = true">Set a default</button>
+    } @else {
+      @let error = errors?.get('default-answer');
+      @if (answer !== undefined && !displayDate) { <p class="fc-guidance">Current default {{ answer }}. Choose a date to replace it.</p> }
+      <label for="fc-default-date">Starting date</label>
+      <input #date id="fc-default-date" type="date" [value]="displayDate" [attr.aria-invalid]="!!error || null"
+        aria-describedby="fc-date-default-error" (change)="editDate(date.value, displayTime)">
+      @if (timeEnabled) {
+        <label for="fc-default-time">Starting time</label>
+        <input #time id="fc-default-time" type="time" [value]="displayTime" [attr.aria-invalid]="!!error || null"
+          [attr.aria-describedby]="storedSubminuteTime ? 'fc-date-default-error fc-stored-time-precision' : 'fc-date-default-error'"
+          (change)="editDate(date.value, time.value, true)">
+        @if (storedSubminuteTime; as seconds) {
+          <p class="fc-muted" id="fc-stored-time-precision">The stored default also includes {{ seconds }} seconds. Changing the date keeps those seconds. Changing the time clears them.</p>
+        }
+      }
+      <p id="fc-date-default-error" class="fc-error" role="status">{{ error }}</p>
+      <button type="button" (click)="clear()">Clear default</button>
+    }
+  </fieldset>
+} @else {
+  <p class="fc-muted">Set a default in the repeatable item template. You can review existing defaults in JSON.</p>
+}

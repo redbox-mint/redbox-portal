@@ -1,17 +1,22 @@
-import type { ApiRequestDefinition } from '../types';
-import { defineApiRoute } from '../define';
-import { z } from '../zod-openapi';
-import { apiErrorResponseSchema, responseField } from '../schemas/common';
+import type { ApiRequestDefinition } from '../types.js';
+import { defineApiRoute } from '../define.js';
+import { z } from '../zod-openapi.js';
+import { apiErrorResponseSchema, responseField } from '../schemas/common.js';
 
 const role = z.object({ id: z.string(), name: z.string() });
 const summary = role.extend({ description: z.string(), descriptionKey: z.string().nullable(), isDefault: z.boolean() });
 const result = z.object({ status: z.boolean(), message: z.string().optional() });
 const id = z.string().trim().min(1).max(128);
+export const userRolesBody = z
+  .object({ userid: id, roles: z.array(z.string().min(1).max(128)).min(1).max(100) })
+  .strict();
 export const roleDescriptionBody = z
   .object({
     description: z
       .string()
       .max(500)
+      // The API explicitly excludes these ASCII control characters.
+      // oxlint-disable-next-line no-control-regex
       .regex(/^[^\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]*$/),
   })
   .strict();
@@ -42,6 +47,7 @@ function route(
         'Admin response'
       ),
       400: responseField(apiErrorResponseSchema, 'Invalid input or protected membership'),
+      401: responseField(apiErrorResponseSchema, 'Authentication required'),
       403: responseField(apiErrorResponseSchema, 'Brand Admin permission and CSRF required'),
     },
   });
@@ -59,7 +65,9 @@ export const adminUserListQuery = z.object({
   sort: z.enum(['name', 'username', 'email', 'type', 'lastLogin']).optional(),
   order: z.enum(['asc', 'desc']).optional(),
 });
-const adminUser = z.object({ id: z.string(), lastLogin: z.union([z.string(), z.null()]).optional(), type: z.string() }).passthrough();
+const adminUser = z
+  .object({ id: z.string(), lastLogin: z.union([z.string(), z.null()]).optional(), type: z.string() })
+  .passthrough();
 const userPage = z.object({
   records: z.array(adminUser),
   summary: z.object({ numFound: z.number(), page: z.number(), start: z.number() }),
@@ -125,7 +133,7 @@ export const adminUsersApiRoutes = [
         required: true,
         content: {
           'application/json': {
-            schema: z.object({ userid: id, roles: z.array(z.string().min(1).max(128)).min(1).max(100) }).strict(),
+            schema: userRolesBody,
           },
         },
       },

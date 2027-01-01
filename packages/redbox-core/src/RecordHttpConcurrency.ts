@@ -8,9 +8,9 @@ import {
   type RecordConcurrencyResolution,
   type RecordSaveResult,
 } from '@researchdatabox/sails-ng-common';
-import { formatRecordEntityTag, parseRecordEntityTag, type RecordEntityTagParseResult } from './RecordEntityTag';
-import type { RecordConcurrencyContext } from './RecordSaveResponse';
-import { INITIAL_RECORD_REVISION } from './RecordStorageConcurrency';
+import { formatRecordEntityTag, parseRecordEntityTag, type RecordEntityTagParseResult } from './RecordEntityTag.js';
+import type { RecordConcurrencyContext } from './RecordSaveResponse.js';
+import { INITIAL_RECORD_REVISION } from './RecordStorageConcurrency.js';
 
 export const RECORD_HTTP_HEADERS = Object.freeze({
   ifMatch: 'If-Match',

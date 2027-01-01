@@ -34,12 +34,6 @@ updates:
   - package-ecosystem: 'npm'
     directories:
       - '/'
-      - '/packages/raido'
-      - '/packages/redbox-dev-tools'
-      - '/packages/rva-registry'
-      - '/packages/sails-hook-redbox-storage-mongo'
-      - '/packages/sails-ng-common'
-      - '/packages/redbox-hook-dev'
       - '/angular'
       - '/angular/projects/researchdatabox/portal-ng-common'
       - '/angular/projects/researchdatabox/portal-ng-form-custom'
@@ -47,6 +41,11 @@ updates:
       interval: 'daily'
     target-branch: 'develop'
     groups:
+      # Vitest and its coverage plugin have exact-version peer requirements.
+      vitest:
+        patterns:
+          - 'vitest'
+          - '@vitest/*'
       uppy:
         applies-to: 'version-updates'
         patterns:
@@ -103,78 +102,6 @@ updates:
       - dependency-name: 'jasmine-core'
         update-types:
           - 'version-update:semver-major'
-      # Update Agenda and both backends together to keep their exact peers aligned.
-      - dependency-name: 'agenda'
-        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
-      - dependency-name: '@agendajs/mongo-backend'
-        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
-
-  # Keep AI SDK model providers with the SDK that consumes their types.
-  - package-ecosystem: 'npm'
-    directory: '/packages/redbox-core'
-    schedule:
-      interval: 'daily'
-    target-branch: 'develop'
-    groups:
-      ai-sdk:
-        applies-to: 'version-updates'
-        patterns:
-          - 'ai'
-          - '@ai-sdk/*'
-      uppy:
-        applies-to: 'version-updates'
-        patterns:
-          - '@uppy/*'
-    ignore:
-      # Update Agenda and both backends together to keep their exact peers aligned.
-      - dependency-name: 'agenda'
-        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
-      - dependency-name: '@agendajs/mongo-backend'
-        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
-    cooldown:
-      default-days: 7
-
-  # Keep AI SDK model providers with the SDK that consumes their types.
-  - package-ecosystem: 'npm'
-    directory: '/packages/redbox-core'
-    schedule:
-      interval: 'daily'
-    target-branch: 'develop'
-    groups:
-      ai-sdk:
-        applies-to: 'version-updates'
-        patterns:
-          - 'ai'
-          - '@ai-sdk/*'
-      uppy:
-        applies-to: 'version-updates'
-        patterns:
-          - '@uppy/*'
-    ignore:
-      # Update Agenda and both backends together to keep their exact peers aligned.
-      - dependency-name: 'agenda'
-        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
-      - dependency-name: '@agendajs/mongo-backend'
-        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
-    cooldown:
-      default-days: 7
-
-  # Keep this package separate so its exact-version Vitest peers are always
-  # proposed together. Pattern-based grouping in the multi-directory update
-  # has repeatedly produced separate, uninstallable pull requests.
-  - package-ecosystem: 'npm'
-    directory: '/packages/agenda-sqs-backend'
-    schedule:
-      interval: 'daily'
-    target-branch: 'develop'
-    groups:
-      agenda-sqs-backend-dev:
-        dependency-type: 'development'
-    ignore:
-      - dependency-name: 'agenda'
-        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
-    cooldown:
-      default-days: 7
 
   # Update support npm files
   - package-ecosystem: 'npm'

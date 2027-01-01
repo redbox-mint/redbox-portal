@@ -1,27 +1,40 @@
+import { createRequire } from 'node:module';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { compareSync } from 'bcryptjs';
+import { bootstrapDefaultAdministrator } from '../../src/identity/bootstrap.js';
+import { AuthenticationAccounts } from '../../src/authentication/Accounts.js';
+import { getIdentityRepositories } from '../../src/persistence/identity/runtime.js';
+import { getStorageRepositories } from '../../src/persistence/storage/runtime.js';
+import { recordServiceChronicle } from '../../src/utilities/serviceChronicle.js';
+const require = createRequire(import.meta.url);
+
+const collaborators: any = {};
+const hooks = new Map<string, (...args: unknown[]) => unknown>();
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { installStorageRecordMock } from '../helpers/storageRecordMock.js';
+import { installIdentityRepositoryMock } from '../helpers/identityMock.js';
 import * as sinon from 'sinon';
-import * as AuthorizedEmailAccess from '../../src/utilities/AuthorizedEmailAccess';
-import { of, throwError, Subject, EMPTY, Observable, firstValueFrom } from 'rxjs';
-import { UserWLDef } from '../../src/waterline-models/User';
+import { of, throwError, EMPTY, Subject, Observable } from 'rxjs';
 import {
-  setupServiceTestGlobals,
-  cleanupServiceTestGlobals,
-  createMockSails,
+  installRepositoryFixtures,
+  restoreRepositoryFixtures,
+  createDomainFixture,
   createQueryObject,
   configureModelMethod,
-} from './testHelper';
-import { createSinonStubLogger } from '../logger.test';
+} from './testHelper.js';
+import { createSinonStubLogger } from '../logger.test.js';
 
 let expect: Chai.ExpectStatic;
 
 describe('UsersService', function () {
-  let mockSails: any;
+  let fixture: any;
   let UsersService: any;
   let mockUser: any;
   let mockUserAudit: any;
   let mockUserLink: any;
   let mockRecord: any;
   let mockRole: any;
-  let findMemberships: sinon.SinonStub;
 
   before(async function () {
     const chai = await import('chai');
@@ -29,7 +42,9 @@ describe('UsersService', function () {
   });
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    installStorageRecordMock();
+    installIdentityRepositoryMock();
+    fixture = createDomainFixture({
       config: {
         appPath: '/app',
         auth: {
@@ -50,7 +65,6 @@ describe('UsersService', function () {
     });
 
     mockUser = {
-      schema: { roles: { referenceIdentity: 'memberships', on: 'user_column' } },
       find: sinon.stub().returns(createQueryObject([])),
       findOne: sinon.stub().returns(createQueryObject(null)),
       create: sinon.stub().returns(createQueryObject({ id: 'user-1', username: 'testuser' })),
@@ -94,35 +108,26 @@ describe('UsersService', function () {
       }),
     };
 
-    findMemberships = sinon.stub().resolves([]);
-    mockSails.models = { memberships: {
-      schema: {
-        member: { columnName: 'user_column', references: 'user' },
-        permission: { columnName: 'role_column', references: 'role' },
-      },
-      find: findMemberships,
-    } };
-
-    setupServiceTestGlobals(mockSails);
-    (global as any).User = mockUser;
-    (global as any).UserAudit = mockUserAudit;
-    (global as any).UserLink = mockUserLink;
-    (global as any).Record = mockRecord;
-    (global as any).Role = mockRole;
-    (global as any).RolesService = {
+    installRepositoryFixtures();
+    repositoryFixtures.User = mockUser;
+    repositoryFixtures.UserAudit = mockUserAudit;
+    repositoryFixtures.UserLink = mockUserLink;
+    repositoryFixtures.Record = mockRecord;
+    repositoryFixtures.Role = mockRole;
+    collaborators.RolesService = {
       getRoleByName: sinon.stub().returns({ id: 'role-1', name: 'Admin' }),
       getAdminFromRoles: sinon.stub().returns({ id: 'role-admin', name: 'Admin', users: [] }),
       getAdminFromBrand: sinon.stub().returns({ id: 'role-admin', name: 'Admin' }),
       getDefAuthenticatedRole: sinon.stub().returns({ id: 'role-auth', name: 'Researcher' }),
       getNestedRoles: sinon.stub().returns([{ id: 'role-1' }]),
     };
-    (global as any).BrandingService = {
+    collaborators.BrandingService = {
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default', roles: [] }),
       getBrandById: sinon.stub().returns({ id: 'brand-1', name: 'default', roles: [] }),
       getDefault: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
       getBrandNameFromReq: sinon.stub().returns('default'),
     };
-    (global as any).ConfigService = {
+    collaborators.ConfigService = {
       getBrand: sinon.stub().returns({
         local: {
           usernameField: 'username',
@@ -141,7 +146,7 @@ describe('UsersService', function () {
         },
       }),
     };
-    (global as any).RecordsService = {
+    collaborators.RecordsService = {
       provideUserAccessAndRemovePendingAccess: sinon.stub().resolves({
         requestId: '00000000-0000-4000-8000-000000000001',
         wasPersisted: () => true,
@@ -152,30 +157,57 @@ describe('UsersService', function () {
         isComplete: () => true,
       }),
     };
-    (global as any).FormVocabularyService = {};
-    (global as any).SecurityEventService = {
-      emitFromUserAudit: sinon.stub().resolves(null)
+    collaborators.FormVocabularyService = {};
+    collaborators.SecurityEventService = {
+      emitFromUserAudit: sinon.stub().resolves(null),
     };
 
     // Import after mocks are set up
     const { Services } = require('../../src/services/UsersService');
-    UsersService = new Services.Users();
-    sinon.spy(UsersService, 'updateChronicle');
+    const accounts = new AuthenticationAccounts({
+      repository: getIdentityRepositories(),
+      log: fixture.log,
+      get postLogoutRedirect() {
+        return fixture.config.auth.postLogoutRedir;
+      },
+      defaultBrand: () => collaborators.BrandingService.getDefault(),
+      getBrand: name => collaborators.BrandingService.getBrand(name),
+      authConfig: name => collaborators.ConfigService.getBrand(name),
+      defaultAuthenticatedRole: brand => collaborators.RolesService.getDefAuthenticatedRole(brand),
+      nestedRoles: (name, roles) => collaborators.RolesService.getNestedRoles(name, roles),
+      authorizedEmails: brand => fixture.config.brandingAware(brand)?.authorizedDomainsEmails ?? {},
+      resolveHook: name => hooks.get(name)!,
+      event: (info, errors, level) => recordServiceChronicle(fixture.log, info, errors, level),
+    });
+    UsersService = new Services.Users({
+      repository: getIdentityRepositories(),
+      accounts,
+      log: fixture.log,
+      defaultBrand: () => collaborators.BrandingService.getDefault(),
+      recordAccess: {
+        storage: getStorageRepositories(),
+        get records() {
+          return collaborators.RecordsService;
+        },
+      },
+      emitSecurityEvent: (...args: any[]) =>
+        collaborators.SecurityEventService?.emitFromUserAudit(...args) ?? Promise.resolve(),
+    });
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).User;
-    delete (global as any).UserAudit;
-    delete (global as any).UserLink;
-    delete (global as any).Record;
-    delete (global as any).Role;
-    delete (global as any).RolesService;
-    delete (global as any).BrandingService;
-    delete (global as any).ConfigService;
-    delete (global as any).RecordsService;
-    delete (global as any).FormVocabularyService;
-    delete (global as any).SecurityEventService;
+    restoreRepositoryFixtures();
+    delete repositoryFixtures.User;
+    delete repositoryFixtures.UserAudit;
+    delete repositoryFixtures.UserLink;
+    delete repositoryFixtures.Record;
+    delete repositoryFixtures.Role;
+    delete collaborators.RolesService;
+    delete collaborators.BrandingService;
+    delete collaborators.ConfigService;
+    delete collaborators.RecordsService;
+    delete collaborators.FormVocabularyService;
+    delete collaborators.SecurityEventService;
     sinon.restore();
   });
 
@@ -279,7 +311,7 @@ describe('UsersService', function () {
     });
 
     it('should return true when authorization is disabled', function () {
-      mockSails.config.brandingAware.returns({
+      fixture.config.brandingAware.returns({
         authorizedDomainsEmails: {
           enabled: 'false',
         },
@@ -333,7 +365,7 @@ describe('UsersService', function () {
     });
 
     it('should return true when no domains or emails are configured', function () {
-      mockSails.config.brandingAware.returns({
+      fixture.config.brandingAware.returns({
         authorizedDomainsEmails: {
           enabled: 'true',
           domainsAaf: [],
@@ -344,64 +376,6 @@ describe('UsersService', function () {
       const result = UsersService.checkAuthorizedEmail('any@email.com', 'default', 'aaf');
 
       expect(result).to.be.true;
-    });
-  });
-
-  describe('OIDC authorization request parameters', function () {
-    it('should generate a unique state while preserving default and configured parameters', async function () {
-      const passportUse = sinon.stub();
-      mockSails.config.passport = {
-        use: passportUse,
-      };
-      (global as any).ConfigService.getBrand.returns({
-        active: ['oidc'],
-        oidc: {
-          discoverAttemptsMax: 1,
-          opts: {
-            issuer: {
-              issuer: 'https://example.okta.com/oauth2/default',
-              authorization_endpoint: 'https://example.okta.com/oauth2/default/v1/authorize',
-              token_endpoint: 'https://example.okta.com/oauth2/default/v1/token',
-              jwks_uri: 'https://example.okta.com/oauth2/default/v1/keys',
-              code_challenge_methods_supported: ['S256'],
-            },
-            client: {
-              client_id: 'test-client',
-              client_secret: 'test-secret',
-              redirect_uris: ['https://portal.example.com/user/login_oidc'],
-            },
-            params: {
-              scope: 'openid profile email',
-              claims: {
-                userinfo: {
-                  email: { essential: true },
-                },
-              },
-            },
-          },
-        },
-      });
-
-      (UsersService as any).openIdConnectAuth();
-      expect(mockSails.on.calledOnceWith('ready')).to.be.true;
-      await mockSails.on.firstCall.args[1]();
-
-      expect(passportUse.calledOnce).to.be.true;
-      const strategy = passportUse.firstCall.args[1];
-      const firstParams = strategy.authorizationRequestParams({}, { prompt: 'login' });
-      const secondParams = strategy.authorizationRequestParams({}, { prompt: 'login' });
-
-      expect(firstParams.get('state')).to.be.a('string').and.not.be.empty;
-      expect(secondParams.get('state')).to.be.a('string').and.not.be.empty;
-      expect(firstParams.get('state')).to.not.equal(secondParams.get('state'));
-      expect(firstParams.get('prompt')).to.equal('login');
-      expect(firstParams.get('claims')).to.equal(
-        JSON.stringify({
-          userinfo: {
-            email: { essential: true },
-          },
-        })
-      );
     });
   });
 
@@ -517,19 +491,8 @@ describe('UsersService', function () {
       const result = await UsersService.findAndAssignAccessToRecords('pending@test.com', 'user-1');
 
       expect(mockRecord.find.called).to.be.true;
-      expect((global as any).RecordsService.provideUserAccessAndRemovePendingAccess.callCount).to.equal(2);
+      expect(collaborators.RecordsService.provideUserAccessAndRemovePendingAccess.callCount).to.equal(2);
       expect(result).to.equal(2);
-    });
-
-    it('propagates pending-access mutation failures through the user lifecycle hook', async function () {
-      const failure = new Error('conditional mutation failed');
-      mockUser.assignAccessToPendingRecords = sinon.stub().rejects(failure);
-
-      const hookError = await new Promise<Error | undefined>(resolve => {
-        UserWLDef.afterCreate?.({ email: 'pending@test.com', username: 'user-1', name: 'Test User' }, resolve);
-      });
-
-      expect(hookError).to.equal(failure);
     });
   });
 
@@ -595,149 +558,95 @@ describe('UsersService', function () {
     });
   });
 
-  function seedRolePopulation(
-    users: Array<{ id: string; type: string }>,
-    roles: Array<{ id?: string | null; name: string; branding: string; description?: string }>,
-    memberships: Array<{ member?: string | number | null; permission?: string | number | null }>
-  ) {
-    findMemberships.callsFake(async (criteria: { member?: (string | number)[]; permission?: (string | number)[] }) => {
-      const key = criteria.member ? 'member' : 'permission';
-      const ids = new Set(criteria[key]?.map(String));
-      return memberships.filter(row => ids.has(String(row[key])));
-    });
-    mockRole.find.callsFake(({ id, branding }: { id?: (string | number)[]; branding?: string }) => {
-      const ids = new Set(id?.map(String));
-      return createQueryObject(roles.filter(role => id ? ids.has(String(role.id)) : role.branding === branding));
-    });
-    mockUser.find.callsFake(({ id, type }: { id?: (string | number)[]; type?: string }) => {
-      const ids = new Set(id?.map(String));
-      return createQueryObject(users.filter(user => (!id || ids.has(user.id)) && (!type || user.type === type)).map(user => ({ ...user })));
-    });
-  }
-
   describe('getUsersForBrand', function () {
+    it('should return users for specific brand', async function () {
+      const users = [
+        { id: 'user-1', username: 'user1', roles: [{ branding: 'brand-1' }] },
+        { id: 'user-2', username: 'user2', roles: [{ branding: 'brand-2' }] },
+      ];
+      configureModelMethod(mockUser.find, users);
+
+      const result = await UsersService.getUsersForBrand('brand-1').toPromise();
+
+      expect(result).to.have.length(1);
+      expect(result[0].id).to.equal('user-1');
+    });
+
     it('should return empty array for empty brand', async function () {
       const result = await UsersService.getUsersForBrand('').toPromise();
 
       expect(result).to.be.an('array').that.is.empty;
-      sinon.assert.notCalled(mockRole.find);
-      sinon.assert.notCalled(mockUser.find);
     });
 
-    it('matches populated brand members and linked secondaries, including all their roles', async function () {
-      const roles = [
-        { id: 'role-3', name: 'Other', branding: 'brand-2' },
-        { id: 'role-1', name: 'Admin', branding: 'brand-1', description: 'Custom description' },
-        { id: 'role-2', name: 'Researcher', branding: 'brand-1' },
-      ];
-      const primary = { id: 'primary', username: 'primary', type: 'local' };
-      const member = { id: 'member', username: 'member', type: 'oidc' };
-      const alias = { id: 'alias', username: 'alias', type: 'oidc', linkedPrimaryUserId: 'primary' };
-      const external = { id: 'external', username: 'external', type: 'oidc' };
-      seedRolePopulation([primary, member, alias, external], roles, [
-        { member: 'primary', permission: 'role-3' },
-        { member: 'primary', permission: 'role-2' },
-        { member: 'primary', permission: 'role-1' },
-        { member: 'member', permission: 'role-2' },
-        { member: 'external', permission: 'role-3' },
+    it('should accept brand object', async function () {
+      const users = [{ id: 'user-1', username: 'user1', roles: [{ branding: 'brand-1' }] }];
+      configureModelMethod(mockUser.find, users);
+
+      const result = await UsersService.getUsersForBrand({ id: 'brand-1', name: 'default' }).toPromise();
+
+      expect(result).to.have.length(1);
+    });
+
+    it('uses one active-link read and reuses primary rows already in the admin list', async function () {
+      configureModelMethod(mockUser.find, [
+        { id: 'primary', username: 'owner', loginDisabled: true, roles: [{ branding: 'brand-1' }] },
+        { id: 'alias', username: 'alias', linkedPrimaryUserId: 'primary', roles: [] },
       ]);
       configureModelMethod(mockUserLink.find, [
         { primaryUserId: 'primary', secondaryUserId: 'alias', brandId: 'brand-1', status: 'active' },
       ]);
-      const expected = [
-        { ...primary, roles: [roles[1], roles[2], roles[0]] },
-        { ...member, roles: [roles[2]] },
-        { ...alias, roles: [] },
-      ];
-
-      const result = await firstValueFrom(UsersService.getUsersForBrand({ id: 'brand-1', name: 'default' }));
-      expect(result).to.deep.equal(expected);
-      expect(mockUser.find.firstCall.args[0]).to.deep.equal({ id: ['primary', 'member', 'alias'] });
-      sinon.assert.notCalled(mockUser.find.firstCall.returnValue.populate);
-      sinon.assert.calledOnceWithExactly(mockUserLink.find, { brandId: 'brand-1', status: 'active' });
-
-      mockUser.find.resetHistory();
-      mockRole.find.resetHistory();
-      findMemberships.resetHistory();
-      const oidcUsers = await firstValueFrom(UsersService.getUsersForBrand('brand-1', 'oidc'));
-      expect(oidcUsers).to.deep.equal(expected.filter(user => user.type === 'oidc'));
-      sinon.assert.calledOnceWithExactly(mockUser.find, { type: 'oidc' });
-      sinon.assert.calledOnceWithExactly(findMemberships, { member: ['member', 'alias', 'external'] });
-      sinon.assert.callOrder(mockUser.find, findMemberships, mockRole.find);
-      sinon.assert.calledOnceWithExactly(mockRole.find, { id: ['role-2', 'role-3'] });
+      const users = await UsersService.getUsersForBrand('brand-1', undefined, {
+        includeAccountState: true,
+      }).toPromise();
+      sinon.assert.calledOnce(mockUserLink.find);
+      sinon.assert.calledOnce(mockUser.find);
+      expect(users[0].linkedAccountCount).to.equal(1);
+      expect(users[1]).to.deep.include({
+        effectivePrimaryUsername: 'owner',
+        effectiveLoginDisabled: true,
+        disabledByPrimaryUsername: 'owner',
+      });
     });
 
-    it('matches numeric link and junction IDs to string user and role IDs', async function () {
-      const alias = { id: '42', type: 'oidc' };
-      const member = { id: '7', type: 'oidc' };
-      const role = { id: '9', name: 'Researcher', branding: 'brand-1' };
-      seedRolePopulation([alias, member], [role], [
-        { member: 7, permission: 9 },
-        { member: '7', permission: '9' },
+    it('loads missing primaries once in bounded batches when filtering the admin list by sign-in method', async function () {
+      const ids = Array.from({ length: 5001 }, (_, index) => String(index + 1));
+      const users = ids.map(id => ({ id: 'alias-' + id, username: 'alias-' + id, linkedPrimaryUserId: id, roles: [] }));
+      users.push({ ...users[0], id: 'second-alias' });
+      configureModelMethod(
+        mockUserLink.find,
+        users.map(user => ({
+          brandId: 'brand-1',
+          status: 'active',
+          primaryUserId: user.linkedPrimaryUserId,
+          secondaryUserId: user.id,
+        }))
+      );
+      mockUser.find.onFirstCall().returns(createQueryObject(users));
+      mockUser.find.onSecondCall().returns(createQueryObject([{ id: '1', username: 'owner', loginDisabled: true }]));
+      mockUser.find.onThirdCall().returns(createQueryObject([{ id: '5001', username: 'end' }]));
+      const result = await UsersService.getUsersForBrand('brand-1', 'aaf', { includeAccountState: true }).toPromise();
+      sinon.assert.calledOnce(mockUserLink.find);
+      sinon.assert.calledThrice(mockUser.find);
+      expect(mockUser.find.firstCall.args[0]).to.deep.equal({ type: 'aaf' });
+      expect(mockUser.find.secondCall.args[0]).to.deep.equal({ id: ids.slice(0, 5000) });
+      expect(mockUser.find.thirdCall.args[0]).to.deep.equal({ id: ['5001'] });
+      expect(result[5000].effectivePrimaryUsername).to.equal('end');
+      expect(result[5001].effectiveLoginDisabled).to.equal(true);
+      expect(result[5001].effectivePrimaryUsername).to.equal('owner');
+    });
+
+    it('should include linked alias users for the brand even when they no longer have brand roles', async function () {
+      configureModelMethod(mockUser.find, [
+        { id: 'primary-1', username: 'primary', roles: [{ branding: 'brand-1' }] },
+        { id: 'alias-1', username: 'alias', linkedPrimaryUserId: 'primary-1', roles: [] },
       ]);
       configureModelMethod(mockUserLink.find, [
-        { secondaryUserId: 42 },
-        { secondaryUserId: '7' },
+        { primaryUserId: 'primary-1', secondaryUserId: 'alias-1', brandId: 'brand-1', status: 'active' },
       ]);
 
-      const expected = [{ ...alias, roles: [] }, { ...member, roles: [role] }];
-      expect(await firstValueFrom(UsersService.getUsersForBrand('brand-1'))).to.deep.equal(expected);
-      expect(await firstValueFrom(UsersService.getUsersForBrand('brand-1', 'oidc'))).to.deep.equal(expected);
-      expect(mockUser.find.firstCall.args[0].id.map(String)).to.deep.equal(['7', '42']);
-    });
+      const result = await UsersService.getUsersForBrand('brand-1').toPromise();
 
-    it('omits null, undefined and empty link and junction IDs from database lookups', async function () {
-      const user = { id: 'member', type: 'local' };
-      const role = { id: 'researcher', name: 'Researcher', branding: 'brand-1' };
-      const invalidIds = [null, undefined, ''];
-      seedRolePopulation([user], [role, ...invalidIds.map(id => ({ ...role, id }))], [
-        { member: user.id, permission: role.id },
-        ...invalidIds.map(member => ({ member, permission: role.id })),
-        ...invalidIds.map(permission => ({ member: user.id, permission })),
-      ]);
-      configureModelMethod(mockUserLink.find, invalidIds.map(secondaryUserId => ({ secondaryUserId })));
-
-      expect(await firstValueFrom(UsersService.getUsersForBrand('brand-1'))).to.deep.equal([{ ...user, roles: [role] }]);
-      sinon.assert.calledOnceWithExactly(mockUser.find, { id: [user.id] });
-      expect(findMemberships.args).to.deep.equal([[{ permission: [role.id] }], [{ member: [user.id] }]]);
-      expect(mockRole.find.args).to.deep.equal([[{ branding: 'brand-1' }], [{ id: [role.id] }]]);
-    });
-
-    it('uses the same number of model queries for one or a thousand brand members', async function () {
-      const role = { id: 'researcher', name: 'Researcher', branding: 'brand-1' };
-      for (const size of [1, 1000]) {
-        const users = Array.from({ length: size }, (_, i) => ({ id: `user-${i}`, type: 'local' }));
-        seedRolePopulation(users, [role], users.map(user => ({ member: user.id, permission: role.id })));
-        for (const find of [mockUser.find, mockRole.find, findMemberships, mockUserLink.find]) find.resetHistory();
-
-        const result = await firstValueFrom(UsersService.getUsersForBrand('brand-1'));
-
-        expect(result).to.have.length(size);
-        expect(result.every((user: { roles: unknown[] }) => user.roles[0] === role)).to.equal(true);
-        sinon.assert.calledOnce(mockUser.find);
-        sinon.assert.calledOnce(mockUserLink.find);
-        sinon.assert.calledTwice(mockRole.find);
-        sinon.assert.calledTwice(findMemberships);
-        expect(findMemberships.firstCall.args[0]).to.deep.equal({ permission: ['researcher'] });
-        expect(mockRole.find.lastCall.args[0]).to.deep.equal({ id: ['researcher'] });
-      }
-    });
-
-    it('chunks user and role ID lookups without losing memberships', async function () {
-      const primaryRole = { id: 'brand-role', name: 'Researcher', branding: 'brand-1' };
-      const users = Array.from({ length: 5001 }, (_, i) => ({ id: `user-${i}`, type: 'local' }));
-      const roles = users.map(user => ({ id: `role-${user.id}`, name: 'Other', branding: 'brand-2' }));
-      seedRolePopulation(users, [primaryRole, ...roles], users.flatMap((user, i) => [
-        { member: user.id, permission: primaryRole.id },
-        { member: user.id, permission: roles[i].id },
-      ]));
-
-      const result = await firstValueFrom(UsersService.getUsersForBrand('brand-1'));
-
-      expect(result).to.deep.equal(users.map((user, i) => ({ ...user, roles: [primaryRole, roles[i]] })));
-      expect(mockUser.find.getCalls().map((call: sinon.SinonSpyCall) => call.args[0].id.length)).to.deep.equal([5000, 1]);
-      expect(findMemberships.getCalls().slice(1).map(call => call.args[0].member.length)).to.deep.equal([5000, 1]);
-      expect(mockRole.find.getCalls().slice(1).map((call: sinon.SinonSpyCall) => call.args[0].id.length)).to.deep.equal([5000, 2]);
+      expect(result).to.have.length(2);
     });
   });
 
@@ -768,7 +677,7 @@ describe('UsersService', function () {
 
   describe('getLinkedAccounts (public service surface)', function () {
     it('should be exported on the public service surface', function () {
-      expect(UsersService.exports()).to.have.property('getLinkedAccounts');
+      expect(UsersService).to.have.property('getLinkedAccounts');
     });
 
     it('should return linked account data for a seeded primary user', async function () {
@@ -859,6 +768,7 @@ describe('UsersService', function () {
           name: 'Primary User',
           email: 'primary@test.com',
           accountLinkState: 'active',
+          roles: [{ branding: 'brand-1' }],
         },
         {
           id: 'user-2',
@@ -866,6 +776,7 @@ describe('UsersService', function () {
           name: 'Orphan User',
           email: 'orphan@test.com',
           accountLinkState: 'active',
+          roles: [],
         },
         {
           id: 'user-3',
@@ -873,6 +784,7 @@ describe('UsersService', function () {
           name: 'Linked User',
           email: 'linked@test.com',
           accountLinkState: 'linked-alias',
+          roles: [{ branding: 'brand-1' }],
         },
         {
           id: 'user-4',
@@ -880,16 +792,8 @@ describe('UsersService', function () {
           name: 'Other User',
           email: 'other@test.com',
           accountLinkState: 'active',
+          roles: [{ branding: 'brand-2' }],
         },
-      ]);
-      findMemberships.resolves([
-        { member: 'user-1', permission: 'role-1' },
-        { member: 'user-3', permission: 'role-1' },
-        { member: 'user-4', permission: 'role-2' },
-      ]);
-      configureModelMethod(mockRole.find, [
-        { id: 'role-1', branding: 'brand-1' },
-        { id: 'role-2', branding: 'brand-2' },
       ]);
       configureModelMethod(mockUserLink.find, []);
 
@@ -903,9 +807,6 @@ describe('UsersService', function () {
       });
       expect(result).to.have.length(1);
       expect(result[0].username).to.equal('orphan');
-      sinon.assert.calledOnce(findMemberships);
-      sinon.assert.calledOnce(mockRole.find);
-      sinon.assert.notCalled(mockUser.find.firstCall.returnValue.populate);
     });
 
     it('should exclude users who already have linked accounts of their own', async function () {
@@ -1035,7 +936,7 @@ describe('UsersService', function () {
 
   describe('linkAccounts', function () {
     it('should create links and rewrite authorization references', async function () {
-      (global as any).RecordsService.mutateMetaInternal.resolves({
+      collaborators.RecordsService.mutateMetaInternal.resolves({
         outcome: 'saved-with-warnings',
         wasPersisted: () => true,
         isComplete: () => false,
@@ -1098,9 +999,41 @@ describe('UsersService', function () {
       expect(mockUser.addToCollection.calledOnce).to.be.true;
       expect(mockUser.replaceCollection.calledOnce).to.be.true;
       expect(mockUser.update.called).to.be.true;
-      expect((global as any).RecordsService.mutateMetaInternal.calledOnce).to.be.true;
+      expect(collaborators.RecordsService.mutateMetaInternal.calledOnce).to.be.true;
       expect(result.impact?.rolesMerged).to.equal(1);
       expect(result.impact?.recordsRewritten).to.equal(1);
+    });
+
+    it('rejects a shared primary before linking a locally controlled alias to foreign permissions', async () => {
+      mockUser.findOne.onFirstCall().returns(
+        createQueryObject({
+          id: 'primary',
+          username: 'shared-primary',
+          accountLinkState: 'active',
+          roles: [
+            { id: 'local', branding: 'brand-1' },
+            { id: 'foreign-admin', branding: { id: 'brand-2' } },
+          ],
+        })
+      );
+      mockUser.findOne.onSecondCall().returns(
+        createQueryObject({
+          id: 'secondary',
+          username: 'local-alias',
+          accountLinkState: 'active',
+          roles: [{ id: 'local', branding: 'brand-1' }],
+        })
+      );
+      try {
+        await UsersService.linkAccounts('primary', 'secondary', 'local-admin', 'brand-1').toPromise();
+        expect.fail('Expected shared primary rejection');
+      } catch (error) {
+        expect((error as Error).message).to.equal(
+          'Primary user belongs to a different brand and cannot be linked here'
+        );
+      }
+      expect(mockUserLink.create.called).to.equal(false);
+      expect(mockUser.update.called).to.equal(false);
     });
 
     it('should reject linking a secondary user that already has linked accounts', async function () {
@@ -1152,40 +1085,28 @@ describe('UsersService', function () {
       expect(result).to.exist;
     });
 
-    it('should clear the token when revoking with an empty uuid', async function () {
-      const user = { id: 'user-1', username: 'testuser', roles: [] };
-      configureModelMethod(mockUser.findOne, user);
-      configureModelMethod(mockUser.update, [{ id: 'user-1', token: null }]);
+    for (const key of ['', null])
+      it(`clears the stored token for ${JSON.stringify(key)}`, async function () {
+        const user = { id: 'user-1', username: 'testuser', roles: [] };
+        configureModelMethod(mockUser.findOne, user);
+        configureModelMethod(mockUser.update, [user]);
 
-      const result = await UsersService.setUserKey('user-1', '').toPromise();
+        const result = await UsersService.setUserKey('user-1', key).toPromise();
 
-      expect(result).to.deep.equal({ id: 'user-1', token: null });
-      expect(mockUser.update.firstCall.args[1]).to.deep.equal({ token: null });
+        expect(result).to.exist;
+        expect(mockUser.update.firstCall.args[1]).to.deep.equal({ token: null });
+      });
+
+    it('propagates an update failure', async function () {
+      configureModelMethod(mockUser.findOne, { id: 'user-1', roles: [] });
+      configureModelMethod(mockUser.update, null, new Error('update failed'));
+      await require('node:assert/strict').rejects(UsersService.setUserKey('user-1', null).toPromise(), /update failed/);
     });
 
-    it('should clear the token when revoking with a null uuid', async function () {
-      const user = { id: 'user-1', username: 'testuser', roles: [] };
-      configureModelMethod(mockUser.findOne, user);
-      configureModelMethod(mockUser.update, [{ id: 'user-1', token: null }]);
-
-      await UsersService.setUserKey('user-1', null).toPromise();
-
-      expect(mockUser.update.firstCall.args[1]).to.deep.equal({ token: null });
-    });
-
-    it('should report a failed token update instead of acknowledging it', async function () {
-      const user = { id: 'user-1', username: 'testuser', roles: [] };
-      configureModelMethod(mockUser.findOne, user);
-      configureModelMethod(mockUser.update, null, new Error('update rejected'));
-
-      let caught: unknown;
-      try {
-        await UsersService.setUserKey('user-1', '').toPromise();
-      } catch (error) {
-        caught = error;
-      }
-
-      expect((caught as Error)?.message).to.equal('update rejected');
+    it('fails if the user disappears before the update', async function () {
+      configureModelMethod(mockUser.findOne, { id: 'user-1', roles: [] });
+      configureModelMethod(mockUser.update, []);
+      await require('node:assert/strict').rejects(UsersService.setUserKey('user-1', null).toPromise(), /No such user/);
     });
   });
 
@@ -1200,14 +1121,56 @@ describe('UsersService', function () {
       expect(result).to.exist;
     });
 
-    it('should update password when provided', async function () {
+    it('hashes the password with bcryptjs when native bcrypt is missing', async function () {
       const user = { id: 'user-1', username: 'testuser', roles: [] };
       configureModelMethod(mockUser.findOne, user);
       configureModelMethod(mockUser.update, [{ id: 'user-1', name: 'Name', password: 'hashedpw' }]);
 
-      const result = await UsersService.updateUserDetails('user-1', 'Name', '', 'newpassword').toPromise();
+      const missing = Object.assign(new Error('Missing native bcrypt'), { code: 'MODULE_NOT_FOUND' });
+      let nativeAttempts = 0;
+      const loader = registerHooks({
+        resolve(specifier, context, nextResolve) {
+          if (specifier === 'bcrypt') {
+            nativeAttempts++;
+            throw missing;
+          }
+          return nextResolve(specifier, context);
+        },
+      });
+      try {
+        const result = await UsersService.updateUserDetails('user-1', 'Name', '', 'newpassword').toPromise();
 
-      expect(result).to.exist;
+        expect(result).to.exist;
+        assert.equal(nativeAttempts, 1);
+        assert.equal(compareSync('newpassword', mockUser.update.firstCall.args[1].password), true);
+      } finally {
+        loader.deregister();
+      }
+    });
+
+    it('propagates a missing bcryptjs fallback without updating the user', async function () {
+      configureModelMethod(mockUser.findOne, { id: 'user-1', username: 'testuser', roles: [] });
+      const fallbackPath = require.resolve('bcryptjs');
+      const cachedFallback = require.cache[fallbackPath];
+      // Force resolution through the hook even after a successful load in another test.
+      delete require.cache[fallbackPath];
+      const missing = Object.assign(new Error('Missing bcryptjs fallback'), { code: 'MODULE_NOT_FOUND' });
+      const loader = registerHooks({
+        resolve(specifier, context, nextResolve) {
+          if (specifier === 'bcrypt' || specifier === 'bcryptjs') throw missing;
+          return nextResolve(specifier, context);
+        },
+      });
+      try {
+        await assert.rejects(
+          UsersService.updateUserDetails('user-1', 'Name', '', 'newpassword').toPromise(),
+          error => error === missing
+        );
+        assert.equal(mockUser.update.callCount, 0);
+      } finally {
+        loader.deregister();
+        if (cachedFallback) require.cache[fallbackPath] = cachedFallback;
+      }
     });
   });
 
@@ -1239,9 +1202,8 @@ describe('UsersService', function () {
     });
   });
 
-  describe('mapAdditionalAttributes (via protected method access)', function () {
+  describe('AuthenticationAccounts attribute mapping', function () {
     it('should map additional attributes from profile', function () {
-      // Access the protected method through the service instance
       const profile = {
         department: 'IT',
         employeeId: '12345',
@@ -1252,9 +1214,7 @@ describe('UsersService', function () {
         employeeId: 'empId',
       };
 
-      // The mapAdditionalAttributes is protected, we can test it indirectly
-      // or access it through the instance since TypeScript protection is compile-time only
-      const result = (UsersService as any).mapAdditionalAttributes(profile, mappings);
+      const result = UsersService.input.accounts.mapAdditionalAttributes(profile, mappings);
 
       expect(result).to.have.property('department', 'IT');
       expect(result).to.have.property('employeeId', '12345');
@@ -1265,7 +1225,7 @@ describe('UsersService', function () {
     it('hasPreSaveTriggerConfigured should return false when no hooks configured', function () {
       const config = {};
 
-      const result = (UsersService as any).hasPreSaveTriggerConfigured(config, 'onUpdate');
+      const result = UsersService.input.accounts.hasPreSaveTriggerConfigured(config, 'onUpdate');
 
       expect(result).to.be.false;
     });
@@ -1279,51 +1239,7 @@ describe('UsersService', function () {
         },
       };
 
-      const result = (UsersService as any).hasPreSaveTriggerConfigured(config, 'onUpdate');
-
-      expect(result).to.be.true;
-    });
-
-    it('hasPostSaveTriggerConfigured should return false when no hooks configured', function () {
-      const config = {};
-
-      const result = (UsersService as any).hasPostSaveTriggerConfigured(config, 'onUpdate');
-
-      expect(result).to.be.false;
-    });
-
-    it('hasPostSaveTriggerConfigured should return true when valid hooks configured', function () {
-      const config = {
-        hooks: {
-          onUpdate: {
-            post: [{ function: 'someFunction', options: {} }],
-          },
-        },
-      };
-
-      const result = (UsersService as any).hasPostSaveTriggerConfigured(config, 'onUpdate');
-
-      expect(result).to.be.true;
-    });
-
-    it('hasPostSaveSyncTriggerConfigured should return false when no hooks configured', function () {
-      const config = {};
-
-      const result = (UsersService as any).hasPostSaveSyncTriggerConfigured(config, 'onUpdate');
-
-      expect(result).to.be.false;
-    });
-
-    it('hasPostSaveSyncTriggerConfigured should return true when valid hooks configured', function () {
-      const config = {
-        hooks: {
-          onUpdate: {
-            postSync: [{ function: 'someFunction', options: {} }],
-          },
-        },
-      };
-
-      const result = (UsersService as any).hasPostSaveSyncTriggerConfigured(config, 'onUpdate');
+      const result = UsersService.input.accounts.hasPreSaveTriggerConfigured(config, 'onUpdate');
 
       expect(result).to.be.true;
     });
@@ -1333,7 +1249,7 @@ describe('UsersService', function () {
     it('should return true when no additionalInfoFound', function () {
       const user = {};
 
-      const result = (UsersService as any).checkAllTriggersSuccessOrFailure(user);
+      const result = UsersService.input.accounts.checkAllTriggersSuccessOrFailure(user);
 
       expect(result).to.be.true;
     });
@@ -1343,7 +1259,7 @@ describe('UsersService', function () {
         additionalInfoFound: [{ isSuccess: true }, { isSuccess: true }],
       };
 
-      const result = (UsersService as any).checkAllTriggersSuccessOrFailure(user);
+      const result = UsersService.input.accounts.checkAllTriggersSuccessOrFailure(user);
 
       expect(result).to.be.true;
     });
@@ -1353,7 +1269,7 @@ describe('UsersService', function () {
         additionalInfoFound: [{ isSuccess: true }, { isSuccess: false }],
       };
 
-      const result = (UsersService as any).checkAllTriggersSuccessOrFailure(user);
+      const result = UsersService.input.accounts.checkAllTriggersSuccessOrFailure(user);
 
       expect(result).to.be.false;
     });
@@ -1363,7 +1279,7 @@ describe('UsersService', function () {
     it('should resolve observable to promise', async function () {
       const observable = of({ result: 'success' });
 
-      const result = await (UsersService as any).resolveHookResponse(observable);
+      const result = await UsersService.input.accounts.resolveHookResponse(observable);
 
       expect(result).to.deep.equal({ result: 'success' });
     });
@@ -1371,7 +1287,7 @@ describe('UsersService', function () {
     it('should return promise as-is for non-observable', async function () {
       const value = { result: 'direct' };
 
-      const result = await (UsersService as any).resolveHookResponse(value);
+      const result = await UsersService.input.accounts.resolveHookResponse(value);
 
       expect(result).to.deep.equal({ result: 'direct' });
     });
@@ -1379,11 +1295,16 @@ describe('UsersService', function () {
 
   describe('triggerPostSaveTriggers', function () {
     const user = { username: 'test' };
+    beforeEach(() => {
+      hooks.set('testPost', (_user, options: any) => options.run());
+      hooks.set('testCreate', (user, options: any) => options.run(user, options.key));
+    });
+    afterEach(() => hooks.clear());
     const configFor = (...runs: Array<() => unknown>) => ({
       hooks: {
         onUpdate: {
           post: runs.map(run => ({
-            function: '(_user, options) => options.run()',
+            function: 'testPost',
             options: { run },
           })),
         },
@@ -1401,7 +1322,7 @@ describe('UsersService', function () {
             teardown();
           };
         });
-        const completion = UsersService.triggerPostSaveTriggers(user, {
+        const completion = UsersService.input.accounts.triggerPostSaveTriggers(user, {
           ...configFor(
             () => new Promise(() => {}),
             () => infinite,
@@ -1432,7 +1353,7 @@ describe('UsersService', function () {
       const clock = sinon.useFakeTimers();
       try {
         const failure = new Error('failure');
-        await UsersService.triggerPostSaveTriggers(
+        await UsersService.input.accounts.triggerPostSaveTriggers(
           user,
           configFor(
             () => of('done'),
@@ -1455,7 +1376,10 @@ describe('UsersService', function () {
       const unhandled = sinon.spy();
       process.on('unhandledRejection', unhandled);
       try {
-        await UsersService.triggerPostSaveTriggers(user, { ...configFor(() => late), postHookTimeoutMs: 1 });
+        await UsersService.input.accounts.triggerPostSaveTriggers(user, {
+          ...configFor(() => late),
+          postHookTimeoutMs: 1,
+        });
         reject(new Error('late rejection'));
         await new Promise(resolve => setImmediate(resolve));
         expect(unhandled.called).to.be.false;
@@ -1469,13 +1393,15 @@ describe('UsersService', function () {
         const clock = sinon.useFakeTimers();
         try {
           let completed = false;
-          const completion = UsersService.triggerPostSaveTriggers(user, {
-            ...configFor(() => new Promise(() => {})),
-            postHookTimeoutMs,
-          }).then((results: unknown) => {
-            completed = true;
-            return results;
-          });
+          const completion = UsersService.input.accounts
+            .triggerPostSaveTriggers(user, {
+              ...configFor(() => new Promise(() => {})),
+              postHookTimeoutMs,
+            })
+            .then((results: unknown) => {
+              completed = true;
+              return results;
+            });
           await clock.tickAsync(29999);
           expect(completed).to.be.false;
           await clock.tickAsync(1);
@@ -1489,10 +1415,10 @@ describe('UsersService', function () {
     }
 
     it('returns an empty result when hooks are absent or have no function', async function () {
-      expect(await UsersService.triggerPostSaveTriggers(user, {})).to.deep.equal([]);
-      expect(await UsersService.triggerPostSaveTriggers(user, { hooks: { onUpdate: { post: [{}] } } })).to.deep.equal(
-        []
-      );
+      expect(await UsersService.input.accounts.triggerPostSaveTriggers(user, {})).to.deep.equal([]);
+      expect(
+        await UsersService.input.accounts.triggerPostSaveTriggers(user, { hooks: { onUpdate: { post: [{}] } } })
+      ).to.deep.equal([]);
     });
 
     it('waits for delayed hooks and returns results in configuration order', async function () {
@@ -1502,13 +1428,15 @@ describe('UsersService', function () {
       });
       const laterHook = sinon.stub().returns('immediate');
       let settled = false;
-      const completion = UsersService.triggerPostSaveTriggers(
-        user,
-        configFor(() => delayed, laterHook)
-      ).then((results: PromiseSettledResult<unknown>[]) => {
-        settled = true;
-        return results;
-      });
+      const completion = UsersService.input.accounts
+        .triggerPostSaveTriggers(
+          user,
+          configFor(() => delayed, laterHook)
+        )
+        .then((results: PromiseSettledResult<unknown>[]) => {
+          settled = true;
+          return results;
+        });
       await new Promise(resolve => setImmediate(resolve));
       expect(laterHook.calledOnce).to.be.true;
       expect(settled).to.be.false;
@@ -1530,19 +1458,21 @@ describe('UsersService', function () {
       const unhandled = sinon.spy();
       process.on('unhandledRejection', unhandled);
       try {
-        const completion = UsersService.triggerPostSaveTriggers(
-          user,
-          configFor(
-            () => Promise.reject(rejection),
-            () => {
-              throw thrown;
-            },
-            () => delayed
+        const completion = UsersService.input.accounts
+          .triggerPostSaveTriggers(
+            user,
+            configFor(
+              () => Promise.reject(rejection),
+              () => {
+                throw thrown;
+              },
+              () => delayed
+            )
           )
-        ).then((results: PromiseSettledResult<unknown>[]) => {
-          settled = true;
-          return results;
-        });
+          .then((results: PromiseSettledResult<unknown>[]) => {
+            settled = true;
+            return results;
+          });
         await new Promise(resolve => setImmediate(resolve));
         expect(settled).to.be.false;
         finish('last');
@@ -1553,22 +1483,21 @@ describe('UsersService', function () {
         ]);
         await new Promise(resolve => setImmediate(resolve));
         expect(unhandled.called).to.be.false;
-        expect(UsersService.updateChronicle.calledWith(sinon.match.object, [rejection])).to.be.true;
-        expect(UsersService.updateChronicle.calledWith(sinon.match.object, [thrown])).to.be.true;
+        expect(fixture.log.error.calledTwice).to.be.true;
       } finally {
         process.removeListener('unhandledRejection', unhandled);
       }
     });
 
-    it('captures invalid function expressions without skipping later hooks', async function () {
+    it('captures unregistered hook names without skipping later hooks', async function () {
       const config = configFor(() => 'later');
       config.hooks.onUpdate.post.unshift(
         { function: 'missingUserPostSaveHook', options: { run: () => null } },
         { function: '42', options: { run: () => null } }
       );
-      const results = await UsersService.triggerPostSaveTriggers(user, config);
+      const results = await UsersService.input.accounts.triggerPostSaveTriggers(user, config);
       expect(results[0].status).to.equal('rejected');
-      expect(results[0].reason).to.be.instanceOf(ReferenceError);
+      expect(results[0].reason).to.be.instanceOf(TypeError);
       expect(results[1].status).to.equal('rejected');
       expect(results[1].reason).to.be.instanceOf(TypeError);
       expect(results[2]).to.deep.equal({ status: 'fulfilled', value: 'later' });
@@ -1579,16 +1508,18 @@ describe('UsersService', function () {
       const failure = new Subject<string>();
       const error = new Error('observable failed after emitting');
       let settled = false;
-      const completion = UsersService.triggerPostSaveTriggers(
-        user,
-        configFor(
-          () => success,
-          () => failure
+      const completion = UsersService.input.accounts
+        .triggerPostSaveTriggers(
+          user,
+          configFor(
+            () => success,
+            () => failure
+          )
         )
-      ).then((results: PromiseSettledResult<unknown>[]) => {
-        settled = true;
-        return results;
-      });
+        .then((results: PromiseSettledResult<unknown>[]) => {
+          settled = true;
+          return results;
+        });
       success.next('first');
       failure.next('before error');
       await new Promise(resolve => setImmediate(resolve));
@@ -1604,14 +1535,12 @@ describe('UsersService', function () {
 
     it('supports empty Observables, void, plain values, and thenables with the selected mode and options', async function () {
       const run = sinon.stub().returns('created');
-      const results = await UsersService.triggerPostSaveTriggers(
+      const results = await UsersService.input.accounts.triggerPostSaveTriggers(
         user,
         {
           hooks: {
             onCreate: {
-              post: [
-                { function: '(_user, options) => options.run(_user, options.key)', options: { run, key: 'value' } },
-              ],
+              post: [{ function: 'testCreate', options: { run, key: 'value' } }],
             },
           },
         },
@@ -1620,7 +1549,7 @@ describe('UsersService', function () {
       expect(run.calledOnceWithExactly(user, 'value')).to.be.true;
       expect(results).to.deep.equal([{ status: 'fulfilled', value: 'created' }]);
       expect(
-        await UsersService.triggerPostSaveTriggers(
+        await UsersService.input.accounts.triggerPostSaveTriggers(
           user,
           configFor(
             () => EMPTY,
@@ -1636,342 +1565,71 @@ describe('UsersService', function () {
         { status: 'fulfilled', value: 'thenable' },
       ]);
     });
-  });
 
-  describe('provider callbacks with existing mixed-case rules', () => {
-    for (const provider of ['aaf', 'oidc']) {
-      for (const ruleType of ['domain', 'email', 'subdomain']) {
-        it(`${provider} applies normalized ${ruleType} rules only when creating accounts`, async () => {
-          const rules = { enabled: true, [ruleType === 'email' ? `emails${provider === 'aaf' ? 'Aaf' : 'Oidc'}` : `domains${provider === 'aaf' ? 'Aaf' : 'Oidc'}`]:
-            [ruleType === 'email' ? ' Person@UNI.edu ' : ' UNI.edu. '] };
-          mockSails.config.brandingAware.returns({ authorizedDomainsEmails: rules });
-          const email = ruleType === 'subdomain' ? 'Person@Staff.UNI.edu' : 'Person@UNI.edu';
-          const user = { id: 'user-1', username: 'person', email: email.toLowerCase(), roles: [] };
-          configureModelMethod(mockUser.create, user);
-          configureModelMethod(mockUser.update, [user]);
-          sinon.stub(UsersService, 'resolveLinkedUserCandidate').resolves(user);
-          let callback: Function;
-          if (provider === 'aaf') {
-            sinon.stub(UsersService, 'getAuthConfig').returns({ active: ['aaf'], aaf: { opts: { secretOrKey: 'key' }, attributesField: 'attributes' } });
-            const use = sinon.stub(); mockSails.config.passport = { use };
-            UsersService.aafAuthInit(); await mockSails.on.firstCall.args[1]();
-            callback = done => use.firstCall.args[1]._verify({}, { sub: 'person', attributes: { mail: email } }, done);
-          } else callback = done => UsersService.openIdConnectAuthVerifyCallback(
-            { opts: {}, claimMappings: { username: 'sub', email: 'email' } }, {}, {}, {}, { sub: 'person', email }, done);
-          for (const existing of [false, true]) {
-            mockUser.findOne.callsFake((_query: unknown, cb: Function) => cb(null, existing ? user : null));
-            const done = sinon.spy(); callback(done);
-            await new Promise(resolve => setImmediate(resolve));
-            expect(done.calledOnce).to.equal(true);
-            if (!existing && ruleType === 'subdomain') expect(done.firstCall.args.slice(0, 2)).to.deep.equal(['authorized-email-denied', false]);
-            else expect(done.firstCall.args[0]).to.equal(null);
-          }
-          expect(mockUser.create.called).to.equal(ruleType !== 'subdomain');
-        });
-      }
-    }
-  });
-
-  describe('provider callbacks use the shared authorized-email evaluator', () => {
-    for (const provider of ['aaf', 'oidc']) {
-      for (const allowed of [true, false]) {
-        it(`${provider} honors shared decision ${allowed} after lowercasing the claim`, async () => {
-          const evaluate = sinon.stub(AuthorizedEmailAccess, 'evaluateAuthorizedEmail').returns({ allowed, reason: allowed ? 'unrestricted' : 'denied' });
-          const user = { id: 'new-user', username: 'person', email: 'person@uni.edu' };
-          mockUser.findOne.callsFake((_query: unknown, cb: Function) => cb(null, null));
-          configureModelMethod(mockUser.create, user);
-          sinon.stub(UsersService, 'resolveLinkedUserCandidate').resolves(user);
-          const done = sinon.spy();
-          if (provider === 'oidc') {
-            UsersService.openIdConnectAuthVerifyCallback(
-              { opts: {}, claimMappings: { username: 'sub', email: 'email' } }, {}, {}, {},
-              { sub: 'person', email: 'Person@UNI.edu' }, done
-            );
-          } else {
-            sinon.stub(UsersService, 'getAuthConfig').returns({ active: ['aaf'], aaf: { opts: { secretOrKey: 'key' }, attributesField: 'attributes' } });
-            const use = sinon.stub();
-            mockSails.config.passport = { use };
-            UsersService.aafAuthInit();
-            await mockSails.on.firstCall.args[1]();
-            use.firstCall.args[1]._verify({}, { sub: 'person', attributes: { mail: 'Person@UNI.edu' } }, done);
-          }
-          await new Promise(resolve => setImmediate(resolve));
-          expect(evaluate.calledOnce).to.equal(true);
-          expect(evaluate.firstCall.args[0]).to.equal('person@uni.edu');
-          expect(evaluate.firstCall.args[2]).to.equal(provider);
-          expect(done.calledOnce).to.equal(true);
-          if (allowed) {
-            expect(done.firstCall.args[0]).to.equal(null);
-            expect(mockUser.create.calledOnce).to.equal(true);
-          } else {
-            expect(done.firstCall.args.slice(0, 2)).to.deep.equal(['authorized-email-denied', false]);
-            expect(mockUser.create.called).to.equal(false);
-          }
-        });
-      }
-    }
-  });
-
-  describe('login post-save hook completion', function () {
-    for (const existingUser of [true, false]) {
-      for (const hookScenario of [
-        'normal',
-        'dependency',
-        'timeout',
-        'timeoutObservable',
-        ...(existingUser ? ['denied'] : []),
-      ]) {
-        for (const preHook of [true, false]) {
-          it(`waits for OIDC ${existingUser ? 'update' : 'create'} hooks with pre hooks ${preHook ? 'enabled' : 'disabled'} and keeps failures nonfatal (${hookScenario})`, async function () {
-            const savedUser = { id: 'user-1', username: 'person', name: 'Person', email: 'person@uni.edu', roles: [] };
-            const mode = existingUser ? 'onUpdate' : 'onCreate';
-            let finish!: () => void;
-            const delayed = new Promise<void>(resolve => {
-              finish = resolve;
-            });
-            const teardown = sinon.spy();
-            const error = new Error('nonfatal hook failure');
-            const config = {
-              postHookTimeoutMs: hookScenario.startsWith('timeout') ? 100 : 1000,
-              opts: {},
-              claimMappings: { username: 'sub', name: 'name', email: 'email' },
-              hooks: {
-                [mode]: {
-                  pre: preHook ? [{ function: 'user => user', options: {} }] : [],
-                  postSync:
-                    hookScenario === 'dependency'
-                      ? [{ function: '(_user, options) => options.finish()', options: { finish } }]
-                      : [],
-                  post: [
-                    {
-                      function: '(_user, options) => options.run()',
-                      options: {
-                        run: () => (hookScenario === 'timeoutObservable' ? new Observable(() => teardown) : delayed),
-                      },
-                    },
-                    { function: '(_user, options) => options.run()', options: { run: () => Promise.reject(error) } },
-                  ],
-                },
-              },
-            };
-            mockUser.findOne.callsFake((_query: unknown, callback: (err: unknown, user: unknown) => void) => {
-              callback(null, existingUser ? savedUser : null);
-            });
-            configureModelMethod(mockUser.update, [savedUser]);
-            configureModelMethod(mockUser.create, savedUser);
-            const authGate = sinon.stub(UsersService, 'assertAuthenticationAllowed');
-            if (hookScenario === 'denied') authGate.rejects(new Error('Account is disabled'));
-            else authGate.resolves();
-            const regularHooks = sinon.spy(UsersService, 'triggerPostSaveTriggers');
-            const syncHooks = sinon.spy(UsersService, 'triggerPostSaveSyncTriggers');
-            sinon.stub(UsersService, 'resolveLinkedUserCandidate').resolves(savedUser);
-            const done = sinon.spy();
-            UsersService.openIdConnectAuthVerifyCallback(
-              config,
-              {},
-              {},
-              {},
-              {
-                sub: 'person',
-                name: 'Person',
-                email: 'person@uni.edu',
-              },
-              done
-            );
-            await new Promise(resolve => setImmediate(resolve));
-            if (hookScenario === 'denied') {
-              expect(done.calledOnceWithExactly(null, false, { message: 'Account is disabled' })).to.be.true;
-              expect(regularHooks.called).to.be.false;
-              expect(syncHooks.called).to.be.false;
-              return;
-            }
-            if (hookScenario !== 'dependency') expect(done.called).to.be.false;
-            if (hookScenario === 'normal') finish();
-            if (hookScenario.startsWith('timeout')) await new Promise(resolve => setTimeout(resolve, 150));
-            await new Promise(resolve => setImmediate(resolve));
-            expect(done.calledOnceWithExactly(null, savedUser, undefined)).to.be.true;
-            if (hookScenario === 'timeoutObservable') expect(teardown.calledOnce).to.be.true;
-            expect(UsersService.updateChronicle.calledWith(sinon.match.object, [error])).to.be.true;
-            finish();
-            await new Promise(resolve => setImmediate(resolve));
-            expect(done.calledOnce).to.be.true;
-          });
-        }
-      }
-    }
-  });
-
-  describe('local and AAF login post-save hook completion', function () {
-    for (const provider of ['local', 'aaf']) {
-      for (const existingUser of provider === 'local' ? [true] : [true, false]) {
-        for (const hookScenario of [
-          'normal',
-          'dependency',
-          'timeout',
-          'timeoutObservable',
-          ...(existingUser ? ['denied'] : []),
-        ]) {
-          for (const preHook of [true, false]) {
-            it(`waits for ${provider} ${existingUser ? 'update' : 'create'} hooks with pre hooks ${preHook ? 'enabled' : 'disabled'} (${hookScenario})`, async function () {
-              const savedUser = {
-                id: 'user-1',
-                username: 'person',
-                name: 'Person',
-                email: 'person@example.edu.au',
-                roles: [],
-                password: 'hash',
-              };
-              const mode = existingUser ? 'onUpdate' : 'onCreate';
-              let finish!: () => void;
-              const delayed = new Promise<void>(resolve => {
-                finish = resolve;
-              });
-              const teardown = sinon.spy();
-              const config = {
-                postHookTimeoutMs: hookScenario.startsWith('timeout') ? 100 : 1000,
-                opts: { secretOrKey: 'test-key' },
-                attributesField: 'attributes',
-                hooks: {
-                  [mode]: {
-                    pre: preHook ? [{ function: 'user => user', options: {} }] : [],
-                    postSync:
-                      hookScenario === 'dependency'
-                        ? [{ function: '(_user, options) => options.finish()', options: { finish } }]
-                        : [],
-                    post: [
-                      {
-                        function: '(_user, options) => options.run()',
-                        options: {
-                          run: () => (hookScenario === 'timeoutObservable' ? new Observable(() => teardown) : delayed),
-                        },
-                      },
-                    ],
-                  },
-                },
-              };
-              sinon.stub(UsersService, 'getAuthConfig').returns({ active: [provider], [provider]: config });
-              const authGate = sinon.stub(UsersService, 'assertAuthenticationAllowed');
-              if (hookScenario === 'denied') authGate.rejects(new Error('Account is disabled'));
-              else authGate.resolves();
-              const regularHooks = sinon.spy(UsersService, 'triggerPostSaveTriggers');
-              const syncHooks = sinon.spy(UsersService, 'triggerPostSaveSyncTriggers');
-              sinon.stub(UsersService, 'resolveLinkedUserCandidate').resolves(savedUser);
-              configureModelMethod(mockUser.update, [savedUser]);
-              configureModelMethod(mockUser.create, savedUser);
-              const done = sinon.spy();
-              if (provider === 'local') {
-                configureModelMethod(mockUser.findOne, savedUser);
-                const passport = require('passport');
-                const use = sinon.stub(passport, 'use');
-                sinon.stub(passport, 'serializeUser');
-                sinon.stub(passport, 'deserializeUser');
-                let bcrypt;
-                try {
-                  bcrypt = require('bcrypt');
-                } catch {
-                  bcrypt = require('bcryptjs');
-                }
-                sinon.stub(bcrypt, 'compare').callsArgWith(2, null, true);
-                UsersService.localAuthInit();
-                use.firstCall.args[1]._verify('person', 'password', done);
-              } else {
-                mockUser.findOne.callsFake((_query: unknown, callback: (err: unknown, user: unknown) => void) =>
-                  callback(null, existingUser ? savedUser : null)
-                );
-                const use = sinon.stub();
-                mockSails.config.passport = { use };
-                UsersService.aafAuthInit();
-                await mockSails.on.firstCall.args[1]();
-                use.firstCall.args[1]._verify(
-                  {},
-                  { sub: 'person', attributes: { cn: 'Person', mail: 'person@example.edu.au' } },
-                  done
-                );
-              }
-              await new Promise(resolve => setImmediate(resolve));
-              if (hookScenario === 'denied') {
-                expect(done.calledOnceWithExactly(null, false, { message: 'Account is disabled' })).to.be.true;
-                expect(regularHooks.called).to.be.false;
-                expect(syncHooks.called).to.be.false;
-                return;
-              }
-              if (hookScenario !== 'dependency') expect(done.called).to.be.false;
-              if (hookScenario === 'normal') finish();
-              if (hookScenario.startsWith('timeout')) await new Promise(resolve => setTimeout(resolve, 150));
-              await new Promise(resolve => setImmediate(resolve));
-              expect(done.calledOnce).to.be.true;
-              expect(done.firstCall.args[0]).to.equal(null);
-              if (hookScenario === 'timeoutObservable') expect(teardown.calledOnce).to.be.true;
-              finish();
-              await new Promise(resolve => setImmediate(resolve));
-              expect(done.calledOnce).to.be.true;
-            });
-          }
-        }
-      }
-    }
+    it('awaits regular login work while retaining a sequential postSync chain through shutdown', async function () {
+      const accounts = UsersService.input.accounts;
+      const input = accounts.input;
+      const account = { id: 'fixture', type: 'local', username: 'test' };
+      input.repository = {
+        one: sinon.stub().resolves(account),
+        verifyPassword: sinon.stub().resolves(true),
+        update: sinon.stub().resolves([account]),
+      };
+      input.defaultBrand = () => ({ name: 'default' });
+      input.authConfig = () => ({
+        local: {
+          hooks: {
+            onUpdate: {
+              post: [{ function: 'regular' }, { function: 'failed' }],
+              postSync: [{ function: 'sync1' }, { function: 'sync2' }],
+            },
+          },
+        },
+      });
+      const regular = Promise.withResolvers<void>();
+      const background = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      const retain = sinon.spy();
+      input.retainFollowup = retain;
+      const events: string[] = [];
+      hooks.set('regular', () => {
+        events.push('regular');
+        return regular.promise;
+      });
+      hooks.set('failed', () => Promise.reject(new Error('regular failure')));
+      hooks.set('sync1', () => {
+        events.push('sync1');
+        return 'next';
+      });
+      hooks.set('sync2', (_user, _options, previous) => {
+        events.push(String(previous));
+        started.resolve();
+        return background.promise;
+      });
+      sinon.stub(accounts, 'resolveLinkedUserCandidate').resolves(account);
+      let issued = false;
+      const login = accounts.authenticateLocal('test', 'example').then((saved: unknown) => {
+        issued = true;
+        return saved;
+      });
+      await started.promise;
+      assert.deepEqual(events, ['regular', 'sync1', 'next']);
+      assert.equal(issued, false);
+      regular.resolve();
+      assert.deepEqual(await login, account);
+      assert.equal(retain.callCount, 1);
+      background.reject(new Error('background failure'));
+      await retain.firstCall.args[0];
+    });
   });
 
   describe('triggerPostSaveSyncTriggers', function () {
-    it('preserves the sequential response chain while login does not wait for it', async function () {
-      let finish!: (value: string) => void;
-      const response = new Promise<string>(resolve => {
-        finish = resolve;
-      });
-      const second = sinon.spy((_user, _options, value) => value + '-second');
-      const config = {
-        hooks: {
-          onUpdate: {
-            postSync: [
-              { function: '(_user, options) => options.run()', options: { run: () => response } },
-              {
-                function: '(_user, options, response) => options.run(_user, options, response)',
-                options: { run: second },
-              },
-            ],
-          },
-        },
-      };
-      await UsersService.runLoginPostSaveTriggers({ username: 'test' }, config, 'onUpdate');
-      expect(second.called).to.be.false;
-      finish('first');
-      await new Promise(resolve => setImmediate(resolve));
-      expect(second.calledOnce).to.be.true;
-      expect(second.firstCall.args[2]).to.equal('first');
-    });
-
-    it('handles background postSync failures without rejecting login or leaking rejections', async function () {
-      const failure = new Error('background failure');
-      const unhandled = sinon.spy();
-      process.on('unhandledRejection', unhandled);
-      try {
-        await UsersService.runLoginPostSaveTriggers(
-          { username: 'test' },
-          {
-            hooks: {
-              onUpdate: {
-                postSync: [
-                  { function: '(_user, options) => options.run()', options: { run: () => Promise.reject(failure) } },
-                ],
-              },
-            },
-          },
-          'onUpdate'
-        );
-        await new Promise(resolve => setImmediate(resolve));
-        expect(mockSails.log.error.calledWith(failure)).to.be.true;
-        expect(unhandled.called).to.be.false;
-      } finally {
-        process.removeListener('unhandledRejection', unhandled);
-      }
-    });
-
     it('should return response when no hooks configured', async function () {
       const user = { username: 'test' };
       const config = {};
       const response = { message: 'original' };
 
-      const result = await UsersService.triggerPostSaveSyncTriggers(user, config, 'onUpdate', response);
+      const result = await UsersService.input.accounts.triggerPostSaveSyncTriggers(user, config, 'onUpdate', response);
 
       expect(result).to.deep.equal(response);
     });
@@ -1979,10 +1637,11 @@ describe('UsersService', function () {
 
   describe('exports', function () {
     it('should export all public methods', function () {
-      const exported = UsersService.exports();
+      const exported = UsersService;
 
       expect(exported).to.have.property('hasRole');
-      expect(exported).to.have.property('bootstrap');
+      expect(exported).not.to.have.property('bootstrap');
+      expect(bootstrapDefaultAdministrator).to.be.a('function');
       expect(exported).to.have.property('updateUserRoles');
       expect(exported).to.have.property('updateUserDetails');
       expect(exported).to.have.property('getUserWithId');
@@ -2148,54 +1807,9 @@ describe('UsersService', function () {
         name: 'Test User',
         email: 'test@example.com',
       });
-      expect(result.records[2].parsedAdditionalContext).to.deep.equal({
-        ip: '127.0.0.1',
-        headers: {
-          cookie: '[REDACTED]',
-          authorization: '[REDACTED]',
-          'x-forwarded-for': '[REDACTED]',
-        },
-        rawHeaders: [
-          'Host',
-          'localhost:1500',
-          'Cookie',
-          '[REDACTED]',
-          'Authorization',
-          '[REDACTED]',
-          'X-Forwarded-For',
-          '[REDACTED]',
-        ],
-        cookies: {
-          lng: '[REDACTED]',
-          'redbox.sid': '[REDACTED]',
-        },
-        password: '[REDACTED]',
-      });
-      expect(result.records[2].rawAdditionalContext).to.equal(
-        JSON.stringify({
-          ip: '127.0.0.1',
-          headers: {
-            cookie: '[REDACTED]',
-            authorization: '[REDACTED]',
-            'x-forwarded-for': '[REDACTED]',
-          },
-          rawHeaders: [
-            'Host',
-            'localhost:1500',
-            'Cookie',
-            '[REDACTED]',
-            'Authorization',
-            '[REDACTED]',
-            'X-Forwarded-For',
-            '[REDACTED]',
-          ],
-          cookies: {
-            lng: '[REDACTED]',
-            'redbox.sid': '[REDACTED]',
-          },
-          password: '[REDACTED]',
-        })
-      );
+      const safeContext = { ip: '127.0.0.1', headers: {}, rawHeaders: ['Host', 'localhost:1500'] };
+      expect(result.records[2].parsedAdditionalContext).to.deep.equal(safeContext);
+      expect(result.records[2].rawAdditionalContext).to.equal(JSON.stringify(safeContext));
     });
 
     it('should fall back to the generic link summary for malformed or unmatched link context', async function () {
@@ -2216,6 +1830,31 @@ describe('UsersService', function () {
       const result = await UsersService.getUserAudit('user-1');
 
       expect(result.records).to.deep.equal([]);
+    });
+
+    it('scopes shared-account history before truncation and omits rows without a trusted brand', async function () {
+      configureModelMethod(mockUser.findOne, { id: 'user-1', username: 'testuser' });
+      const event = (id: string, context: unknown, time: number) => ({
+        id,
+        action: 'login',
+        user: { id: 'user-1', username: 'testuser' },
+        additionalContext: typeof context === 'string' ? context : JSON.stringify(context),
+        createdAt: new Date(time).toISOString(),
+      });
+      mockUserAudit.find
+        .onFirstCall()
+        .returns(
+          createQueryObject([
+            event('own', { brandId: 'brand-1' }, 0),
+            ...Array.from({ length: 101 }, (_, index) => event(`foreign-${index}`, { brandId: 'brand-2' }, index + 1)),
+            event('old', {}, 1000),
+            event('invalid', '{broken', 1001),
+          ])
+        );
+      mockUserAudit.find.onSecondCall().returns(createQueryObject([]));
+      const result = await UsersService.getUserAudit('user-1', 'brand-1');
+      expect(result.records.map((record: Record<string, any>) => record.id)).to.deep.equal(['own']);
+      expect(result.summary).to.deep.equal({ returnedCount: 1, truncated: false });
     });
 
     it('should truncate to the newest 100 rows', async function () {

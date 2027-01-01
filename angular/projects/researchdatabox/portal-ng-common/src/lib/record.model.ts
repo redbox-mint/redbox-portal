@@ -17,8 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-
-import { RecordPageDto } from "@researchdatabox/sails-ng-common";
+import { RecordPageDto } from '@researchdatabox/sails-ng-common';
 
 /**
  * The data source, decouples the renderer.
@@ -42,5 +41,5 @@ export interface RecordSource {
    * @param event The sort changed data.
    * @param data The data for the current item.
    */
-  headerSortChanged(event:any, data: any): Promise<void>;
+  headerSortChanged(event: any, data: any): Promise<void>;
 }

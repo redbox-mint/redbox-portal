@@ -6,8 +6,8 @@
     "node": true
   },
   "categories": {
-    "correctness": "off",
-    "suspicious": "off",
+    "correctness": "error",
+    "suspicious": "warn",
     "pedantic": "off",
     "perf": "off",
     "style": "off",
@@ -17,30 +17,51 @@
   "ignorePatterns": [
     "**/node_modules/**",
     "**/dist/**",
+    "**/dist-test/**",
+    "**/dist-scripts/**",
     "**/coverage/**",
     "**/.tmp/**",
+    "**/.dev/**",
+    "**/generated/**",
     "**/.git/**",
-    "**/*.js",
-    "**/*.jsx",
-    "**/*.cjs",
-    "**/*.mjs",
-    "test/**/*",
-    "packages/*/test/**/*",
-    "**/*.test.ts",
-    "**/*.spec.ts",
+    // Archived real-service captures and their release-specific replay helpers.
+    "support/specs/fastify-migration/evidence/FM-047-data/**",
+    "support/specs/prisma-cache-persistence/evidence/final-review/**",
+    "support/specs/prisma-cache-persistence/evidence/p5/harness/**",
+    "support/specs/prisma-cache-persistence/evidence/p6/harness/**",
+    "support/specs/waterline-retirement/evidence/p9-b/runners/**",
     "support/wiki/**",
     "support/docs/**",
-    "**/*.d.ts"
+    "assets/default/default/js/v0_3_1-leaflet-omnivore.min.js",
+    "assets/default/default/js/vocab_widget_v2.js"
   ],
   "rules": {
-    "no-unused-expressions": "error"
+    "no-unused-expressions": "error",
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_"
+      }
+    ]
   },
   "overrides": [
+    // TODO: Enable these rules when the listed projects adopt strictNullChecks, which both rules require.
     {
       "files": [
-        "{api,config,typescript}/**/*.{ts,tsx}",
-        "packages/*/src/**/*.{ts,tsx}"
+        "test/integration/**/*.{ts,tsx,mts,cts}",
+        "typescript/**/*.{ts,tsx,mts,cts}",
+        "packages/redbox-hook-dev/src/**/*.{ts,tsx,mts,cts}",
+        "packages/sails-hook-redbox-storage-mongo/{src,test}/**/*.{ts,tsx,mts,cts}"
       ],
+      "rules": {
+        "typescript/no-unnecessary-boolean-literal-compare": "off",
+        "typescript/no-useless-default-assignment": "off"
+      }
+    },
+    {
+      "files": ["packages/*/src/**/*.{ts,tsx,mts,cts}", "typescript/**/*.{ts,tsx,mts,cts}"],
       "rules": {
         "no-array-constructor": "error",
         "typescript/no-explicit-any": "error",
@@ -48,14 +69,6 @@
         "typescript/no-misused-new": "error",
         "typescript/no-non-null-asserted-optional-chain": "error",
         "typescript/no-unsafe-declaration-merging": "error",
-        "typescript/no-unused-vars": [
-          "error",
-          {
-            "argsIgnorePattern": "^_",
-            "varsIgnorePattern": "^_",
-            "caughtErrorsIgnorePattern": "^_"
-          }
-        ],
         "typescript/no-unsafe-function-type": "error",
         "typescript/no-var-requires": "error",
         "typescript/no-wrapper-object-types": "error",
@@ -63,70 +76,1519 @@
         "no-var": "error"
       }
     },
+    // TODO: Document the protocol control characters matched by these expressions.
     {
       "files": [
-        "packages/redbox-core/src/**/*.{ts,tsx}"
+        "packages/redbox-core/src/http/fastify/fallbacks.ts",
+        "packages/redbox-core/src/services/brandingWoff2Worker.mts"
       ],
       "rules": {
-        "no-control-regex": "warn",
-        "no-empty": "warn",
-        "no-useless-catch": "warn",
-        "no-useless-escape": "warn",
-        "typescript/no-var-requires": "off"
+        "no-control-regex": "warn"
       }
     },
+    // TODO: Preserve the validation call while simplifying the empty binding on the next query change.
     {
-      "files": [
-        "packages/redbox-core/src/CoreController.ts",
-        "packages/redbox-core/src/CoreService.ts",
-        "packages/redbox-core/src/controllers/webservice/*.ts",
-        "packages/redbox-core/src/services/RecordsService.ts",
-        "packages/redbox-core/src/services/VocabService.ts"
-      ],
+      "files": ["packages/redbox-core/src/http/actions/queryReads.ts"],
       "rules": {
-        "typescript/no-unused-vars": "off"
+        "no-empty-pattern": "warn"
       }
     },
+    // TODO: Simplify the existing truthiness expressions when these branches are next edited.
     {
       "files": [
-        "packages/redbox-core/src/waterline-models/*.ts"
+        "packages/redbox-core/src/integrations/Figshare.ts",
+        "packages/sails-ng-common/src/config/component/question-tree.helper.ts"
       ],
       "rules": {
-        "typescript/no-var-requires": "off"
+        "no-extra-boolean-cast": "warn"
       }
     },
+    // TODO: Preserve existing cleanup error precedence until callers can report both failures.
     {
       "files": [
-        "packages/redbox-core/src/sails.ts"
+        "packages/redbox-core/src/http/integrations/multipart.ts",
+        "packages/redbox-core/src/persistence/storage/PrismaAttachments.ts",
+        "support/integration-testing/packed-fastify-consumer.ts"
       ],
       "rules": {
-        "typescript/no-explicit-any": "off"
+        "no-unsafe-finally": "warn"
       }
     },
+    // TODO: Name unused arguments in legacy visitor stubs and retain the packed negative import control.
     {
       "files": [
-        "packages/redbox-core/src/visitor/*.ts"
+        "packages/sails-ng-common/src/config/visitor/base.model.ts",
+        "support/integration-testing/packed-leaf-consumer.ts"
       ],
       "rules": {
-        "typescript/no-unused-vars": "off",
-        "typescript/no-explicit-any": "off"
+        "no-unused-vars": "warn"
       }
     },
+    // TODO: Simplify the visitor error path after confirming its surrounding legacy contract.
+    {
+      "files": ["packages/sails-ng-common/src/config/visitor/common.model.ts"],
+      "rules": {
+        "no-useless-catch": "warn"
+      }
+    },
+    // TODO: Review legacy literals and regex output before removing escapes.
     {
       "files": [
-        "packages/redbox-dev-tools/**/*.{ts,tsx}",
-        "packages/rva-registry/**/*.{ts,tsx}",
-        "packages/sails-ng-common/**/*.{ts,tsx}",
-        "test/**/*.{ts,tsx}",
-        "typescript/assets/**/*.{ts,tsx}"
+        "packages/redbox-core/src/services/raid-v2/formatRaidDate.ts",
+        "packages/redbox-dev-tools/src/utils/config-helper.ts",
+        "packages/redbox-dev-tools/src/utils/v6-checks.ts",
+        "packages/rva-registry/src/configuration.ts",
+        "support/documentation/src/generate.ts"
       ],
       "rules": {
-        "typescript/no-explicit-any": "off",
-        "typescript/no-var-requires": "off",
-        "typescript/no-unused-vars": "off",
-        "typescript/no-unsafe-function-type": "off",
-        "prefer-const": "off",
-        "no-var": "off"
+        "no-useless-escape": "warn"
+      }
+    },
+    // TODO: Review the existing async ordering and injectable contracts before removing awaits.
+    {
+      "files": [
+        "packages/redbox-core/src/branding/BrandingLogo.ts",
+        "packages/redbox-core/src/integrations/figshare/admin.ts",
+        "packages/redbox-core/src/integrations/figshare/worker.ts",
+        "packages/redbox-dev-tools/src/generators/form-field.ts"
+      ],
+      "rules": {
+        "typescript/await-thenable": "warn"
+      }
+    },
+    // TODO: Validate legacy configuration and persisted values before coercing them to strings.
+    {
+      "files": [
+        "packages/redbox-core/src/RecordFormFingerprint.ts",
+        "packages/redbox-core/src/RecordHttpConcurrency.ts",
+        "packages/redbox-core/src/api-routes/openapi.ts",
+        "packages/redbox-core/src/application/portal/defaults.ts",
+        "packages/redbox-core/src/application/portal/providers.ts",
+        "packages/redbox-core/src/authentication/Accounts.ts",
+        "packages/redbox-core/src/branding/Branding.ts",
+        "packages/redbox-core/src/branding/BrandingTypeface.ts",
+        "packages/redbox-core/src/configmodels/DashboardSettings.ts",
+        "packages/redbox-core/src/configmodels/DoiPublishing.ts",
+        "packages/redbox-core/src/dashboards/DashboardConfig.ts",
+        "packages/redbox-core/src/dashboards/DashboardLegacyConversion.ts",
+        "packages/redbox-core/src/dashboards/DashboardTypes.ts",
+        "packages/redbox-core/src/forms/ContextVariables.ts",
+        "packages/redbox-core/src/forms/FormPayloadPrehydrate.ts",
+        "packages/redbox-core/src/forms/Forms.ts",
+        "packages/redbox-core/src/forms/ValidatorFormConfigVisitor.ts",
+        "packages/redbox-core/src/forms/VocabInlineFormConfigVisitor.ts",
+        "packages/redbox-core/src/http/actions/brandingOperations.ts",
+        "packages/redbox-core/src/http/actions/configurationReads.ts",
+        "packages/redbox-core/src/http/actions/datastreamReads.ts",
+        "packages/redbox-core/src/http/actions/figshareAdministration.ts",
+        "packages/redbox-core/src/http/actions/harvestMutations.ts",
+        "packages/redbox-core/src/http/actions/integrationOperations.ts",
+        "packages/redbox-core/src/http/actions/resumableUploads.ts",
+        "packages/redbox-core/src/http/actions/vocabularyAdministration.ts",
+        "packages/redbox-core/src/http/apiResponses.ts",
+        "packages/redbox-core/src/http/integrations/progressSockets.ts",
+        "packages/redbox-core/src/identity/Users.ts",
+        "packages/redbox-core/src/integrations/Doi.ts",
+        "packages/redbox-core/src/integrations/Oni.ts",
+        "packages/redbox-core/src/integrations/Raid.ts",
+        "packages/redbox-core/src/integrations/SecurityEvents.ts",
+        "packages/redbox-core/src/integrations/figshare/admin.ts",
+        "packages/redbox-core/src/integrations/figshare/bindings.ts",
+        "packages/redbox-core/src/integrations/figshare/context.ts",
+        "packages/redbox-core/src/integrations/figshare/embargo.ts",
+        "packages/redbox-core/src/integrations/figshare/managed-assets.ts",
+        "packages/redbox-core/src/integrations/figshare/metadata.ts",
+        "packages/redbox-core/src/integrations/figshare/runtime.ts",
+        "packages/redbox-core/src/integrations/figshare/worker.ts",
+        "packages/redbox-core/src/integrations/oni/config.ts",
+        "packages/redbox-core/src/integrations/oni/repository.ts",
+        "packages/redbox-core/src/model/RBValidationError.ts",
+        "packages/redbox-core/src/pages/Templates.ts",
+        "packages/redbox-core/src/pages/browser.ts",
+        "packages/redbox-core/src/pages/dynamicAssets.ts",
+        "packages/redbox-core/src/pages/rendering.ts",
+        "packages/redbox-core/src/persistence/configuration/physical.ts",
+        "packages/redbox-core/src/persistence/identity/PrismaIdentityRepositories.ts",
+        "packages/redbox-core/src/persistence/mongodb/configuration.ts",
+        "packages/redbox-core/src/persistence/storage/attachmentNormalization.ts",
+        "packages/redbox-core/src/persistence/storage/attachmentPhysical.ts",
+        "packages/redbox-core/src/persistence/storage/attachmentValues.ts",
+        "packages/redbox-core/src/persistence/vocabulary/normalization.ts",
+        "packages/redbox-core/src/queries/HarvestHistory.ts",
+        "packages/redbox-core/src/queries/IntegrationAudits.ts",
+        "packages/redbox-core/src/queries/NamedQueries.ts",
+        "packages/redbox-core/src/queries/RecordAuditReader.ts",
+        "packages/redbox-core/src/queries/RecordAuditViews.ts",
+        "packages/redbox-core/src/queries/SiemReads.ts",
+        "packages/redbox-core/src/queues/migrateRecordHooks.ts",
+        "packages/redbox-core/src/recordTypes/RecordTypes.ts",
+        "packages/redbox-core/src/records/FigshareSourceIntents.ts",
+        "packages/redbox-core/src/records/HarvestRuns.ts",
+        "packages/redbox-core/src/records/RecordCreateAuthorization.ts",
+        "packages/redbox-core/src/records/RecordTriggers.ts",
+        "packages/redbox-core/src/records/Records.ts",
+        "packages/redbox-core/src/records/WorkflowTriggers.ts",
+        "packages/redbox-core/src/records/access.ts",
+        "packages/redbox-core/src/records/relationships.ts",
+        "packages/redbox-core/src/services/doi-v2/bindings.ts",
+        "packages/redbox-core/src/services/doi-v2/context.ts",
+        "packages/redbox-core/src/services/doi-v2/profiles.ts",
+        "packages/redbox-core/src/services/figshare-v2/categories.ts",
+        "packages/redbox-core/src/services/figshare-v2/http.ts",
+        "packages/redbox-core/src/services/figshare-v2/identity.ts",
+        "packages/redbox-core/src/services/figshare-v2/plan.ts",
+        "packages/redbox-core/src/services/integration-v2/bindings.ts",
+        "packages/redbox-core/src/services/oni-v2/crate.ts",
+        "packages/redbox-core/src/services/raid-v2/formatRaidDate.ts",
+        "packages/redbox-core/src/services/raid-v2/mapping.ts",
+        "packages/redbox-core/src/services/raid-v2/runtime.ts",
+        "packages/redbox-core/src/services/siem/SiemAdapters.ts",
+        "packages/redbox-core/src/translations/I18nEntries.ts",
+        "packages/redbox-core/src/utilities/RequestChronicle.ts",
+        "packages/redbox-core/src/visitor/client.visitor.ts",
+        "packages/redbox-core/src/visitor/context-variables.visitor.ts",
+        "packages/redbox-core/src/visitor/migrate-config-v4-v5.visitor.ts",
+        "packages/redbox-core/src/vocabulary/FigshareVocabulary.ts",
+        "packages/redbox-core/src/vocabulary/RvaImport.ts",
+        "packages/redbox-core/src/vocabulary/Vocabulary.ts",
+        "packages/redbox-dev-tools/src/commands/form-config.ts",
+        "packages/sails-hook-redbox-pdfgen/src/api/services/PDF.ts",
+        "packages/sails-hook-redbox-storage-mongo/src/persistence/StorageProtocol.ts",
+        "packages/sails-hook-redbox-storage-mongo/src/persistence/recordSchemaCodec.ts",
+        "packages/sails-ng-common/src/config/component/question-tree.helper.ts",
+        "packages/sails-ng-common/src/config/form-override.model.ts",
+        "packages/sails-ng-common/src/config/helpers.ts",
+        "packages/sails-ng-common/src/handlebars-helper-definitions.ts",
+        "packages/sails-ng-common/src/html-helpers.ts",
+        "packages/sails-ng-common/src/validation/validators.ts",
+        "support/tools/figshare-metadata-inspector/src/discovery/ControlledValueResolver.ts",
+        "support/tools/figshare-metadata-inspector/src/output/CsvReporter.ts",
+        "support/tools/figshare-metadata-inspector/src/output/HtmlReporter.ts"
+      ],
+      "rules": {
+        "typescript/no-base-to-string": "warn"
+      }
+    },
+    // TODO: Type the legacy form, config and CLI input boundaries before removing these escapes.
+    {
+      "files": [
+        "packages/redbox-core/src/visitor/client.visitor.ts",
+        "packages/redbox-core/src/visitor/migrate-config-v4-v5.visitor.ts",
+        "packages/redbox-core/src/visitor/template.visitor.ts",
+        "packages/redbox-dev-tools/src/cli.ts",
+        "packages/redbox-dev-tools/src/commands/sync-translation.ts",
+        "packages/redbox-dev-tools/src/generators/angular-app.ts",
+        "packages/redbox-dev-tools/src/utils/config-helper.ts",
+        "packages/redbox-dev-tools/src/utils/v6-checks.ts",
+        "packages/rva-registry/src/configuration.ts",
+        "packages/sails-ng-common/src/config/component/date-input.model.ts",
+        "packages/sails-ng-common/src/config/component/date-input.outline.ts",
+        "packages/sails-ng-common/src/config/form-override.model.ts",
+        "packages/sails-ng-common/src/config/form-override.outline.ts",
+        "packages/sails-ng-common/src/config/helpers.ts",
+        "packages/sails-ng-common/src/config/names/naming-helpers.ts",
+        "packages/sails-ng-common/src/config/names/query-helpers.ts",
+        "packages/sails-ng-common/src/config/visitor/base.model.ts",
+        "packages/sails-ng-common/src/config/visitor/common.model.ts",
+        "typescript/assets/default/default/js/client-script.ts"
+      ],
+      "rules": {
+        "typescript/no-explicit-any": "warn"
+      }
+    },
+    // TODO: Annotate promises owned by request tracking, drain handlers or the Node test runner.
+    {
+      "files": [
+        "packages/redbox-core/src/http/fastify/session.ts",
+        "packages/redbox-core/src/records/Records.ts",
+        "packages/redbox-core/src/storage/GridFSDriver.ts",
+        "packages/sails-hook-redbox-storage-mongo/src/persistence/StorageProtocol.ts",
+        "support/build/angular-bundle-stats.test.cjs",
+        "support/integration-testing/fastify-performance/protocol.test.cjs",
+        "support/integration-testing/packed-fastify-consumer.ts",
+        "support/integration-testing/packed-leaf-state.cjs",
+        "support/integration-testing/packed-native-state.mjs",
+        "support/unit-testing/codecov/prepare-report.test.cjs"
+      ],
+      "rules": {
+        "typescript/no-floating-promises": "warn"
+      }
+    },
+    // TODO: Audit serialization of class instances and code-point iteration before changing them.
+    {
+      "files": [
+        "packages/redbox-core/src/application/portal/referenceHttpPlan.ts",
+        "packages/redbox-core/src/http/actions/configurationWrites.ts",
+        "packages/redbox-core/src/http/actions/datastreamUpload.ts",
+        "packages/redbox-core/src/http/actions/identityAdministration.ts",
+        "packages/redbox-core/src/http/actions/metadataReads.ts",
+        "packages/redbox-core/src/http/actions/queryReads.ts",
+        "packages/redbox-core/src/http/actions/recordMetadata.ts",
+        "packages/redbox-core/src/http/actions/recordMutations.ts",
+        "packages/redbox-core/src/http/actions/recordReads.ts",
+        "packages/redbox-core/src/http/actions/recordTypeReads.ts",
+        "packages/redbox-core/src/http/actions/reference.ts",
+        "packages/redbox-core/src/http/fastify/routes.ts",
+        "packages/redbox-core/src/integrations/figshare/admin.ts",
+        "packages/redbox-core/src/integrations/figshare/worker.ts",
+        "packages/redbox-core/src/queries/IntegrationAudits.ts",
+        "packages/redbox-core/src/records/HarvestRuns.ts",
+        "packages/redbox-core/src/records/Records.ts",
+        "packages/sails-ng-common/src/config/visitor/common.model.ts",
+        "support/integration-testing/qualify-fastify-packages.cjs"
+      ],
+      "rules": {
+        "typescript/no-misused-spread": "warn"
+      }
+    },
+    // TODO: Simplify legacy unions after checking the published declaration signatures.
+    {
+      "files": [
+        "packages/redbox-core/src/RecordConcurrencyObservability.ts",
+        "packages/redbox-core/src/action-execution/policy.ts",
+        "packages/redbox-core/src/api-routes/helpers.ts",
+        "packages/redbox-core/src/config/namedQuery.config.ts",
+        "packages/redbox-core/src/forms/FormProjection.ts",
+        "packages/redbox-core/src/http/fastify/composition.ts",
+        "packages/redbox-core/src/http/fastify/csrf.ts",
+        "packages/redbox-core/src/http/fastify/policies.ts",
+        "packages/redbox-core/src/http/fastify/registration.ts",
+        "packages/redbox-core/src/http/fastify/responses.ts",
+        "packages/redbox-core/src/http/language.ts",
+        "packages/redbox-core/src/model/RBValidationError.ts",
+        "packages/redbox-core/src/persistence/branding/PrismaBrandingRepository.ts",
+        "packages/redbox-core/src/persistence/rows/index.ts",
+        "packages/redbox-core/src/persistence/storage/AttachmentRows.ts",
+        "packages/redbox-core/src/persistence/vocabulary/VocabularyRepositories.ts",
+        "packages/redbox-core/src/recordSchema/RecordSchema.ts",
+        "packages/redbox-core/src/records/RecordTriggers.ts",
+        "packages/redbox-core/src/services/CacheService.ts",
+        "packages/redbox-core/src/translations/I18nEntries.ts",
+        "packages/redbox-core/src/vocabulary/FigshareVocabulary.ts",
+        "packages/sails-hook-redbox-pdfgen/src/api/services/PDF.ts",
+        "packages/sails-ng-common/src/validation/helpers.ts",
+        "support/integration-testing/packed-fastify-consumer.ts",
+        "support/tools/figshare-metadata-inspector/src/normalisation/types.ts"
+      ],
+      "rules": {
+        "typescript/no-redundant-type-constituents": "warn"
+      }
+    },
+    // TODO: Review callback receiver semantics before replacing legacy aliases.
+    {
+      "files": [
+        "packages/redbox-core/src/queries/NamedQueries.ts",
+        "packages/redbox-core/src/vocabulary/FormVocabulary.ts"
+      ],
+      "rules": {
+        "typescript/no-this-alias": "warn"
+      }
+    },
+    // TODO: Type the supported legacy template helpers before narrowing the function contract.
+    {
+      "files": ["packages/sails-ng-common/src/template.outline.ts"],
+      "rules": {
+        "typescript/no-unsafe-function-type": "warn"
+      }
+    },
+    // TODO: Review legacy parameter defaults after their projects enforce strict null checks.
+    {
+      "files": [
+        "packages/redbox-core/src/Datastream.ts",
+        "packages/redbox-core/src/http/fastify/registry.ts",
+        "packages/redbox-core/src/queries/NamedQueries.ts",
+        "packages/redbox-core/src/queries/Reports.ts",
+        "packages/redbox-core/src/queries/SolrReads.ts",
+        "packages/redbox-core/src/queues/AgendaQueue.ts",
+        "packages/redbox-core/src/records/RecordLists.ts",
+        "packages/redbox-core/src/records/Records.ts",
+        "packages/redbox-core/src/storage/GridFSDriver.ts",
+        "packages/redbox-core/src/translations/Translation.ts",
+        "packages/redbox-core/src/workspaces/Workspaces.ts",
+        "packages/sails-ng-common/src/validation/helpers.ts"
+      ],
+      "rules": {
+        "typescript/no-useless-default-assignment": "warn"
+      }
+    },
+    // TODO: Replace the synchronous lazy loader after confirming that markdown still loads on demand.
+    {
+      "files": ["packages/sails-ng-common/src/node-markdown.cts"],
+      "rules": {
+        "typescript/no-var-requires": "warn"
+      }
+    },
+    // TODO: Review the published model declaration before changing the literal annotation.
+    {
+      "files": ["packages/redbox-core/src/model/storage/UserLinkModel.ts"],
+      "rules": {
+        "typescript/prefer-as-const": "warn"
+      }
+    },
+    // TODO: Document the expected lexical order before adding comparators to these tools.
+    {
+      "files": [
+        "support/integration-testing/packed-package-audit.cjs",
+        "support/integration-testing/packed-public-exports.mjs",
+        "support/integration-testing/playwright-build-state.cjs",
+        "support/tooling/fastify-retirement/authorization-coverage.cjs",
+        "support/tooling/fastify-retirement/authorization-mutation.cjs",
+        "support/tooling/sails-retirement/reconcile-retirement-inventory.cjs"
+      ],
+      "rules": {
+        "typescript/require-array-sort-compare": "warn"
+      }
+    },
+    // TODO: Narrow values used in legacy templates without changing their current coercion.
+    {
+      "files": [
+        "packages/redbox-core/src/http/integrations/progressSockets.ts",
+        "packages/redbox-core/src/identity/Users.ts",
+        "packages/redbox-core/src/integrations/figshare/metadata.ts",
+        "packages/redbox-core/src/integrations/figshare/worker.ts",
+        "packages/redbox-core/src/pages/Templates.ts",
+        "packages/redbox-core/src/persistence/configuration/physical.ts",
+        "packages/redbox-core/src/persistence/reference/physical.ts",
+        "packages/redbox-core/src/recordTypes/RecordTypes.ts",
+        "packages/redbox-core/src/records/HarvestRuns.ts",
+        "packages/redbox-core/src/records/RecordTriggers.ts",
+        "packages/redbox-core/src/records/Records.ts",
+        "packages/redbox-core/src/records/WorkflowTriggers.ts",
+        "packages/redbox-core/src/translations/Translation.ts",
+        "packages/redbox-core/src/visitor/construct.visitor.ts",
+        "packages/redbox-core/src/visitor/migrate-config-v4-v5.visitor.ts",
+        "packages/redbox-core/src/vocabulary/FormVocabulary.ts",
+        "packages/redbox-core/src/workflows/WorkflowSteps.ts",
+        "packages/sails-hook-redbox-pdfgen/src/api/services/PDF.ts",
+        "packages/sails-hook-redbox-storage-mongo/src/persistence/StorageProtocol.ts",
+        "packages/sails-ng-common/src/config/component/question-tree.helper.ts",
+        "packages/sails-ng-common/src/config/form-override.model.ts",
+        "packages/sails-ng-common/src/config/helpers.ts",
+        "packages/sails-ng-common/src/config/names/naming-helpers.ts",
+        "packages/sails-ng-common/src/validation/helpers.ts",
+        "packages/sails-ng-common/src/validation/validators.ts",
+        "support/tooling/fastify-retirement/authorization-coverage.cjs"
+      ],
+      "rules": {
+        "typescript/restrict-template-expressions": "warn"
+      }
+    },
+    // TODO: Verify receiver ownership and callback identity before binding or wrapping existing references.
+    {
+      "files": [
+        "packages/redbox-core/scripts/package-pages.cjs",
+        "packages/redbox-core/scripts/portal-configuration-schema.cjs",
+        "packages/redbox-core/scripts/prisma-contract.cjs",
+        "packages/redbox-core/src/api-routes/openapi.ts",
+        "packages/redbox-core/src/application/portal/application.ts",
+        "packages/redbox-core/src/application/portal/data.ts",
+        "packages/redbox-core/src/application/portal/domain.ts",
+        "packages/redbox-core/src/application/portal/host.ts",
+        "packages/redbox-core/src/application/portal/identityHttpPlan.ts",
+        "packages/redbox-core/src/application/portal/installation.ts",
+        "packages/redbox-core/src/application/portal/pageHttpPlan.ts",
+        "packages/redbox-core/src/forms/FormDelivery.ts",
+        "packages/redbox-core/src/forms/RecordValidation.ts",
+        "packages/redbox-core/src/forms/ValidatorFormConfigVisitor.ts",
+        "packages/redbox-core/src/http/fastify/FastifyHost.ts",
+        "packages/redbox-core/src/http/fastify/authentication.ts",
+        "packages/redbox-core/src/http/fastify/composition.ts",
+        "packages/redbox-core/src/http/fastify/hooks.ts",
+        "packages/redbox-core/src/http/fastify/rawMultipart.ts",
+        "packages/redbox-core/src/http/fastify/requestOwnership.ts",
+        "packages/redbox-core/src/http/fastify/resumableUploads.ts",
+        "packages/redbox-core/src/http/fastify/session.ts",
+        "packages/redbox-core/src/http/integrations/companion/fastify.ts",
+        "packages/redbox-core/src/integrations/Email.ts",
+        "packages/redbox-core/src/integrations/figshare/metadata.ts",
+        "packages/redbox-core/src/integrations/figshare/worker.ts",
+        "packages/redbox-core/src/maintenance/indexes.ts",
+        "packages/redbox-core/src/middleware/requestLifetime.ts",
+        "packages/redbox-core/src/model/RBValidationError.ts",
+        "packages/redbox-core/src/persistence/branding/runtime.ts",
+        "packages/redbox-core/src/persistence/cache/runtime.ts",
+        "packages/redbox-core/src/persistence/configuration/runtime.ts",
+        "packages/redbox-core/src/persistence/figshare/runtime.ts",
+        "packages/redbox-core/src/persistence/harvest/runtime.ts",
+        "packages/redbox-core/src/persistence/identity/runtime.ts",
+        "packages/redbox-core/src/persistence/migration/runtime.ts",
+        "packages/redbox-core/src/persistence/progress/runtime.ts",
+        "packages/redbox-core/src/persistence/reference/runtime.ts",
+        "packages/redbox-core/src/persistence/siem/runtime.ts",
+        "packages/redbox-core/src/persistence/storage/runtime.ts",
+        "packages/redbox-core/src/persistence/vocabulary/runtime.ts",
+        "packages/redbox-core/src/queues/AgendaQueue.ts",
+        "packages/redbox-core/src/records/RecordTriggers.ts",
+        "packages/redbox-core/src/records/Records.ts",
+        "packages/redbox-core/src/services/brandingWoff2Worker.mts",
+        "packages/redbox-core/src/services/figshare-v2/execution.ts",
+        "packages/redbox-core/src/services/figshare-v2/http.ts",
+        "packages/redbox-core/src/storage/ownGridFSDownload.ts",
+        "packages/redbox-core/src/translations/I18nEntries.ts",
+        "packages/redbox-dev-tools/src/utils/hook-tsconfig.ts",
+        "packages/sails-ng-common/src/config/form-override.model.ts",
+        "packages/sails-ng-common/src/config/helpers.ts",
+        "support/documentation/src/source.ts",
+        "support/integration-testing/packed-leaf-state.cjs",
+        "support/integration-testing/packed-native-state.mjs",
+        "support/integration-testing/packed-package-audit.cjs",
+        "support/tooling/fastify-retirement/authorization-mutation.cjs",
+        "support/tooling/fastify-retirement/authorization-reporter.cjs",
+        "support/tooling/fastify-retirement/authorization-requests.cjs"
+      ],
+      "rules": {
+        "typescript/unbound-method": "warn"
+      }
+    },
+    // TODO: Document the intentional thenable Fastify facade and the schema property named then.
+    {
+      "files": [
+        "packages/redbox-core/src/http/fastify/requestOwnership.ts",
+        "packages/redbox-core/src/record-contract/json-schema-renderer.ts"
+      ],
+      "rules": {
+        "unicorn/no-thenable": "warn"
+      }
+    },
+    // TODO: Remove redundant fallbacks when these object construction sites are next edited.
+    {
+      "files": [
+        "packages/redbox-core/src/api-routes/openapi.ts",
+        "packages/redbox-core/src/api-routes/route-factory.ts",
+        "packages/redbox-core/src/branding/Branding.ts",
+        "packages/redbox-core/src/config/policies.config.ts",
+        "packages/redbox-core/src/dashboards/DashboardLegacyConversion.ts",
+        "packages/redbox-core/src/forms/FormDelivery.ts",
+        "packages/redbox-core/src/forms/Forms.ts",
+        "packages/redbox-core/src/http/actions/vocabularyAdministration.ts",
+        "packages/redbox-core/src/integrations/Raid.ts",
+        "packages/redbox-core/src/integrations/SecurityEvents.ts",
+        "packages/redbox-core/src/integrations/SiemForwarding.ts",
+        "packages/redbox-core/src/integrations/doi/runtime.ts",
+        "packages/redbox-core/src/records/Records.ts",
+        "packages/redbox-core/src/services/figshare-v2/http.ts",
+        "packages/redbox-core/src/services/figshare-v2/writeback.ts",
+        "packages/redbox-core/src/services/oni-v2/mapping.ts",
+        "packages/redbox-core/src/services/siem/SiemAdapters.ts",
+        "packages/redbox-core/src/storage/StandardDatastream.ts",
+        "packages/redbox-core/src/visitor/construct.visitor.ts",
+        "packages/redbox-core/src/visitor/migrate-config-v4-v5.visitor.ts",
+        "packages/redbox-dev-tools/src/cli.ts",
+        "packages/redbox-dev-tools/src/commands/form-config.ts",
+        "packages/sails-ng-common/src/validation/validators-support.ts",
+        "packages/sails-ng-common/src/validation/validators.ts"
+      ],
+      "rules": {
+        "unicorn/no-useless-fallback-in-spread": "warn"
+      }
+    },
+    // TODO: Review copy and iteration semantics before removing these intermediate spreads.
+    {
+      "files": [
+        "packages/redbox-core/src/integrations/Oni.ts",
+        "packages/redbox-core/src/integrations/figshare/Workers.ts",
+        "packages/redbox-core/src/pages/csp.ts",
+        "packages/redbox-core/src/persistence/reference/projection.ts",
+        "packages/redbox-core/src/queries/IntegrationAudits.ts",
+        "packages/redbox-core/src/visitor/migrate-config-v4-v5.visitor.ts",
+        "packages/redbox-core/src/workspaces/WorkspaceAsync.ts",
+        "packages/redbox-dev-tools/src/bin/run-hook-tsc.ts",
+        "packages/redbox-dev-tools/src/commands/sync-translation.ts",
+        "packages/sails-hook-redbox-storage-mongo/src/persistence/StorageProtocol.ts"
+      ],
+      "rules": {
+        "unicorn/no-useless-spread": "warn"
+      }
+    },
+    // TODO: Check regex boundary and newline semantics before switching to string predicates.
+    {
+      "files": [
+        "packages/redbox-core/src/http/actions/recordMutations.ts",
+        "packages/redbox-core/src/http/fastify/assets.ts",
+        "packages/redbox-core/src/services/figshare-v2/http.ts",
+        "support/documentation/src/generate.ts",
+        "support/integration-testing/packed-public-exports.mjs",
+        "support/tooling/fastify-retirement/authorization-coverage.cjs",
+        "support/tooling/sails-retirement/inventory.cjs",
+        "support/tooling/sails-retirement/retirement-closure.cjs"
+      ],
+      "rules": {
+        "unicorn/prefer-string-starts-ends-with": "warn"
+      }
+    },
+    // TODO: Document the exact control bytes covered by these protocol tests and the log formatter.
+    {
+      "files": [
+        "packages/redbox-core/logfmt-transport.cjs",
+        "packages/redbox-core/test/http/fastify/securityOrdering.test.ts"
+      ],
+      "rules": {
+        "no-control-regex": "warn"
+      }
+    },
+    // TODO: Simplify the fixture destructuring once the unused bindings are removed.
+    {
+      "files": ["test/playwright/fixtures/test.ts"],
+      "rules": {
+        "no-empty-pattern": "warn"
+      }
+    },
+    // TODO: Evaluate the precompiled Handlebars fixture through a dedicated test loader.
+    {
+      "files": ["packages/sails-ng-common/test/unit/handlebars-helpers.test.ts"],
+      "rules": {
+        "no-eval": "warn"
+      }
+    },
+    // TODO: Simplify this legacy truthiness check when the fixture is next edited.
+    {
+      "files": ["angular/projects/researchdatabox/form/src/app/form.component.ts"],
+      "rules": {
+        "no-extra-boolean-cast": "warn"
+      }
+    },
+    // TODO: Preserve the intentional sparse-array input while clarifying its construction.
+    {
+      "files": ["packages/redbox-core/test/unit/migrate-config-v4-v5.visitor.test.ts"],
+      "rules": {
+        "no-sparse-arrays": "warn"
+      }
+    },
+    // TODO: Preserve cleanup failure reporting while reviewing which failure should surface first.
+    {
+      "files": ["packages/redbox-core/test/qualification/identity-bootstrap.cjs", "test/playwright/fixtures/test.ts"],
+      "rules": {
+        "no-unsafe-finally": "warn"
+      }
+    },
+    // TODO: Convert legacy Chai property assertions to matcher calls recognized by the lint rule.
+    {
+      "files": [
+        "packages/redbox-core/test/ConfigModels.test.ts",
+        "packages/redbox-core/test/config/brandingConfigurationDefaults.test.ts",
+        "packages/redbox-core/test/configmodels/AdminSidebarConfig.test.ts",
+        "packages/redbox-core/test/configmodels/AuthorizedDomainsEmails.test.ts",
+        "packages/redbox-core/test/configmodels/ConfigModels.test.ts",
+        "packages/redbox-core/test/configmodels/HomePanelConfig.test.ts",
+        "packages/redbox-core/test/configmodels/MenuConfig.test.ts",
+        "packages/redbox-core/test/configmodels/SystemMessage.test.ts",
+        "packages/redbox-core/test/configmodels/WebAnalytics.test.ts",
+        "packages/redbox-core/test/http/fastify/fixtures/controllers.types.ts",
+        "packages/redbox-core/test/http/fastify/fixtures/hooks.types.ts",
+        "packages/redbox-core/test/http/fastify/pageHelpers.test.ts",
+        "packages/redbox-core/test/loader/MigrationRunner.test.ts",
+        "packages/redbox-core/test/model/AttachmentMetadata.test.ts",
+        "packages/redbox-core/test/model/FigshareVocabularyModels.test.ts",
+        "packages/redbox-core/test/model/RBValidationError.test.ts",
+        "packages/redbox-core/test/model/RecordSaveResponse.test.ts",
+        "packages/redbox-core/test/services/AppConfigService.test.ts",
+        "packages/redbox-core/test/services/AttachmentMetadataService.test.ts",
+        "packages/redbox-core/test/services/BrandingLogoService.test.ts",
+        "packages/redbox-core/test/services/BrandingService.test.ts",
+        "packages/redbox-core/test/services/CacheService.test.ts",
+        "packages/redbox-core/test/services/ConfigService.test.ts",
+        "packages/redbox-core/test/services/ContrastService.test.ts",
+        "packages/redbox-core/test/services/DoiService.test.ts",
+        "packages/redbox-core/test/services/DomSanitizerService.test.ts",
+        "packages/redbox-core/test/services/EmailService.test.ts",
+        "packages/redbox-core/test/services/FigshareService.test.ts",
+        "packages/redbox-core/test/services/FormPayloadPrehydrateService.test.ts",
+        "packages/redbox-core/test/services/FormRecordConsistencyService.test.ts",
+        "packages/redbox-core/test/services/FormVocabularyService.test.ts",
+        "packages/redbox-core/test/services/FormsService.test.ts",
+        "packages/redbox-core/test/services/GridFSDriver.test.ts",
+        "packages/redbox-core/test/services/I18nEntriesService.test.ts",
+        "packages/redbox-core/test/services/IntegrationAuditService.test.ts",
+        "packages/redbox-core/test/services/IntegrationNotificationService.test.ts",
+        "packages/redbox-core/test/services/NamedQueryService.test.ts",
+        "packages/redbox-core/test/services/NavigationService.test.ts",
+        "packages/redbox-core/test/services/OrcidService.test.ts",
+        "packages/redbox-core/test/services/PathRulesService.test.ts",
+        "packages/redbox-core/test/services/RDMPService.test.ts",
+        "packages/redbox-core/test/services/RaidService.test.ts",
+        "packages/redbox-core/test/services/RecordTypesService.test.ts",
+        "packages/redbox-core/test/services/RecordsService.test.ts",
+        "packages/redbox-core/test/services/ReportsService.test.ts",
+        "packages/redbox-core/test/services/RolesService.test.ts",
+        "packages/redbox-core/test/services/SecurityEventCapturePrivacy.test.ts",
+        "packages/redbox-core/test/services/SolrSearchService.test.ts",
+        "packages/redbox-core/test/services/StandardDatastreamService.test.ts",
+        "packages/redbox-core/test/services/StorageManagerService.test.ts",
+        "packages/redbox-core/test/services/TemplateService.test.ts",
+        "packages/redbox-core/test/services/TranslationService.test.ts",
+        "packages/redbox-core/test/services/TriggerService.test.ts",
+        "packages/redbox-core/test/services/UsersService.test.ts",
+        "packages/redbox-core/test/services/VocabularyService.test.ts",
+        "packages/redbox-core/test/services/WorkflowStepsService.test.ts",
+        "packages/redbox-core/test/services/WorkspaceService.test.ts",
+        "packages/redbox-core/test/services/WorkspaceTypesService.test.ts",
+        "packages/redbox-core/test/services/doi-v2/runtime.test.ts",
+        "packages/redbox-core/test/services/figshare-categories.test.ts",
+        "packages/redbox-core/test/services/oni-v2/repository.test.ts",
+        "packages/redbox-core/test/services/raid-v2/mapping.test.ts",
+        "packages/redbox-core/test/shims/momentShim.test.ts",
+        "packages/redbox-core/test/unit/api-routes.test.ts",
+        "packages/redbox-core/test/unit/client.visitor.test.ts",
+        "packages/redbox-core/test/unit/construct.visitor.test.ts",
+        "packages/redbox-core/test/unit/migrate-config-v4-v5.visitor.test.ts",
+        "packages/redbox-core/test/unit/record-contract/record-json-schema-ajv.test.ts",
+        "packages/redbox-dev-tools/test/commands/form-config.test.ts",
+        "packages/redbox-dev-tools/test/generators/angular-app.test.ts",
+        "packages/redbox-dev-tools/test/generators/angular-service.test.ts",
+        "packages/redbox-dev-tools/test/generators/form-component.test.ts",
+        "packages/redbox-dev-tools/test/generators/form-field.test.ts",
+        "packages/redbox-dev-tools/test/generators/migration.test.ts",
+        "packages/redbox-dev-tools/test/generators/service.test.ts",
+        "packages/sails-hook-redbox-pdfgen/test/unit/PDFService.audit.test.ts",
+        "packages/sails-hook-redbox-pdfgen/test/unit/PDFService.test.ts",
+        "packages/sails-hook-redbox-storage-mongo/test/services/MongoStorageService.test.ts",
+        "packages/sails-ng-common/test/unit/form-override.test.ts",
+        "packages/sails-ng-common/test/unit/handlebars-helpers.test.ts",
+        "packages/sails-ng-common/test/unit/jsonata-helpers.test.ts",
+        "test/integration/services/AppConfigService.test.ts",
+        "test/integration/services/AttachmentMetadataService.test.ts",
+        "test/integration/services/CacheService.test.ts",
+        "test/integration/services/ConfigService.test.ts",
+        "test/integration/services/DOIService.test.ts",
+        "test/integration/services/DashboardTypesService.test.ts",
+        "test/integration/services/FigshareVocabularyBootstrapData.test.ts",
+        "test/integration/services/FormVocabularyService.test.ts",
+        "test/integration/services/I18nEntriesService.test.ts",
+        "test/integration/services/IntegrationAuditService.test.ts",
+        "test/integration/services/NavigationService.test.ts",
+        "test/integration/services/PathRulesService.test.ts",
+        "test/integration/services/RDMPService.test.ts",
+        "test/integration/services/ReportsService.test.ts",
+        "test/integration/services/RvaImportService.test.ts",
+        "test/integration/services/SolrSearchService.test.ts",
+        "test/integration/services/StandardDatastreamService.test.ts",
+        "test/integration/services/StorageManagerService.test.ts",
+        "test/integration/services/TemplateService.test.ts",
+        "test/integration/services/UsersService.test.ts",
+        "test/integration/services/VocabularyBootstrapData.test.ts"
+      ],
+      "rules": {
+        "no-unused-expressions": "warn"
+      }
+    },
+    // TODO: Remove unused legacy bindings after checking test fixture shapes and Angular injection contracts.
+    {
+      "files": [
+        "angular/projects/researchdatabox/app-config/src/app/app-config.component.spec.ts",
+        "angular/projects/researchdatabox/app-config/src/app/app-config.component.ts",
+        "angular/projects/researchdatabox/app-config/src/app/fieldTypes/admin-sidebar-editor/admin-sidebar-editor.type.spec.ts",
+        "angular/projects/researchdatabox/app-config/src/app/fieldTypes/home-panels-editor/home-panels-editor.type.spec.ts",
+        "angular/projects/researchdatabox/app-config/src/app/fieldTypes/menu-editor/menu-editor.type.spec.ts",
+        "angular/projects/researchdatabox/branding/src/app/branding-admin.component.spec.ts",
+        "angular/projects/researchdatabox/branding/src/app/branding-admin.component.ts",
+        "angular/projects/researchdatabox/branding/src/app/branding-preview.component.spec.ts",
+        "angular/projects/researchdatabox/dashboard-config-editor/src/app/format-rules-editor/filters-editor.component.ts",
+        "angular/projects/researchdatabox/dashboard-config-editor/src/app/format-rules-editor/grouping-editor.component.ts",
+        "angular/projects/researchdatabox/dashboard/src/app/dashboard.component.ts",
+        "angular/projects/researchdatabox/deleted-records/src/app/deleted-records.component.spec.ts",
+        "angular/projects/researchdatabox/deleted-records/src/app/deleted-records.component.ts",
+        "angular/projects/researchdatabox/export/src/app/export.component.spec.ts",
+        "angular/projects/researchdatabox/export/src/app/export.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/accordion.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/cancel-button.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/checkbox-tree.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/content.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/data-location.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/file-upload.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/group-buttons.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/group.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/group.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/integration-status.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/map.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/question-tree.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/radio-input.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/record-selector.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/repeatable.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/save-button.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/tab-nav-button.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/tab.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/tab.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/text-area.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/typeahead-input.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/validation-summary.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-component.integration.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/effects/form-event-bus-adapter.effects.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/effects/form.effects.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/effects/form.effects.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-change-event-consumer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-event-bus.service.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-item-select-event-producer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form.component.ts",
+        "angular/projects/researchdatabox/form/src/app/form.service.ts",
+        "angular/projects/researchdatabox/form/src/app/helpers.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/record-audit/record-audit-launcher.component.spec.ts",
+        "angular/projects/researchdatabox/harvest-runs/src/app/harvest-runs.component.ts",
+        "angular/projects/researchdatabox/local-auth/src/app/local-auth.component.ts",
+        "angular/projects/researchdatabox/manage-roles/src/app/manage-roles.component.ts",
+        "angular/projects/researchdatabox/manage-users/src/app/forms.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/config.service.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/helper.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/lodash-template-utility.service.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/record-table.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/report.service.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/translation.service.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/user.service.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/utility.service.ts",
+        "angular/projects/researchdatabox/report/src/app/report.component.spec.ts",
+        "angular/projects/researchdatabox/report/src/app/report.component.ts",
+        "angular/projects/researchdatabox/siem-admin/src/app/siem-admin-api.service.ts",
+        "angular/projects/researchdatabox/translation/src/app/translation.component.spec.ts",
+        "packages/redbox-core/test/application/IndexMaintenanceConfiguration.test.ts",
+        "packages/redbox-core/test/application/IndexMaintenanceExtensions.test.ts",
+        "packages/redbox-core/test/application/PortalAuthentication.test.ts",
+        "packages/redbox-core/test/application/PortalQueuePreflight.test.ts",
+        "packages/redbox-core/test/config/httpConfigSecurity.test.ts",
+        "packages/redbox-core/test/configuration/validationDefaults.test.ts",
+        "packages/redbox-core/test/controllers/BrandingFontDelivery.test.ts",
+        "packages/redbox-core/test/controllers/CoreControllerViewResolution.test.ts",
+        "packages/redbox-core/test/controllers/NamedQueryNotificationParams.test.ts",
+        "packages/redbox-core/test/controllers/RecordAuditController.test.ts",
+        "packages/redbox-core/test/controllers/RequestChronicleControllers.test.ts",
+        "packages/redbox-core/test/controllers/webservice/AppConfigSiemValidation.test.ts",
+        "packages/redbox-core/test/controllers/webservice/SiemController.test.ts",
+        "packages/redbox-core/test/extensions/loading.test.ts",
+        "packages/redbox-core/test/extensions/pdf-lifecycle.cjs",
+        "packages/redbox-core/test/fixtures/vocabulary-stubs.ts",
+        "packages/redbox-core/test/helpers/identityMock.ts",
+        "packages/redbox-core/test/helpers/retainedNamedQueryParameters.ts",
+        "packages/redbox-core/test/helpers/serviceRepositories.ts",
+        "packages/redbox-core/test/helpers/storageRecordMock.ts",
+        "packages/redbox-core/test/http/Policies.test.ts",
+        "packages/redbox-core/test/http/fastify/FastifyClose.test.ts",
+        "packages/redbox-core/test/http/fastify/MetadataDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/PilotMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/ProgressDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/ReferenceDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/browserReconciliation.test.ts",
+        "packages/redbox-core/test/http/fastify/companionMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/fixtures/host-survival.cjs",
+        "packages/redbox-core/test/http/fastify/fixtures/logger-destinations.cjs",
+        "packages/redbox-core/test/http/fastify/generatedAssetReservations.test.ts",
+        "packages/redbox-core/test/http/fastify/head-audit.test.ts",
+        "packages/redbox-core/test/http/fastify/hooks.test.ts",
+        "packages/redbox-core/test/http/fastify/mutationDifferentialSupport.ts",
+        "packages/redbox-core/test/http/fastify/pilotMongoFixture.ts",
+        "packages/redbox-core/test/http/fastify/routes-differential.test.ts",
+        "packages/redbox-core/test/http/fastify/securityBodies.test.ts",
+        "packages/redbox-core/test/http/fastify/securityFixture.ts",
+        "packages/redbox-core/test/http/fastify/securityOrdering.test.ts",
+        "packages/redbox-core/test/http/fastify/session.test.ts",
+        "packages/redbox-core/test/http/fastify/sessionWire.ts",
+        "packages/redbox-core/test/integration/PrismaPersistence.test.ts",
+        "packages/redbox-core/test/loader/loader.test.ts",
+        "packages/redbox-core/test/policies/pathRuleRouting.test.ts",
+        "packages/redbox-core/test/policies/validateApiContractRequest.test.ts",
+        "packages/redbox-core/test/qualification/portal-reference.cjs",
+        "packages/redbox-core/test/qualification/wsu-recovery.cjs",
+        "packages/redbox-core/test/qualification/wsu.cjs",
+        "packages/redbox-core/test/recordTypes/RecordTypesMongo.test.ts",
+        "packages/redbox-core/test/services/AgendaQueueService.test.ts",
+        "packages/redbox-core/test/services/AppConfigService.test.ts",
+        "packages/redbox-core/test/services/AsynchsService.test.ts",
+        "packages/redbox-core/test/services/AttachmentMetadataService.test.ts",
+        "packages/redbox-core/test/services/AuditFollowupDrain.test.ts",
+        "packages/redbox-core/test/services/BrandingService.test.ts",
+        "packages/redbox-core/test/services/BrandingThemeCssService.test.ts",
+        "packages/redbox-core/test/services/BrandingTypefaceService.test.ts",
+        "packages/redbox-core/test/services/CacheService.test.ts",
+        "packages/redbox-core/test/services/CacheServiceCharacterization.test.ts",
+        "packages/redbox-core/test/services/ContrastService.test.ts",
+        "packages/redbox-core/test/services/DashboardConfigService.test.ts",
+        "packages/redbox-core/test/services/FigshareService.test.ts",
+        "packages/redbox-core/test/services/FigshareVocabularyServiceBootstrap.test.ts",
+        "packages/redbox-core/test/services/FigshareVocabularyServicePicker.test.ts",
+        "packages/redbox-core/test/services/FigshareVocabularyServiceResolve.test.ts",
+        "packages/redbox-core/test/services/FormPayloadPrehydrateService.test.ts",
+        "packages/redbox-core/test/services/FormRecordConsistencyService.test.ts",
+        "packages/redbox-core/test/services/GridFSDriver.test.ts",
+        "packages/redbox-core/test/services/HarvestRunService.test.ts",
+        "packages/redbox-core/test/services/I18nEntriesService.test.ts",
+        "packages/redbox-core/test/services/NamedQueryService.test.ts",
+        "packages/redbox-core/test/services/RDMPLogging.test.ts",
+        "packages/redbox-core/test/services/RDMPService.test.ts",
+        "packages/redbox-core/test/services/RecordSchemaService.test.ts",
+        "packages/redbox-core/test/services/RecordTypesService.test.ts",
+        "packages/redbox-core/test/services/RecordValidationContractContext.test.ts",
+        "packages/redbox-core/test/services/RecordValidationService.test.ts",
+        "packages/redbox-core/test/services/RecordsService.test.ts",
+        "packages/redbox-core/test/services/ReportsService.test.ts",
+        "packages/redbox-core/test/services/RvaImportService.test.ts",
+        "packages/redbox-core/test/services/SiemDelivery.test.ts",
+        "packages/redbox-core/test/services/SiemServices.test.ts",
+        "packages/redbox-core/test/services/SolrSearchService.test.ts",
+        "packages/redbox-core/test/services/TranslationService.test.ts",
+        "packages/redbox-core/test/services/TriggerService.test.ts",
+        "packages/redbox-core/test/services/UsersService.test.ts",
+        "packages/redbox-core/test/services/VocabularyService.test.ts",
+        "packages/redbox-core/test/services/WorkflowStepsService.test.ts",
+        "packages/redbox-core/test/services/WorkspaceAsyncService.test.ts",
+        "packages/redbox-core/test/services/WorkspaceService.test.ts",
+        "packages/redbox-core/test/services/WorkspaceTypesService.test.ts",
+        "packages/redbox-core/test/services/figshare-bindings.test.ts",
+        "packages/redbox-core/test/services/figshare-managed-assets.test.ts",
+        "packages/redbox-core/test/services/testHelper.ts",
+        "packages/redbox-core/test/unit/admin-api-docs.test.ts",
+        "packages/redbox-core/test/unit/api-routes.test.ts",
+        "packages/redbox-core/test/unit/cache-entry-repository.test.ts",
+        "packages/redbox-core/test/unit/cache-persistence-runtime.test.ts",
+        "packages/redbox-core/test/unit/client.visitor.test.ts",
+        "packages/redbox-core/test/unit/configuration-persistence.test.ts",
+        "packages/redbox-core/test/unit/harvest-persistence.test.ts",
+        "packages/redbox-core/test/unit/migration-persistence.test.ts",
+        "packages/redbox-core/test/unit/progress-persistence.test.ts",
+        "packages/redbox-core/test/unit/reference-persistence.test.ts",
+        "packages/redbox-core/test/visitor/related-object-data-inline.visitor.test.ts",
+        "packages/redbox-dev-tools/test/commands/sync-translation.test.ts",
+        "packages/redbox-dev-tools/test/support/export-matrix.cjs",
+        "packages/sails-hook-redbox-storage-mongo/test/integration/FigshareIntent.test.ts",
+        "packages/sails-hook-redbox-storage-mongo/test/integration/MongoStorageConcurrency.integration.test.ts",
+        "packages/sails-hook-redbox-storage-mongo/test/integration/RecordPagination.test.ts",
+        "packages/sails-hook-redbox-storage-mongo/test/services/MongoStorageService.test.ts",
+        "packages/sails-hook-redbox-storage-mongo/test/services/RecordSchemaStorage.test.ts",
+        "packages/sails-ng-common/test/unit/record-save.test.ts",
+        "test/integration/services/AppConfigService.test.ts",
+        "test/integration/services/AttachmentMetadataService.test.ts",
+        "test/integration/services/ConfigService.test.ts",
+        "test/integration/services/DashboardConfigService.test.ts",
+        "test/integration/services/DashboardTypesService.test.ts",
+        "test/integration/services/EmailService.test.ts",
+        "test/integration/services/FormRecordConsistencyService.test.ts",
+        "test/integration/services/FormsService.test.ts",
+        "test/integration/services/I18nEntriesService.test.ts",
+        "test/integration/services/NavigationService.test.ts",
+        "test/integration/services/PathRulesService.test.ts",
+        "test/integration/services/RolesService.test.ts",
+        "test/integration/services/RvaImportService.test.ts",
+        "test/integration/services/SiemForwardingService.test.ts",
+        "test/integration/services/SolrSearchService.test.ts",
+        "test/integration/services/TriggerService.test.ts",
+        "test/integration/services/VocabularyService.test.ts",
+        "test/integration/services/logs.test.ts"
+      ],
+      "rules": {
+        "no-unused-vars": "warn"
+      }
+    },
+    // TODO: Remove the fixture catch wrapper when the surrounding cleanup is next edited.
+    {
+      "files": ["packages/redbox-core/test/http/fastify/MutationLifecycleMongo.test.ts"],
+      "rules": {
+        "no-useless-catch": "warn"
+      }
+    },
+    // TODO: Review the exact fixtures and regular-expression text before removing the existing escapes.
+    {
+      "files": [
+        "angular/projects/researchdatabox/form/src/app/component/date-input.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/tab.component.spec.ts",
+        "angular/projects/researchdatabox/manage-users/src/app/forms.ts",
+        "packages/redbox-core/test/http/fastify/security.test.ts",
+        "packages/sails-ng-common/test/unit/handlebars-helpers.test.ts"
+      ],
+      "rules": {
+        "no-useless-escape": "warn"
+      }
+    },
+    // TODO: Confirm the timing relied on by callers and test doubles before removing these awaits.
+    {
+      "files": [
+        "angular/projects/researchdatabox/deleted-records/src/app/deleted-records.component.spec.ts",
+        "angular/projects/researchdatabox/report/src/app/report.component.spec.ts",
+        "packages/redbox-core/test/http/fastify/FastifyClose.test.ts",
+        "packages/redbox-core/test/http/fastify/MutationLifecycleMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/securityOrdering.test.ts"
+      ],
+      "rules": {
+        "typescript/await-thenable": "warn"
+      }
+    },
+    // TODO: Narrow the legacy values before coercion, preserving the existing fixture and UI representations.
+    {
+      "files": [
+        "angular/projects/researchdatabox/admin-figshare-vocabulary/src/app/admin-figshare-vocabulary.component.ts",
+        "angular/projects/researchdatabox/admin-figshare-vocabulary/src/app/services/figshare-vocabulary-api.service.ts",
+        "angular/projects/researchdatabox/app-config/src/app/fieldTypes/value-binding-editor/value-binding-editor.type.ts",
+        "angular/projects/researchdatabox/dashboard-config-editor/src/app/dashboard-settings.util.ts",
+        "angular/projects/researchdatabox/dashboard-config-editor/src/app/format-rules-editor/filters-editor.component.ts",
+        "angular/projects/researchdatabox/dashboard-config-editor/src/app/format-rules-editor/grouping-editor.component.ts",
+        "angular/projects/researchdatabox/dashboard-config-editor/src/app/template-preview/template-preview.service.ts",
+        "angular/projects/researchdatabox/export/src/app/export.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/button-base.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/checkbox-tree.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/content.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/data-location.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/file-upload.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/pdf-list.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/publish-data-location-selector.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/question-tree.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/record-metadata-retriever.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/record-selector.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/typeahead-input.component.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-change-event-consumer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form.component.ts",
+        "angular/projects/researchdatabox/form/src/app/service/typeahead-data.service.ts",
+        "angular/projects/researchdatabox/harvest-runs/src/app/harvest-run-api.service.ts",
+        "angular/projects/researchdatabox/manage-users/src/app/manage-users.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/form/form-field-base.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/handlebars-template.service.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/i18next.pipe.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/record.service.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/translation.service.ts",
+        "angular/projects/researchdatabox/record-search/src/app/record-search.component.ts",
+        "packages/redbox-core/test/http/fastify/AssetDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/AuthenticationInputsMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/G2Mongo.test.ts",
+        "packages/redbox-core/test/http/fastify/IntegrationDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/PageDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/ProgressDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/RetirementContextMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/companionMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/securityOrdering.test.ts",
+        "packages/redbox-core/test/http/fastify/sessionDifferential.ts",
+        "packages/redbox-core/test/services/RecordValidationService.test.ts",
+        "packages/redbox-core/test/services/integration-v2/runtime.test.ts",
+        "packages/redbox-core/test/unit/construct.visitor.test.ts",
+        "packages/redbox-core/test/unit/migrate-config-v4-v5.visitor.test.ts",
+        "packages/redbox-core/test/utilities/ContextVariableUtils.test.ts",
+        "packages/sails-hook-redbox-storage-mongo/test/services/MongoStorageService.test.ts",
+        "packages/sails-ng-common/test/unit/aggregate-max-length.test.ts",
+        "packages/sails-ng-common/test/unit/handlebars-helpers.test.ts",
+        "packages/sails-ng-common/test/unit/handlebars-runtime.test.ts",
+        "test/integration/services/ConfigService.test.ts",
+        "test/integration/services/StandardDatastreamService.test.ts",
+        "test/integration/services/TriggerService.test.ts",
+        "test/tooling/installed-dependency-graph.test.cjs",
+        "test/tooling/retirement-closure.test.cjs",
+        "test/tooling/retirement-docs.test.cjs"
+      ],
+      "rules": {
+        "typescript/no-base-to-string": "warn"
+      }
+    },
+    // TODO: Make test runner registration, owned async work and Angular event promises explicit.
+    {
+      "files": [
+        "angular/projects/researchdatabox/admin-vocabulary/src/app/admin-vocabulary.component.spec.ts",
+        "angular/projects/researchdatabox/app-config/src/app/app-config.component.spec.ts",
+        "angular/projects/researchdatabox/dashboard-config-editor/src/app/dashboard-config-editor.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/data-location.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/file-upload.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/file-upload.runtime.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/integration-status.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/repeatable.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/save-status.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-item-select-event-consumer.ts",
+        "angular/projects/researchdatabox/form/src/app/record-audit/record-audit-launcher.component.ts",
+        "angular/projects/researchdatabox/manage-roles/src/app/manage-roles.component.spec.ts",
+        "angular/projects/researchdatabox/named-query-editor/src/app/named-query-editor.component.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/base.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/user.service.spec.ts",
+        "angular/projects/researchdatabox/translation/src/app/translation.component.ts",
+        "packages/raido/test/client.test.mjs",
+        "packages/redbox-core/test/ConfigModels.test.ts",
+        "packages/redbox-core/test/FormConfigExports.test.ts",
+        "packages/redbox-core/test/bootstrap.test.ts",
+        "packages/redbox-core/test/browser/Branding.browser.ts",
+        "packages/redbox-core/test/config/agendaQueue.test.ts",
+        "packages/redbox-core/test/config/logConfig.test.ts",
+        "packages/redbox-core/test/configmodels/AdminSidebarConfig.test.ts",
+        "packages/redbox-core/test/configmodels/AuthorizedDomainsEmails.test.ts",
+        "packages/redbox-core/test/configmodels/ConfigModels.test.ts",
+        "packages/redbox-core/test/configmodels/DashboardFieldCatalogue.test.ts",
+        "packages/redbox-core/test/configmodels/DashboardSettings.test.ts",
+        "packages/redbox-core/test/configmodels/HomePanelConfig.test.ts",
+        "packages/redbox-core/test/configmodels/MenuConfig.test.ts",
+        "packages/redbox-core/test/configmodels/SystemMessage.test.ts",
+        "packages/redbox-core/test/configmodels/WebAnalytics.test.ts",
+        "packages/redbox-core/test/controllers/BrandingFontDelivery.test.ts",
+        "packages/redbox-core/test/controllers/BrandingManagement.test.ts",
+        "packages/redbox-core/test/controllers/CoreControllerViewResolution.test.ts",
+        "packages/redbox-core/test/controllers/NamedQueryNotificationParams.test.ts",
+        "packages/redbox-core/test/controllers/RecordAuditController.test.ts",
+        "packages/redbox-core/test/controllers/RequestChronicleControllers.test.ts",
+        "packages/redbox-core/test/controllers/webservice/AppConfigSiemValidation.test.ts",
+        "packages/redbox-core/test/controllers/webservice/SiemController.test.ts",
+        "packages/redbox-core/test/extensions/pdf-lifecycle.cjs",
+        "packages/redbox-core/test/extensions/storage-mongo.cjs",
+        "packages/redbox-core/test/http/Policies.test.ts",
+        "packages/redbox-core/test/http/fastify/fixtures/companion-portal.cjs",
+        "packages/redbox-core/test/http/fastify/fixtures/controllers.types.ts",
+        "packages/redbox-core/test/middleware/requestChronicle.test.ts",
+        "packages/redbox-core/test/migrations/BrandingTypefaceBackfill.test.ts",
+        "packages/redbox-core/test/model/BrandingTypeface.test.ts",
+        "packages/redbox-core/test/model/RBValidationError.test.ts",
+        "packages/redbox-core/test/model/RecordConcurrencyObservability.test.ts",
+        "packages/redbox-core/test/model/RecordEntityTag.test.ts",
+        "packages/redbox-core/test/model/RecordFormFingerprint.test.ts",
+        "packages/redbox-core/test/model/RecordHttpConcurrency.test.ts",
+        "packages/redbox-core/test/model/RecordSaveResponse.test.ts",
+        "packages/redbox-core/test/policies/pathRuleRouting.test.ts",
+        "packages/redbox-core/test/policies/validateApiContractRequest.test.ts",
+        "packages/redbox-core/test/qualification/database-matrix.cjs",
+        "packages/redbox-core/test/qualification/doi.cjs",
+        "packages/redbox-core/test/qualification/figshare-helpers.cjs",
+        "packages/redbox-core/test/qualification/figshare-provider.cjs",
+        "packages/redbox-core/test/qualification/identity-bootstrap.cjs",
+        "packages/redbox-core/test/qualification/image-artifacts.cjs",
+        "packages/redbox-core/test/qualification/integration-notifications.cjs",
+        "packages/redbox-core/test/qualification/oni.cjs",
+        "packages/redbox-core/test/qualification/persisted-record-hooks.cjs",
+        "packages/redbox-core/test/qualification/portal-configuration.cjs",
+        "packages/redbox-core/test/qualification/portal-reference.cjs",
+        "packages/redbox-core/test/qualification/raid.cjs",
+        "packages/redbox-core/test/qualification/record-hook-names.cjs",
+        "packages/redbox-core/test/qualification/record-triggers.cjs",
+        "packages/redbox-core/test/qualification/security-events.cjs",
+        "packages/redbox-core/test/qualification/workflow-triggers.cjs",
+        "packages/redbox-core/test/qualification/workspace-orcid.cjs",
+        "packages/redbox-core/test/services/AgendaQueueService.test.ts",
+        "packages/redbox-core/test/services/AppConfigService.test.ts",
+        "packages/redbox-core/test/services/AttachmentMetadataService.test.ts",
+        "packages/redbox-core/test/services/BrandingLogoService.test.ts",
+        "packages/redbox-core/test/services/BrandingService.test.ts",
+        "packages/redbox-core/test/services/BrandingServiceLifecycle.test.ts",
+        "packages/redbox-core/test/services/BrandingThemeCssService.test.ts",
+        "packages/redbox-core/test/services/BrandingTypefaceService.test.ts",
+        "packages/redbox-core/test/services/BrandingWoff2Inspector.test.ts",
+        "packages/redbox-core/test/services/CacheService.test.ts",
+        "packages/redbox-core/test/services/ConfigService.test.ts",
+        "packages/redbox-core/test/services/ContrastService.test.ts",
+        "packages/redbox-core/test/services/DashboardConfigService.test.ts",
+        "packages/redbox-core/test/services/DashboardLegacyConversion.test.ts",
+        "packages/redbox-core/test/services/DashboardTypesService.test.ts",
+        "packages/redbox-core/test/services/DoiService.test.ts",
+        "packages/redbox-core/test/services/DomSanitizerService.test.ts",
+        "packages/redbox-core/test/services/EmailService.test.ts",
+        "packages/redbox-core/test/services/FigshareVocabularyServiceBootstrap.test.ts",
+        "packages/redbox-core/test/services/FigshareVocabularyServicePicker.test.ts",
+        "packages/redbox-core/test/services/FigshareVocabularyServicePreviewMode.test.ts",
+        "packages/redbox-core/test/services/FigshareVocabularyServiceResolve.test.ts",
+        "packages/redbox-core/test/services/FormRecordConsistencyService.test.ts",
+        "packages/redbox-core/test/services/FormVocabularyService.test.ts",
+        "packages/redbox-core/test/services/FormsService.test.ts",
+        "packages/redbox-core/test/services/HarvestRunService.test.ts",
+        "packages/redbox-core/test/services/I18nEntriesService.test.ts",
+        "packages/redbox-core/test/services/IntegrationAuditService.test.ts",
+        "packages/redbox-core/test/services/NamedQueryService.test.ts",
+        "packages/redbox-core/test/services/NavigationService.test.ts",
+        "packages/redbox-core/test/services/OrcidService.test.ts",
+        "packages/redbox-core/test/services/RaidService.test.ts",
+        "packages/redbox-core/test/services/RecordTypesService.test.ts",
+        "packages/redbox-core/test/services/RecordsService.test.ts",
+        "packages/redbox-core/test/services/ReportsService.test.ts",
+        "packages/redbox-core/test/services/RolesService.test.ts",
+        "packages/redbox-core/test/services/RvaImportService.test.ts",
+        "packages/redbox-core/test/services/SolrSearchService.test.ts",
+        "packages/redbox-core/test/services/StandardDatastreamService.test.ts",
+        "packages/redbox-core/test/services/TemplateService.test.ts",
+        "packages/redbox-core/test/services/TranslationService.test.ts",
+        "packages/redbox-core/test/services/TriggerService.test.ts",
+        "packages/redbox-core/test/services/VocabularyService.test.ts",
+        "packages/redbox-core/test/services/WorkflowStepsService.test.ts",
+        "packages/redbox-core/test/services/WorkspaceAsyncService.test.ts",
+        "packages/redbox-core/test/services/WorkspaceService.test.ts",
+        "packages/redbox-core/test/services/WorkspaceTypesService.test.ts",
+        "packages/redbox-core/test/services/oni-v2/repository.test.ts",
+        "packages/redbox-core/test/shims/momentShim.test.ts",
+        "packages/redbox-core/test/unit/RecordWriteClassification.test.ts",
+        "packages/redbox-core/test/unit/api-routes.test.ts",
+        "packages/redbox-core/test/unit/attachment-fields.visitor.test.ts",
+        "packages/redbox-core/test/unit/client.visitor.test.ts",
+        "packages/redbox-core/test/unit/construct.visitor.test.ts",
+        "packages/redbox-core/test/unit/data-value.visitor.test.ts",
+        "packages/redbox-core/test/unit/json-type-def.visitor.test.ts",
+        "packages/redbox-core/test/unit/migrate-config-v4-v5.visitor.test.ts",
+        "packages/redbox-core/test/unit/template.visitor.test.ts",
+        "packages/redbox-core/test/unit/validator.visitor.test.ts",
+        "packages/redbox-core/test/utilities/ContextVariableUtils.test.ts",
+        "packages/redbox-core/test/utilities/RequestChronicle.test.ts",
+        "packages/redbox-core/test/visitor/construct-default-value-translation.test.ts",
+        "packages/redbox-core/test/visitor/context-variables.visitor.test.ts",
+        "packages/redbox-core/test/visitor/related-object-data-inline.visitor.test.ts",
+        "packages/redbox-core/test/visitor/vocab-inline.visitor.test.ts",
+        "packages/rva-registry/test/unit/client.spec.ts",
+        "test/integration/services/FormRecordConsistencyService.test.ts",
+        "test/integration/services/FormsService.test.ts",
+        "test/playwright-harness/build-state.test.cjs",
+        "test/playwright-harness/catalogue.test.cjs",
+        "test/playwright-harness/diagnostics.test.cjs",
+        "test/playwright-harness/gates.test.cjs",
+        "test/playwright-harness/lifecycle.test.cjs",
+        "test/playwright-harness/stubs.test.cjs",
+        "test/tooling/development-prepare.test.cjs",
+        "test/tooling/hook-author-guide.test.cjs",
+        "test/tooling/installed-dependency-graph.test.cjs",
+        "test/tooling/local-lockfile-contract.test.cjs",
+        "test/tooling/mocha-selectors.test.cjs",
+        "test/tooling/retire-v5-shims.test.cjs",
+        "test/tooling/retirement-closure.test.cjs",
+        "test/tooling/retirement-docs.test.cjs",
+        "test/tooling/verify-core-imports.test.cjs",
+        "test/tooling/workspace-build.test.cjs"
+      ],
+      "rules": {
+        "typescript/no-floating-promises": "warn"
+      }
+    },
+    // TODO: Check property ownership and fixture encoding before changing these spreads.
+    {
+      "files": [
+        "angular/projects/researchdatabox/form/src/app/component/tab.component.ts",
+        "packages/redbox-core/test/configuration/validationDefaults.test.ts",
+        "packages/redbox-core/test/http/fastify/BrandingFontDeliveryMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/MutationLifecycleMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/pilotMongoFixture.ts",
+        "packages/redbox-core/test/recordTypes/RecordTypesMongo.test.ts",
+        "packages/redbox-core/test/services/OniService.test.ts",
+        "packages/redbox-core/test/services/figshare-v2/runtime.test.ts",
+        "packages/redbox-core/test/unit/identity-persistence.test.ts"
+      ],
+      "rules": {
+        "typescript/no-misused-spread": "warn"
+      }
+    },
+    // TODO: Simplify these unions once the Angular and fixture declarations resolve in both lint layouts.
+    {
+      "files": [
+        "angular/projects/researchdatabox/admin-figshare-vocabulary/src/app/admin-figshare-vocabulary.component.spec.ts",
+        "angular/projects/researchdatabox/admin-figshare-vocabulary/src/app/services/figshare-vocabulary-api.service.ts",
+        "angular/projects/researchdatabox/app-config/src/app/app-config.component.spec.ts",
+        "angular/projects/researchdatabox/app-config/src/app/app-config.component.ts",
+        "angular/projects/researchdatabox/app-config/src/app/fieldTypes/admin-sidebar-editor/admin-sidebar-editor.type.ts",
+        "angular/projects/researchdatabox/dashboard/src/app/dashboard.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/action-row-layout.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/base-wrapper.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/data-location.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/date-input.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/file-upload.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/repeatable.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/rich-text-editor.component.ts",
+        "angular/projects/researchdatabox/form/src/app/form-conflict-review.service.ts",
+        "angular/projects/researchdatabox/form/src/app/form-server-sync.service.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-server-sync.service.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/behaviours/behaviour-actions.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/behaviours/behaviour-field-resolver.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/control-value-notifications.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/custom-set-value.control.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/effects/form-event-bus-adapter.effects.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-base-event-consumer.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-change-event-consumer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-change-event-producer.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-event.types.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-focus-request-coordinator.service.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-item-select-event-consumer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-item-select-event-consumer.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-item-select-event-producer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-item-select-event-producer.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-sync-source-event-consumer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-ui-attribute-change-event-consumer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form.component.ts",
+        "angular/projects/researchdatabox/form/src/app/form.service.ts",
+        "angular/projects/researchdatabox/form/src/app/service/typeahead-data.service.ts",
+        "angular/projects/researchdatabox/form/src/app/static-comp-field.dictionary.ts",
+        "angular/projects/researchdatabox/manage-users/src/app/manage-users.component.ts",
+        "angular/projects/researchdatabox/named-query-editor/src/app/related-filter-editor/related-filter-editor.component.spec.ts",
+        "angular/projects/researchdatabox/named-query-editor/src/app/sort-editor/sort-editor.component.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/form/base.model.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/form/form-field-base.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/helper.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/logger.service.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/record-table.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/record.service.ts",
+        "angular/projects/researchdatabox/record-audit/src/app/record-audit.component.ts",
+        "angular/projects/researchdatabox/translation/src/app/translation.component.ts",
+        "packages/redbox-core/test/http/fastify/rawBoundaryReconciliation.test.ts",
+        "packages/redbox-dev-tools/test/commands/sync-translation.test.ts",
+        "test/integration/services/SecurityEventService.test.ts"
+      ],
+      "rules": {
+        "typescript/no-redundant-type-constituents": "warn"
+      }
+    },
+    // TODO: Review callback receiver semantics before changing these captures.
+    {
+      "files": [
+        "angular/projects/researchdatabox/form/src/app/component/repeatable.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/rich-text-editor.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form.component.ts",
+        "packages/redbox-core/test/unit/prisma-runtime.test.ts"
+      ],
+      "rules": {
+        "typescript/no-this-alias": "warn"
+      }
+    },
+    // TODO: Review legacy defaults against the strict-null project and the existing call sites.
+    {
+      "files": [
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/lodash-template-utility.service.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/record-table.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/utility.service.ts",
+        "packages/redbox-core/test/services/RecordValidationService.test.ts"
+      ],
+      "rules": {
+        "typescript/no-useless-default-assignment": "warn"
+      }
+    },
+    // TODO: Document the fixtures that depend on default lexical sort order.
+    {
+      "files": [
+        "packages/redbox-core/test/extensions/v2.test.ts",
+        "packages/redbox-core/test/http/fastify/IdentityAdministrationDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/RetirementCredentialsMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/UploadDifferentialMongo.test.ts",
+        "packages/redbox-core/test/migrations/BrandingTypefaceBackfill.test.ts",
+        "packages/redbox-core/test/services/BrandingServiceLifecycle.test.ts",
+        "packages/redbox-core/test/services/IntegrationAuditService.test.ts",
+        "packages/redbox-core/test/services/RecordsService.test.ts",
+        "packages/redbox-core/test/services/TranslationService.test.ts"
+      ],
+      "rules": {
+        "typescript/require-array-sort-compare": "warn"
+      }
+    },
+    // TODO: Validate the values used by these legacy fixtures and UI templates before narrowing them.
+    {
+      "files": [
+        "angular/projects/researchdatabox/deleted-records/src/app/deleted-records.component.spec.ts",
+        "angular/projects/researchdatabox/export/src/app/export.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/button-base.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/map.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/pdf-list.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/question-tree.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/apply-expression-target.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-change-event-consumer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form.component.ts",
+        "angular/projects/researchdatabox/form/src/app/helpers.spec.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/form/form-field-base.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/handlebars-template.service.ts",
+        "angular/projects/researchdatabox/report/src/app/report.component.spec.ts",
+        "packages/redbox-dev-tools/test/generators/controller.test.ts",
+        "packages/sails-ng-common/test/unit/config-helpers.test.ts",
+        "packages/sails-ng-common/test/unit/handlebars-runtime.test.ts",
+        "test/bruno/validate-bruno-files.js",
+        "test/integration/services/SiemApi.test.ts",
+        "test/integration/services/TriggerService.test.ts",
+        "test/tooling/installed-dependency-graph.test.cjs",
+        "test/tooling/retirement-closure.test.cjs",
+        "test/tooling/retirement-docs.test.cjs"
+      ],
+      "rules": {
+        "typescript/restrict-template-expressions": "warn"
+      }
+    },
+    // TODO: Verify the receiver requirements when these legacy spy and callback references are edited.
+    {
+      "files": [
+        "angular/projects/researchdatabox/app-config/src/app/fieldTypes/value-binding-editor/value-binding-editor.type.ts",
+        "angular/projects/researchdatabox/form/src/app/component/content.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/date-input-calendar.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/publish-data-location-refresh.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/related-object-data.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/save-button.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/tab.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/typeahead-input.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-save-flow.integration.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-server-sync.service.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/apply-expression-target.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/behaviours/behaviour-actions.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/effects/form-event-bus-adapter.effects.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/events/form-component-change-event-consumer.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/facade/form-state.facade.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/form.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/helpers.spec.ts",
+        "angular/projects/researchdatabox/local-auth/src/app/local-auth.component.ts",
+        "angular/projects/researchdatabox/manage-users/src/app/manage-users.component.spec.ts",
+        "angular/projects/researchdatabox/manage-users/src/app/manage-users.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/base.component.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/lodash-template-utility.service.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/record.service.ts",
+        "angular/projects/researchdatabox/portal-ng-common/src/lib/utility.service.ts",
+        "angular/projects/researchdatabox/record-search/src/app/record-search-refiner/record-search-refiner.component.spec.ts",
+        "angular/projects/researchdatabox/report-config/src/app/report-config.component.spec.ts",
+        "angular/projects/researchdatabox/translation/src/app/translation.component.ts",
+        "packages/redbox-core/logfmt-transport.cjs",
+        "packages/redbox-core/test/application/ApplicationMongo.test.ts",
+        "packages/redbox-core/test/application/DefaultPortalHost.test.ts",
+        "packages/redbox-core/test/http/fastify/FastifyClose.test.ts",
+        "packages/redbox-core/test/http/fastify/G2Mongo.test.ts",
+        "packages/redbox-core/test/http/fastify/MetadataDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/PageDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/RetirementBoundaryPolicyMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/RetirementCredentialsMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/RetirementSessionAdmissionMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/UploadDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/authorizationRequests.ts",
+        "packages/redbox-core/test/http/fastify/companionPortalProcess.ts",
+        "packages/redbox-core/test/http/fastify/fixtures/controllers.types.ts",
+        "packages/redbox-core/test/http/fastify/fixtures/logger-destinations.cjs",
+        "packages/redbox-core/test/http/fastify/fixtures/logging-survival.cjs",
+        "packages/redbox-core/test/http/fastify/namedQueryParameters.test.ts",
+        "packages/redbox-core/test/http/fastify/rawPreparation.test.ts",
+        "packages/redbox-core/test/http/fastify/rawRouteReplacementsMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/rawSocketFixture.ts",
+        "packages/redbox-core/test/http/fastify/rawSocketMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/routes-differential.test.ts",
+        "packages/redbox-core/test/http/fastify/securityBodies.test.ts",
+        "packages/redbox-core/test/http/fastify/securityFixture.ts",
+        "packages/redbox-core/test/http/fastify/session.test.ts",
+        "packages/redbox-core/test/http/fixtures/companion-preloaded.cjs",
+        "packages/redbox-core/test/http/fixtures/companion-process.cjs",
+        "packages/redbox-core/test/loader/record-contract-contributor-loader.test.ts",
+        "packages/redbox-core/test/maintenance/packed-mongo.cjs",
+        "packages/redbox-core/test/qualification/figshare-helpers.cjs",
+        "packages/redbox-core/test/qualification/figshare-provider.cjs",
+        "packages/redbox-core/test/qualification/oni.cjs",
+        "packages/redbox-core/test/qualification/portal-configuration.cjs",
+        "packages/redbox-core/test/qualification/portal-reference.cjs",
+        "packages/redbox-core/test/queues/QueueMongo.test.ts",
+        "packages/redbox-core/test/services/AgendaQueueService.test.ts",
+        "packages/redbox-core/test/services/OniService.test.ts",
+        "packages/redbox-core/test/services/RecordValidationContractContext.test.ts",
+        "packages/redbox-core/test/services/RecordValidationService.test.ts",
+        "packages/redbox-core/test/services/ViewUtilsService.test.ts",
+        "packages/redbox-core/test/services/figshare-queued.test.ts",
+        "packages/redbox-core/test/unit/vocabulary-persistence.test.ts",
+        "packages/redbox-dev-tools/test/templates/hook-archetype-v6.test.ts",
+        "test/integration/persistence/ConfigurationRepositories.test.ts",
+        "test/integration/services/ConfigService.test.ts",
+        "test/playwright-harness/gates.test.cjs",
+        "test/playwright-harness/stubs.test.cjs"
+      ],
+      "rules": {
+        "typescript/unbound-method": "warn"
+      }
+    },
+    // TODO: Retire the empty entry or bootstrap only after its loader no longer expects the file.
+    {
+      "files": ["assets/js/index.js", "packages/sails-hook-redbox-storage-mongo/test/setup.ts"],
+      "rules": {
+        "unicorn/no-empty-file": "warn"
+      }
+    },
+    // TODO: Narrow fixture method parameters to their actual HTTP verbs and keep the request corpus.
+    {
+      "files": [
+        "packages/redbox-core/test/http/fastify/rawRouteReplacementsMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/security.test.ts",
+        "test/integration/services/SiemApi.test.ts"
+      ],
+      "rules": {
+        "unicorn/no-invalid-fetch-options": "warn"
+      }
+    },
+    // TODO: Document intentional sparse arrays and over-limit fixture allocations.
+    {
+      "files": [
+        "angular/projects/researchdatabox/form/src/app/component/date-input.component.ts",
+        "packages/redbox-core/test/services/figshare-categories.test.ts",
+        "packages/redbox-core/test/services/raid-v2/mapping.test.ts",
+        "packages/redbox-core/test/unit/record-contract/canonical-json.test.ts"
+      ],
+      "rules": {
+        "unicorn/no-new-array": "warn"
+      }
+    },
+    // TODO: Document these intentional promise doubles and JSON Schema properties named then.
+    {
+      "files": [
+        "packages/redbox-core/test/configmodels/DashboardFieldCatalogue.test.ts",
+        "packages/redbox-core/test/migrations/BrandingTypefaceBackfill.test.ts",
+        "packages/redbox-core/test/services/BrandingServiceLifecycle.test.ts",
+        "packages/redbox-core/test/services/DashboardTypesService.test.ts",
+        "packages/redbox-core/test/services/HarvestRunService.test.ts",
+        "packages/redbox-core/test/services/UsersService.test.ts",
+        "packages/redbox-core/test/services/testHelper.ts",
+        "packages/redbox-core/test/unit/record-contract/json-schema-renderer.test.ts",
+        "packages/sails-hook-redbox-storage-mongo/test/services/MongoStorageService.test.ts"
+      ],
+      "rules": {
+        "unicorn/no-thenable": "warn"
+      }
+    },
+    // TODO: Simplify fallback spreads when these legacy construction sites are next edited.
+    {
+      "files": [
+        "angular/projects/researchdatabox/app-config/src/app/fieldTypes/value-binding-editor/value-binding-editor.type.ts",
+        "angular/projects/researchdatabox/dashboard-config-editor/src/app/dashboard-config-api.service.ts",
+        "angular/projects/researchdatabox/form/src/app/component/data-location.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/file-upload.component.spec.ts",
+        "angular/projects/researchdatabox/form/src/app/component/repeatable.component.ts",
+        "angular/projects/researchdatabox/form/src/app/component/tab.component.ts",
+        "angular/projects/researchdatabox/form/src/app/form-state/effects/form-event-bus-adapter.effects.ts",
+        "angular/projects/researchdatabox/form/src/app/form.component.ts",
+        "packages/redbox-core/test/fixtures/record-validation.fixtures.ts",
+        "packages/sails-ng-common/test/unit/validators.test.ts",
+        "test/integration/services/FigshareVocabularyBootstrapData.test.ts",
+        "test/integration/services/NavigationService.test.ts",
+        "test/integration/services/VocabularyBootstrapData.test.ts"
+      ],
+      "rules": {
+        "unicorn/no-useless-fallback-in-spread": "warn"
+      }
+    },
+    // TODO: Check copy and iteration expectations before removing the intermediate spreads.
+    {
+      "files": [
+        "packages/redbox-core/test/http/fastify/FastifyClose.test.ts",
+        "packages/redbox-core/test/http/fastify/MetadataDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/routes-differential.test.ts",
+        "packages/redbox-core/test/integration/PrismaPersistence.test.ts",
+        "packages/redbox-core/test/services/RecordSchemaService.test.ts",
+        "packages/sails-hook-redbox-storage-mongo/test/services/RecordSchemaStorage.test.ts"
+      ],
+      "rules": {
+        "unicorn/no-useless-spread": "warn"
+      }
+    },
+    // TODO: Check the existing regex boundary and newline behavior before simplifying the predicates.
+    {
+      "files": [
+        "angular/projects/researchdatabox/form/src/app/component/date-input.component.ts",
+        "packages/redbox-core/test/http/fastify/IdentityAdministrationDifferentialMongo.test.ts",
+        "packages/redbox-core/test/http/fastify/integrationProviderFixture.ts",
+        "packages/redbox-core/test/middleware/requestChronicle.test.ts",
+        "packages/redbox-core/test/qualification/installed-dependency-graph.cjs",
+        "packages/redbox-core/test/qualification/integration-notifications.cjs"
+      ],
+      "rules": {
+        "unicorn/prefer-string-starts-ends-with": "warn"
+      }
+    },
+    // TODO: Preserve the evidence generators’ lexical ordering when making the comparators explicit.
+    {
+      "files": [
+        "support/specs/fastify-migration/evidence/FM-002.test.cjs",
+        "support/specs/fastify-migration/evidence/FM-042-host-symbols.cjs",
+        "support/specs/fastify-migration/evidence/generate-FM-004.cjs",
+        "support/specs/fastify-migration/evidence/generate-FM-042-host-audit.cjs",
+        "support/specs/fastify-migration/evidence/reconcile-FM-036.cjs",
+        "support/specs/fastify-migration/evidence/reconcile-FM-038.cjs"
+      ],
+      "rules": {
+        "typescript/require-array-sort-compare": "warn"
+      }
+    },
+    // TODO: Verify these Node export and compiler-host receiver assumptions when the evidence tools are next edited.
+    {
+      "files": [
+        "support/specs/fastify-migration/evidence/FM-002.test.cjs",
+        "support/specs/fastify-migration/evidence/audit-FM-038.cjs"
+      ],
+      "rules": {
+        "typescript/unbound-method": "warn"
+      }
+    },
+    // TODO: Preserve the declaration-path suffix check when simplifying the regex.
+    {
+      "files": ["support/specs/fastify-migration/evidence/reconcile-FM-036.cjs"],
+      "rules": {
+        "unicorn/prefer-string-starts-ends-with": "warn"
       }
     }
   ]

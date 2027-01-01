@@ -8,11 +8,11 @@ import {
   renderRecordJsonSchema,
   type ContractNode,
   type RecordContract,
-} from '../../../src/record-contract';
-import { recordSchema } from '../../../src/config/recordSchema.config';
-import { buildCatalogue } from '../../../src/record-graphql/catalogue';
-import { queryPlan } from '../../../src/record-graphql/collection';
-import { gridContracts, object } from '../../fixtures/record-grid.fixtures';
+} from '../../../src/record-contract/index.js';
+import { recordSchema } from '../../../src/config/recordSchema.config.js';
+import { buildCatalogue } from '../../../src/record-graphql/catalogue.js';
+import { queryPlan } from '../../../src/record-graphql/collection.js';
+import { gridContracts, object } from '../../fixtures/record-grid.fixtures.js';
 
 const date: ContractNode = {
   kind: 'scalar',

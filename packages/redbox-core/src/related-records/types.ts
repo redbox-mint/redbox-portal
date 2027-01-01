@@ -1,5 +1,5 @@
-import type { BrandingModel } from '../model/storage/BrandingModel';
-import type { UserModel } from '../model/storage/UserModel';
+import type { BrandingModel } from '../model/storage/BrandingModel.js';
+import type { UserModel } from '../model/storage/UserModel.js';
 
 export interface RelatedRelationResolutionConfig {
   /** RFC 6901 pointers relative to source metadata; no implicit full projection. */

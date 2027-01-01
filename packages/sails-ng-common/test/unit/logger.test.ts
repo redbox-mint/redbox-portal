@@ -7,7 +7,7 @@ import {
   isLogger,
   logAtLevel,
   nothingLogger,
-} from '../../src/logger.model';
+} from '../../src/logger.model.js';
 
 describe('shared logger adapters', () => {
   afterEach(() => sinon.restore());

@@ -6,14 +6,17 @@ test('A22 refreshes MCP readiness without exposing assistant credentials', async
   await expect(app.getByRole('heading', { name: 'Connect your AI assistant', exact: true })).toBeVisible();
   const refresh = app.getByRole('button', { name: 'Re-check', exact: true });
   await expect(refresh).toBeEnabled();
-  const pending = adminPage.waitForResponse(response =>
-    response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/admin/mcp/status'));
+  const pending = adminPage.waitForResponse(
+    response => response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/admin/mcp/status')
+  );
   await refresh.click();
   const response = await pending;
   expect(response.ok()).toBeTruthy();
   const body = await response.json();
   const status = body.data ?? body;
-  expect(['ready', 'needs-configuration', 'reporting-disabled', 'oidc-required', 'no-reporting-access']).toContain(status.state);
+  expect(['ready', 'needs-configuration', 'reporting-disabled', 'oidc-required', 'no-reporting-access']).toContain(
+    status.state
+  );
   expect(JSON.stringify(status)).not.toMatch(/"clientSecret"\s*:/);
   await expect(refresh).toBeEnabled();
   await expect(app.locator('.mcp-readiness-checks, #mcp-choose-heading')).toBeVisible();

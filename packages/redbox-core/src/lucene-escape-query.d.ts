@@ -1,4 +1,3 @@
 declare module 'lucene-escape-query' {
-  function escape(value: string): string;
-  export = escape;
+  export function escape(value: string): string;
 }

@@ -3,15 +3,19 @@ import type {
   EmailContextSchemaResponse,
   EmailSchemaTargetsResponse,
 } from '@researchdatabox/sails-ng-common';
-import type { BrandingModel } from '../model';
-import type { FormRecordAccessContext } from '../services/FormsService';
-import { Services as FieldServices, FieldDescriptionError } from '../services/FieldDescriptionsService';
-import { emailRecordUrl } from '../services/EmailService';
-import { emailTemplateDefinition } from '../services/EmailTemplateService';
-import { emailTemplateContextKind } from './EmailTemplateContextKind';
-import type { IntegrationNotificationPayload } from '../services/IntegrationNotificationService';
-import { EmailTemplateError, emailTemplateContextRoots } from '../services/EmailTemplateService';
 
+import type { BrandingModel } from '../model/storage/BrandingModel.js';
+import type { FormRecordAccessContext } from '../forms/Forms.js';
+import { FieldDescriptions, FieldDescriptionError } from '../recordSchema/FieldDescriptions.js';
+import { emailRecordUrl, type Services as Email } from '../integrations/Email.js';
+import type { EmailNotificationConfig } from '../config/emailnotification.config.js';
+import {
+  emailTemplateDefinition,
+  EmailTemplateError,
+  emailTemplateContextRoots,
+} from '../integrations/EmailTemplatePolicy.js';
+import { emailTemplateContextKind, type IntegrationConfig } from './EmailTemplateContextKind.js';
+import type { IntegrationNotificationPayload } from '../integrations/IntegrationNotifications.js';
 export const MAX_EMAIL_SCHEMA_BYTES = 524288;
 const blocked = new Set(['__proto__', 'constructor', 'prototype']);
 const object = (properties: Record<string, EmailContextSchema> = {}, open = false): EmailContextSchema => ({
@@ -27,24 +31,17 @@ function cap<T>(value: T): T {
   return value;
 }
 
-function fieldDescriptions(): Pick<FieldServices.FieldDescriptions, 'schemaTargets' | 'describeMetadata'> {
-  return (
-    (sails.services?.fielddescriptionsservice as unknown as FieldServices.FieldDescriptions | undefined) ??
-    new FieldServices.FieldDescriptions()
-  );
-}
-
 export async function emailSchemaTargets(
+  fields: FieldDescriptions,
   brand: BrandingModel,
   caller: FormRecordAccessContext
 ): Promise<EmailSchemaTargetsResponse> {
   try {
-    return cap(await fieldDescriptions().schemaTargets(brand, caller));
+    return cap(await fields.schemaTargets(brand, caller));
   } catch (error) {
     return fieldError(error);
   }
 }
-export { formMetadataSchema as emailFormMetadataSchema } from '../services/FieldDescriptionsService';
 function fieldError(error: unknown): never {
   if (error instanceof FieldDescriptionError)
     throw new EmailTemplateError(error.code, 'Field assistance is unavailable.');
@@ -68,7 +65,10 @@ function embedMetadata(value: unknown, depth = 0): unknown {
   return out;
 }
 
-export function curatedEmailContextSchema(metadata: EmailContextSchema): EmailContextSchema {
+export function curatedEmailContextSchema(
+  config: EmailNotificationConfig,
+  metadata: EmailContextSchema
+): EmailContextSchema {
   const record = object({
     oid: string(),
     redboxOid: { ...string(), description: 'Legacy alias of record.oid' },
@@ -91,7 +91,7 @@ export function curatedEmailContextSchema(metadata: EmailContextSchema): EmailCo
     },
   });
   const exposed = object({ appUrl: string() });
-  for (const path of sails.config.emailnotification?.settings?.exposedConfigPaths ?? []) {
+  for (const path of config?.settings?.exposedConfigPaths ?? []) {
     const parts = path.split('.');
     if (parts.some(part => !part || blocked.has(part))) continue;
     let node = exposed;
@@ -116,10 +116,10 @@ export function curatedEmailContextSchema(metadata: EmailContextSchema): EmailCo
       description: 'Legacy alias, always a copy of record. Edit record instead.',
     },
   });
-  for (const root of emailTemplateContextRoots()) {
+  for (const root of emailTemplateContextRoots(config)) {
     if (!Object.hasOwn(schema.properties!, root)) schema.properties![root] = {};
   }
-  for (const root of sails.config.emailnotification?.settings?.additionalContextRoots ?? []) {
+  for (const root of config?.settings?.additionalContextRoots ?? []) {
     if (!['record', 'oid', 'title', 'imports', 'portal', 'sailsConfig'].includes(root))
       schema.properties![root] = object({}, true);
   }
@@ -129,6 +129,7 @@ export function curatedEmailContextSchema(metadata: EmailContextSchema): EmailCo
 
 /** Payload contract shared by schema lint, field discovery and sample generation. */
 export function integrationEmailContextSchema(
+  config: EmailNotificationConfig,
   templateId: string,
   brandId: string,
   portal: Record<string, unknown> = {}
@@ -176,7 +177,7 @@ export function integrationEmailContextSchema(
     },
     timestamp: date('Time the alert was generated'),
   };
-  const common = curatedEmailContextSchema({});
+  const common = curatedEmailContextSchema(config, {});
   const schema = object({ ...payload, portal: common.properties!.portal, sailsConfig: common.properties!.sailsConfig });
   // Public brand URLs are sample data. Never put exposed config values in schema annotations.
   for (const [key, value] of Object.entries(portal)) {
@@ -201,7 +202,7 @@ export function integrationEmailContextSchema(
   ];
   schema.properties!.portal.required = Object.keys(schema.properties!.portal.properties!);
   schema.properties!.sailsConfig.required = ['appUrl'];
-  for (const root of sails.config.emailnotification?.settings?.additionalContextRoots ?? []) {
+  for (const root of config?.settings?.additionalContextRoots ?? []) {
     if (!['record', 'oid', 'imports'].includes(root) && !Object.hasOwn(schema.properties!, root))
       schema.properties![root] = object({}, true);
   }
@@ -210,6 +211,12 @@ export function integrationEmailContextSchema(
 }
 
 export async function emailContextSchema(
+  inputs: {
+    config: EmailNotificationConfig;
+    email: Email.Email;
+    fields: FieldDescriptions;
+    configuration: IntegrationConfig;
+  },
   brand: BrandingModel,
   portal: string,
   caller: FormRecordAccessContext,
@@ -219,20 +226,25 @@ export async function emailContextSchema(
 ): Promise<EmailContextSchemaResponse> {
   if (templateId !== undefined) {
     if (typeof templateId !== 'string') throw new EmailTemplateError('UNKNOWN_TEMPLATE', 'Unknown email template.');
-    emailTemplateDefinition(templateId);
-    if ((await emailTemplateContextKind(String(brand.id), templateId)) === 'integration') {
-      const display = await EmailService.buildPreviewContext(templateId, {}, String(brand.id));
+    emailTemplateDefinition(inputs.config, templateId);
+    if ((await emailTemplateContextKind(inputs.configuration, String(brand.id), templateId)) === 'integration') {
+      const display = await inputs.email.buildPreviewContext(templateId, {}, String(brand.id));
       return cap({
         recordType: '',
         stage: '',
         contextKind: 'integration',
         precision: 'integration',
-        schema: integrationEmailContextSchema(templateId, String(brand.id), display.portal as Record<string, unknown>),
+        schema: integrationEmailContextSchema(
+          inputs.config,
+          templateId,
+          String(brand.id),
+          display.portal as Record<string, unknown>
+        ),
       });
     }
   }
   try {
-    const { description, metadataSchema } = await fieldDescriptions().describeMetadata(
+    const { description, metadataSchema } = await inputs.fields.describeMetadata(
       brand,
       portal,
       caller,
@@ -245,7 +257,7 @@ export async function emailContextSchema(
       contextKind: 'record',
       precision: description.precision,
       completeness: description.completeness,
-      schema: curatedEmailContextSchema(embedMetadata(metadataSchema) as EmailContextSchema),
+      schema: curatedEmailContextSchema(inputs.config, embedMetadata(metadataSchema) as EmailContextSchema),
     });
   } catch (error) {
     return fieldError(error);

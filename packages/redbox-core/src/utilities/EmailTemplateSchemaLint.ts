@@ -1,6 +1,7 @@
+import type { EmailNotificationConfig } from '../config/emailnotification.config.js';
 import { handlebarsInstance, normaliseVisual } from '@researchdatabox/sails-ng-common';
-import { scanEmailTemplateComplexity } from './EmailTemplateComplexity';
-import { emailTemplateComplexityLimits, type EmailTemplateAsts } from '../services/EmailTemplateService';
+import { scanEmailTemplateComplexity } from './EmailTemplateComplexity.js';
+import { emailTemplateComplexityLimits, type EmailTemplateAsts } from '../integrations/EmailTemplatePolicy.js';
 import type {
   EmailAdminContent,
   EmailAdminDiagnostic,
@@ -73,6 +74,7 @@ interface Ast {
 
 /** Advisory only. #each accepts objects as Handlebars does. Optional hints default off. */
 export function lintEmailTemplateSchema(
+  config: EmailNotificationConfig,
   content: EmailAdminContent,
   schema: EmailContextSchema,
   includeOptional = false,
@@ -113,7 +115,7 @@ export function lintEmailTemplateSchema(
     return result;
   };
   const handlebars = handlebarsInstance();
-  const hookRoots = new Set(sails.config.emailnotification?.settings?.additionalContextRoots ?? []);
+  const hookRoots = new Set(config?.settings?.additionalContextRoots ?? []);
   for (const field of ['subject', 'body'] as const) {
     // AST positions refer to the normalised source. When normalisation changed the
     // text they may not map onto the editor buffer, so no one-click fix is offered.
@@ -236,9 +238,11 @@ export function lintEmailTemplateSchema(
       }
       if (path && ['if', 'with'].includes(name)) scope.guards.add(path.join('.'));
       // Integration defaults guard optional numbers this way so zero remains visible.
-      if (argument?.type === 'SubExpression' &&
+      if (
+        argument?.type === 'SubExpression' &&
         ((name === 'if' && argument.path?.original === 'isDefined') ||
-          (name === 'unless' && argument.path?.original === 'isUndefined'))) {
+          (name === 'unless' && argument.path?.original === 'isUndefined'))
+      ) {
         const defined = absolute(argument.params?.[0], frames);
         if (defined) scope.guards.add(defined.join('.'));
       }
@@ -252,7 +256,7 @@ export function lintEmailTemplateSchema(
     try {
       if (content[field].length > 128 * 1024) throw exhausted;
       const source = normaliseVisual(content[field]);
-      if (scanEmailTemplateComplexity(source, emailTemplateComplexityLimits()).exceeded) throw exhausted;
+      if (scanEmailTemplateComplexity(source, emailTemplateComplexityLimits(config)).exceeded) throw exhausted;
       const ast = parsed?.[field] ?? handlebars.parse(source);
       walk(ast as unknown as Ast, [{ path: [], aliases: new Map(), guards: new Set() }]);
     } catch (error) {

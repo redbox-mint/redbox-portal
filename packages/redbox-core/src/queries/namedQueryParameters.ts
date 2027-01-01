@@ -1,23 +1,31 @@
-/** Safe refusal for request values that could become Mongo query syntax. */
+/** Public refusal for client values that could become executable predicates. */
 export class NamedQueryParameterError extends Error {
   readonly status = 400;
 }
-
-const comparisonAliases = ['>', '>=', '<', '<=', '!=', 'in', 'nin'];
+// Mongo comparison operands and membership elements are literal data. Mongo
+// still rejects some membership shapes (e.g. a leading-$ document); leave those
+// to its unchanged validation/error path rather than rewriting the predicate.
+// Keep aliases in the same allowlist as their supported persistence operators.
+// $all (which accepts $elemMatch), $not, $elemMatch, $expr, $where and text/
+// predicate operators deliberately stay out of this literal-operand boundary.
 const literalOperandOperators = new Set([
-  '$eq', '$ne', '$gt', '$gte', '$lt', '$lte', '$in', '$nin', ...comparisonAliases,
+  '$eq',
+  '$ne',
+  '$gt',
+  '$gte',
+  '$lt',
+  '$lte',
+  '$in',
+  '$nin',
+  '>',
+  '>=',
+  '<',
+  '<=',
+  '!=',
+  'in',
+  'nin',
 ]);
-const namedQueryModifiers = new Set([...comparisonAliases, 'contains', 'startsWith', 'endsWith', 'like']);
-
-// Waterline also accepts these aliases on paths that use its criteria directly.
-const legacyWaterlineModifiers = new Set([
-  'lessThan', 'lessThanOrEqual', 'greaterThan', 'greaterThanOrEqual', 'not', '!', '!==',
-]);
-
-export function isNamedQueryOperator(key: string): boolean {
-  return key.startsWith('$') || namedQueryModifiers.has(key);
-}
-
+/** Inspect only: resolution, templates and conversions belong to the retained pipeline. */
 export function assertNamedQueryParameterSafe(
   name: string,
   definition: { readonly type?: string; readonly queryType?: string },
@@ -31,11 +39,11 @@ export function assertNamedQueryParameterSafe(
     const input = pending.pop();
     if (input === null || typeof input !== 'object' || seen.has(input)) continue;
     seen.add(input);
-    if (!structured) throw new NamedQueryParameterError(`${name} contains an unsafe query parameter`);
+    if (!Array.isArray(input)) throw new NamedQueryParameterError(`${name} contains an unsafe query parameter`);
     for (const [key, item] of Object.entries(input)) {
-      if (isNamedQueryOperator(key) || legacyWaterlineModifiers.has(key) || key.includes('.')) {
+      // Outside a literal operand, client keys must never become query syntax.
+      if (key.startsWith('$') || key.includes('.'))
         throw new NamedQueryParameterError(`${name} contains an unsafe query parameter`);
-      }
       pending.push(item);
     }
   }

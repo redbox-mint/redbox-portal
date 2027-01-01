@@ -1,8 +1,10 @@
-import { runInNewContext } from 'node:vm';
-import { PermanentAuditWriteError } from '../../src/services/record-audit/writer';
+import { createRequire } from 'node:module';
+import { sourceDirectory } from '../support/source-paths.js';
+const require = createRequire(import.meta.url);
+
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
-import { agendaQueue, BRANDING_TYPEFACE_RECONCILE_JOB_NAME } from '../../src/config/agendaQueue.config';
+import { agendaQueue, BRANDING_TYPEFACE_RECONCILE_JOB_NAME } from '../../src/config/agendaQueue.config.js';
 
 describe('Agenda queue branding typeface reconciliation', function () {
   it('registers the daily orphan reconciliation job exactly once', function () {
@@ -22,33 +24,16 @@ describe('Agenda queue branding typeface reconciliation', function () {
 
   it('invokes the tested reconciliation service method', function () {
     const { Services } = require('../../src/services/BrandingTypefaceService');
-    const service = new Services.BrandingTypeface();
-    expect(service.reconcileAssets).to.be.a('function');
-    const exported = service.exports();
-    expect(exported.reconcileAssets).to.be.a('function');
+    expect(Services.BrandingTypeface.prototype.reconcileAssets).to.be.a('function');
+    expect(Services.BrandingTypeface.prototype.exports).to.equal(undefined);
   });
 
   it('has no in-process timeout cleanup in the service', async function () {
     const source = require('fs').readFileSync(
-      require('path').join(__dirname, '..', '..', 'src', 'services', 'BrandingTypefaceService.ts'),
+      require('path').join(sourceDirectory(import.meta.dirname), '..', '..', 'src', 'branding', 'BrandingTypeface.ts'),
       'utf8'
     );
     expect(source).to.not.contain('setTimeout');
     expect(source).to.not.contain('setInterval');
-  });
-});
-
-describe('Agenda record audit recovery backoff', function () {
-  it('stops retries for permanent failures from a separately loaded worker module', function () {
-    const original = new PermanentAuditWriteError('Invalid audit');
-    const failure = runInNewContext('Object.assign(new Error(message), { name })', {
-      message: original.message,
-      name: original.name,
-    });
-    expect(failure).not.to.be.instanceOf(PermanentAuditWriteError);
-    const backoff = agendaQueue.jobs['RecordsService-RecoverRecordAudit'].options!.backoff!;
-    expect(backoff({ attempt: 1, error: failure, jobName: '', jobData: {} })).to.equal(null);
-    expect(backoff({ attempt: 1, error: new Error('Mongo unavailable'), jobName: '', jobData: {} })).to.equal(1000);
-    expect(backoff({ attempt: 100, error: new Error('Mongo unavailable'), jobName: '', jobData: {} })).to.equal(300000);
   });
 });

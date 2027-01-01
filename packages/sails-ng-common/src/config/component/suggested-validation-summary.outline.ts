@@ -3,9 +3,9 @@ import {
   FieldComponentConfigOutline,
   FieldComponentDefinitionFrame,
   FieldComponentDefinitionOutline,
-} from "../field-component.outline";
-import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from "../form-component.outline";
-import { AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines } from "../dictionary.outline";
+} from '../field-component.outline.js';
+import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline.js';
+import { AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
 import {
   FieldComponentConfigFrameKindType,
   FieldComponentConfigKindType,
@@ -13,9 +13,9 @@ import {
   FieldComponentDefinitionKindType,
   FormComponentDefinitionFrameKindType,
   FormComponentDefinitionKindType,
-} from "../shared.outline";
+} from '../shared.outline.js';
 
-export const SuggestedValidationSummaryComponentName = "SuggestedValidationSummaryComponent" as const;
+export const SuggestedValidationSummaryComponentName = 'SuggestedValidationSummaryComponent' as const;
 export type SuggestedValidationSummaryComponentNameType = typeof SuggestedValidationSummaryComponentName;
 
 export interface SuggestedValidationSummaryFieldComponentConfigFrame extends FieldComponentConfigFrame {
@@ -26,8 +26,7 @@ export interface SuggestedValidationSummaryFieldComponentConfigFrame extends Fie
 }
 
 export interface SuggestedValidationSummaryFieldComponentConfigOutline
-  extends SuggestedValidationSummaryFieldComponentConfigFrame, FieldComponentConfigOutline {
-}
+  extends SuggestedValidationSummaryFieldComponentConfigFrame, FieldComponentConfigOutline {}
 
 export interface SuggestedValidationSummaryFieldComponentDefinitionFrame extends FieldComponentDefinitionFrame {
   class: SuggestedValidationSummaryComponentNameType;
@@ -60,9 +59,9 @@ export interface SuggestedValidationSummaryFormComponentDefinitionOutline
 }
 
 export type SuggestedValidationSummaryTypes =
-  { kind: FieldComponentConfigFrameKindType, class: SuggestedValidationSummaryFieldComponentConfigFrame }
-  | { kind: FieldComponentDefinitionFrameKindType, class: SuggestedValidationSummaryFieldComponentDefinitionFrame }
-  | { kind: FormComponentDefinitionFrameKindType, class: SuggestedValidationSummaryFormComponentDefinitionFrame }
-  | { kind: FieldComponentConfigKindType, class: SuggestedValidationSummaryFieldComponentConfigOutline }
-  | { kind: FieldComponentDefinitionKindType, class: SuggestedValidationSummaryFieldComponentDefinitionOutline }
-  | { kind: FormComponentDefinitionKindType, class: SuggestedValidationSummaryFormComponentDefinitionOutline };
+  | { kind: FieldComponentConfigFrameKindType; class: SuggestedValidationSummaryFieldComponentConfigFrame }
+  | { kind: FieldComponentDefinitionFrameKindType; class: SuggestedValidationSummaryFieldComponentDefinitionFrame }
+  | { kind: FormComponentDefinitionFrameKindType; class: SuggestedValidationSummaryFormComponentDefinitionFrame }
+  | { kind: FieldComponentConfigKindType; class: SuggestedValidationSummaryFieldComponentConfigOutline }
+  | { kind: FieldComponentDefinitionKindType; class: SuggestedValidationSummaryFieldComponentDefinitionOutline }
+  | { kind: FormComponentDefinitionKindType; class: SuggestedValidationSummaryFormComponentDefinitionOutline };

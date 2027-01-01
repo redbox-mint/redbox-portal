@@ -9,18 +9,31 @@ import { FormService } from '../../form.service';
 import { RelatedFormDescriptors, projectRelatedDisplayMetadata } from '@researchdatabox/sails-ng-common';
 
 // Record the actual default random seed without changing Karma/Jasmine options.
-jasmine.getEnv().addReporter({ jasmineStarted: info => console.info(`RR-12 Jasmine random=${info.order.random} seed=${info.order.seed}`) });
+jasmine.getEnv().addReporter({
+  jasmineStarted: info => console.info(`RR-12 Jasmine random=${info.order.random} seed=${info.order.seed}`),
+});
+
+const payloadService = {
+  shouldIncludeInFormControlMap: () => true,
+  recordFormPayload(...args: Parameters<FormService['recordFormPayload']>) {
+    return FormService.prototype.recordFormPayload.apply(this, args);
+  },
+};
 
 const contract: RelatedFormDescriptors = {
-  displayTargets: [{ metadataPointer: '/group/title', relationId: 'activity' }, { metadataPointer: '/rows', relationId: 'activity' }],
-  relations: [{ relationId: 'activity', referenceTokens: ['reference'] }], sources: [],
+  displayTargets: [
+    { metadataPointer: '/group/title', relationId: 'activity' },
+    { metadataPointer: '/rows', relationId: 'activity' },
+  ],
+  relations: [{ relationId: 'activity', referenceTokens: ['reference'] }],
+  sources: [],
 };
 
 describe('FormComponent related display submission and comparison', () => {
   let component: any;
   beforeEach(() => {
     component = Object.create(FormComponent.prototype);
-    component.formService = { shouldIncludeInFormControlMap: () => true };
+    component.formService = payloadService;
     component.formDefMap = { formConfig: { relatedRecords: contract }, completeGroupMap: {} };
     component.form = new FormGroup({
       reference: new FormControl('a'),
@@ -80,7 +93,11 @@ describe('FormComponent related display submission and comparison', () => {
   it('projects server copies and current controls to the same baseline', () => {
     const server = { reference: 'a', group: { title: 'old copy', local: 'answer' }, rows: null };
     expect(component.getPersistedFormValue()).toEqual(component.projectLocalMetadata(server));
-    const controls = retainRelatedDisplayValues({ ...server, group: { title: 'old copy', local: 'server edit' } }, component.form.getRawValue(), contract);
+    const controls = retainRelatedDisplayValues(
+      { ...server, group: { title: 'old copy', local: 'server edit' } },
+      component.form.getRawValue(),
+      contract
+    );
     expect(controls['group']).toEqual({ title: 'source', local: 'server edit' });
     expect(projectRelatedDisplayMetadata(controls, contract)['group']).toEqual({ local: 'server edit' });
   });
@@ -88,13 +105,21 @@ describe('FormComponent related display submission and comparison', () => {
 
 describe('related display conflict candidates', () => {
   it('merges unrelated local/server edits without a false transient deletion; still detects real overlaps', () => {
-    const base = projectRelatedDisplayMetadata({ reference: 'a', group: { title: 'stored' }, local: 'before', other: 'before' }, contract);
-    const local = projectRelatedDisplayMetadata({ reference: 'a', group: { title: 'fresh' }, local: 'edited', other: 'before' }, contract);
+    const base = projectRelatedDisplayMetadata(
+      { reference: 'a', group: { title: 'stored' }, local: 'before', other: 'before' },
+      contract
+    );
+    const local = projectRelatedDisplayMetadata(
+      { reference: 'a', group: { title: 'fresh' }, local: 'edited', other: 'before' },
+      contract
+    );
     const latest = projectRelatedDisplayMetadata({ reference: 'a', local: 'before', other: 'server' }, contract);
     const merged = rebaseRecordValues(base, local, latest);
     expect(merged.unresolvedOverlaps.length).toBe(0);
     expect(merged.candidate).toEqual({ reference: 'a', local: 'edited', other: 'server' });
-    expect(rebaseRecordValues(base, local, { ...latest, local: 'conflicting' }).unresolvedOverlaps.length).toBeGreaterThan(0);
+    expect(
+      rebaseRecordValues(base, local, { ...latest, local: 'conflicting' }).unresolvedOverlaps.length
+    ).toBeGreaterThan(0);
   });
 
   it('blocks both local and server reference changes from automatic/manual rebase', () => {
@@ -103,8 +128,18 @@ describe('related display conflict candidates', () => {
     const baseline: any = { metadata: { reference: 'a' } };
     const conflict: any = { latest: { reference: 'a' } };
     const identity = { oid: 'o', recordType: 'r', formName: 'f' };
-    expect(component.planLocalConflictRebase(baseline, conflict, { reference: null }, 'fingerprint', identity).eligible).toBeFalse();
-    expect(component.planLocalConflictRebase(baseline, { latest: { reference: 'b' } }, { reference: 'a' }, 'fingerprint', identity).eligible).toBeFalse();
+    expect(
+      component.planLocalConflictRebase(baseline, conflict, { reference: null }, 'fingerprint', identity).eligible
+    ).toBeFalse();
+    expect(
+      component.planLocalConflictRebase(
+        baseline,
+        { latest: { reference: 'b' } },
+        { reference: 'a' },
+        'fingerprint',
+        identity
+      ).eligible
+    ).toBeFalse();
   });
 
   it('projects a confirmed saved baseline without altering the server response', () => {
@@ -130,15 +165,24 @@ describe('related display unrelated-local-edit runtime scenario', () => {
 
   async function dirtyRequestForm() {
     const { createFormAndWaitForReady } = await import('../../helpers.spec');
-    return createFormAndWaitForReady({
-      name: 'related-dirty-intent', type: 'rdmp', serverSyncOnSave: 'never',
-      relatedRecords: { displayTargets: [{ metadataPointer: '/title', relationId: 'activity' }],
-        relations: [{ relationId: 'activity', referenceTokens: ['reference'] }], sources: [] },
-      componentDefinitions: ['reference', 'title', 'notes'].map(name => ({ name,
-        model: { class: 'SimpleInputModel' as const, config: { value: name === 'reference' ? 'a' : 'loaded' } },
-        component: { class: 'SimpleInputComponent' as const },
-      })),
-    }, { oid: 'dirty-root', recordType: 'rdmp', formName: 'draft', editMode: true, downloadAndCreateOnInit: false });
+    return createFormAndWaitForReady(
+      {
+        name: 'related-dirty-intent',
+        type: 'rdmp',
+        serverSyncOnSave: 'never',
+        relatedRecords: {
+          displayTargets: [{ metadataPointer: '/title', relationId: 'activity' }],
+          relations: [{ relationId: 'activity', referenceTokens: ['reference'] }],
+          sources: [],
+        },
+        componentDefinitions: ['reference', 'title', 'notes'].map(name => ({
+          name,
+          model: { class: 'SimpleInputModel' as const, config: { value: name === 'reference' ? 'a' : 'loaded' } },
+          component: { class: 'SimpleInputComponent' as const },
+        })),
+      },
+      { oid: 'dirty-root', recordType: 'rdmp', formName: 'draft', editMode: true, downloadAndCreateOnInit: false }
+    );
   }
 
   it('honours dirty requests for unchanged unrelated notes and suppresses only active target requests', async () => {
@@ -155,8 +199,11 @@ describe('related display unrelated-local-edit runtime scenario', () => {
   it('submits dirty-but-equal non-target notes using legacy save gating', async () => {
     const { formComponent } = await dirtyRequestForm();
     const update = spyOn(formComponent.recordService, 'update').and.resolveTo({
-      success: true, outcome: 'saved', metadata: { reference: 'a', notes: 'loaded' },
-      isComplete: () => true, wasPersisted: () => true,
+      success: true,
+      outcome: 'saved',
+      metadata: { reference: 'a', notes: 'loaded' },
+      isComplete: () => true,
+      wasPersisted: () => true,
     } as any);
     formComponent.form!.get('notes')!.markAsDirty();
     await formComponent.saveForm();
@@ -172,7 +219,9 @@ describe('related display unrelated-local-edit runtime scenario', () => {
     notes.markAsDirty();
     let finishSave!: (result: RecordActionResult) => void;
     const update = spyOn(formComponent.recordService, 'update').and.returnValue(
-      new Promise<RecordActionResult>(resolve => { finishSave = resolve; })
+      new Promise<RecordActionResult>(resolve => {
+        finishSave = resolve;
+      })
     );
     const saving = formComponent.saveForm();
     expect(notes.pristine).toBeTrue();
@@ -180,10 +229,17 @@ describe('related display unrelated-local-edit runtime scenario', () => {
     display.setValue('Refreshed related title');
     display.markAsDirty();
     expect(formComponent.hasChangesToSave()).toBeFalse();
-    finishSave(RecordActionResult.fromResponse({ meta: {
-      outcome: 'not-saved',
-      problems: [{ kind: 'system', phase: 'pre-save', issues: [{ code: 'failed', message: 'Save failed.' }] }],
-    } }, 500));
+    finishSave(
+      RecordActionResult.fromResponse(
+        {
+          meta: {
+            outcome: 'not-saved',
+            problems: [{ kind: 'system', phase: 'pre-save', issues: [{ code: 'failed', message: 'Save failed.' }] }],
+          },
+        },
+        500
+      )
+    );
     await saving;
 
     const unload = new Event('beforeunload', { cancelable: true }) as BeforeUnloadEvent;
@@ -204,19 +260,29 @@ describe('related display unrelated-local-edit runtime scenario', () => {
     const { createFormAndWaitForReady } = await import('../../helpers.spec');
     const relatedRecords: RelatedFormDescriptors = {
       displayTargets: [{ metadataPointer: '/title', relationId: 'activity' }],
-      relations: [{ relationId: 'activity', referenceTokens: ['reference'] }], sources: [],
+      relations: [{ relationId: 'activity', referenceTokens: ['reference'] }],
+      sources: [],
     };
-    const { formComponent } = await createFormAndWaitForReady({
-      name: 'related-display-runtime', type: 'rdmp', relatedRecords,
-      serverSyncOnSave: 'never',
-      componentDefinitions: ['reference', 'title', 'notes'].map(name => ({
-        name, model: { class: 'SimpleInputModel' as const, config: { value: name === 'reference' ? 'a' : 'loaded' } },
-        component: { class: 'SimpleInputComponent' as const },
-      })),
-    }, { oid: 'related-root', recordType: 'rdmp', formName: 'draft', editMode: true, downloadAndCreateOnInit: false });
+    const { formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'related-display-runtime',
+        type: 'rdmp',
+        relatedRecords,
+        serverSyncOnSave: 'never',
+        componentDefinitions: ['reference', 'title', 'notes'].map(name => ({
+          name,
+          model: { class: 'SimpleInputModel' as const, config: { value: name === 'reference' ? 'a' : 'loaded' } },
+          component: { class: 'SimpleInputComponent' as const },
+        })),
+      },
+      { oid: 'related-root', recordType: 'rdmp', formName: 'draft', editMode: true, downloadAndCreateOnInit: false }
+    );
     const response: any = {
-      success: true, outcome: 'saved', metadata: { reference: 'a', title: 'retained old copy', notes: 'local edit' },
-      isComplete: () => true, wasPersisted: () => true,
+      success: true,
+      outcome: 'saved',
+      metadata: { reference: 'a', title: 'retained old copy', notes: 'local edit' },
+      isComplete: () => true,
+      wasPersisted: () => true,
     };
     const update = spyOn(formComponent.recordService, 'update').and.resolveTo(response);
     formComponent.form!.get('title')!.setValue('fresh source');
@@ -240,17 +306,26 @@ describe('related display real server sync regressions', () => {
     const { TestBed } = await import('@angular/core/testing');
     const { LoggerService } = await import('@researchdatabox/portal-ng-common');
     const { FormServerSyncService } = await import('../../form-server-sync.service');
-    TestBed.configureTestingModule({ providers: [FormServerSyncService,
-      { provide: FormService, useValue: { shouldIncludeInFormControlMap: () => true } },
-      { provide: LoggerService, useValue: { warn: jasmine.createSpy('warn') } },
-    ] });
+    TestBed.configureTestingModule({
+      providers: [
+        FormServerSyncService,
+        { provide: FormService, useValue: { shouldIncludeInFormControlMap: () => true } },
+        { provide: LoggerService, useValue: { warn: jasmine.createSpy('warn') } },
+      ],
+    });
     service = TestBed.inject(FormServerSyncService);
     component = Object.create(FormComponent.prototype);
-    component.form = new FormGroup({ reference: new FormControl<string | null>('a'),
+    component.formService = payloadService;
+    component.form = new FormGroup({
+      reference: new FormControl<string | null>('a'),
       group: new FormGroup({ title: new FormControl<unknown>('source A'), local: new FormControl('answer') }),
       rows: new FormControl<unknown>(['source A']),
     });
-    component.formDefMap = { formConfig: { relatedRecords: contract }, completeGroupMap: {}, withFormControl: component.form.controls };
+    component.formDefMap = {
+      formConfig: { relatedRecords: contract },
+      completeGroupMap: {},
+      withFormControl: component.form.controls,
+    };
   });
 
   async function sync(server: Record<string, unknown>) {
@@ -263,8 +338,13 @@ describe('related display real server sync regressions', () => {
     const sent = component.getPersistedFormValue();
     component.form.get('notes').setValue('newer local notes');
     component.form.get('notes').markAsDirty();
-    const result = await service.applyServerMetadata(sent, { ...sent, notes: 'sent notes' },
-      component.formDefMap, component.form, 'always');
+    const result = await service.applyServerMetadata(
+      sent,
+      { ...sent, notes: 'sent notes' },
+      component.formDefMap,
+      component.form,
+      'always'
+    );
     expect(component.form.get('notes').value).toBe('newer local notes');
     expect(component.form.get('notes').dirty).toBeTrue();
     expect(result.skipped).toContain({ name: 'notes', reason: 'unchanged' });
@@ -274,8 +354,13 @@ describe('related display real server sync regressions', () => {
     component.form.addControl('notes', new FormControl('sent notes'));
     const sent = component.getPersistedFormValue();
     component.form.get('notes').markAsDirty();
-    const result = await service.applyServerMetadata(sent, { ...sent, notes: 'changed server notes' },
-      component.formDefMap, component.form, 'preserveLocalEdits');
+    const result = await service.applyServerMetadata(
+      sent,
+      { ...sent, notes: 'changed server notes' },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(component.form.get('notes').value).toBe('sent notes');
     expect(component.form.get('notes').dirty).toBeTrue();
     expect(result.skipped).toContain({ name: 'notes', reason: 'local-edit' });
@@ -288,8 +373,13 @@ describe('related display real server sync regressions', () => {
     expect(component.form.get('group.local').value).toBe('new local');
     component.form.get('group.local').setValue('answer');
     component.form.get('group.local').markAsDirty();
-    const result = await service.applyServerMetadata(sent,
-      { ...sent, group: { local: 'server changed' } }, component.formDefMap, component.form, 'preserveLocalEdits');
+    const result = await service.applyServerMetadata(
+      sent,
+      { ...sent, group: { local: 'server changed' } },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(component.form.get('group.local').value).toBe('answer');
     expect(result.skipped).toContain({ name: 'group', reason: 'local-edit' });
   });
@@ -299,15 +389,22 @@ describe('related display real server sync regressions', () => {
     const setter = jasmine.createSpy('group setter').and.callFake((value, options) => group.setValue(value, options));
     group.setCustomValue = setter;
     const sent = component.getPersistedFormValue();
-    await service.applyServerMetadata(sent, { reference: 'a', group: { local: 'new local', title: 'stored copy' } },
-      component.formDefMap, component.form, 'preserveLocalEdits');
+    await service.applyServerMetadata(
+      sent,
+      { reference: 'a', group: { local: 'new local', title: 'stored copy' } },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(setter).toHaveBeenCalledOnceWith({ local: 'new local', title: 'source A' }, { emitEvent: false });
   });
 
   it('does not inject descriptor targets without rendered controls into an accepted group setter', async () => {
     const group = component.form.get('group');
     group.removeControl('title');
-    const setter = jasmine.createSpy('role-filtered group setter').and.callFake((value, options) => group.setValue(value, options));
+    const setter = jasmine
+      .createSpy('role-filtered group setter')
+      .and.callFake((value, options) => group.setValue(value, options));
     group.setCustomValue = setter;
     await sync({ reference: 'a', group: { local: 'server normalized', title: 'stored copy' } });
     expect(setter).toHaveBeenCalledOnceWith({ local: 'server normalized' }, { emitEvent: false });
@@ -320,10 +417,17 @@ describe('related display real server sync regressions', () => {
     const sent = component.getPersistedFormValue();
     group.get('local').setValue('pristine programmatic');
     const states: unknown[] = [];
-    group.setValidators(() => { states.push(group.getRawValue()); return null; });
-    await service.applyServerMetadata(sent,
+    group.setValidators(() => {
+      states.push(group.getRawValue());
+      return null;
+    });
+    await service.applyServerMetadata(
+      sent,
       { reference: 'a', group: { local: 'answer', other: 'new other' } },
-      component.formDefMap, component.form, 'preserveLocalEdits');
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(group.get('local').value).toBe('answer');
     expect(group.get('other').value).toBe('new other');
     expect(states).toEqual([{ title: 'source A', local: 'answer', other: 'new other' }]);
@@ -331,7 +435,9 @@ describe('related display real server sync regressions', () => {
 
   it('uses one accepted group setter and an empty control plus absent marker for an omitted target', async () => {
     const group = component.form.get('group');
-    const setter = jasmine.createSpy('accepted group setter').and.callFake((value, options) => group.setValue(value, options));
+    const setter = jasmine
+      .createSpy('accepted group setter')
+      .and.callFake((value, options) => group.setValue(value, options));
     group.setCustomValue = setter;
     await sync({ reference: null, group: { local: 'server normalized' } });
     expect(setter).toHaveBeenCalledOnceWith({ local: 'server normalized', title: null }, { emitEvent: false });
@@ -339,8 +445,10 @@ describe('related display real server sync regressions', () => {
     expect(component.getPersistedFormValue()).toEqual({ reference: null, group: { local: 'server normalized' } });
     group.get('title').setValue('deliberate local answer');
     group.get('title').markAsDirty();
-    expect(component.getPersistedFormValue()).toEqual({ reference: null,
-      group: { local: 'server normalized', title: 'deliberate local answer' } });
+    expect(component.getPersistedFormValue()).toEqual({
+      reference: null,
+      group: { local: 'server normalized', title: 'deliberate local answer' },
+    });
   });
 
   it('submits an explicit user null after an omitted target was cleared', async () => {
@@ -352,8 +460,11 @@ describe('related display real server sync regressions', () => {
   it('clears the absent marker for a later explicit server null on an unlinked target', async () => {
     await sync({ reference: null, group: { local: 'server normalized' } });
     await sync({ reference: null, group: { local: 'server normalized', title: null }, rows: null });
-    expect(component.getPersistedFormValue()).toEqual({ reference: null,
-      group: { local: 'server normalized', title: null }, rows: null });
+    expect(component.getPersistedFormValue()).toEqual({
+      reference: null,
+      group: { local: 'server normalized', title: null },
+      rows: null,
+    });
   });
 
   it('replaces targets inside a preserved group without invoking its custom setter', async () => {
@@ -371,8 +482,13 @@ describe('related display real server sync regressions', () => {
     component.form.get('reference').setValue(null);
     const sent = component.getPersistedFormValue();
     component.form.get('rows').markAsDirty();
-    const result = await service.applyServerMetadata(sent,
-      { ...sent, rows: ['server local'] }, component.formDefMap, component.form, 'preserveLocalEdits');
+    const result = await service.applyServerMetadata(
+      sent,
+      { ...sent, rows: ['server local'] },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(component.form.get('rows').value).toEqual(['source A']);
     expect(result.skipped).toContain({ name: 'rows', reason: 'local-edit' });
   });
@@ -381,8 +497,13 @@ describe('related display real server sync regressions', () => {
     const sent = component.getPersistedFormValue();
     component.form.get('group').markAsDirty();
     expect(component.form.get('group.local').pristine).toBeTrue();
-    await service.applyServerMetadata(sent, { reference: 'a', group: { local: 'server normalized' } },
-      component.formDefMap, component.form, 'preserveLocalEdits');
+    await service.applyServerMetadata(
+      sent,
+      { reference: 'a', group: { local: 'server normalized' } },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(component.form.get('group.local').value).toBe('answer');
     expect(component.form.get('group').dirty).toBeTrue();
     expect(component.form.get('group.title').value).toBe('source A');
@@ -392,8 +513,13 @@ describe('related display real server sync regressions', () => {
     const sent = component.getPersistedFormValue();
     component.form.get('group.local').setValue('programmatic local');
     expect(component.form.get('group').pristine).toBeTrue();
-    await service.applyServerMetadata(sent, { reference: 'a', group: { local: 'server normalized' } },
-      component.formDefMap, component.form, 'preserveLocalEdits');
+    await service.applyServerMetadata(
+      sent,
+      { reference: 'a', group: { local: 'server normalized' } },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(component.form.get('group.local').value).toBe('server normalized');
     expect(component.form.get('group.title').value).toBe('source A');
   });
@@ -427,8 +553,11 @@ describe('related display real server sync regressions', () => {
 
   it('accepts explicit server local values, including null, on unlink', async () => {
     await sync({ reference: null, group: { title: 'server local answer', local: 'answer' }, rows: null });
-    expect(component.getPersistedFormValue()).toEqual({ reference: null,
-      group: { title: 'server local answer', local: 'answer' }, rows: null });
+    expect(component.getPersistedFormValue()).toEqual({
+      reference: null,
+      group: { title: 'server local answer', local: 'answer' },
+      rows: null,
+    });
   });
 
   it('replaces local answers on server link and retains only unchanged active displays', async () => {
@@ -446,10 +575,15 @@ describe('related display real server sync regressions', () => {
     const { FieldPathKind } = await import('@researchdatabox/sails-ng-common');
     const entry = { model: { formControl: control }, lineagePaths: { angularComponentsJsonPointer: '/target' } };
     component.getQuerySource = () => ({ jsonPointerSource: { target: { metadata: { formFieldEntry: entry } } } });
-    await executeBehaviourAction({ type: 'setValue', config: { fieldPathKind: FieldPathKind.Logical } } as any,
-      { value } as any, { fieldResolverContext: { formComponent: component },
-        getLogicalFieldEntry: () => entry, logger: { warn: () => {} },
-      } as any);
+    await executeBehaviourAction(
+      { type: 'setValue', config: { fieldPathKind: FieldPathKind.Logical } } as any,
+      { value } as any,
+      {
+        fieldResolverContext: { formComponent: component },
+        getLogicalFieldEntry: () => entry,
+        logger: { warn: () => {} },
+      } as any
+    );
   }
 
   it('keeps active behaviour-populated child, group and form pristine; local/unlinked/legacy writes stay dirty', async () => {
@@ -474,9 +608,13 @@ describe('related display real server sync regressions', () => {
     await populate(component.form.get('group.title'), 'fresh while saving');
     // Covers controls already dirtied by an earlier source population path.
     component.form.get('group.title').markAsDirty();
-    const result = await service.applyServerMetadata(sent,
+    const result = await service.applyServerMetadata(
+      sent,
       { reference: 'a', group: { title: 'stored old copy', local: 'server normalized local' } },
-      component.formDefMap, component.form, 'preserveLocalEdits');
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(result.skipped.some(item => item.name === 'group' && item.reason === 'local-edit')).toBeFalse();
     expect(component.form.get('group.local').value).toBe('server normalized local');
     expect(component.form.get('group.title').value).toBe('fresh while saving');
@@ -488,16 +626,25 @@ describe('related display real server sync regressions', () => {
     const group = component.form.get('group');
     group.get('title').disable({ emitEvent: false });
     let release!: () => void;
-    const gate = new Promise<void>(resolve => release = resolve);
+    const gate = new Promise<void>(resolve => (release = resolve));
     let started!: () => void;
-    const entered = new Promise<void>(resolve => started = resolve);
+    const entered = new Promise<void>(resolve => (started = resolve));
     let first = true;
     group.setCustomValue = async (value: unknown, options: any) => {
-      if (first) { first = false; started(); await gate; }
+      if (first) {
+        first = false;
+        started();
+        await gate;
+      }
       group.setValue(value, options);
     };
-    const syncPending = service.applyServerMetadata(sent,
-      { reference: 'a', group: { local: 'server local' } }, component.formDefMap, component.form, 'preserveLocalEdits');
+    const syncPending = service.applyServerMetadata(
+      sent,
+      { reference: 'a', group: { local: 'server local' } },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     await entered;
     group.get('title').setValue('source refresh while sync awaits');
     release();
@@ -512,16 +659,25 @@ describe('related display real server sync regressions', () => {
     const sent = component.getPersistedFormValue();
     const group = component.form.get('group');
     let release!: () => void;
-    const gate = new Promise<void>(resolve => release = resolve);
+    const gate = new Promise<void>(resolve => (release = resolve));
     let started!: () => void;
-    const entered = new Promise<void>(resolve => started = resolve);
+    const entered = new Promise<void>(resolve => (started = resolve));
     let first = true;
     group.setCustomValue = async (value: unknown, options: any) => {
-      if (first) { first = false; started(); await gate; }
+      if (first) {
+        first = false;
+        started();
+        await gate;
+      }
       group.setValue(value, options);
     };
-    const pending = service.applyServerMetadata(sent, { reference: 'a', group: { local: 'server normalized' } },
-      component.formDefMap, component.form, 'preserveLocalEdits');
+    const pending = service.applyServerMetadata(
+      sent,
+      { reference: 'a', group: { local: 'server normalized' } },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     await entered;
     group.get('local').setValue('answer');
     group.get('local').markAsDirty();
@@ -537,8 +693,13 @@ describe('related display real server sync regressions', () => {
     component.form.get('reference').setValue('c');
     component.form.get('reference').markAsDirty();
     component.form.get('group.title').setValue('source C');
-    await service.applyServerMetadata(sent,
-      { reference: 'b', group: { title: 'source B', local: 'answer' } }, component.formDefMap, component.form, 'preserveLocalEdits');
+    await service.applyServerMetadata(
+      sent,
+      { reference: 'b', group: { title: 'source B', local: 'answer' } },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(component.form.get('reference').value).toBe('c');
     expect(component.form.get('group.title').value).toBe('source C');
   });
@@ -548,8 +709,13 @@ describe('related display real server sync regressions', () => {
     component.form.get('group').setCustomValue = ancestorSetter;
     const sent = component.getPersistedFormValue();
     await populate(component.form.get('group.local'), 'user edit during save');
-    await service.applyServerMetadata(sent,
-      { reference: null, group: { local: 'server value' } }, component.formDefMap, component.form, 'preserveLocalEdits');
+    await service.applyServerMetadata(
+      sent,
+      { reference: null, group: { local: 'server value' } },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(component.form.get('group.title').value).toBeNull();
     expect(component.getPersistedFormValue()).toEqual({ reference: null, group: { local: 'user edit during save' } });
     expect(component.form.get('group.local').dirty).toBeTrue();
@@ -560,8 +726,13 @@ describe('related display real server sync regressions', () => {
     const sent = component.getPersistedFormValue();
     await populate(component.form.get('group.title'), 'fresh source');
     await populate(component.form.get('group.local'), 'user edit during save');
-    const result = await service.applyServerMetadata(sent,
-      { reference: 'a', group: { local: 'server value' } }, component.formDefMap, component.form, 'preserveLocalEdits');
+    const result = await service.applyServerMetadata(
+      sent,
+      { reference: 'a', group: { local: 'server value' } },
+      component.formDefMap,
+      component.form,
+      'preserveLocalEdits'
+    );
     expect(result.skipped).toContain({ name: 'group', reason: 'local-edit' });
     expect(component.form.get('group.local').value).toBe('user edit during save');
     expect(component.form.dirty).toBeTrue();
@@ -569,358 +740,603 @@ describe('related display real server sync regressions', () => {
 });
 
 describe('RR12 nested sync and atomic compatibility regressions', () => {
- let c: any; let sync: FormServerSyncService;
- beforeEach(() => {
-  TestBed.configureTestingModule({providers:[FormServerSyncService,{provide:FormService,useValue:{shouldIncludeInFormControlMap:()=>true}},{provide:LoggerService,useValue:{warn:()=>{}}}]});
-  sync=TestBed.inject(FormServerSyncService);
-  c=Object.create(FormComponent.prototype);
-  c.form=new FormGroup({reference:new FormControl<any>('a'),group:new FormGroup({title:new FormControl<any>('display'),local:new FormControl('old'),other:new FormControl('old other')}),notes:new FormControl('notes')});
-  c.formDefMap={formConfig:{relatedRecords:{displayTargets:[{metadataPointer:'/group/title',relationId:'r'}],relations:[{relationId:'r',referenceTokens:['reference']}],sources:[]}},completeGroupMap:{},withFormControl:c.form.controls};
- });
- const server=(reference:any='a', extras:any={})=>({reference,group:{local:'old',other:'normalized',...extras},notes:'notes'});
- it('accepts once with full validator state, restoring pristine local sibling',async()=>{
-  const sent=c.getPersistedFormValue(); const g=c.form.get('group'); g.get('local').setValue('programmatic');
-  const states:any[]=[];g.setValidators(()=>{states.push(g.getRawValue());return null;});
-  g.setCustomValue=jasmine.createSpy().and.callFake((v:any,o:any)=>g.setValue(v,o));
-  await sync.applyServerMetadata(sent,server(),c.formDefMap,c.form,'preserveLocalEdits');
-  expect(g.setCustomValue).toHaveBeenCalledOnceWith({local:'old',other:'normalized',title:'display'},{emitEvent:false});
-  expect(states).toEqual([{title:'display',local:'old',other:'normalized'}]);
- });
- it('preserves directly dirty ancestor and clears only target on unlink',async()=>{
-  const sent=c.getPersistedFormValue();const g=c.form.get('group');g.markAsDirty();g.setCustomValue=jasmine.createSpy();
-  await sync.applyServerMetadata(sent,server(null),c.formDefMap,c.form,'preserveLocalEdits');
-  expect(g.setCustomValue).not.toHaveBeenCalled();expect(g.getRawValue()).toEqual({title:null,local:'old',other:'old other'});
-  expect(c.getPersistedFormValue().group).toEqual({local:'old',other:'old other'});
- });
- it('clears absence on explicit null user edit and keeps it after pristine reset',async()=>{
-  await sync.applyServerMetadata(c.getPersistedFormValue(),server(null),c.formDefMap,c.form,'always');
-  const t=c.form.get('group.title');t.markAsDirty();expect(c.getPersistedFormValue().group.title).toBeNull();
-  c.form.markAsPristine();expect(c.getPersistedFormValue().group.title).toBeNull();
- });
- it('later server value clears absence, without touching notes',async()=>{
-  await sync.applyServerMetadata(c.getPersistedFormValue(),server(null),c.formDefMap,c.form,'always');
-  c.form.get('notes').disable();
-  await sync.applyServerMetadata(c.getPersistedFormValue(),server(null,{title:'local answer'}),c.formDefMap,c.form,'always');
-  expect(c.getPersistedFormValue().group.title).toBe('local answer');expect(c.getPersistedFormValue().notes).toBeUndefined();
- });
- it('control replacement does not inherit the absent marker',async()=>{
-  await sync.applyServerMetadata(c.getPersistedFormValue(),server(null),c.formDefMap,c.form,'always');
-  c.form.get('group').setControl('title',new FormControl('configured default'));
-  expect(c.getPersistedFormValue().group.title).toBe('configured default');
- });
- for(const mode of ['always','preserveLocalEdits'] as const) it('keeps unchanged dirty notes in '+mode,async()=>{
-  const sent=c.getPersistedFormValue();c.form.get('notes').setValue('edited');c.form.get('notes').markAsDirty();
-  await sync.applyServerMetadata(sent,server(),c.formDefMap,c.form,mode);expect(c.form.get('notes').value).toBe('edited');expect(c.form.get('notes').dirty).toBeTrue();
- });
- it('legacy and target-free group retain atomic legacy dispatch',async()=>{
-  delete c.formDefMap.formConfig.relatedRecords;const g=c.form.get('group');g.setCustomValue=jasmine.createSpy().and.callFake((v:any,o:any)=>g.setValue(v,o));
-  await sync.applyServerMetadata(c.form.value,server('a',{title:'server'}),c.formDefMap,c.form,'always');expect(g.setCustomValue).toHaveBeenCalledTimes(1);expect(g.get('title').value).toBe('server');
- });
- it('replaces a target when its reference is inside the same accepted ancestor',async()=>{
-  const g=c.form.get('group');g.addControl('reference',new FormControl('a'));
-  c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens=['group','reference'];
-  const sent=c.getPersistedFormValue();
-  await sync.applyServerMetadata(sent,{reference:'a',group:{reference:'b',title:'source B',local:'old',other:'normalized'},notes:'notes'},c.formDefMap,c.form,'always');
-  expect(g.get('reference').value).toBe('b');expect(g.get('title').value).toBe('source B');
- });
- it('clears and marks an omitted target when its reference unlinks inside the accepted ancestor',async()=>{
-  const g=c.form.get('group');g.addControl('reference',new FormControl('a'));
-  c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens=['group','reference'];
-  await sync.applyServerMetadata(c.getPersistedFormValue(),{reference:'a',group:{reference:null,local:'old',other:'normalized'},notes:'notes'},c.formDefMap,c.form,'always');
-  expect(g.get('title').value).toBeNull();expect(c.getPersistedFormValue().group.title).toBeUndefined();
- });
-
- it('accepts explicit local target on nested reference unlink without reviving displayed source',async()=>{
-  const g=c.form.get('group');g.addControl('reference',new FormControl('a'));
-  c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens=['group','reference'];
-  await sync.applyServerMetadata(c.getPersistedFormValue(),{reference:'a',group:{reference:null,title:'explicit local answer',local:'old',other:'normalized'},notes:'notes'},c.formDefMap,c.form,'always');
-  expect(c.getPersistedFormValue().group.title).toBe('explicit local answer');
- });
-
- it('clears a repeatable target inside an accepted native group without submitting its old display rows',async()=>{
-  const g=c.form.get('group');const rows=new FormArray([new FormControl('display row')]);
-  (rows as any).setCustomValue=jasmine.createSpy().and.callFake((value:any[],options:any)=>{rows.clear(options);for(const item of value) rows.push(new FormControl(item),options);});
-  g.setControl('title',rows);
-  const result=await sync.applyServerMetadata(c.getPersistedFormValue(),server(null),c.formDefMap,c.form,'always');
-  expect(result.skipped.some(item=>item.reason==='set-failed')).toBeFalse();
-  expect(rows.getRawValue()).toEqual([]);expect(c.getPersistedFormValue().group.title).toBeUndefined();
- });
-
- it('omits failed pristine display rows but submits a genuine subsequent local edit', async () => {
-  const group = c.form.get('group');
-  const rows = new FormArray([new FormControl('stale display row')]);
-  (rows as any).setCustomValue = () => { throw new Error('row replacement failed'); };
-  group.setControl('title', rows);
-  const result = await sync.applyServerMetadata(c.getPersistedFormValue(), server(null),
-    c.formDefMap, c.form, 'always');
-  expect(result.skipped.some(item => item.reason === 'set-failed')).toBeTrue();
-  expect(rows.getRawValue()).toEqual(['stale display row']);
-  expect(c.serverSyncRequiresReview(result)).toBeTrue();
-  expect(c.getPersistedFormValue().group.title).toBeUndefined();
-  rows.at(0).setValue('genuine user answer');
-  rows.at(0).markAsDirty();
-  expect(c.getPersistedFormValue().group.title).toEqual(['genuine user answer']);
-  expect(group.get('other').value).toBe('normalized');
- });
-
- for (const dirty of [false, true]) it(
-  'uses the legacy reference ancestor outcome when its sibling is ' + (dirty ? 'dirty' : 'pristine'), async () => {
-   c.form.addControl('refs', new FormGroup({ reference: new FormControl('a'), note: new FormControl('old note') }));
-   c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['refs', 'reference'];
-   const sent = c.getPersistedFormValue();
-   if (dirty) {
-    c.form.get('refs.note').setValue('user note');
-    c.form.get('refs.note').markAsDirty();
-   }
-   const result = await sync.applyServerMetadata(sent, {
-    ...server('a', { title: 'source B' }), refs: { reference: 'b', note: 'normalized note' },
-   }, c.formDefMap, c.form, 'preserveLocalEdits');
-   expect(result.skipped.some(item => item.reason === 'set-failed')).toBeFalse();
-   expect(c.form.get('refs.reference').value).toBe(dirty ? 'a' : 'b');
-   expect(c.form.get('group.title').value).toBe(dirty ? 'display' : 'source B');
+  let c: any;
+  let sync: FormServerSyncService;
+  beforeEach(() => {
+    TestBed.configureTestingModule({
+      providers: [
+        FormServerSyncService,
+        { provide: FormService, useValue: { shouldIncludeInFormControlMap: () => true } },
+        { provide: LoggerService, useValue: { warn: () => {} } },
+      ],
+    });
+    sync = TestBed.inject(FormServerSyncService);
+    c = Object.create(FormComponent.prototype);
+    c.formService = payloadService;
+    c.form = new FormGroup({
+      reference: new FormControl<any>('a'),
+      group: new FormGroup({
+        title: new FormControl<any>('display'),
+        local: new FormControl('old'),
+        other: new FormControl('old other'),
+      }),
+      notes: new FormControl('notes'),
+    });
+    c.formDefMap = {
+      formConfig: {
+        relatedRecords: {
+          displayTargets: [{ metadataPointer: '/group/title', relationId: 'r' }],
+          relations: [{ relationId: 'r', referenceTokens: ['reference'] }],
+          sources: [],
+        },
+      },
+      completeGroupMap: {},
+      withFormControl: c.form.controls,
+    };
+  });
+  const server = (reference: any = 'a', extras: any = {}) => ({
+    reference,
+    group: { local: 'old', other: 'normalized', ...extras },
+    notes: 'notes',
+  });
+  it('accepts once with full validator state, restoring pristine local sibling', async () => {
+    const sent = c.getPersistedFormValue();
+    const g = c.form.get('group');
+    g.get('local').setValue('programmatic');
+    const states: any[] = [];
+    g.setValidators(() => {
+      states.push(g.getRawValue());
+      return null;
+    });
+    g.setCustomValue = jasmine.createSpy().and.callFake((v: any, o: any) => g.setValue(v, o));
+    await sync.applyServerMetadata(sent, server(), c.formDefMap, c.form, 'preserveLocalEdits');
+    expect(g.setCustomValue).toHaveBeenCalledOnceWith(
+      { local: 'old', other: 'normalized', title: 'display' },
+      { emitEvent: false }
+    );
+    expect(states).toEqual([{ title: 'display', local: 'old', other: 'normalized' }]);
+  });
+  it('preserves directly dirty ancestor and clears only target on unlink', async () => {
+    const sent = c.getPersistedFormValue();
+    const g = c.form.get('group');
+    g.markAsDirty();
+    g.setCustomValue = jasmine.createSpy();
+    await sync.applyServerMetadata(sent, server(null), c.formDefMap, c.form, 'preserveLocalEdits');
+    expect(g.setCustomValue).not.toHaveBeenCalled();
+    expect(g.getRawValue()).toEqual({ title: null, local: 'old', other: 'old other' });
+    expect(c.getPersistedFormValue().group).toEqual({ local: 'old', other: 'old other' });
+  });
+  it('clears absence on explicit null user edit and keeps it after pristine reset', async () => {
+    await sync.applyServerMetadata(c.getPersistedFormValue(), server(null), c.formDefMap, c.form, 'always');
+    const t = c.form.get('group.title');
+    t.markAsDirty();
+    expect(c.getPersistedFormValue().group.title).toBeNull();
+    c.form.markAsPristine();
+    expect(c.getPersistedFormValue().group.title).toBeNull();
+  });
+  it('later server value clears absence, without touching notes', async () => {
+    await sync.applyServerMetadata(c.getPersistedFormValue(), server(null), c.formDefMap, c.form, 'always');
+    c.form.get('notes').disable();
+    await sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      server(null, { title: 'local answer' }),
+      c.formDefMap,
+      c.form,
+      'always'
+    );
+    expect(c.getPersistedFormValue().group.title).toBe('local answer');
+    expect(c.getPersistedFormValue().notes).toBeUndefined();
+  });
+  it('control replacement does not inherit the absent marker', async () => {
+    await sync.applyServerMetadata(c.getPersistedFormValue(), server(null), c.formDefMap, c.form, 'always');
+    c.form.get('group').setControl('title', new FormControl('configured default'));
+    expect(c.getPersistedFormValue().group.title).toBe('configured default');
+  });
+  for (const mode of ['always', 'preserveLocalEdits'] as const)
+    it('keeps unchanged dirty notes in ' + mode, async () => {
+      const sent = c.getPersistedFormValue();
+      c.form.get('notes').setValue('edited');
+      c.form.get('notes').markAsDirty();
+      await sync.applyServerMetadata(sent, server(), c.formDefMap, c.form, mode);
+      expect(c.form.get('notes').value).toBe('edited');
+      expect(c.form.get('notes').dirty).toBeTrue();
+    });
+  it('legacy and target-free group retain atomic legacy dispatch', async () => {
+    delete c.formDefMap.formConfig.relatedRecords;
+    const g = c.form.get('group');
+    g.setCustomValue = jasmine.createSpy().and.callFake((v: any, o: any) => g.setValue(v, o));
+    await sync.applyServerMetadata(c.form.value, server('a', { title: 'server' }), c.formDefMap, c.form, 'always');
+    expect(g.setCustomValue).toHaveBeenCalledTimes(1);
+    expect(g.get('title').value).toBe('server');
+  });
+  it('replaces a target when its reference is inside the same accepted ancestor', async () => {
+    const g = c.form.get('group');
+    g.addControl('reference', new FormControl('a'));
+    c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['group', 'reference'];
+    const sent = c.getPersistedFormValue();
+    await sync.applyServerMetadata(
+      sent,
+      {
+        reference: 'a',
+        group: { reference: 'b', title: 'source B', local: 'old', other: 'normalized' },
+        notes: 'notes',
+      },
+      c.formDefMap,
+      c.form,
+      'always'
+    );
+    expect(g.get('reference').value).toBe('b');
+    expect(g.get('title').value).toBe('source B');
+  });
+  it('clears and marks an omitted target when its reference unlinks inside the accepted ancestor', async () => {
+    const g = c.form.get('group');
+    g.addControl('reference', new FormControl('a'));
+    c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['group', 'reference'];
+    await sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      { reference: 'a', group: { reference: null, local: 'old', other: 'normalized' }, notes: 'notes' },
+      c.formDefMap,
+      c.form,
+      'always'
+    );
+    expect(g.get('title').value).toBeNull();
+    expect(c.getPersistedFormValue().group.title).toBeUndefined();
   });
 
- it('continues after one target fails in a preserved group with two unlinked relations', async () => {
-  const group = c.form.get('group');
-  const rows = new FormArray([new FormControl('stale first')]);
-  (rows as any).setCustomValue = () => { throw new Error('first failed'); };
-  group.setControl('title', rows);
-  group.addControl('second', new FormControl('stale second'));
-  c.form.addControl('secondReference', new FormControl('x'));
-  c.formDefMap.formConfig.relatedRecords.displayTargets.push({ metadataPointer: '/group/second', relationId: 'second' });
-  c.formDefMap.formConfig.relatedRecords.relations.push({ relationId: 'second', referenceTokens: ['secondReference'] });
-  const sent = c.getPersistedFormValue();
-  group.get('local').setValue('user local');
-  group.get('local').markAsDirty();
-  const result = await sync.applyServerMetadata(sent, { ...server(null), secondReference: null },
-   c.formDefMap, c.form, 'preserveLocalEdits');
-  expect(c.serverSyncRequiresReview(result)).toBeTrue();
-  expect(group.get('second').value).toBeNull();
-  expect(c.getPersistedFormValue().group).toEqual({ local: 'user local', other: 'old other' });
-  expect(rows.pristine).toBeTrue();
- });
-
- for (const explicitEmpty of [false, true]) it(
-  'reloads an unlinked failed repeatable with ' + (explicitEmpty ? 'explicit empty rows' : 'absent rows'), async () => {
-   const group = c.form.get('group');
-   const rows = new FormArray([new FormControl('stale row')]);
-   (rows as any).setCustomValue = () => { throw new Error('unlink failed'); };
-   group.setControl('title', rows);
-   const failed = await sync.applyServerMetadata(c.getPersistedFormValue(), server(null),
-    c.formDefMap, c.form, 'always');
-   expect(c.serverSyncRequiresReview(failed)).toBeTrue();
-   (rows as any).setCustomValue = (value: string[], options: any) => {
-    rows.clear(options);
-    for (const item of value) rows.push(new FormControl(item), options);
-   };
-   const result = await sync.replaceWithServerMetadata(server(null, explicitEmpty ? { title: [] } : {}),
-    c.formDefMap, c.form);
-   expect(c.serverSyncRequiresReview(result)).toBeFalse();
-   expect(rows.getRawValue()).toEqual([]);
-   expect(c.getPersistedFormValue().group.title).toEqual(explicitEmpty ? [] : undefined);
-   rows.push(new FormControl('new after reload'));
-   rows.markAsDirty();
-   expect(c.getPersistedFormValue().group.title).toEqual(['new after reload']);
+  it('accepts explicit local target on nested reference unlink without reviving displayed source', async () => {
+    const g = c.form.get('group');
+    g.addControl('reference', new FormControl('a'));
+    c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['group', 'reference'];
+    await sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      {
+        reference: 'a',
+        group: { reference: null, title: 'explicit local answer', local: 'old', other: 'normalized' },
+        notes: 'notes',
+      },
+      c.formDefMap,
+      c.form,
+      'always'
+    );
+    expect(c.getPersistedFormValue().group.title).toBe('explicit local answer');
   });
 
- for (const preserved of [false, true]) for (const [before, after] of [[0, 3], [3, 1]]) it(
-  (preserved ? 'preserves' : 'atomically accepts') + ' siblings while resizing display rows from ' + before + ' to ' + after, async () => {
-   const rows = new FormArray(Array.from({ length: before }, () => new FormControl('old display')));
-   (rows as any).setCustomValue = (value: string[], options: any) => {
-    rows.clear(options);
-    for (const item of value) rows.push(new FormControl(item), options);
-   };
-   const group = c.form.get('group');
-   group.setControl('title', rows);
-   if (preserved) group.markAsDirty();
-   group.setCustomValue = jasmine.createSpy().and.callFake((value: any, options: any) => group.setValue(value, options));
-   const incoming = Array.from({ length: after }, (_, index) => 'B ' + index);
-   const result = await sync.applyServerMetadata(c.getPersistedFormValue(), server('b', { title: incoming }),
-    c.formDefMap, c.form, preserved ? 'preserveLocalEdits' : 'always');
-   expect(c.serverSyncRequiresReview(result)).toBeFalse();
-   expect(group.setCustomValue).toHaveBeenCalledTimes(preserved ? 0 : 1);
-   expect(group.get('other').value).toBe(preserved ? 'old other' : 'normalized');
-   expect(rows.getRawValue()).toEqual(incoming);
-   expect(c.getPersistedFormValue().group.title).toBeUndefined();
+  it('clears a repeatable target inside an accepted native group without submitting its old display rows', async () => {
+    const g = c.form.get('group');
+    const rows = new FormArray([new FormControl('display row')]);
+    (rows as any).setCustomValue = jasmine.createSpy().and.callFake((value: any[], options: any) => {
+      rows.clear(options);
+      for (const item of value) rows.push(new FormControl(item), options);
+    });
+    g.setControl('title', rows);
+    const result = await sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      server(null),
+      c.formDefMap,
+      c.form,
+      'always'
+    );
+    expect(result.skipped.some(item => item.reason === 'set-failed')).toBeFalse();
+    expect(rows.getRawValue()).toEqual([]);
+    expect(c.getPersistedFormValue().group.title).toBeUndefined();
   });
 
- it('retains A display when the reference ancestor setter throws', async () => {
-  const refs = new FormGroup({ reference: new FormControl('a'), note: new FormControl('old') });
-  c.form.addControl('refs', refs);
-  c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['refs', 'reference'];
-  (refs as any).setCustomValue = () => { throw new Error('reference ancestor failed'); };
-  const result = await sync.applyServerMetadata(c.getPersistedFormValue(), {
-   ...server('a', { title: 'source B' }), refs: { reference: 'b', note: 'new' },
-  }, c.formDefMap, c.form, 'always');
-  expect(c.serverSyncRequiresReview(result)).toBeTrue();
-  expect(refs.get('reference')!.value).toBe('a');
-  expect(c.form.get('group.title').value).toBe('display');
- });
-
- it('observes C restored after an edit during the awaited reference ancestor setter', async () => {
-  const refs = new FormGroup({ reference: new FormControl('a'), note: new FormControl('old') });
-  c.form.addControl('refs', refs);
-  c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['refs', 'reference'];
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => release = resolve);
-  let start!: () => void;
-  const started = new Promise<void>(resolve => start = resolve);
-  let first = true;
-  (refs as any).setCustomValue = async (value: any, options: any) => {
-   if (first) { first = false; start(); await gate; }
-   refs.setValue(value, options);
-  };
-  const pending = sync.applyServerMetadata(c.getPersistedFormValue(), {
-   ...server('a', { title: 'source B' }), refs: { reference: 'b', note: 'new' },
-  }, c.formDefMap, c.form, 'always');
-  await started;
-  refs.get('reference')!.setValue('c');
-  refs.get('reference')!.markAsDirty();
-  release();
-  const result = await pending;
-  expect(result.skipped).toContain({ name: 'refs', reason: 'local-edit-during-sync' });
-  expect(refs.get('reference')!.value).toBe('c');
-  expect(c.form.get('group.title').value).toBeNull();
-  expect(c.getPersistedFormValue().group.title).toBeUndefined();
- });
-
- it('discards a late B display if the reference changes to C during the target setter', async () => {
-  const target = c.form.get('group.title');
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => release = resolve);
-  let start!: () => void;
-  const started = new Promise<void>(resolve => start = resolve);
-  let first = true;
-  target.setCustomValue = async (value: any, options: any) => {
-   if (first) { first = false; start(); await gate; }
-   target.setValue(value, options);
-  };
-  c.form.get('group').markAsDirty(); // Force a target-only write in the preserved ancestor.
-  const pending = sync.applyServerMetadata(c.getPersistedFormValue(), server('b', { title: 'source B' }),
-   c.formDefMap, c.form, 'preserveLocalEdits');
-  await started;
-  c.form.get('reference').setValue('c');
-  c.form.get('reference').markAsDirty();
-  release();
-  const result = await pending;
-  expect(result.skipped).toContain({ name: 'group', reason: 'local-edit-during-sync' });
-  expect(c.form.get('reference').value).toBe('c');
-  expect(target.value).toBeNull();
-  expect(c.getPersistedFormValue().group.title).toBeUndefined();
- });
-
- for (const unlink of [false, true]) it(
-  'gives an accepted ancestor one complete validated state on ' + (unlink ? 'unlink' : 'A to B'), async () => {
-   const group = c.form.get('group');
-   group.addControl('reference', new FormControl('a'));
-   c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['group', 'reference'];
-   const states: unknown[] = [];
-   group.setValidators(() => { states.push(group.getRawValue()); return null; });
-   group.setCustomValue = jasmine.createSpy().and.callFake((value: any, options: any) => group.setValue(value, options));
-   const incomingGroup = { reference: unlink ? null : 'b', local: 'old', other: 'normalized',
-    ...(unlink ? {} : { title: 'source B' }) };
-   const result = await sync.applyServerMetadata(c.getPersistedFormValue(), {
-    reference: 'a', group: incomingGroup, notes: 'notes',
-   }, c.formDefMap, c.form, 'always');
-   const complete = { ...incomingGroup, title: unlink ? null : 'source B' };
-   expect(c.serverSyncRequiresReview(result)).toBeFalse();
-   expect(group.setCustomValue).toHaveBeenCalledOnceWith(complete, { emitEvent: false });
-   expect(states).toEqual([complete]);
-   expect(group.getRawValue()).toEqual(complete);
-   if (unlink) expect(c.getPersistedFormValue().group.title).toBeUndefined();
+  it('omits failed pristine display rows but submits a genuine subsequent local edit', async () => {
+    const group = c.form.get('group');
+    const rows = new FormArray([new FormControl('stale display row')]);
+    (rows as any).setCustomValue = () => {
+      throw new Error('row replacement failed');
+    };
+    group.setControl('title', rows);
+    const result = await sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      server(null),
+      c.formDefMap,
+      c.form,
+      'always'
+    );
+    expect(result.skipped.some(item => item.reason === 'set-failed')).toBeTrue();
+    expect(rows.getRawValue()).toEqual(['stale display row']);
+    expect(c.serverSyncRequiresReview(result)).toBeTrue();
+    expect(c.getPersistedFormValue().group.title).toBeUndefined();
+    rows.at(0).setValue('genuine user answer');
+    rows.at(0).markAsDirty();
+    expect(c.getPersistedFormValue().group.title).toEqual(['genuine user answer']);
+    expect(group.get('other').value).toBe('normalized');
   });
 
- for (const race of [false, true]) it(
-  'corrects an accepted ancestor whose reference setter retains A' + (race ? ' and observes C during correction' : ''), async () => {
-   const group = c.form.get('group');
-   group.addControl('reference', new FormControl('a'));
-   c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['group', 'reference'];
-   group.setCustomValue = jasmine.createSpy().and.callFake((value: any, options: any) => {
-    group.setValue(value, options);
-    // A custom setter did not adopt the expected reference. The accepted
-    // atomic write has already installed B's title, so correction is required.
-    group.get('reference').setValue('a', options);
-   });
-   const target = group.get('title');
-   let release!: () => void;
-   const gate = new Promise<void>(resolve => release = resolve);
-   let start!: () => void;
-   const started = new Promise<void>(resolve => start = resolve);
-   let first = true;
-   target.setCustomValue = jasmine.createSpy().and.callFake(async (value: any, options: any) => {
-    if (first) { first = false; start(); if (race) await gate; }
-    target.setValue(value, options);
-   });
-   const pending = sync.applyServerMetadata(c.getPersistedFormValue(), {
-    reference: 'a', group: { reference: 'b', title: 'source B', local: 'old', other: 'normalized' }, notes: 'notes',
-   }, c.formDefMap, c.form, 'always');
-   await started;
-   if (race) {
-    group.get('reference').setValue('c');
-    group.get('reference').markAsDirty();
+  for (const dirty of [false, true])
+    it('uses the legacy reference ancestor outcome when its sibling is ' + (dirty ? 'dirty' : 'pristine'), async () => {
+      c.form.addControl('refs', new FormGroup({ reference: new FormControl('a'), note: new FormControl('old note') }));
+      c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['refs', 'reference'];
+      const sent = c.getPersistedFormValue();
+      if (dirty) {
+        c.form.get('refs.note').setValue('user note');
+        c.form.get('refs.note').markAsDirty();
+      }
+      const result = await sync.applyServerMetadata(
+        sent,
+        {
+          ...server('a', { title: 'source B' }),
+          refs: { reference: 'b', note: 'normalized note' },
+        },
+        c.formDefMap,
+        c.form,
+        'preserveLocalEdits'
+      );
+      expect(result.skipped.some(item => item.reason === 'set-failed')).toBeFalse();
+      expect(c.form.get('refs.reference').value).toBe(dirty ? 'a' : 'b');
+      expect(c.form.get('group.title').value).toBe(dirty ? 'display' : 'source B');
+    });
+
+  it('continues after one target fails in a preserved group with two unlinked relations', async () => {
+    const group = c.form.get('group');
+    const rows = new FormArray([new FormControl('stale first')]);
+    (rows as any).setCustomValue = () => {
+      throw new Error('first failed');
+    };
+    group.setControl('title', rows);
+    group.addControl('second', new FormControl('stale second'));
+    c.form.addControl('secondReference', new FormControl('x'));
+    c.formDefMap.formConfig.relatedRecords.displayTargets.push({
+      metadataPointer: '/group/second',
+      relationId: 'second',
+    });
+    c.formDefMap.formConfig.relatedRecords.relations.push({
+      relationId: 'second',
+      referenceTokens: ['secondReference'],
+    });
+    const sent = c.getPersistedFormValue();
+    group.get('local').setValue('user local');
+    group.get('local').markAsDirty();
+    const result = await sync.applyServerMetadata(
+      sent,
+      { ...server(null), secondReference: null },
+      c.formDefMap,
+      c.form,
+      'preserveLocalEdits'
+    );
+    expect(c.serverSyncRequiresReview(result)).toBeTrue();
+    expect(group.get('second').value).toBeNull();
+    expect(c.getPersistedFormValue().group).toEqual({ local: 'user local', other: 'old other' });
+    expect(rows.pristine).toBeTrue();
+  });
+
+  for (const explicitEmpty of [false, true])
+    it(
+      'reloads an unlinked failed repeatable with ' + (explicitEmpty ? 'explicit empty rows' : 'absent rows'),
+      async () => {
+        const group = c.form.get('group');
+        const rows = new FormArray([new FormControl('stale row')]);
+        (rows as any).setCustomValue = () => {
+          throw new Error('unlink failed');
+        };
+        group.setControl('title', rows);
+        const failed = await sync.applyServerMetadata(
+          c.getPersistedFormValue(),
+          server(null),
+          c.formDefMap,
+          c.form,
+          'always'
+        );
+        expect(c.serverSyncRequiresReview(failed)).toBeTrue();
+        (rows as any).setCustomValue = (value: string[], options: any) => {
+          rows.clear(options);
+          for (const item of value) rows.push(new FormControl(item), options);
+        };
+        const result = await sync.replaceWithServerMetadata(
+          server(null, explicitEmpty ? { title: [] } : {}),
+          c.formDefMap,
+          c.form
+        );
+        expect(c.serverSyncRequiresReview(result)).toBeFalse();
+        expect(rows.getRawValue()).toEqual([]);
+        expect(c.getPersistedFormValue().group.title).toEqual(explicitEmpty ? [] : undefined);
+        rows.push(new FormControl('new after reload'));
+        rows.markAsDirty();
+        expect(c.getPersistedFormValue().group.title).toEqual(['new after reload']);
+      }
+    );
+
+  for (const preserved of [false, true])
+    for (const [before, after] of [
+      [0, 3],
+      [3, 1],
+    ])
+      it(
+        (preserved ? 'preserves' : 'atomically accepts') +
+          ' siblings while resizing display rows from ' +
+          before +
+          ' to ' +
+          after,
+        async () => {
+          const rows = new FormArray(Array.from({ length: before }, () => new FormControl('old display')));
+          (rows as any).setCustomValue = (value: string[], options: any) => {
+            rows.clear(options);
+            for (const item of value) rows.push(new FormControl(item), options);
+          };
+          const group = c.form.get('group');
+          group.setControl('title', rows);
+          if (preserved) group.markAsDirty();
+          group.setCustomValue = jasmine
+            .createSpy()
+            .and.callFake((value: any, options: any) => group.setValue(value, options));
+          const incoming = Array.from({ length: after }, (_, index) => 'B ' + index);
+          const result = await sync.applyServerMetadata(
+            c.getPersistedFormValue(),
+            server('b', { title: incoming }),
+            c.formDefMap,
+            c.form,
+            preserved ? 'preserveLocalEdits' : 'always'
+          );
+          expect(c.serverSyncRequiresReview(result)).toBeFalse();
+          expect(group.setCustomValue).toHaveBeenCalledTimes(preserved ? 0 : 1);
+          expect(group.get('other').value).toBe(preserved ? 'old other' : 'normalized');
+          expect(rows.getRawValue()).toEqual(incoming);
+          expect(c.getPersistedFormValue().group.title).toBeUndefined();
+        }
+      );
+
+  it('retains A display when the reference ancestor setter throws', async () => {
+    const refs = new FormGroup({ reference: new FormControl('a'), note: new FormControl('old') });
+    c.form.addControl('refs', refs);
+    c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['refs', 'reference'];
+    (refs as any).setCustomValue = () => {
+      throw new Error('reference ancestor failed');
+    };
+    const result = await sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      {
+        ...server('a', { title: 'source B' }),
+        refs: { reference: 'b', note: 'new' },
+      },
+      c.formDefMap,
+      c.form,
+      'always'
+    );
+    expect(c.serverSyncRequiresReview(result)).toBeTrue();
+    expect(refs.get('reference')!.value).toBe('a');
+    expect(c.form.get('group.title').value).toBe('display');
+  });
+
+  it('observes C restored after an edit during the awaited reference ancestor setter', async () => {
+    const refs = new FormGroup({ reference: new FormControl('a'), note: new FormControl('old') });
+    c.form.addControl('refs', refs);
+    c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['refs', 'reference'];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let start!: () => void;
+    const started = new Promise<void>(resolve => (start = resolve));
+    let first = true;
+    (refs as any).setCustomValue = async (value: any, options: any) => {
+      if (first) {
+        first = false;
+        start();
+        await gate;
+      }
+      refs.setValue(value, options);
+    };
+    const pending = sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      {
+        ...server('a', { title: 'source B' }),
+        refs: { reference: 'b', note: 'new' },
+      },
+      c.formDefMap,
+      c.form,
+      'always'
+    );
+    await started;
+    refs.get('reference')!.setValue('c');
+    refs.get('reference')!.markAsDirty();
     release();
-   }
-   const result = await pending;
-   expect(group.setCustomValue).toHaveBeenCalledOnceWith(
-    { reference: 'b', title: 'source B', local: 'old', other: 'normalized' }, { emitEvent: false });
-   expect(target.setCustomValue).toHaveBeenCalledWith('display', { emitEvent: false });
-   expect(group.get('reference').value).toBe(race ? 'c' : 'a');
-   expect(target.value).toBe(race ? null : 'display');
-   expect(c.getPersistedFormValue().group.title).toBeUndefined();
-   expect(group.get('other').value).toBe('normalized');
-   if (race) expect(result.skipped).toContain({ name: 'group', reason: 'local-edit-during-sync' });
+    const result = await pending;
+    expect(result.skipped).toContain({ name: 'refs', reason: 'local-edit-during-sync' });
+    expect(refs.get('reference')!.value).toBe('c');
+    expect(c.form.get('group.title').value).toBeNull();
+    expect(c.getPersistedFormValue().group.title).toBeUndefined();
   });
 
- it('restores a genuine unlinked local edit made during the target setter and requests review', async () => {
-  const target = c.form.get('group.title');
-  c.form.get('group').markAsDirty();
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => release = resolve);
-  let start!: () => void;
-  const started = new Promise<void>(resolve => start = resolve);
-  let first = true;
-  target.setCustomValue = async (value: any, options: any) => {
-   if (first) { first = false; start(); await gate; }
-   target.setValue(value, options);
-  };
-  const pending = sync.applyServerMetadata(c.getPersistedFormValue(), server(null, { title: 'server local' }),
-   c.formDefMap, c.form, 'preserveLocalEdits');
-  await started;
-  target.setValue('genuine local answer');
-  target.markAsDirty();
-  release();
-  const result = await pending;
-  expect(result.skipped).toContain({ name: 'group', reason: 'local-edit-during-sync' });
-  expect(c.serverSyncRequiresReview(result)).toBeTrue();
-  expect(target.value).toBe('genuine local answer');
-  expect(target.dirty).toBeTrue();
-  expect(c.getPersistedFormValue().group.title).toBe('genuine local answer');
- });
+  it('discards a late B display if the reference changes to C during the target setter', async () => {
+    const target = c.form.get('group.title');
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let start!: () => void;
+    const started = new Promise<void>(resolve => (start = resolve));
+    let first = true;
+    target.setCustomValue = async (value: any, options: any) => {
+      if (first) {
+        first = false;
+        start();
+        await gate;
+      }
+      target.setValue(value, options);
+    };
+    c.form.get('group').markAsDirty(); // Force a target-only write in the preserved ancestor.
+    const pending = sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      server('b', { title: 'source B' }),
+      c.formDefMap,
+      c.form,
+      'preserveLocalEdits'
+    );
+    await started;
+    c.form.get('reference').setValue('c');
+    c.form.get('reference').markAsDirty();
+    release();
+    const result = await pending;
+    expect(result.skipped).toContain({ name: 'group', reason: 'local-edit-during-sync' });
+    expect(c.form.get('reference').value).toBe('c');
+    expect(target.value).toBeNull();
+    expect(c.getPersistedFormValue().group.title).toBeUndefined();
+  });
 
- it('preserves a user answer during a standalone unlinked target setter', async () => {
-  const target = new FormControl('display');
-  c.form.addControl('standalone', target);
-  c.formDefMap.formConfig.relatedRecords.displayTargets = [{ metadataPointer: '/standalone', relationId: 'r' }];
-  let release!: () => void;
-  const gate = new Promise<void>(resolve => release = resolve);
-  let start!: () => void;
-  const started = new Promise<void>(resolve => start = resolve);
-  let first = true;
-  (target as any).setCustomValue = async (value: any, options: any) => {
-   if (first) { first = false; start(); await gate; }
-   target.setValue(value, options);
-  };
-  const pending = sync.applyServerMetadata(c.getPersistedFormValue(), {
-   ...server(null, { title: 'ordinary group title' }), standalone: 'server local',
-  }, c.formDefMap, c.form, 'always');
-  await started;
-  target.setValue('standalone user answer');
-  target.markAsDirty();
-  release();
-  const result = await pending;
-  expect(result.skipped).toContain({ name: 'standalone', reason: 'local-edit-during-sync' });
-  expect(target.value).toBe('standalone user answer');
-  expect(c.getPersistedFormValue().standalone).toBe('standalone user answer');
- });
+  for (const unlink of [false, true])
+    it('gives an accepted ancestor one complete validated state on ' + (unlink ? 'unlink' : 'A to B'), async () => {
+      const group = c.form.get('group');
+      group.addControl('reference', new FormControl('a'));
+      c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['group', 'reference'];
+      const states: unknown[] = [];
+      group.setValidators(() => {
+        states.push(group.getRawValue());
+        return null;
+      });
+      group.setCustomValue = jasmine
+        .createSpy()
+        .and.callFake((value: any, options: any) => group.setValue(value, options));
+      const incomingGroup = {
+        reference: unlink ? null : 'b',
+        local: 'old',
+        other: 'normalized',
+        ...(unlink ? {} : { title: 'source B' }),
+      };
+      const result = await sync.applyServerMetadata(
+        c.getPersistedFormValue(),
+        {
+          reference: 'a',
+          group: incomingGroup,
+          notes: 'notes',
+        },
+        c.formDefMap,
+        c.form,
+        'always'
+      );
+      const complete = { ...incomingGroup, title: unlink ? null : 'source B' };
+      expect(c.serverSyncRequiresReview(result)).toBeFalse();
+      expect(group.setCustomValue).toHaveBeenCalledOnceWith(complete, { emitEvent: false });
+      expect(states).toEqual([complete]);
+      expect(group.getRawValue()).toEqual(complete);
+      if (unlink) expect(c.getPersistedFormValue().group.title).toBeUndefined();
+    });
 
+  for (const race of [false, true])
+    it(
+      'corrects an accepted ancestor whose reference setter retains A' +
+        (race ? ' and observes C during correction' : ''),
+      async () => {
+        const group = c.form.get('group');
+        group.addControl('reference', new FormControl('a'));
+        c.formDefMap.formConfig.relatedRecords.relations[0].referenceTokens = ['group', 'reference'];
+        group.setCustomValue = jasmine.createSpy().and.callFake((value: any, options: any) => {
+          group.setValue(value, options);
+          // A custom setter did not adopt the expected reference. The accepted
+          // atomic write has already installed B's title, so correction is required.
+          group.get('reference').setValue('a', options);
+        });
+        const target = group.get('title');
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => (release = resolve));
+        let start!: () => void;
+        const started = new Promise<void>(resolve => (start = resolve));
+        let first = true;
+        target.setCustomValue = jasmine.createSpy().and.callFake(async (value: any, options: any) => {
+          if (first) {
+            first = false;
+            start();
+            if (race) await gate;
+          }
+          target.setValue(value, options);
+        });
+        const pending = sync.applyServerMetadata(
+          c.getPersistedFormValue(),
+          {
+            reference: 'a',
+            group: { reference: 'b', title: 'source B', local: 'old', other: 'normalized' },
+            notes: 'notes',
+          },
+          c.formDefMap,
+          c.form,
+          'always'
+        );
+        await started;
+        if (race) {
+          group.get('reference').setValue('c');
+          group.get('reference').markAsDirty();
+          release();
+        }
+        const result = await pending;
+        expect(group.setCustomValue).toHaveBeenCalledOnceWith(
+          { reference: 'b', title: 'source B', local: 'old', other: 'normalized' },
+          { emitEvent: false }
+        );
+        expect(target.setCustomValue).toHaveBeenCalledWith('display', { emitEvent: false });
+        expect(group.get('reference').value).toBe(race ? 'c' : 'a');
+        expect(target.value).toBe(race ? null : 'display');
+        expect(c.getPersistedFormValue().group.title).toBeUndefined();
+        expect(group.get('other').value).toBe('normalized');
+        if (race) expect(result.skipped).toContain({ name: 'group', reason: 'local-edit-during-sync' });
+      }
+    );
+
+  it('restores a genuine unlinked local edit made during the target setter and requests review', async () => {
+    const target = c.form.get('group.title');
+    c.form.get('group').markAsDirty();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let start!: () => void;
+    const started = new Promise<void>(resolve => (start = resolve));
+    let first = true;
+    target.setCustomValue = async (value: any, options: any) => {
+      if (first) {
+        first = false;
+        start();
+        await gate;
+      }
+      target.setValue(value, options);
+    };
+    const pending = sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      server(null, { title: 'server local' }),
+      c.formDefMap,
+      c.form,
+      'preserveLocalEdits'
+    );
+    await started;
+    target.setValue('genuine local answer');
+    target.markAsDirty();
+    release();
+    const result = await pending;
+    expect(result.skipped).toContain({ name: 'group', reason: 'local-edit-during-sync' });
+    expect(c.serverSyncRequiresReview(result)).toBeTrue();
+    expect(target.value).toBe('genuine local answer');
+    expect(target.dirty).toBeTrue();
+    expect(c.getPersistedFormValue().group.title).toBe('genuine local answer');
+  });
+
+  it('preserves a user answer during a standalone unlinked target setter', async () => {
+    const target = new FormControl('display');
+    c.form.addControl('standalone', target);
+    c.formDefMap.formConfig.relatedRecords.displayTargets = [{ metadataPointer: '/standalone', relationId: 'r' }];
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let start!: () => void;
+    const started = new Promise<void>(resolve => (start = resolve));
+    let first = true;
+    (target as any).setCustomValue = async (value: any, options: any) => {
+      if (first) {
+        first = false;
+        start();
+        await gate;
+      }
+      target.setValue(value, options);
+    };
+    const pending = sync.applyServerMetadata(
+      c.getPersistedFormValue(),
+      {
+        ...server(null, { title: 'ordinary group title' }),
+        standalone: 'server local',
+      },
+      c.formDefMap,
+      c.form,
+      'always'
+    );
+    await started;
+    target.setValue('standalone user answer');
+    target.markAsDirty();
+    release();
+    const result = await pending;
+    expect(result.skipped).toContain({ name: 'standalone', reason: 'local-edit-during-sync' });
+    expect(target.value).toBe('standalone user answer');
+    expect(c.getPersistedFormValue().standalone).toBe('standalone user answer');
+  });
 });

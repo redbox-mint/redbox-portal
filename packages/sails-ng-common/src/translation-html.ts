@@ -2,14 +2,52 @@
 export type TranslationHtmlClasses = Record<string, string[]>;
 
 export const translationHtmlTags = [
-  'a', 'p', 'br', 'strong', 'em', 'u', 'i', 'b', 's', 'span', 'div',
-  'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-  'blockquote', 'code', 'pre', 'hr',
-  'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'colgroup', 'col'
+  'a',
+  'p',
+  'br',
+  'strong',
+  'em',
+  'u',
+  'i',
+  'b',
+  's',
+  'span',
+  'div',
+  'ul',
+  'ol',
+  'li',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'blockquote',
+  'code',
+  'pre',
+  'hr',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'colgroup',
+  'col',
 ];
 
 export const translationHtmlAttributes = [
-  'class', 'href', 'target', 'rel', 'title', 'scope', 'colspan', 'rowspan', 'width', 'role'
+  'class',
+  'href',
+  'target',
+  'rel',
+  'title',
+  'scope',
+  'colspan',
+  'rowspan',
+  'width',
+  'role',
 ];
 
 /** Shared DOMPurify policy; the temporary colwidth input is removed during width normalization. */
@@ -19,7 +57,7 @@ export const translationHtmlSanitizerConfig = {
   ALLOW_DATA_ATTR: false,
   ALLOW_ARIA_ATTR: false,
   FORBID_ATTR: ['style'],
-  FORBID_TAGS: ['style', 'script', 'link', 'iframe', 'object', 'embed', 'svg', 'math']
+  FORBID_TAGS: ['style', 'script', 'link', 'iframe', 'object', 'embed', 'svg', 'math'],
 };
 
 /** Only pixel counts on table columns are supported; percentages and CSS are not width metadata. */
@@ -31,7 +69,8 @@ export function filterTranslationColumnWidth(value: string | null, tag = 'col'):
 
 function tableColumns(table: HTMLTableElement): HTMLTableColElement[] {
   // Restrict the lookup to this table so nested tables cannot supply the outer cell's widths.
-  return Array.from(table.children).filter(child => child.tagName === 'COLGROUP')
+  return Array.from(table.children)
+    .filter(child => child.tagName === 'COLGROUP')
     .flatMap(group => Array.from(group.querySelectorAll<HTMLTableColElement>('col')));
 }
 
@@ -86,7 +125,9 @@ export function normalizeTranslationTableWidths(root: Document | HTMLElement): v
       widths[index] = String(width);
     });
     if (!widths.some(width => width !== null)) return;
-    let group = Array.from(table.children).filter(child => child.tagName === 'COLGROUP').at(-1);
+    let group = Array.from(table.children)
+      .filter(child => child.tagName === 'COLGROUP')
+      .at(-1);
     if (!group) {
       group = document.createElement('colgroup');
       table.insertBefore(group, table.firstChild);
@@ -122,42 +163,67 @@ export function readTranslationCellWidths(element: HTMLElement): number[] | null
   return slice.some(width => width > 0) ? slice : null;
 }
 
-const alertClasses = ['alert', 'alert-primary', 'alert-secondary', 'alert-success',
-  'alert-danger', 'alert-warning', 'alert-info', 'alert-light', 'alert-dark'];
-const tableColors = ['table-primary', 'table-secondary', 'table-success', 'table-danger',
-  'table-warning', 'table-info', 'table-light', 'table-dark', 'table-active'];
+const alertClasses = [
+  'alert',
+  'alert-primary',
+  'alert-secondary',
+  'alert-success',
+  'alert-danger',
+  'alert-warning',
+  'alert-info',
+  'alert-light',
+  'alert-dark',
+];
+const tableColors = [
+  'table-primary',
+  'table-secondary',
+  'table-success',
+  'table-danger',
+  'table-warning',
+  'table-info',
+  'table-light',
+  'table-dark',
+  'table-active',
+];
 
 export const defaultTranslationHtmlClasses: TranslationHtmlClasses = {
   div: alertClasses,
   p: alertClasses,
-  table: ['table', 'table-bordered', 'table-borderless', 'table-sm', 'table-striped',
-    'table-hover', ...tableColors],
+  table: ['table', 'table-bordered', 'table-borderless', 'table-sm', 'table-striped', 'table-hover', ...tableColors],
   thead: tableColors,
   tbody: ['table-group-divider', ...tableColors],
   tfoot: tableColors,
   tr: tableColors,
   th: tableColors,
-  td: tableColors
+  td: tableColors,
 };
 
 /** Merge exact, element-specific hook additions with core's supported classes. No wildcards. */
 export function getTranslationHtmlClasses(additions?: unknown): TranslationHtmlClasses {
   const policy: TranslationHtmlClasses = {};
   for (const tag of translationHtmlTags) {
-    const extra = additions && typeof additions === 'object'
-      && Object.prototype.hasOwnProperty.call(additions, tag)
-      ? (additions as Record<string, unknown>)[tag] : undefined;
-    policy[tag] = [...new Set([
-      ...(defaultTranslationHtmlClasses[tag] ?? []),
-      ...(Array.isArray(extra) ? extra.filter((value): value is string =>
-        typeof value === 'string' && /^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(value)) : [])
-    ])];
+    const extra =
+      additions && typeof additions === 'object' && Object.prototype.hasOwnProperty.call(additions, tag)
+        ? (additions as Record<string, unknown>)[tag]
+        : undefined;
+    policy[tag] = [
+      ...new Set([
+        ...(defaultTranslationHtmlClasses[tag] ?? []),
+        ...(Array.isArray(extra)
+          ? extra.filter(
+              (value): value is string => typeof value === 'string' && /^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(value)
+            )
+          : []),
+      ]),
+    ];
   }
   return policy;
 }
 
 export function filterTranslationHtmlClasses(
-  value: string | null | undefined, tag: string, policy: TranslationHtmlClasses
+  value: string | null | undefined,
+  tag: string,
+  policy: TranslationHtmlClasses
 ): string {
   const allowed = new Set(policy[tag.toLowerCase()] ?? []);
   return [...new Set((value ?? '').split(/\s+/).filter(token => allowed.has(token)))].join(' ');

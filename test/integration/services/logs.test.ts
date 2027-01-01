@@ -1,15 +1,20 @@
+const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
 const pino = require('pino');
 const pinoTest = require('pino-test');
 
 // Custom assert function for pino testing
-function expectFunc(received: {level?: string, msg?: string}, expected: {level?: string, msg?: string}, msg: unknown) {
-    const receivedLevel = received.level ?? '';
-    const receivedMsg = received.msg ?? '';
-    const expectedLevel = expected.level ?? '';
-    const expectedMsg = expected.msg ?? '';
-    const actualItem = `LEVEL ${receivedLevel} MSG ${receivedMsg}`;
-    const expectedItem = `LEVEL ${expectedLevel} MSG ${expectedMsg}`;
-    expect(expectedItem).to.eql(actualItem);
+function expectFunc(
+  received: { level?: string; msg?: string },
+  expected: { level?: string; msg?: string },
+  msg: unknown
+) {
+  const receivedLevel = received.level ?? '';
+  const receivedMsg = received.msg ?? '';
+  const expectedLevel = expected.level ?? '';
+  const expectedMsg = expected.msg ?? '';
+  const actualItem = `LEVEL ${receivedLevel} MSG ${receivedMsg}`;
+  const expectedItem = `LEVEL ${expectedLevel} MSG ${expectedMsg}`;
+  expect(expectedItem).to.eql(actualItem);
 }
 
 function logAll(loggerInstance, msg) {
@@ -30,280 +35,276 @@ function logAll(loggerInstance, msg) {
 }
 
 async function logExpectations(stream, msg, levels) {
-    const expectedItems = levels.map(level => ({msg: msg, level: level}));
-    console.log(`logExpectations ${JSON.stringify(expectedItems)}`);
+  const expectedItems = levels.map(level => ({ msg: msg, level: level }));
+  console.log(`logExpectations ${JSON.stringify(expectedItems)}`);
 
-    const remaining = [];
-    let counter = 0;
-    try {
-        // assert the expected log lines match the actual log lines
-        await pinoTest.consecutive(stream, expectedItems, expectFunc);
-        // assert that there are no log lines remaining
-        for await (const chunk of stream) {
-            counter += 1;
-            console.log(`Additional chunk ${counter}: ${JSON.stringify(chunk)}`);
-            remaining.push(chunk);
-        }
-    } catch (err: any) {
-        // AbortError is expected when the stream is closed after consuming all expected items.
-        // This happens when pinoTest.consecutive completes successfully and the stream has no more data.
-        // We should NOT fail the test in this case - it's normal behaviour.
-        if (err?.name === 'AbortError' || err?.message?.includes('aborted')) {
-            console.log(`Stream closed as expected after consuming expected items: ${err}`);
-            // Stream was properly closed - this is expected behaviour
-            return;
-        }
-        // For any other error, re-throw to fail the test
-        throw err;
+  const remaining = [];
+  let counter = 0;
+  try {
+    // assert the expected log lines match the actual log lines
+    await pinoTest.consecutive(stream, expectedItems, expectFunc);
+    // assert that there are no log lines remaining
+    for await (const chunk of stream) {
+      counter += 1;
+      console.log(`Additional chunk ${counter}: ${JSON.stringify(chunk)}`);
+      remaining.push(chunk);
     }
-    console.log(`Found ${counter} additional chunks`);
-    expect(remaining).to.have.length(0);
+  } catch (err: any) {
+    // AbortError is expected when the stream is closed after consuming all expected items.
+    // This happens when pinoTest.consecutive completes successfully and the stream has no more data.
+    // We should NOT fail the test in this case - it's normal behaviour.
+    if (err?.name === 'AbortError' || err?.message?.includes('aborted')) {
+      console.log(`Stream closed as expected after consuming expected items: ${err}`);
+      // Stream was properly closed - this is expected behaviour
+      return;
+    }
+    // For any other error, re-throw to fail the test
+    throw err;
+  }
+  console.log(`Found ${counter} additional chunks`);
+  expect(remaining).to.have.length(0);
 }
 
-
 describe('The custom logger', function () {
+  it('should log a info message', async () => {
+    const stream = pinoTest.sink();
+    const logger = pino(stream);
 
-    it('should log a info message', async () => {
-        const stream = pinoTest.sink();
-        const logger = pino(stream);
+    logger.info('hello world');
 
-        logger.info('hello world');
+    const expected = { msg: 'hello world', level: 30 };
+    await pinoTest.once(stream, expected, expectFunc);
+  });
 
-        const expected = {msg: 'hello world', level: 30};
-        await pinoTest.once(stream, expected, expectFunc);
-    })
+  it('should log a info message using a own assert function', async () => {
+    const stream = pinoTest.sink();
+    const logger = pino(stream);
 
+    logger.info('hello world');
 
-    it('should log a info message using a own assert function', async () => {
-        const stream = pinoTest.sink();
-        const logger = pino(stream);
+    const expected = { msg: 'hello world', level: 30 };
+    await pinoTest.once(stream, expected, expectFunc);
+  });
 
-        logger.info('hello world');
+  it("should have expected logs for default logger with level 'silly'", async function () {
+    const stream = pinoTest.sink();
+    const defaultLogger = fixture.config.log.createPinoLogger('silly', stream);
 
-        const expected = {msg: 'hello world', level: 30};
-        await pinoTest.once(stream, expected, expectFunc);
-    })
+    const defaultLoggerMsg = 'log message for default logger';
+    logAll(defaultLogger, defaultLoggerMsg);
 
-    it("should have expected logs for default logger with level 'silly'", async function () {
-        const stream = pinoTest.sink();
-        const defaultLogger = sails.config.log.createPinoLogger('silly', stream);
+    await logExpectations(stream, defaultLoggerMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      'error',
+      'warn',
+      'info',
+      'log',
+      'debug',
+      'verbose',
+      'trace',
+      'silly',
+    ]);
+  });
+  it("should have expected logs for namespace logger with level 'silly'", async function () {
+    const stream = pinoTest.sink();
+    const defaultLogger = fixture.config.log.createPinoLogger('crit', stream);
 
-        const defaultLoggerMsg = "log message for default logger";
-        logAll(defaultLogger, defaultLoggerMsg);
+    const prefix = '[testing] ';
+    const namespaceLogger = fixture.config.log.createNamespaceLogger('childlogger1', defaultLogger, prefix, 'silly');
 
-        await logExpectations(stream, defaultLoggerMsg, [
-            // "silent",
-            "fatal",
-            "crit",
-            "error",
-            "warn",
-            "info",
-            "log",
-            "debug",
-            "verbose",
-            "trace",
-            "silly",
-        ]);
-    });
-    it("should have expected logs for namespace logger with level 'silly'", async function () {
-        const stream = pinoTest.sink();
-        const defaultLogger = sails.config.log.createPinoLogger('crit', stream);
+    const namespaceLoggerMsg = 'log message for namespace logger';
+    logAll(namespaceLogger, namespaceLoggerMsg);
 
-        const prefix = '[testing] ';
-        const namespaceLogger = sails.config.log.createNamespaceLogger('childlogger1', defaultLogger, prefix, 'silly');
+    const namespaceMsg = prefix + namespaceLoggerMsg;
+    await logExpectations(stream, namespaceMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      'error',
+      'warn',
+      'info',
+      'log',
+      'debug',
+      'verbose',
+      'trace',
+      'silly',
+    ]);
+  });
 
-        const namespaceLoggerMsg = "log message for namespace logger";
-        logAll(namespaceLogger, namespaceLoggerMsg);
+  it("should have expected values for child logger with level 'verbose' default logger with level 'error'", async function () {
+    const stream = pinoTest.sink();
+    const defaultLogger = fixture.config.log.createPinoLogger('error', stream);
+    const prefix = '[testing] ';
+    const namespaceLogger = fixture.config.log.createNamespaceLogger('childlogger2', defaultLogger, prefix, 'verbose');
 
-        const namespaceMsg = prefix + namespaceLoggerMsg;
-        await logExpectations(stream, namespaceMsg, [
-            // "silent",
-            "fatal",
-            "crit",
-            "error",
-            "warn",
-            "info",
-            "log",
-            "debug",
-            "verbose",
-            "trace",
-            "silly",
-        ]);
-    });
+    const defaultLoggerMsg = 'log message for default logger';
+    logAll(defaultLogger, defaultLoggerMsg);
 
-    it("should have expected values for child logger with level 'verbose' default logger with level 'error'", async function () {
-        const stream = pinoTest.sink();
-        const defaultLogger = sails.config.log.createPinoLogger('error', stream);
-        const prefix = '[testing] ';
-        const namespaceLogger = sails.config.log.createNamespaceLogger('childlogger2', defaultLogger, prefix, 'verbose');
+    const namespaceLoggerMsg = 'log message for namespace logger';
+    logAll(namespaceLogger, namespaceLoggerMsg);
 
-        const defaultLoggerMsg = "log message for default logger";
-        logAll(defaultLogger, defaultLoggerMsg);
+    const defaultMsg = defaultLoggerMsg;
+    const namespaceMsg = prefix + namespaceLoggerMsg;
 
-        const namespaceLoggerMsg = "log message for namespace logger";
-        logAll(namespaceLogger, namespaceLoggerMsg);
+    // default
+    await logExpectations(stream, defaultMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      'error',
+      // "warn",
+      // "info",
+      // "log",
+      // "debug",
+      // "verbose",
+      // "trace",
+      // "silly",
+    ]);
 
-        const defaultMsg = defaultLoggerMsg;
-        const namespaceMsg = prefix + namespaceLoggerMsg;
+    // namespace
+    await logExpectations(stream, namespaceMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      'error',
+      'warn',
+      'info',
+      'log',
+      'debug',
+      'verbose',
+      'trace',
+      // "silly",
+    ]);
+  });
 
-        // default
-        await logExpectations(stream, defaultMsg, [
-            // "silent",
-            "fatal",
-            "crit",
-            "error",
-            // "warn",
-            // "info",
-            // "log",
-            // "debug",
-            // "verbose",
-            // "trace",
-            // "silly",
-        ]);
+  it("should have expected values for child logger with level 'log' default logger with level 'verbose'", async function () {
+    const stream = pinoTest.sink();
+    const defaultLogger = fixture.config.log.createPinoLogger('verbose', stream);
+    const prefix = '[my prefix] ';
+    const namespaceLogger = fixture.config.log.createNamespaceLogger('childlogger3', defaultLogger, prefix, 'log');
 
+    const defaultLoggerMsg = 'log message for default logger';
+    logAll(defaultLogger, defaultLoggerMsg);
 
-        // namespace
-        await logExpectations(stream, namespaceMsg, [
-          // "silent",
-          "fatal",
-          "crit",
-          "error",
-          "warn",
-          "info",
-          "log",
-          "debug",
-          "verbose",
-          "trace",
-          // "silly",
-        ]);
-    });
+    const namespaceLoggerMsg = 'log message for namespace logger';
+    logAll(namespaceLogger, namespaceLoggerMsg);
 
-    it("should have expected values for child logger with level 'log' default logger with level 'verbose'", async function () {
-        const stream = pinoTest.sink();
-        const defaultLogger = sails.config.log.createPinoLogger('verbose', stream);
-        const prefix = '[my prefix] ';
-        const namespaceLogger = sails.config.log.createNamespaceLogger('childlogger3', defaultLogger, prefix, 'log');
+    const defaultMsg = defaultLoggerMsg;
+    const namespaceMsg = prefix + namespaceLoggerMsg;
 
-        const defaultLoggerMsg = "log message for default logger";
-        logAll(defaultLogger, defaultLoggerMsg);
+    // default
+    await logExpectations(stream, defaultMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      'error',
+      'warn',
+      'info',
+      'log',
+      'debug',
+      'verbose',
+      // "trace",
+      // "silly",
+    ]);
 
-        const namespaceLoggerMsg = "log message for namespace logger";
-        logAll(namespaceLogger, namespaceLoggerMsg);
+    // namespace
+    await logExpectations(stream, namespaceMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      'error',
+      'warn',
+      'info',
+      'log',
+      // "debug",
+      // "verbose",
+      // "trace",
+      // "silly",
+    ]);
+  });
 
-        const defaultMsg = defaultLoggerMsg;
-        const namespaceMsg = prefix + namespaceLoggerMsg;
+  it('should use the configured namedspace log level', async function () {
+    fixture.config.lognamespace['EmailService'] = 'info';
+    fixture.config.lognamespace['ConfigService'] = 'crit';
 
-        // default
-        await logExpectations(stream, defaultMsg, [
-            // "silent",
-            "fatal",
-            "crit",
-            "error",
-            "warn",
-            "info",
-            "log",
-            "debug",
-            "verbose",
-            // "trace",
-            // "silly",
-        ]);
+    const prefix = '[testing namespaces] ';
+    const defaultLoggerMsg = 'log message for default logger';
+    const namespaceLoggerMsg = 'log message for namespace logger';
 
-        // namespace
-        await logExpectations(stream, namespaceMsg, [
-            // "silent",
-            "fatal",
-            "crit",
-            "error",
-            "warn",
-            "info",
-            "log",
-            // "debug",
-            // "verbose",
-            // "trace",
-            // "silly",
-        ]);
-    });
+    const defaultMsg = defaultLoggerMsg;
+    const namespaceMsg = prefix + namespaceLoggerMsg;
 
-    it("should use the configured namedspace log level", async function () {
-        sails.config.lognamespace['EmailService'] = 'info';
-        sails.config.lognamespace['ConfigService'] = 'crit';
+    const stream = pinoTest.sink();
+    const defaultLogger = fixture.config.log.createPinoLogger('silly', stream);
 
-        const prefix = "[testing namespaces] "
-        const defaultLoggerMsg = "log message for default logger";
-        const namespaceLoggerMsg = "log message for namespace logger";
+    const namespaceLogger1 = fixture.config.log.createNamespaceLogger('EmailService', defaultLogger, prefix);
+    logAll(defaultLogger, defaultLoggerMsg);
+    logAll(namespaceLogger1, namespaceLoggerMsg);
 
-        const defaultMsg = defaultLoggerMsg;
-        const namespaceMsg = prefix + namespaceLoggerMsg;
+    // default
+    await logExpectations(stream, defaultMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      'error',
+      'warn',
+      'info',
+      'log',
+      'debug',
+      'verbose',
+      'trace',
+      'silly',
+    ]);
 
-        const stream = pinoTest.sink();
-        const defaultLogger = sails.config.log.createPinoLogger('silly', stream);
+    // namespace
+    await logExpectations(stream, namespaceMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      'error',
+      'warn',
+      'info',
+      'log',
+      // "debug",
+      // "verbose",
+      // "trace",
+      // "silly",
+    ]);
 
-        const namespaceLogger1 = sails.config.log.createNamespaceLogger('EmailService', defaultLogger, prefix);
-        logAll(defaultLogger, defaultLoggerMsg);
-        logAll(namespaceLogger1, namespaceLoggerMsg);
+    const namespaceLogger2 = fixture.config.log.createNamespaceLogger('ConfigService', defaultLogger, prefix);
+    logAll(defaultLogger, defaultLoggerMsg);
+    logAll(namespaceLogger2, namespaceLoggerMsg);
 
-        // default
-        await logExpectations(stream, defaultMsg, [
-            // "silent",
-            "fatal",
-            "crit",
-            "error",
-            "warn",
-            "info",
-            "log",
-            "debug",
-            "verbose",
-            "trace",
-            "silly",
-        ]);
+    // default
+    await logExpectations(stream, defaultMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      'error',
+      'warn',
+      'info',
+      'log',
+      'debug',
+      'verbose',
+      'trace',
+      'silly',
+    ]);
 
-        // namespace
-        await logExpectations(stream, namespaceMsg, [
-            // "silent",
-            "fatal",
-            "crit",
-            "error",
-            "warn",
-            "info",
-            "log",
-            // "debug",
-            // "verbose",
-            // "trace",
-            // "silly",
-        ]);
-
-        const namespaceLogger2 = sails.config.log.createNamespaceLogger('ConfigService', defaultLogger, prefix);
-        logAll(defaultLogger, defaultLoggerMsg);
-        logAll(namespaceLogger2, namespaceLoggerMsg);
-
-        // default
-        await logExpectations(stream, defaultMsg, [
-            // "silent",
-            "fatal",
-            "crit",
-            "error",
-            "warn",
-            "info",
-            "log",
-            "debug",
-            "verbose",
-            "trace",
-            "silly",
-        ]);
-
-        // namespace
-        await logExpectations(stream, namespaceMsg, [
-            // "silent",
-            "fatal",
-            "crit",
-            // "error",
-            // "warn",
-            // "info",
-            // "log",
-            // "debug",
-            // "verbose",
-            // "trace",
-            // "silly",
-        ]);
-    });
+    // namespace
+    await logExpectations(stream, namespaceMsg, [
+      // "silent",
+      'fatal',
+      'crit',
+      // "error",
+      // "warn",
+      // "info",
+      // "log",
+      // "debug",
+      // "verbose",
+      // "trace",
+      // "silly",
+    ]);
+  });
 });

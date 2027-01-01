@@ -3,7 +3,9 @@ import { AbstractControl, FormGroup } from '@angular/forms';
 import { FormFieldBaseComponent, FormFieldCompMapEntry, FormFieldModel } from '@researchdatabox/portal-ng-common';
 import {
   FormConfigFrame,
-  GroupFieldModelValueType, GroupFieldModelName, GroupFieldComponentName,
+  GroupFieldModelValueType,
+  GroupFieldModelName,
+  GroupFieldComponentName,
   isStaticallyDisabledFormField,
   isTypeFieldDefinitionName,
   isTypeWithComponentDefinitions,
@@ -145,6 +147,7 @@ export class GroupFieldComponent extends FormFieldBaseComponent<GroupFieldModelV
     if (currentPaths && currentPaths.angularComponentsJsonPointer !== parentLineagePaths.angularComponentsJsonPointer) {
       this.formService.rebaseFieldPaths(this.formFieldCompMapEntries, parentLineagePaths, currentPaths);
     }
+    this.inheritReadonly(this.formComponentsMap.components);
 
     if (_isEmpty(this.formComponentsMap)) {
       throw new Error(`${this.logName}: No components found in the formComponentsMap.`);
@@ -163,9 +166,11 @@ export class GroupFieldComponent extends FormFieldBaseComponent<GroupFieldModelV
       const elemFieldEntry = formGroupMap.completeGroupMap?.[key];
       // Related view controls are disabled for presentation, but their models
       // still carry reference identities and populated display values.
-      const relatedViewControl = !this.getFormComponent.editMode()
-        && elemFieldEntry?.compConfigJson?.component?.config?.relatedViewPreserved === true;
-      const includeInFormControlMap = relatedViewControl || (elemFieldEntry && !isStaticallyDisabledFormField(elemFieldEntry.compConfigJson));
+      const relatedViewControl =
+        !this.getFormComponent.editMode() &&
+        elemFieldEntry?.compConfigJson?.component?.config?.relatedViewPreserved === true;
+      const includeInFormControlMap =
+        relatedViewControl || (elemFieldEntry && !isStaticallyDisabledFormField(elemFieldEntry.compConfigJson));
       const elemVal = elemVals?.[key];
       const childModel = elemFieldEntry?.model;
       if (includeInFormControlMap && childModel && !_isUndefined(elemVal)) {

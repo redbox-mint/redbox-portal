@@ -17,7 +17,7 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { Injectable, Inject} from '@angular/core';
+import { Injectable, Inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { BehaviorSubject, Subject, ReplaySubject, firstValueFrom, of } from 'rxjs';
 import { mergeMap, map } from 'rxjs/operators';
@@ -30,8 +30,8 @@ import { Service } from './service.interface';
  * Author: <a href='https://github.com/shilob' target='_blank'>Shilo Banihit</a>
  *
  */
- @Injectable({
-  providedIn: 'platform'
+@Injectable({
+  providedIn: 'platform',
 })
 export class ConfigService implements Service {
   protected config: any;
@@ -45,10 +45,14 @@ export class ConfigService implements Service {
   public configUrl: string = '';
   public csrfTokenUrl: string = '';
 
-  constructor (@Inject(HttpClient) protected http: any, @Inject(APP_BASE_HREF) public rootContext: string, @Inject(DOCUMENT) private document: Document) {
+  constructor(
+    @Inject(HttpClient) protected http: any,
+    @Inject(APP_BASE_HREF) public rootContext: string,
+    @Inject(DOCUMENT) private document: Document
+  ) {
     this.initSubject = new ReplaySubject(1);
     if (_isEmpty(this.rootContext)) {
-      this.rootContext = ""
+      this.rootContext = '';
     }
     this.configUrl = `${this.rootContext}/dynamic/apiClientConfig?v=${new Date().getTime()}`;
     this.csrfTokenUrl = `${this.rootContext}/csrfToken`;
@@ -70,7 +74,9 @@ export class ConfigService implements Service {
   emitConfig(): void {
     if (this.config) {
       this.config.rootContext = this.rootContext;
-      this.portalContext.next(`${this.config.baseUrl}${this.rootContext}/${this.config.branding}/${this.config.portal}`);
+      this.portalContext.next(
+        `${this.config.baseUrl}${this.rootContext}/${this.config.branding}/${this.config.portal}`
+      );
       this.getInitSubject().next(this.config);
     }
   }
@@ -105,54 +111,61 @@ export class ConfigService implements Service {
         const snapshot = this.document.querySelector<HTMLMetaElement>('meta[name="rb-client-config"]')?.content;
         const parsed = snapshot ? JSON.parse(snapshot) : undefined;
         if (this.isClientConfig(parsed)) pageConfig = parsed;
-      } catch { /* Fetch the endpoint if a hook supplied malformed page data. */ }
-    }
-    const csrfResponse = typeof pageToken === 'string'
-      ? of({ _csrf: pageToken })
-      : this.http.get(this.csrfTokenUrl);
-    csrfResponse
-    .pipe(
-      mergeMap((csrfRes:any) => {
-        const token = _get(csrfRes, '_csrf');
-        // Sails returns { _csrf: '' } when CSRF protection is disabled.
-        // Require a string payload so login HTML and malformed responses still
-        // fail initialization and remain recoverable through an explicit retry.
-        if (typeof token !== 'string') {
-          throw new Error('Invalid CSRF response. Sign in again and retry.');
-        }
-        this.csrfToken = token;
-        return pageConfig ? of(pageConfig) : this.http.get(this.configUrl);
-      }),
-      map((config: any) => {
-        // apiClientConfig.ejs supplies these URL components to HttpClientService,
-        // translations and template loaders. An empty base URL is valid for
-        // same-origin requests; branding and portal must name route segments.
-        if (!this.isClientConfig(config)) {
-          throw new Error('Invalid configuration response. Sign in again and retry.');
-        }
-        return config;
-      })
-    ).subscribe({
-      next: (config: any) => {
-        this.config = config;
-        this.config['csrfToken'] = this.csrfToken;
-        this.config['rootContext'] = this.rootContext;
-        this.loading = false;
-        this.emitConfig();
-      },
-      error: (error: unknown) => {
-        this.loading = false;
-        this.config = undefined;
-        this.initSubject.error(error);
+      } catch {
+        /* Fetch the endpoint if a hook supplied malformed page data. */
       }
-    });
+    }
+    const csrfResponse = typeof pageToken === 'string' ? of({ _csrf: pageToken }) : this.http.get(this.csrfTokenUrl);
+    csrfResponse
+      .pipe(
+        mergeMap((csrfRes: any) => {
+          const token = _get(csrfRes, '_csrf');
+          // Sails returns { _csrf: '' } when CSRF protection is disabled.
+          // Require a string payload so login HTML and malformed responses still
+          // fail initialization and remain recoverable through an explicit retry.
+          if (typeof token !== 'string') {
+            throw new Error('Invalid CSRF response. Sign in again and retry.');
+          }
+          this.csrfToken = token;
+          return pageConfig ? of(pageConfig) : this.http.get(this.configUrl);
+        }),
+        map((config: any) => {
+          // apiClientConfig.ejs supplies these URL components to HttpClientService,
+          // translations and template loaders. An empty base URL is valid for
+          // same-origin requests; branding and portal must name route segments.
+          if (!this.isClientConfig(config)) {
+            throw new Error('Invalid configuration response. Sign in again and retry.');
+          }
+          return config;
+        })
+      )
+      .subscribe({
+        next: (config: any) => {
+          this.config = config;
+          this.config['csrfToken'] = this.csrfToken;
+          this.config['rootContext'] = this.rootContext;
+          this.loading = false;
+          this.emitConfig();
+        },
+        error: (error: unknown) => {
+          this.loading = false;
+          this.config = undefined;
+          this.initSubject.error(error);
+        },
+      });
   }
 
   private isClientConfig(config: any): boolean {
-    return !!config && typeof config === 'object' && !Array.isArray(config)
-      && typeof config.baseUrl === 'string'
-      && typeof config.branding === 'string' && !!config.branding.trim()
-      && typeof config.portal === 'string' && !!config.portal.trim();
+    return (
+      !!config &&
+      typeof config === 'object' &&
+      !Array.isArray(config) &&
+      typeof config.baseUrl === 'string' &&
+      typeof config.branding === 'string' &&
+      !!config.branding.trim() &&
+      typeof config.portal === 'string' &&
+      !!config.portal.trim()
+    );
   }
 
   public getInitSubject(): Subject<any> {
@@ -163,7 +176,7 @@ export class ConfigService implements Service {
     return this.getConfig();
   }
 
-  public isInitializing():boolean {
+  public isInitializing(): boolean {
     return _isUndefined(this.config) || _isEmpty(this.config);
   }
 
@@ -186,7 +199,7 @@ export class ConfigService implements Service {
    * @param defaultVal
    * @returns
    */
-  public static _getAppConfigProperty(config: any, appName:string, propertyPath:string, defaultVal: any): any {
+  public static _getAppConfigProperty(config: any, appName: string, propertyPath: string, defaultVal: any): any {
     return _get(ConfigService._getAppConfig(config, appName), propertyPath, defaultVal);
   }
 }

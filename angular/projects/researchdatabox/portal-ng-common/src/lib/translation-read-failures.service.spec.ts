@@ -14,16 +14,22 @@ describe('Translation admin read failures', () => {
   beforeEach(async () => {
     const configService = getStubConfigService();
     configService.getConfig = () => ({
-      csrfToken: 'test', rootContext: 'base', branding: 'default', portal: 'rdmp', baseUrl: '',
-      i18NextOpts: { lng: 'en', resources: { en: { translation: {} } } }
+      csrfToken: 'test',
+      rootContext: 'base',
+      branding: 'default',
+      portal: 'rdmp',
+      baseUrl: '',
+      i18NextOpts: { lng: 'en', resources: { en: { translation: {} } } },
     });
     TestBed.configureTestingModule({
       imports: [HttpClientTestingModule],
       providers: [
         { provide: APP_BASE_HREF, useValue: 'base' },
         { provide: ConfigService, useValue: configService },
-        LoggerService, UtilityService, TranslationService
-      ]
+        LoggerService,
+        UtilityService,
+        TranslationService,
+      ],
     });
     translationService = TestBed.inject(TranslationService);
     httpTestingController = TestBed.inject(HttpTestingController);
@@ -34,12 +40,19 @@ describe('Translation admin read failures', () => {
     const reads = [
       () => translationService.listEntries('en', 'translation'),
       () => translationService.listLanguages(),
-      () => translationService.getBundle('en', 'translation')
+      () => translationService.getBundle('en', 'translation'),
     ];
     for (const read of reads) {
       let failure: { status: number } | undefined;
       let succeeded = false;
-      void read().then(() => { succeeded = true; }, error => { failure = error; });
+      void read().then(
+        () => {
+          succeeded = true;
+        },
+        error => {
+          failure = error;
+        }
+      );
       flushMicrotasks();
       const request = httpTestingController.expectOne(() => true);
       expect(request.request.method).toBe('GET');
@@ -50,5 +63,4 @@ describe('Translation admin read failures', () => {
     }
     httpTestingController.verify();
   }));
-
 });

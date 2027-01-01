@@ -17,7 +17,7 @@ describe('RvaImportComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       declarations: [RvaImportComponent, I18NextPipeStub],
-      imports: [FormsModule]
+      imports: [FormsModule],
     }).compileComponents();
 
     fixture = TestBed.createComponent(RvaImportComponent);
@@ -26,7 +26,7 @@ describe('RvaImportComponent', () => {
 
   it('emits trimmed rva id and clears input', () => {
     let emitted = '';
-    component.importRequested.subscribe((value: string) => emitted = value);
+    component.importRequested.subscribe((value: string) => (emitted = value));
 
     component.rvaId = '  rva:test  ';
     component.runImport();

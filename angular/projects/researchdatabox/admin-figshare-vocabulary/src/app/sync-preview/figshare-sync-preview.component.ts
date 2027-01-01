@@ -2,7 +2,7 @@ import { Component, EventEmitter, Input, Output, ChangeDetectionStrategy } from 
 import {
   FigshareDiffRow,
   FigsharePagedPreview,
-  FigshareProposalRow
+  FigshareProposalRow,
 } from '../services/figshare-vocabulary-api.service';
 
 export interface PreviewFilterState {
@@ -23,7 +23,7 @@ export interface PreviewFilterState {
   selector: 'figshare-sync-preview',
   templateUrl: './figshare-sync-preview.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class FigshareSyncPreviewComponent {
   @Input() preview: FigsharePagedPreview | null = null;
@@ -36,7 +36,7 @@ export class FigshareSyncPreviewComponent {
     changeClass: '',
     unresolvedOnly: false,
     historicalOnly: false,
-    offset: 0
+    offset: 0,
   };
   /** Proposal ids the reviewer has approved. */
   @Input() approvedProposalIds: string[] = [];

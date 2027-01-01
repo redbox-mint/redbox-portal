@@ -17,15 +17,20 @@ describe('Layout help text visibility', () => {
   });
 
   async function render(layout: LayoutClass, config: FieldLayoutConfigFrame) {
-    const { fixture } = await createFormAndWaitForReady({
-      name: 'help-text',
-      componentDefinitions: [{
-        name: 'title',
-        component: { class: 'SimpleInputComponent' },
-        model: { class: 'SimpleInputModel' },
-        layout: { class: layout, config: { label: 'Title', ...config } },
-      }],
-    }, { editMode: true });
+    const { fixture } = await createFormAndWaitForReady(
+      {
+        name: 'help-text',
+        componentDefinitions: [
+          {
+            name: 'title',
+            component: { class: 'SimpleInputComponent' },
+            model: { class: 'SimpleInputModel' },
+            layout: { class: layout, config: { label: 'Title', ...config } },
+          },
+        ],
+      },
+      { editMode: true }
+    );
     // Fails with ExpressionChangedAfterItHasBeenChecked if the initial state is set too late.
     fixture.detectChanges();
     fixture.checkNoChanges();
@@ -33,11 +38,11 @@ describe('Layout help text visibility', () => {
   }
 
   function helpBlock(fixture: ComponentFixture<FormComponent>) {
-    return (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.help-block');
+    return (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.help-block:not([hidden])');
   }
 
   function helpButton(fixture: ComponentFixture<FormComponent>) {
-    return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('label button');
+    return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.form-label button');
   }
 
   async function toggle(fixture: ComponentFixture<FormComponent>) {

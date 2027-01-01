@@ -1,12 +1,12 @@
 # Queued Figshare synchronisation
 
-Eligible record saves now commit a protected `figshareSyncIntent` with the record. The save performs local validation; it does not create, update, upload or publish remotely. A Mongo dispatcher imports ready intents into `FigshareSync`, acknowledges only the imported generation, and sends ordinary `Figshare-SyncRecord` jobs containing only OID and brand ID. Missing or duplicate deliveries are recoverable from durable state.
+Eligible record saves now commit a protected `figshareSyncIntent` with the record. The save performs local validation; it does not create, update, upload or publish remotely. A dispatcher imports ready intents into `FigshareSync`, acknowledges only the imported generation, and queues `Figshare-SyncRecord` jobs keyed by brand ID and OID. Missing or duplicate deliveries are recoverable from durable state.
 
 ```mermaid
 flowchart LR
   Save[Validate and save] --> Intent[Atomic source intent]
   Intent --> Ready[Attachments and synchronous hooks complete]
-  Ready --> Dispatch[Mongo dispatcher]
+  Ready --> Dispatch[Dispatcher]
   Ready --> Wake[Post-save wake-up]
   Wake --> Worker[Worker acquires record lease]
   Dispatch --> Worker
@@ -25,7 +25,7 @@ A hook with a requester-dependent `triggerCondition` needs a separate, user-inde
 
 ```javascript
 {
-  function: 'sails.services.figshareservice.validateFigshareRecord',
+  function: 'figshare.validateFigshareRecord',
   options: {
     policyId: 'publication-sync',
     triggerCondition: '<%= user.username !== "migration" && record.workflow.stage === "queued" %>',
@@ -118,7 +118,11 @@ If the result stays unknown or the tab lost its reference, contact support. Pres
 
 When a millisecond observation/cleanup setting is absent, the existing `queue.publishAfterUploadDelay` / `uploadedFilesCleanupDelay` supplies it. Relative numeric millisecond, second, minute, hour, day and week strings are supported. Convert other legacy phrases to explicit millisecond settings before enabling processing.
 
-The dispatcher recurs every 30 seconds on Mongo even when ordinary workers use SQS. Delays live in state, so they are not limited by SQS's delivery-delay ceiling. A short dispatch cooldown controls duplicate deliveries without consuming the obligation. Agenda history archival excludes active, unfinished and recurring jobs and rechecks that condition when deleting.
+The dispatcher runs every 30 seconds on MongoDB by default. The sync worker follows the default database queue (MongoDB or PostgreSQL). With SQS as the general queue, sync uses MongoDB unless you explicitly select PostgreSQL for that job. Startup rejects a direct SQS override for `Figshare-SyncRecord`.
+
+Before deploying, stop writers and run `node app.mjs --maintenance=indexes:ensure` with the deployment configuration. Each configured Agenda database requires the `agenda_pending_delivery` partial unique index. Legacy jobs without a delivery key remain intact. If the previous sync worker used SQS, drain its backlog before the switch.
+
+Record saves and the dispatcher share one pending delivery per brand and record. An earlier wake-up advances the deadline while preserving the original payload and lock. A running job permits a successor. The dispatcher skips leased records and rechecks eligibility at claim time. Agenda history archival excludes active, unfinished and recurring jobs and rechecks that condition when deleting.
 
 ## Identity and impersonation
 
@@ -132,11 +136,11 @@ Bindings are exclusive by API namespace and article ID, independent of owner. CI
 
 Pause publication, worker and CLI activity across all brands and drain old processes before deploying the new writers. Keep independent writers of legacy article fields paused during migration and repairs. A legacy reference inserted after the last lookup is outside the atomic update of the sync row.
 
-The first sync-store index check builds a unique index on `namespaceKey` and `articleKey` in `figsharesync`. It derives the keys for existing bindings and preserves the original API URL and article fields. Equivalent URL spellings such as different host case, default ports and trailing slashes share one key. New worker, CLI and portal writes maintain it.
+Apply PostgreSQL migration 029 where applicable. With writers stopped, run `node app.mjs --maintenance=indexes:ensure` to prepare both the review store and the unique index on `namespaceKey` and `articleKey` in `figsharesync`. The explicit maintenance operation derives the keys for existing bindings and preserves the original API URL and article fields. Equivalent URL spellings such as different host case, default ports and trailing slashes share one key. New worker, CLI and portal writes maintain it.
 
-Enter an article ID as decimal digits from 1 through 9007199254740991 without leading zeros. Existing numeric IDs must be safe integers stored as Int32, Int64 or Double. The worker preserves their BSON types. Decimal128, fractional, unsafe and malformed IDs require repair. A padded value such as `055` reserves `55` while the row remains blocked. A conflicting historical `55` also remains blocked. If the identity cannot be determined, new bindings in that API can be refused until the evidence is reconciled.
+Enter an article ID as decimal digits from 1 through 9007199254740991 without leading zeros. Existing numeric IDs must be safe integers stored as Int32, Int64 or Double. Decimal128, fractional, unsafe and malformed IDs require repair. A padded value such as `055` reserves `55` while the row remains blocked. A conflicting historical `55` also remains blocked. If the identity cannot be determined, new bindings in that API can be refused until the evidence is reconciled.
 
-If the log reports **Figshare binding conflict**, inspect all `figsharesync` rows with `bindingConflict: true` under the maintenance pause. Both sides of an existing collision are blocked, and the index reserves the disputed key. Verify the intended record, API, account, owner and article against the provider and check legacy references across brands. Resolve inconsistent or ambiguous stored IDs with the data owner. Keep unresolved rows blocked. After an approved repair, clear the affected rows’ derived keys and conflict markers together under the pause and rerun the index check. Verify the bindings and logs before resuming processing. The upgrade does not select a winner or change either article.
+Before starting writers, inspect all `figsharesync` rows with `bindingConflict: true` under the maintenance pause. Both sides of an existing collision are blocked, and the index reserves the disputed key. Verify the intended record, API, account, owner and article against the provider and check legacy references across brands. Resolve inconsistent or ambiguous stored IDs with the data owner. Keep unresolved rows blocked. After an approved repair, clear the affected rows’ derived keys and conflict markers together under the pause and rerun the index check. Verify the bindings and logs before resuming processing. The upgrade does not select a winner or change either article.
 
 ## Worker, files and publication
 
@@ -212,9 +216,9 @@ Assign a monitoring owner before enablement. Use restricted portal logs, the que
 
 ## Evidence and administration rollback
 
-With split storage, the **records database** holds source intents with records and the `figshareadminpreview` collection. The **core database** holds `figsharesync`, including leases, bindings, attempts, receipts, work counters and corrections. Verify the deployed database names and indexes. Protect consistent backups of both stores, the audit history and local files even when both collections share a database.
+With split storage, the **records database** holds source intents with records. The **Figshare database** holds `figshareadminpreview` and `figsharesync`, including leases, bindings, attempts, receipts, work counters and corrections. Verify the deployed database names and indexes. Protect consistent backups of both stores, the audit history and local files even when both collections share a database.
 
-Reviews expire after ten minutes. Claiming a review removes its stored inputs. Applying claims have a 24-hour recovery window from claim, and finished outcomes have 24 hours from completion. An expired unused review can disappear through Mongo TTL cleanup. Operation history retains up to 50 corrections per sync row, including restricted reasons where present. The history has no fixed time limit. Preserve required incident evidence promptly under the institution’s retention policy. Turning off the web feature does not pause TTL cleanup.
+Reviews expire after ten minutes. Claiming a review removes its stored inputs. Applying claims have a 24-hour recovery window from claim, and finished outcomes have 24 hours from completion. An expired unused review can disappear through MongoDB TTL cleanup. PostgreSQL removes old rows in bounded batches during preview creation. Both adapters reject expired operations independently of removal. Operation history retains up to 50 corrections per sync row, including restricted reasons where present. The history has no fixed time limit. Preserve required incident evidence promptly under the institution’s retention policy. Turning off the web feature does not pause TTL cleanup.
 
 1. Stop new previews and corrections across the deployment, including CLI writes. If safe, have the original operators check outstanding outcomes. For suspected exposure, immediately isolate the affected administration routes from incoming traffic. For a worker or data incident, also apply the [maintenance pause](#maintenance-and-review).
 2. Clear `figsharePublishing.administrationEnabled` for each affected brand. Keep traffic off every stale instance. **Drain in-flight requests before restarting every portal process on every node** to [reload AppConfig](#enable-the-administration-page). An Apply can fail when it rechecks authorisation or commit after its final check. Record the end of the drain, including any late preview issued. Verify on each instance that navigation and newly loaded form controls disappear and the bookmarked page and all six API routes return 404. Outcome is unavailable while disabled.
@@ -226,9 +230,9 @@ Reviews expire after ten minutes. Claiming a review removes its stored inputs. A
 
 For a web pilot, complete the [release checklist](https://github.com/redbox-mint/redbox-portal/blob/master/support/specs/figshare-administration/release-checklist.md) and rehearse [administration rollback](#evidence-and-administration-rollback). The following steps cover worker cutover.
 
-1. Back up record and core databases. Record the deployed core, Mongo storage hook, CQU hook and stored per-brand AppConfig versions.
+1. Back up record and core databases. Record the deployed core, Prisma storage package, customer hook and stored per-brand AppConfig versions.
 2. Pause old workers, schedules and source traffic as appropriate. Drain in-flight mutations; do not run old and new consumers concurrently against the same records.
-3. Deploy core, matching Mongo storage package, model shims and customer hook together with processing disabled. Verify service identity and account context. Ensure new Mongo indexes can be created.
+3. Deploy core, matching Prisma storage package, generated contracts and migrated customer hook together with processing disabled. Verify service identity and account context. Prepare required indexes explicitly with writers stopped; startup only inspects them.
 4. Follow the [legacy migration checks](#legacy-migration), including disabled publishers and equivalent API URLs. Resolve duplicate legacy article IDs and uncertain creates before applying verified backfill. Legacy files without receipts remain unmanaged.
 5. Enable one staging brand. Verify create-as-owner/update-as-token with distinct account/author IDs, hidden-create recovery, slow uploads, curation, review, manual publication, embargo access and workflow permissions against the institution's real Figshare environment.
 6. Enable production processing only after staging acceptance. Observe queue/source lag, lease renewals, waiting reasons, retry episodes and repair-required records. Save latency should no longer include remote mutation time.

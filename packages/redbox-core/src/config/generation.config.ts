@@ -1,84 +1,58 @@
-export interface GenerationConfig {
-  documents: {
-    maxFiles: number;
-    maxFileBytes: number;
-    maxTextBytes: number;
-    maxPages: number;
-    timeoutMs: number;
-    concurrency: number;
-  };
-  enabled: boolean;
-  adapters: string[];
-  bootstrap: {
-    enabled: boolean;
-    directory: string;
-  };
-  artifacts: {
-    encryptionKeyRef: string;
-    encryptionKeyId: string;
-    operationalExpiryMinutes: number;
-    diagnosticRetentionDays: number;
-    maxDiagnosticRetentionDays: number;
-  };
-  provider: {
-    timeoutMs: number;
-    maxRequestBytes: number;
-    maxResponseBytes: number;
-    maxRetries: number;
-  };
-  context: {
-    maxTotalBytes: number;
-    maxFieldBytes: number;
-    maxKnowledgeChunks: number;
-    maxChunkBytes: number;
-  };
-  queue: {
-    executeJobName: string;
-    cleanupJobName: string;
-    concurrency: number;
-    lockLifetimeMs: number;
-  };
-  limits: {
-    perUserConcurrentRuns: number;
-    perBrandConcurrentRuns: number;
-    perUserDailyRuns: number;
-    perBrandDailyRuns: number;
-  };
-  polling: {
-    minMs: number;
-    maxMs: number;
-  };
-  outbound: {
-    allowedHosts: string[];
-  };
-  diagnostics: {
-    allowAdminDiagnostics: boolean;
-  };
-}
+import { z } from 'zod';
+import type { ConfigurationInput } from '../configuration/resolution.js';
 
-function envBoolean(name: string, fallback: boolean): boolean {
-  const value = process.env[name];
-  if (value === undefined) {
-    return fallback;
-  }
-  return value.trim().toLowerCase() === 'true';
-}
+const positive = z.number().int().positive();
+const nonnegative = z.number().int().nonnegative();
+const strings = z.array(z.string().trim().min(1));
+export const generationSchema = z.strictObject({
+  enabled: z.boolean(),
+  adapters: strings.min(1),
+  documents: z.strictObject({
+    maxFiles: positive,
+    maxFileBytes: positive,
+    maxTextBytes: positive,
+    maxPages: positive,
+    timeoutMs: positive,
+    concurrency: positive,
+  }),
+  bootstrap: z.strictObject({ enabled: z.boolean(), directory: z.string().min(1) }),
+  artifacts: z.strictObject({
+    encryptionKeyRef: z.string(),
+    encryptionKeyId: z.string().min(1),
+    operationalExpiryMinutes: positive,
+    diagnosticRetentionDays: nonnegative,
+    maxDiagnosticRetentionDays: nonnegative.max(30),
+  }),
+  provider: z.strictObject({
+    timeoutMs: positive,
+    maxRequestBytes: positive,
+    maxResponseBytes: positive,
+    maxRetries: nonnegative,
+  }),
+  context: z.strictObject({
+    maxTotalBytes: positive,
+    maxFieldBytes: positive,
+    maxKnowledgeChunks: positive,
+    maxChunkBytes: positive,
+  }),
+  queue: z.strictObject({
+    executeJobName: z.literal('GenerationRunService-Execute'),
+    cleanupJobName: z.literal('GenerationRunService-ExpireArtifacts'),
+    concurrency: positive,
+    lockLifetimeMs: positive,
+  }),
+  limits: z.strictObject({
+    perUserConcurrentRuns: positive,
+    perBrandConcurrentRuns: positive,
+    perUserDailyRuns: positive,
+    perBrandDailyRuns: positive,
+  }),
+  polling: z.strictObject({ minMs: positive, maxMs: positive }),
+  outbound: z.strictObject({ allowedHosts: strings }),
+  diagnostics: z.strictObject({ allowAdminDiagnostics: z.boolean() }),
+});
 
-function envNumber(name: string, fallback: number): number {
-  const value = process.env[name];
-  if (value === undefined || value.trim() === '') {
-    return fallback;
-  }
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function envList(name: string, fallback: string[]): string[] {
-  const value = process.env[name];
-  return value === undefined
-    ? fallback
-    : value.split(',').map((item) => item.trim()).filter(Boolean);
-}
+export type GenerationConfig = z.infer<typeof generationSchema>;
 
 export const generation: GenerationConfig = {
   documents: {
@@ -89,60 +63,64 @@ export const generation: GenerationConfig = {
     timeoutMs: 15_000,
     concurrency: 2,
   },
-  enabled: envBoolean('sails__generation_enabled', false),
-  adapters: envList('sails__generation_adapters', ['bedrock', 'openrouter', 'fake']),
+  enabled: false,
+  adapters: ['bedrock', 'openrouter', 'fake'],
   bootstrap: {
-    enabled: envBoolean('sails__generation_bootstrap_enabled', true),
-    directory: process.env['sails__generation_bootstrap_directory'] ?? 'generation',
+    enabled: true,
+    directory: 'generation',
   },
   artifacts: {
-    encryptionKeyRef: process.env['sails__generation_artifacts_encryptionKeyRef'] ?? '',
-    encryptionKeyId: process.env['sails__generation_artifacts_encryptionKeyId'] ?? 'generation-v1',
-    operationalExpiryMinutes: envNumber('sails__generation_artifacts_operationalExpiryMinutes', 120),
-    diagnosticRetentionDays: envNumber('sails__generation_artifacts_diagnosticRetentionDays', 7),
+    encryptionKeyRef: '',
+    encryptionKeyId: 'generation-v1',
+    operationalExpiryMinutes: 120,
+    diagnosticRetentionDays: 7,
     maxDiagnosticRetentionDays: 30,
   },
   provider: {
-    timeoutMs: envNumber('sails__generation_provider_timeoutMs', 90_000),
-    maxRequestBytes: envNumber('sails__generation_provider_maxRequestBytes', 512_000),
-    maxResponseBytes: envNumber('sails__generation_provider_maxResponseBytes', 256_000),
-    maxRetries: envNumber('sails__generation_provider_maxRetries', 1),
+    timeoutMs: 90_000,
+    maxRequestBytes: 512_000,
+    maxResponseBytes: 256_000,
+    maxRetries: 1,
   },
   context: {
-    maxTotalBytes: envNumber('sails__generation_context_maxTotalBytes', 256_000),
-    maxFieldBytes: envNumber('sails__generation_context_maxFieldBytes', 16_000),
-    maxKnowledgeChunks: envNumber('sails__generation_context_maxKnowledgeChunks', 40),
-    maxChunkBytes: envNumber('sails__generation_context_maxChunkBytes', 8_000),
+    maxTotalBytes: 256_000,
+    maxFieldBytes: 16_000,
+    maxKnowledgeChunks: 40,
+    maxChunkBytes: 8_000,
   },
   queue: {
     executeJobName: 'GenerationRunService-Execute',
     cleanupJobName: 'GenerationRunService-ExpireArtifacts',
-    concurrency: envNumber('sails__generation_queue_concurrency', 2),
-    lockLifetimeMs: envNumber('sails__generation_queue_lockLifetimeMs', 120_000),
+    concurrency: 2,
+    lockLifetimeMs: 120_000,
   },
   limits: {
-    perUserConcurrentRuns: envNumber('sails__generation_limits_perUserConcurrentRuns', 2),
-    perBrandConcurrentRuns: envNumber('sails__generation_limits_perBrandConcurrentRuns', 10),
-    perUserDailyRuns: envNumber('sails__generation_limits_perUserDailyRuns', 25),
-    perBrandDailyRuns: envNumber('sails__generation_limits_perBrandDailyRuns', 500),
+    perUserConcurrentRuns: 2,
+    perBrandConcurrentRuns: 10,
+    perUserDailyRuns: 25,
+    perBrandDailyRuns: 500,
   },
   polling: {
-    minMs: envNumber('sails__generation_polling_minMs', 1_000),
-    maxMs: envNumber('sails__generation_polling_maxMs', 10_000),
+    minMs: 1_000,
+    maxMs: 10_000,
   },
   outbound: {
-    allowedHosts: envList('sails__generation_outbound_allowedHosts', ['openrouter.ai']),
+    allowedHosts: ['openrouter.ai'],
   },
   diagnostics: {
-    allowAdminDiagnostics: envBoolean('sails__generation_diagnostics_allowAdminDiagnostics', false),
+    allowAdminDiagnostics: false,
   },
 };
 
+const fail = (message: string): never => {
+  throw new Error(`Invalid generation configuration: ${message}`);
+};
+
 export function validateGenerationConfig(config: GenerationConfig): GenerationConfig {
-  const fail = (message: string): never => {
-    throw new Error(`Invalid generation configuration: ${message}`);
-  };
-  if (config.artifacts.diagnosticRetentionDays < 0 || config.artifacts.diagnosticRetentionDays > config.artifacts.maxDiagnosticRetentionDays) {
+  if (
+    config.artifacts.diagnosticRetentionDays < 0 ||
+    config.artifacts.diagnosticRetentionDays > config.artifacts.maxDiagnosticRetentionDays
+  ) {
     fail(`diagnosticRetentionDays must be between 0 and ${config.artifacts.maxDiagnosticRetentionDays}`);
   }
   const positiveValues: Array<[string, number]> = [
@@ -165,14 +143,17 @@ export function validateGenerationConfig(config: GenerationConfig): GenerationCo
     ['polling.maxMs', config.polling.maxMs],
   ];
   for (const [name, value] of positiveValues) {
-    if (!Number.isFinite(value) || value <= 0) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
       fail(`${name} must be positive`);
     }
   }
   if (!Number.isInteger(config.provider.maxRetries) || config.provider.maxRetries < 0) {
     fail('provider.maxRetries must be a non-negative integer');
   }
-  if (config.context.maxFieldBytes > config.context.maxTotalBytes || config.context.maxChunkBytes > config.context.maxTotalBytes) {
+  if (
+    config.context.maxFieldBytes > config.context.maxTotalBytes ||
+    config.context.maxChunkBytes > config.context.maxTotalBytes
+  ) {
     fail('individual context limits must not exceed context.maxTotalBytes');
   }
   if (config.polling.maxMs < config.polling.minMs) {
@@ -186,3 +167,73 @@ export function validateGenerationConfig(config: GenerationConfig): GenerationCo
   }
   return config;
 }
+
+// The v6 loader applies only declared inputs and validates the merged configuration offline.
+const parseBoolean = (value: string) => z.enum(['true', 'false']).parse(value.trim().toLowerCase()) === 'true';
+const parseList = (value: string) =>
+  value
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean);
+const parseText = (value: string) => value;
+export const generationEnvironmentInputs: Record<string, ConfigurationInput> = {
+  REDBOX_GENERATION_DOCUMENTS_MAX_FILES: { path: ['generation', 'documents', 'maxFiles'], parse: Number },
+  REDBOX_GENERATION_DOCUMENTS_MAX_FILE_BYTES: { path: ['generation', 'documents', 'maxFileBytes'], parse: Number },
+  REDBOX_GENERATION_DOCUMENTS_MAX_TEXT_BYTES: { path: ['generation', 'documents', 'maxTextBytes'], parse: Number },
+  REDBOX_GENERATION_DOCUMENTS_MAX_PAGES: { path: ['generation', 'documents', 'maxPages'], parse: Number },
+  REDBOX_GENERATION_DOCUMENTS_TIMEOUT_MS: { path: ['generation', 'documents', 'timeoutMs'], parse: Number },
+  REDBOX_GENERATION_DOCUMENTS_CONCURRENCY: { path: ['generation', 'documents', 'concurrency'], parse: Number },
+  REDBOX_GENERATION_ENABLED: { path: ['generation', 'enabled'], parse: parseBoolean },
+  REDBOX_GENERATION_ADAPTERS: { path: ['generation', 'adapters'], parse: parseList },
+  REDBOX_GENERATION_BOOTSTRAP_ENABLED: { path: ['generation', 'bootstrap', 'enabled'], parse: parseBoolean },
+  REDBOX_GENERATION_BOOTSTRAP_DIRECTORY: { path: ['generation', 'bootstrap', 'directory'], parse: parseText },
+  REDBOX_GENERATION_ARTIFACTS_ENCRYPTION_KEY_REF: {
+    path: ['generation', 'artifacts', 'encryptionKeyRef'],
+    parse: parseText,
+  },
+  REDBOX_GENERATION_ARTIFACTS_ENCRYPTION_KEY_ID: {
+    path: ['generation', 'artifacts', 'encryptionKeyId'],
+    parse: parseText,
+  },
+  REDBOX_GENERATION_ARTIFACTS_OPERATIONAL_EXPIRY_MINUTES: {
+    path: ['generation', 'artifacts', 'operationalExpiryMinutes'],
+    parse: Number,
+  },
+  REDBOX_GENERATION_ARTIFACTS_DIAGNOSTIC_RETENTION_DAYS: {
+    path: ['generation', 'artifacts', 'diagnosticRetentionDays'],
+    parse: Number,
+  },
+  REDBOX_GENERATION_PROVIDER_TIMEOUT_MS: { path: ['generation', 'provider', 'timeoutMs'], parse: Number },
+  REDBOX_GENERATION_PROVIDER_MAX_REQUEST_BYTES: { path: ['generation', 'provider', 'maxRequestBytes'], parse: Number },
+  REDBOX_GENERATION_PROVIDER_MAX_RESPONSE_BYTES: {
+    path: ['generation', 'provider', 'maxResponseBytes'],
+    parse: Number,
+  },
+  REDBOX_GENERATION_PROVIDER_MAX_RETRIES: { path: ['generation', 'provider', 'maxRetries'], parse: Number },
+  REDBOX_GENERATION_CONTEXT_MAX_TOTAL_BYTES: { path: ['generation', 'context', 'maxTotalBytes'], parse: Number },
+  REDBOX_GENERATION_CONTEXT_MAX_FIELD_BYTES: { path: ['generation', 'context', 'maxFieldBytes'], parse: Number },
+  REDBOX_GENERATION_CONTEXT_MAX_KNOWLEDGE_CHUNKS: {
+    path: ['generation', 'context', 'maxKnowledgeChunks'],
+    parse: Number,
+  },
+  REDBOX_GENERATION_CONTEXT_MAX_CHUNK_BYTES: { path: ['generation', 'context', 'maxChunkBytes'], parse: Number },
+  REDBOX_GENERATION_QUEUE_CONCURRENCY: { path: ['generation', 'queue', 'concurrency'], parse: Number },
+  REDBOX_GENERATION_QUEUE_LOCK_LIFETIME_MS: { path: ['generation', 'queue', 'lockLifetimeMs'], parse: Number },
+  REDBOX_GENERATION_LIMITS_PER_USER_CONCURRENT_RUNS: {
+    path: ['generation', 'limits', 'perUserConcurrentRuns'],
+    parse: Number,
+  },
+  REDBOX_GENERATION_LIMITS_PER_BRAND_CONCURRENT_RUNS: {
+    path: ['generation', 'limits', 'perBrandConcurrentRuns'],
+    parse: Number,
+  },
+  REDBOX_GENERATION_LIMITS_PER_USER_DAILY_RUNS: { path: ['generation', 'limits', 'perUserDailyRuns'], parse: Number },
+  REDBOX_GENERATION_LIMITS_PER_BRAND_DAILY_RUNS: { path: ['generation', 'limits', 'perBrandDailyRuns'], parse: Number },
+  REDBOX_GENERATION_POLLING_MIN_MS: { path: ['generation', 'polling', 'minMs'], parse: Number },
+  REDBOX_GENERATION_POLLING_MAX_MS: { path: ['generation', 'polling', 'maxMs'], parse: Number },
+  REDBOX_GENERATION_OUTBOUND_ALLOWED_HOSTS: { path: ['generation', 'outbound', 'allowedHosts'], parse: parseList },
+  REDBOX_GENERATION_DIAGNOSTICS_ALLOW_ADMIN_DIAGNOSTICS: {
+    path: ['generation', 'diagnostics', 'allowAdminDiagnostics'],
+    parse: parseBoolean,
+  },
+};

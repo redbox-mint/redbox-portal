@@ -19,6 +19,10 @@ body:json {
   { "username": "admin", "password": "rbadmin", "branding": "default", "portal": "rdmp" }
 }
 
+script:pre-request {
+  await require("./bruno-helpers.js").csrf({ bru, req });
+}
+
 tests {
   test("Admin login succeeds", function () {
     expect(res.getStatus()).to.equal(200);

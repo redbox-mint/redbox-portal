@@ -1,4 +1,4 @@
-import type { RecordJsonSchemaEtag } from './record-json-schema-artifact';
+import type { RecordJsonSchemaEtag } from './record-json-schema-artifact.js';
 
 const RECORD_JSON_SCHEMA_ETAG_PATTERN = /^"sha256:([0-9a-f]{64})"$/;
 

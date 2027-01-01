@@ -3,60 +3,60 @@ import {
   FieldLayoutDefinitionKind,
   FieldModelDefinitionKind,
   FormComponentDefinitionKind,
-} from './shared.outline';
+} from './shared.outline.js';
 
-import { DefaultLayoutDefaults, DefaultLayoutMap } from './component/default-layout.model';
-import { ActionRowLayoutMap } from './component/action-row-layout.model';
-import { InlineLayoutMap } from './component/inline-layout.model';
-import { RepeatableDefaults, RepeatableMap } from './component/repeatable.model';
-import { GroupDefaults, GroupMap } from './component/group.model';
-import { SaveButtonDefaults, SaveButtonMap } from './component/save-button.model';
-import { SaveStatusDefaults, SaveStatusMap } from './component/save-status.model';
-import { IntegrationStatusDefaults, IntegrationStatusMap } from './component/integration-status.model';
-import { WorkspaceDefaults, WorkspaceMap } from './component/workspace.model';
-import { TextAreaDefaults, TextAreaMap } from './component/text-area.model';
-import { ContentDefaults, ContentMap } from './component/content.model';
-import { RelatedObjectDataDefaults, RelatedObjectDataMap } from './component/related-object-data.model';
-import { SimpleInputDefaults, SimpleInputMap } from './component/simple-input.model';
-import { ValidationSummaryDefaults, ValidationSummaryMap } from './component/validation-summary.model';
+import { DefaultLayoutMap } from './component/default-layout.model.js';
+import { ActionRowLayoutMap } from './component/action-row-layout.model.js';
+import { InlineLayoutMap } from './component/inline-layout.model.js';
+import { RepeatableDefaults, RepeatableMap } from './component/repeatable.model.js';
+import { GroupDefaults, GroupMap } from './component/group.model.js';
+import { SaveButtonDefaults, SaveButtonMap } from './component/save-button.model.js';
+import { SaveStatusDefaults, SaveStatusMap } from './component/save-status.model.js';
+import { IntegrationStatusDefaults, IntegrationStatusMap } from './component/integration-status.model.js';
+import { WorkspaceDefaults, WorkspaceMap } from './component/workspace.model.js';
+import { TextAreaDefaults, TextAreaMap } from './component/text-area.model.js';
+import { ContentDefaults, ContentMap } from './component/content.model.js';
+import { RelatedObjectDataDefaults, RelatedObjectDataMap } from './component/related-object-data.model.js';
+import { SimpleInputDefaults, SimpleInputMap } from './component/simple-input.model.js';
+import { ValidationSummaryDefaults, ValidationSummaryMap } from './component/validation-summary.model.js';
 import {
   SuggestedValidationSummaryDefaults,
   SuggestedValidationSummaryMap,
-} from './component/suggested-validation-summary.model';
-import { TabContentDefaults, TabContentMap } from './component/tab-content.model';
-import { TabDefaults, TabMap } from './component/tab.model';
-import { AccordionDefaults, AccordionMap } from './component/accordion.model';
-import { CheckboxInputDefaults, CheckboxInputMap } from './component/checkbox-input.model';
-import { CheckboxWithDetailsDefaults, CheckboxWithDetailsMap } from './component/checkbox-with-details.model';
-import { DropdownInputDefaults, DropdownInputMap } from './component/dropdown-input.model';
-import { RadioInputDefaults, RadioInputMap } from './component/radio-input.model';
-import { DateInputDefaults, DateInputMap } from './component/date-input.model';
-import { ReusableDefaults, ReusableMap } from './component/reusable.model';
-import { ReusableComponentName } from './component/reusable.outline';
-import { QuestionTreeDefaults, QuestionTreeMap } from './component/question-tree.model';
-import { CheckboxTreeDefaults, CheckboxTreeMap } from './component/checkbox-tree.model';
-import { RecordSelectorDefaults, RecordSelectorMap } from './component/record-selector.model';
-import { TypeaheadInputDefaults, TypeaheadInputMap } from './component/typeahead-input.model';
-import { RichTextEditorDefaults, RichTextEditorMap } from './component/rich-text-editor.model';
-import { MapDefaults, MapMap } from './component/map.model';
-import { FileUploadDefaults, FileUploadMap } from './component/file-upload.model';
-import { PDFListDefaults, PDFListMap } from './component/pdf-list.model';
+} from './component/suggested-validation-summary.model.js';
+import { TabContentDefaults, TabContentMap } from './component/tab-content.model.js';
+import { TabDefaults, TabMap } from './component/tab.model.js';
+import { AccordionDefaults, AccordionMap } from './component/accordion.model.js';
+import { CheckboxInputDefaults, CheckboxInputMap } from './component/checkbox-input.model.js';
+import { CheckboxWithDetailsDefaults, CheckboxWithDetailsMap } from './component/checkbox-with-details.model.js';
+import { DropdownInputDefaults, DropdownInputMap } from './component/dropdown-input.model.js';
+import { RadioInputDefaults, RadioInputMap } from './component/radio-input.model.js';
+import { DateInputDefaults, DateInputMap } from './component/date-input.model.js';
+import { ReusableDefaults, ReusableMap } from './component/reusable.model.js';
+import { ReusableComponentName } from './component/reusable.outline.js';
+import { QuestionTreeDefaults, QuestionTreeMap } from './component/question-tree.model.js';
+import { CheckboxTreeDefaults, CheckboxTreeMap } from './component/checkbox-tree.model.js';
+import { RecordSelectorDefaults, RecordSelectorMap } from './component/record-selector.model.js';
+import { TypeaheadInputDefaults, TypeaheadInputMap } from './component/typeahead-input.model.js';
+import { RichTextEditorDefaults, RichTextEditorMap } from './component/rich-text-editor.model.js';
+import { MapDefaults, MapMap } from './component/map.model.js';
+import { FileUploadDefaults, FileUploadMap } from './component/file-upload.model.js';
+import { PDFListDefaults, PDFListMap } from './component/pdf-list.model.js';
 import {
   RecordMetadataRetrieverDefaults,
   RecordMetadataRetrieverMap,
-} from './component/record-metadata-retriever.model';
-import { DataLocationDefaults, DataLocationMap } from './component/data-location.model';
+} from './component/record-metadata-retriever.model.js';
+import { DataLocationDefaults, DataLocationMap } from './component/data-location.model.js';
 import {
   PublishDataLocationRefreshDefaults,
   PublishDataLocationRefreshMap,
-} from './component/publish-data-location-refresh.model';
+} from './component/publish-data-location-refresh.model.js';
 import {
   PublishDataLocationSelectorDefaults,
   PublishDataLocationSelectorMap,
-} from './component/publish-data-location-selector.model';
-import { CancelButtonDefaults, CancelButtonMap } from './component/cancel-button.model';
-import { TabNavButtonDefaults, TabNavButtonMap } from './component/tab-nav-button.model';
-import { DeleteButtonDefaults, DeleteButtonMap } from './component/delete-button.model';
+} from './component/publish-data-location-selector.model.js';
+import { CancelButtonDefaults, CancelButtonMap } from './component/cancel-button.model.js';
+import { TabNavButtonDefaults, TabNavButtonMap } from './component/tab-nav-button.model.js';
+import { DeleteButtonDefaults, DeleteButtonMap } from './component/delete-button.model.js';
 
 /**
  * The static array of all available classes and the kind of class.

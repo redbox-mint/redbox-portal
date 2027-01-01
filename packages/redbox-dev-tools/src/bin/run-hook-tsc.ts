@@ -1,6 +1,9 @@
+import { createRequire } from 'node:module';
 import { spawnSync } from 'child_process';
 
-import { cleanupHookTsConfig, createHookTsConfig } from '../utils/hook-tsconfig';
+import { cleanupHookTsConfig, createHookTsConfig } from '../utils/hook-tsconfig.js';
+
+const require = createRequire(import.meta.url);
 
 const args = [...process.argv.slice(2)];
 const projectArgIndex = args.findIndex(arg => arg === '-p' || arg === '--project');
@@ -18,4 +21,4 @@ const result = spawnSync(process.execPath, [require.resolve('typescript/bin/tsc'
 });
 
 cleanupHookTsConfig(tempTsconfigPath);
-process.exit(result.status ?? 1);
+process.exitCode = result.status ?? 1;

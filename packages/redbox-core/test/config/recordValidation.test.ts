@@ -8,7 +8,7 @@ import {
   RECORD_VALIDATION_BYPASS_REASONS,
   recordValidation,
   resolveRecordConcurrentModificationConfig,
-} from '../../src';
+} from '../../src/index.js';
 
 describe('record-validation configuration', function () {
   it('defaults globally to five-second shadow validation', function () {

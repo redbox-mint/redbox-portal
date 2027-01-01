@@ -1,6 +1,5 @@
-import { oniIngestionHeaders, oniIndexStatusUrl } from './connection';
-import axios from 'axios';
-import type { OniIngestionConfig } from '../../configmodels/OniPublishing';
+import axios = require('axios');
+import type { OniIngestionConfig } from '../../configmodels/OniPublishing.js';
 
 export type OniIndexType = 'structural' | 'search';
 
@@ -71,7 +70,7 @@ async function waitForIndex(
   now: () => number,
   deadline: number
 ): Promise<OniIndexState> {
-  const statusUrl = oniIndexStatusUrl(config, type);
+  const statusUrl = `${normalizeApiUrl(config.apiUrl)}/admin/index/${type}`;
 
   while (now() < deadline) {
     await delay(Math.min(config.pollIntervalMs, deadline - now()));
@@ -127,7 +126,10 @@ export async function ingestOniRepository(
 ): Promise<OniIngestionResult> {
   validateConfig(config);
   const client = dependencies.httpClient ?? (axios as unknown as OniIngestionHttpClient);
-  const headers = oniIngestionHeaders(config);
+  const headers = {
+    Authorization: `Bearer ${config.adminToken}`,
+    Accept: 'application/json',
+  };
   const runtimeDependencies = {
     delay: dependencies.delay ?? defaultDelay,
     now: dependencies.now ?? Date.now,

@@ -1,0 +1,453 @@
+{
+  "revision": "e03c78dab54f3e47bd2f49b32aac85aa142e3e72",
+  "cases": {
+    "default": {
+      "responses": {
+        "valid": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "543"
+          },
+          "body": "{\"id\":\"000000000000000000000021\",\"concurrentModification\":null,\"dashboard\":null,\"hooks\":null,\"recordSchema\":null,\"recordValidation\":null,\"relatedTo\":null,\"searchFilters\":null,\"transferResponsibility\":null,\"branding\":\"000000000000000000000011\",\"createdAt\":\"<time>\",\"key\":\"000000000000000000000011_dataRecord\",\"name\":\"dataRecord\",\"packageType\":\"dataRecord\",\"searchCore\":\"default\",\"searchable\":true,\"updatedAt\":\"<time>\",\"recordSchemaCreateResolver\":\"/portal/default/rdmp/api/records/schemas/create/dataRecord\"}"
+        },
+        "missing": {
+          "status": 500,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "54"
+          },
+          "body": "{\"errors\":[{\"detail\":\"Check server logs.\"}],\"meta\":{}}"
+        },
+        "invalid": {
+          "status": 400,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "84"
+          },
+          "body": "{\"message\":\"query.name\",\"details\":\"Invalid input: expected string, received object\"}"
+        },
+        "anonymous": {
+          "status": 401,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "www-authenticate": "Bearer",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "50"
+          },
+          "body": "{\"message\":\"Authentication required\",\"details\":\"\"}"
+        },
+        "unknown-brand": {
+          "status": 404,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-length": "0"
+          },
+          "body": ""
+        },
+        "list-v1": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "601"
+          },
+          "body": "{\"summary\":{\"numFound\":1,\"page\":1,\"start\":0},\"records\":[{\"id\":\"000000000000000000000021\",\"concurrentModification\":null,\"dashboard\":null,\"hooks\":null,\"recordSchema\":null,\"recordValidation\":null,\"relatedTo\":null,\"searchFilters\":null,\"transferResponsibility\":null,\"branding\":\"000000000000000000000011\",\"createdAt\":\"<time>\",\"key\":\"000000000000000000000011_dataRecord\",\"name\":\"dataRecord\",\"packageType\":\"dataRecord\",\"searchCore\":\"default\",\"searchable\":true,\"updatedAt\":\"<time>\",\"recordSchemaCreateResolver\":\"/portal/default/rdmp/api/records/schemas/create/dataRecord\"}]}"
+        },
+        "list-v2": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "620"
+          },
+          "body": "{\"data\":{\"summary\":{\"numFound\":1,\"page\":1,\"start\":0},\"records\":[{\"id\":\"000000000000000000000021\",\"concurrentModification\":null,\"dashboard\":null,\"hooks\":null,\"recordSchema\":null,\"recordValidation\":null,\"relatedTo\":null,\"searchFilters\":null,\"transferResponsibility\":null,\"branding\":\"000000000000000000000011\",\"createdAt\":\"<time>\",\"key\":\"000000000000000000000011_dataRecord\",\"name\":\"dataRecord\",\"packageType\":\"dataRecord\",\"searchCore\":\"default\",\"searchable\":true,\"updatedAt\":\"<time>\",\"recordSchemaCreateResolver\":\"/portal/default/rdmp/api/records/schemas/create/dataRecord\"}]},\"meta\":{}}"
+        },
+        "get-v2": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "562"
+          },
+          "body": "{\"data\":{\"id\":\"000000000000000000000021\",\"concurrentModification\":null,\"dashboard\":null,\"hooks\":null,\"recordSchema\":null,\"recordValidation\":null,\"relatedTo\":null,\"searchFilters\":null,\"transferResponsibility\":null,\"branding\":\"000000000000000000000011\",\"createdAt\":\"<time>\",\"key\":\"000000000000000000000011_dataRecord\",\"name\":\"dataRecord\",\"packageType\":\"dataRecord\",\"searchCore\":\"default\",\"searchable\":true,\"updatedAt\":\"<time>\",\"recordSchemaCreateResolver\":\"/portal/default/rdmp/api/records/schemas/create/dataRecord\"},\"meta\":{}}"
+        },
+        "head": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "543"
+          },
+          "body": ""
+        },
+        "options": {
+          "status": 200,
+          "headers": {
+            "allow": "GET, HEAD",
+            "x-content-type-options": "nosniff",
+            "content-type": "text/plain",
+            "content-length": "9"
+          },
+          "body": "GET, HEAD"
+        },
+        "malformed-capture": {
+          "status": 400,
+          "headers": {
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "42"
+          },
+          "body": "{\"message\":\"Invalid request\",\"details\":\"\"}"
+        },
+        "conditional-GET": {
+          "status": 304,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store"
+          },
+          "body": ""
+        },
+        "conditional-error-GET": {
+          "status": 400,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "84"
+          },
+          "body": "{\"message\":\"query.name\",\"details\":\"Invalid input: expected string, received object\"}"
+        },
+        "modified-since-GET": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "543"
+          },
+          "body": "{\"id\":\"000000000000000000000021\",\"concurrentModification\":null,\"dashboard\":null,\"hooks\":null,\"recordSchema\":null,\"recordValidation\":null,\"relatedTo\":null,\"searchFilters\":null,\"transferResponsibility\":null,\"branding\":\"000000000000000000000011\",\"createdAt\":\"<time>\",\"key\":\"000000000000000000000011_dataRecord\",\"name\":\"dataRecord\",\"packageType\":\"dataRecord\",\"searchCore\":\"default\",\"searchable\":true,\"updatedAt\":\"<time>\",\"recordSchemaCreateResolver\":\"/portal/default/rdmp/api/records/schemas/create/dataRecord\"}"
+        },
+        "conditional-HEAD": {
+          "status": 304,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store"
+          },
+          "body": ""
+        },
+        "conditional-error-HEAD": {
+          "status": 400,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "84"
+          },
+          "body": ""
+        },
+        "modified-since-HEAD": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "543"
+          },
+          "body": ""
+        },
+        "session-without-csrf": {
+          "status": 400,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "84"
+          },
+          "body": "{\"message\":\"query.name\",\"details\":\"Invalid input: expected string, received object\"}"
+        },
+        "session-with-csrf": {
+          "status": 400,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "84"
+          },
+          "body": "{\"message\":\"query.name\",\"details\":\"Invalid input: expected string, received object\"}"
+        },
+        "session-brand-first": {
+          "status": 404,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-length": "0"
+          },
+          "body": ""
+        }
+      },
+      "bindingsDigest": "eed8bca98c5449880ae53aaa8ec3c7c7204399372a11306aff231d63f586f7e7",
+      "registeredDigest": "0581976e791d56789b8ad531217ce991a5f892c3eb4d73f7c27a5417c685b5c9"
+    },
+    "reduced": {
+      "responses": {
+        "valid": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "543"
+          },
+          "body": "{\"id\":\"000000000000000000000021\",\"concurrentModification\":null,\"dashboard\":null,\"hooks\":null,\"recordSchema\":null,\"recordValidation\":null,\"relatedTo\":null,\"searchFilters\":null,\"transferResponsibility\":null,\"branding\":\"000000000000000000000011\",\"createdAt\":\"<time>\",\"key\":\"000000000000000000000011_dataRecord\",\"name\":\"dataRecord\",\"packageType\":\"dataRecord\",\"searchCore\":\"default\",\"searchable\":true,\"updatedAt\":\"<time>\",\"recordSchemaCreateResolver\":\"/portal/default/rdmp/api/records/schemas/create/dataRecord\"}"
+        },
+        "missing": {
+          "status": 500,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "54"
+          },
+          "body": "{\"errors\":[{\"detail\":\"Check server logs.\"}],\"meta\":{}}"
+        },
+        "invalid": {
+          "status": 400,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "84"
+          },
+          "body": "{\"message\":\"query.name\",\"details\":\"Invalid input: expected string, received object\"}"
+        },
+        "anonymous": {
+          "status": 400,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "84"
+          },
+          "body": "{\"message\":\"query.name\",\"details\":\"Invalid input: expected string, received object\"}"
+        },
+        "unknown-brand": {
+          "status": 404,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-length": "0"
+          },
+          "body": ""
+        },
+        "anonymous-valid": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "543"
+          },
+          "body": "{\"id\":\"000000000000000000000021\",\"concurrentModification\":null,\"dashboard\":null,\"hooks\":null,\"recordSchema\":null,\"recordValidation\":null,\"relatedTo\":null,\"searchFilters\":null,\"transferResponsibility\":null,\"branding\":\"000000000000000000000011\",\"createdAt\":\"<time>\",\"key\":\"000000000000000000000011_dataRecord\",\"name\":\"dataRecord\",\"packageType\":\"dataRecord\",\"searchCore\":\"default\",\"searchable\":true,\"updatedAt\":\"<time>\",\"recordSchemaCreateResolver\":\"/portal/default/rdmp/api/records/schemas/create/dataRecord\"}"
+        }
+      },
+      "bindingsDigest": "6ab74031b719f2bf4078cad409aae7ed1d6de358d61a483cb16938dfefc846b0",
+      "registeredDigest": "47dfd8f14abb13efc46228a08026dd45f756cca6f201c33e973b53dec93b066c"
+    },
+    "csrf": {
+      "responses": {
+        "valid": {
+          "status": 200,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "543"
+          },
+          "body": "{\"id\":\"000000000000000000000021\",\"concurrentModification\":null,\"dashboard\":null,\"hooks\":null,\"recordSchema\":null,\"recordValidation\":null,\"relatedTo\":null,\"searchFilters\":null,\"transferResponsibility\":null,\"branding\":\"000000000000000000000011\",\"createdAt\":\"<time>\",\"key\":\"000000000000000000000011_dataRecord\",\"name\":\"dataRecord\",\"packageType\":\"dataRecord\",\"searchCore\":\"default\",\"searchable\":true,\"updatedAt\":\"<time>\",\"recordSchemaCreateResolver\":\"/portal/default/rdmp/api/records/schemas/create/dataRecord\"}"
+        },
+        "missing": {
+          "status": 500,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "54"
+          },
+          "body": "{\"errors\":[{\"detail\":\"Check server logs.\"}],\"meta\":{}}"
+        },
+        "invalid": {
+          "status": 400,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "84"
+          },
+          "body": "{\"message\":\"query.name\",\"details\":\"Invalid input: expected string, received object\"}"
+        },
+        "anonymous": {
+          "status": 401,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "www-authenticate": "Bearer",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "50"
+          },
+          "body": "{\"message\":\"Authentication required\",\"details\":\"\"}"
+        },
+        "unknown-brand": {
+          "status": 404,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-length": "0"
+          },
+          "body": ""
+        },
+        "session-without-csrf": {
+          "status": 403,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "45"
+          },
+          "body": "{\"message\":\"Invalid CSRF token\",\"details\":\"\"}"
+        },
+        "session-with-csrf": {
+          "status": 400,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-cache, private",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-type": "application/json; charset=utf-8",
+            "content-length": "84"
+          },
+          "body": "{\"message\":\"query.name\",\"details\":\"Invalid input: expected string, received object\"}"
+        },
+        "session-brand-first": {
+          "status": 404,
+          "headers": {
+            "cross-origin-opener-policy": "same-origin-allow-popups",
+            "cache-control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+            "pragma": "no-cache",
+            "expires": "0",
+            "surrogate-control": "no-store",
+            "content-length": "0"
+          },
+          "body": ""
+        }
+      },
+      "bindingsDigest": "6ab74031b719f2bf4078cad409aae7ed1d6de358d61a483cb16938dfefc846b0",
+      "registeredDigest": "47dfd8f14abb13efc46228a08026dd45f756cca6f201c33e973b53dec93b066c"
+    }
+  }
+}

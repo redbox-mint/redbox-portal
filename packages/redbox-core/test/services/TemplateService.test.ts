@@ -1,36 +1,44 @@
-import {createSinonStubLogger} from "../logger.test";
+import { runInNewContext } from 'node:vm';
+import { sourcePath } from '../support/source-paths.js';
+import { readFile } from 'node:fs/promises';
+import ejs from 'ejs';
+import { handlebarsTemplate, jsonataDecodeCompile } from '@researchdatabox/sails-ng-common';
+import type {
+  DynamicScriptResponse,
+  TemplateCompileInput,
+  TemplateCompileItem,
+} from '@researchdatabox/sails-ng-common';
+import { createRequire } from 'node:module';
+import { createSinonStubLogger } from '../logger.test.js';
+
+const require = createRequire(import.meta.url);
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
-import { render } from 'ejs';
-import { handlebarsTemplate, jsonataDecodeCompile } from '@researchdatabox/sails-ng-common';
-import type { DynamicScriptResponse, TemplateCompileInput, TemplateCompileItem } from '@researchdatabox/sails-ng-common';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper.js';
 
 describe('TemplateService', function () {
-  let mockSails: any;
+  let fixture: any;
   let TemplateService: any;
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    fixture = createDomainFixture({
       config: {
         appPath: '/app',
       },
       log: createSinonStubLogger(sinon),
     });
 
-    setupServiceTestGlobals(mockSails);
+    installRepositoryFixtures();
 
     // Import after mocks are set up
     const { Services } = require('../../src/services/TemplateService');
-    TemplateService = new Services.Template();
+    TemplateService = new Services.Template(fixture.log);
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
+    restoreRepositoryFixtures();
     sinon.restore();
   });
 
@@ -73,13 +81,12 @@ describe('TemplateService', function () {
 
   describe('buildClientHandlebars', function () {
     it('preserves hostile template text without allowing it to terminate an inline script', function () {
-      const { handlebarsTemplate } = require('@researchdatabox/sails-ng-common');
       const source = 'safe</script><script>globalThis.injected=true</script><script>';
       const compiled = TemplateService.buildClientHandlebars(source);
 
       expect(compiled).to.be.a('string');
       expect(compiled).not.to.match(/<\/script/i);
-      const specification = new Function(`return (${compiled})`)();
+      const specification = runInNewContext(`(${compiled})`, {}, { timeout: 1000 });
       expect(handlebarsTemplate(specification)({})).to.equal(source);
     });
 
@@ -102,7 +109,10 @@ describe('TemplateService', function () {
 
   describe('buildClientMapping', function () {
     it('keeps quoted property keys and expression syntax intact in the rendered browser module', async function () {
-      const template = await readFile(resolve(__dirname, '../../../../views/dynamicScriptAsset.ejs'), 'utf8');
+      const template = await readFile(
+        sourcePath(import.meta.dirname, '../../../../views/dynamicScriptAsset.ejs'),
+        'utf8'
+      );
       const properties = [
         "metadata['coversheet-id']",
         'metadata["irma-id"]',
@@ -123,19 +133,22 @@ describe('TemplateService', function () {
       inputs.push({
         key: ['default', 'form', 'expressions', 'copyValue'],
         kind: 'jsonata',
-        value: '$exists(event.value.oid) ? event.value.oid : ($exists(event.value.redboxOid) ? event.value.redboxOid : event.value)',
+        value:
+          '$exists(event.value.oid) ? event.value.oid : ($exists(event.value.redboxOid) ? event.value.redboxOid : event.value)',
       });
       const mapping: TemplateCompileItem[] = TemplateService.buildClientMapping(inputs);
       const entries = mapping.map(entry => ({
         key: TemplateService.buildKeyString(entry.key),
         value: entry.value,
       }));
-      const moduleSource = render(template, { entries });
+      const moduleSource = ejs.render(template, { entries });
       for (const entry of entries) {
         expect(moduleSource).to.include(`return ${entry.value};`);
       }
       // Import the complete generated ES module, including its export declaration.
-      const { evaluate }: DynamicScriptResponse = await import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`);
+      const { evaluate }: DynamicScriptResponse = await import(
+        `data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`
+      );
       const extra = { libraries: { handlebars: handlebarsTemplate, jsonata: jsonataDecodeCompile } };
 
       for (const [index, input] of inputs.slice(0, -1).entries()) {
@@ -159,15 +172,20 @@ describe('TemplateService', function () {
     });
 
     it('round-trips an empty key and numeric key parts in the rendered browser module', async function () {
-      const template = await readFile(resolve(__dirname, '../../../../views/dynamicScriptAsset.ejs'), 'utf8');
+      const template = await readFile(
+        sourcePath(import.meta.dirname, '../../../../views/dynamicScriptAsset.ejs'),
+        'utf8'
+      );
       const inputs: TemplateCompileInput[] = [
         { key: [], kind: 'handlebars', value: 'empty' },
         { key: ['rows', 0, 'render'], kind: 'handlebars', value: '{{title}}' },
       ];
       const mapping: TemplateCompileItem[] = TemplateService.buildClientMapping(inputs);
       const entries = mapping.map(entry => ({ key: TemplateService.buildKeyString(entry.key), value: entry.value }));
-      const moduleSource = render(template, { entries });
-      const { evaluate }: DynamicScriptResponse = await import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`);
+      const moduleSource = ejs.render(template, { entries });
+      const { evaluate }: DynamicScriptResponse = await import(
+        `data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`
+      );
       const extra = { libraries: { handlebars: handlebarsTemplate } };
 
       expect(TemplateService.buildKeyString([])).to.equal('');
@@ -180,9 +198,14 @@ describe('TemplateService', function () {
     });
 
     it('throws for empty and unknown keys when the rendered module has no entries', async function () {
-      const template = await readFile(resolve(__dirname, '../../../../views/dynamicScriptAsset.ejs'), 'utf8');
-      const moduleSource = render(template, { entries: [] });
-      const { evaluate }: DynamicScriptResponse = await import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`);
+      const template = await readFile(
+        sourcePath(import.meta.dirname, '../../../../views/dynamicScriptAsset.ejs'),
+        'utf8'
+      );
+      const moduleSource = ejs.render(template, { entries: [] });
+      const { evaluate }: DynamicScriptResponse = await import(
+        `data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`
+      );
 
       expect(() => evaluate([], {})).to.throw('Unknown key');
       expect(() => evaluate(['unknown'], {})).to.throw('Unknown key');
@@ -239,7 +262,7 @@ describe('TemplateService', function () {
 
   describe('exports', function () {
     it('should export all public methods', function () {
-      const exported = TemplateService.exports();
+      const exported = TemplateService;
 
       expect(exported).to.have.property('buildClientMapping');
       expect(exported).to.have.property('buildClientJsonata');

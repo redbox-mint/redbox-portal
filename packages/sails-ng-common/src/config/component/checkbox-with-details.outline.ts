@@ -9,36 +9,41 @@ import {
   FieldModelDefinitionKindType,
   FormComponentDefinitionFrameKindType,
   FormComponentDefinitionKindType,
-} from '../shared.outline';
+} from '../shared.outline.js';
 import {
   FieldComponentConfigFrame,
   FieldComponentConfigOutline,
   FieldComponentDefinitionFrame,
   FieldComponentDefinitionOutline,
-} from '../field-component.outline';
+} from '../field-component.outline.js';
 
 import {
   FieldModelConfigFrame,
   FieldModelConfigOutline,
   FieldModelDefinitionFrame,
   FieldModelDefinitionOutline,
-} from '../field-model.outline';
-import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline';
-import { AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline';
-import type { HistoricalVocabMode } from './dropdown-input.outline';
+} from '../field-model.outline.js';
+import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline.js';
+import { AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
+import type { HistoricalVocabMode } from './dropdown-input.outline.js';
 
-import type { CheckboxOption } from './checkbox-input.outline';
+import type { CheckboxOption } from './checkbox-input.outline.js';
 import type {
   SimpleInputFormComponentDefinitionFrame,
   SimpleInputFormComponentDefinitionOutline,
-} from './simple-input.outline';
-import type { TextAreaFormComponentDefinitionFrame, TextAreaFormComponentDefinitionOutline } from './text-area.outline';
+} from './simple-input.outline.js';
+import type {
+  TextAreaFormComponentDefinitionFrame,
+  TextAreaFormComponentDefinitionOutline,
+} from './text-area.outline.js';
 
 /* Checkbox With Details Component */
 export const CheckboxWithDetailsComponentName = 'CheckboxWithDetailsComponent' as const;
 export type CheckboxWithDetailsComponentNameType = typeof CheckboxWithDetailsComponentName;
 
 export interface CheckboxWithDetailsOption extends CheckboxOption {
+  /** Detail fields and vocabulary codes are keyed by strings. */
+  value: string;
   /** Resolved by the vocabulary visitor for retired entries. */
   historical?: boolean;
 }
@@ -48,11 +53,9 @@ type TextInputField<T extends SimpleInputFormComponentDefinitionFrame> = T & {
 };
 
 export type CheckboxDetailFieldFrame =
-  | TextInputField<SimpleInputFormComponentDefinitionFrame>
-  | TextAreaFormComponentDefinitionFrame;
+  TextInputField<SimpleInputFormComponentDefinitionFrame> | TextAreaFormComponentDefinitionFrame;
 export type CheckboxDetailFieldOutline =
-  | TextInputField<SimpleInputFormComponentDefinitionOutline>
-  | TextAreaFormComponentDefinitionOutline;
+  TextInputField<SimpleInputFormComponentDefinitionOutline> | TextAreaFormComponentDefinitionOutline;
 
 export interface CheckboxWithDetailsFieldComponentConfigFrame extends FieldComponentConfigFrame {
   options?: CheckboxWithDetailsOption[];

@@ -1,3 +1,4 @@
+import type { FormComponentDefinitionOutline } from '@researchdatabox/sails-ng-common';
 import {
   Component,
   Type,
@@ -18,6 +19,7 @@ import { FormFieldBaseComponent, FormFieldCompMapEntry } from '@researchdatabox/
 import {
   KeyValueStringNested,
   FormFieldComponentStatus,
+  FormConstructionError,
   PublishDataLocationRefreshComponentName,
   RecordMetadataRetrieverComponentName,
 } from '@researchdatabox/sails-ng-common';
@@ -30,6 +32,7 @@ import { FormComponentUIAttributeChangeEventConsumer } from '../form-state/event
 import { FormComponentItemSelectEventProducer } from '../form-state/events/form-component-item-select-event-producer';
 import { FormComponentItemSelectEventConsumer } from '../form-state/events/form-component-item-select-event-consumer';
 import { FormComponent } from '../form.component';
+import { FormService } from '../form.service';
 
 const VALUE_CHANGE_CONSUMER_EXCLUDED_COMPONENTS = new Set<string>([
   RecordMetadataRetrieverComponentName,
@@ -57,6 +60,10 @@ const VALUE_CHANGE_CONSUMER_EXCLUDED_COMPONENTS = new Set<string>([
     @if (renderProvenanceBadge && metadataPointer) {
       <redbox-generation-provenance-badge [metadataPointer]="metadataPointer" />
     }
+
+    @if (usesSampleVocabulary) {
+      <p class="small text-muted">{{ 'form-preview-sample-results' | i18next }}</p>
+    }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: false,
@@ -68,6 +75,22 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
   public renderProvenanceBadge = false;
 
   @ViewChild(FormBaseWrapperDirective, { static: true }) formFieldDirective!: FormBaseWrapperDirective;
+
+  private readonly formService = inject(FormService);
+  protected get usesSampleVocabulary(): boolean {
+    const component = this.formFieldCompMapEntry?.compConfigJson.component;
+    const config = component?.config;
+    return (
+      this.formService.isDraftPreview &&
+      !!config &&
+      'vocabRef' in config &&
+      !!config.vocabRef &&
+      ['DropdownInputComponent', 'CheckboxInputComponent', 'RadioInputComponent', 'CheckboxTreeComponent'].includes(
+        component?.class ?? ''
+      ) &&
+      !this.formFieldCompMapEntry?.layoutRef
+    );
+  }
 
   private readonly eventBus = inject(FormComponentEventBus);
   private readonly injector = inject(Injector);
@@ -94,6 +117,29 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
   @HostBinding('attr.data-metadata-pointer')
   public get hostMetadataPointer(): string | null {
     return this.metadataPointer || null;
+  }
+
+  @HostBinding('attr.data-form-field')
+  get hostFieldName(): string | null {
+    return this.formFieldCompMapEntry?.compConfigJson?.name ?? null;
+  }
+
+  @HostBinding('attr.data-form-field-path')
+  get hostFieldPath(): string | null {
+    const lineage = this.formFieldCompMapEntry?.lineagePaths?.angularComponents;
+    return this.formService.isDraftPreview && lineage?.length ? JSON.stringify(lineage) : null;
+  }
+
+  @HostBinding('attr.data-form-definition-pointer')
+  get hostDefinitionPointer(): string | null {
+    const config = this.formFieldCompMapEntry?.compConfigJson as FormComponentDefinitionOutline | undefined;
+    return this.formService.isDraftPreview ? (config?.previewDefinition?.pointer ?? null) : null;
+  }
+
+  @HostBinding('attr.data-form-data-path')
+  get hostFormDataPath(): string | null {
+    const path = this.formFieldCompMapEntry?.lineagePaths?.dataModel;
+    return this.formService.isDraftPreview && path ? JSON.stringify(path.map(String)) : null;
   }
 
   @HostBinding('style.display')
@@ -159,8 +205,19 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
     //       Casting to unknown then to the angular Type is bit odd?
     const comClassTyped = compClass as unknown as Type<FormFieldBaseComponent<ValueType>>;
 
-    // Create an instance of the component from the class.
-    const compRef = viewContainerRef.createComponent(comClassTyped);
+    const pointer = (formFieldCompMapEntry.compConfigJson as FormComponentDefinitionOutline)?.previewDefinition
+      ?.pointer;
+    const located = (error: unknown) =>
+      typeof pointer === 'string' && !(error instanceof FormConstructionError)
+        ? new FormConstructionError(pointer, error)
+        : error;
+    const compRef = (() => {
+      try {
+        return viewContainerRef.createComponent(comClassTyped);
+      } catch (error) {
+        throw located(error);
+      }
+    })();
 
     // Provide the default css classes to the new component instance.
     if (this.defaultComponentConfig && this.formFieldCompMapEntry?.compConfigJson?.component) {
@@ -178,9 +235,15 @@ export class FormBaseWrapperComponent<ValueType> extends FormFieldBaseComponent<
     }
 
     // Initialise the component.
-    await compRef.instance.initComponent(this.formFieldCompMapEntry);
-    // Reloads can destroy this wrapper while a field is still initializing.
-    if (this.destroyRef.destroyed) return null;
+    try {
+      await compRef.instance.initComponent(this.formFieldCompMapEntry);
+      if (this.destroyRef.destroyed) return null;
+      if (compRef.instance.status() === FormFieldComponentStatus.ERROR && pointer !== undefined) {
+        this.getFormComponent.reportPreviewFailure(pointer);
+      }
+    } catch (error) {
+      throw located(error);
+    }
 
     // Bind the change event producer if applicable.
     if (this.shouldAttachValueChangeProducer(this.formFieldCompMapEntry, compRef.instance)) {

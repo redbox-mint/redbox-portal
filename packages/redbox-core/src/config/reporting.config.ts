@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ReportingLimits } from '../reporting/types';
+import type { ReportingLimits } from './recordTypeReporting.js';
 export interface ReportingConfig {
   enabled: boolean;
   limits: ReportingLimits;

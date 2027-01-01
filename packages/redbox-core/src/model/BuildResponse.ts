@@ -1,15 +1,11 @@
-import { ErrorResponseItemV2 } from './api';
-import { MetaResponseItemV2 } from './api/APIResponseVersion2';
-import type { PublishedRecordJsonSchemaDocument } from '../record-contract/record-json-schema-artifact';
-import type { ContractJsonObject } from '../record-contract/types';
+import type { ErrorResponseItemV2 } from './api/index.js';
+import type { MetaResponseItemV2 } from './api/APIResponseVersion2.js';
+import type { PublishedRecordJsonSchemaDocument } from '../record-contract/record-json-schema-artifact.js';
+import type { ContractJsonObject } from '../record-contract/types.js';
 
 export const BuildResponseFormat = ['json', 'raw-json'] as const;
 export type BuildResponseFormatType = (typeof BuildResponseFormat)[number];
-export const RawJsonResponseMediaTypes = [
-  'application/schema+json',
-  'application/problem+json',
-  'application/graphql-response+json',
-] as const;
+export const RawJsonResponseMediaTypes = ['application/schema+json', 'application/problem+json'] as const;
 export type RawJsonResponseMediaType = (typeof RawJsonResponseMediaTypes)[number];
 
 /**
@@ -58,7 +54,7 @@ export interface BuildJsonResponseType extends BuildResponseCommon {
   prehydrate?: unknown;
 }
 
-/** A deliberately narrow raw JSON response for schema, Problem Details and GraphQL documents. */
+/** A deliberately narrow raw JSON response for schema and Problem Details documents. */
 export interface BuildRawJsonResponseType extends BuildResponseCommon {
   format: 'raw-json';
   mediaType: RawJsonResponseMediaType;

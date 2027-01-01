@@ -1,6 +1,6 @@
-import type { BrandingModel } from '../model';
-import type { ReportingPrincipal, ReportingUser } from './types';
-import { ReportingError } from './types';
+import type { BrandingModel } from '../model/storage/BrandingModel.js';
+import type { ReportingPrincipal, ReportingUser } from './types.js';
+import { ReportingError } from './types.js';
 
 interface RoleIdentity {
   readonly id: string;

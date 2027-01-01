@@ -3,13 +3,13 @@ import {
   FieldLayoutConfigOutline,
   FieldLayoutDefinitionFrame,
   FieldLayoutDefinitionOutline,
-} from '../field-layout.outline';
+} from '../field-layout.outline.js';
 import {
   FieldLayoutConfigFrameKindType,
   FieldLayoutConfigKindType,
   FieldLayoutDefinitionFrameKindType,
   FieldLayoutDefinitionKindType,
-} from '../shared.outline';
+} from '../shared.outline.js';
 
 export const InlineLayoutName = `InlineLayout` as const;
 export type InlineLayoutNameType = typeof InlineLayoutName;
@@ -23,7 +23,8 @@ export interface InlineFieldLayoutDefinitionFrame extends FieldLayoutDefinitionF
   config?: InlineFieldLayoutConfigFrame;
 }
 
-export interface InlineFieldLayoutDefinitionOutline extends InlineFieldLayoutDefinitionFrame, FieldLayoutDefinitionOutline {
+export interface InlineFieldLayoutDefinitionOutline
+  extends InlineFieldLayoutDefinitionFrame, FieldLayoutDefinitionOutline {
   class: InlineLayoutNameType;
   config?: InlineFieldLayoutConfigOutline;
 }

@@ -1,7 +1,4 @@
 {
-  "extends": "./tsconfig.json",
-  "include": [
-    "src/**/*.ts",
-    "test/**/*.ts"
-  ]
+  "extends": "./tsconfig.cjs.json",
+  "include": ["src/**/*.ts", "src/**/*.cts", "test/**/*.ts"]
 }

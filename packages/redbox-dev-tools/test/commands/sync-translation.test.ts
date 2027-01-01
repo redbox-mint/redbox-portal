@@ -1,14 +1,16 @@
-const {expect} = require('chai');
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
+const { expect } = require('chai');
 const fs = require('fs');
 const path = require('path');
 const commander = require('commander');
 const sinon = require('sinon');
 
-const loadTs = require('../support/load-ts.cjs');
-const syncTranslationCommand = loadTs(module, '../../src/commands/sync-translation');
-const packageRoot = fs.existsSync(path.resolve(__dirname, '..', '..', 'package.json'))
-  ? path.resolve(__dirname, '..', '..')
-  : path.resolve(__dirname, '..', '..', '..');
+const syncTranslationCommand = require('../../src/commands/sync-translation');
+const packageRoot = fs.existsSync(path.resolve(import.meta.dirname, '..', '..', 'package.json'))
+  ? path.resolve(import.meta.dirname, '..', '..')
+  : path.resolve(import.meta.dirname, '..', '..', '..');
 const testRoot = path.join(packageRoot, 'test');
 
 describe('sync-translation command', () => {
@@ -19,19 +21,16 @@ describe('sync-translation command', () => {
   beforeEach(() => {
     originalFetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
     tempRoot = path.join(testRoot, '.tmp', 'sync-translation');
-    fs.rmSync(tempRoot, {recursive: true, force: true});
-    fs.mkdirSync(tempRoot, {recursive: true});
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+    fs.mkdirSync(tempRoot, { recursive: true });
 
     syncTranslationResources = path.join(testRoot, 'resources', 'sync-translation');
   });
 
   afterEach(() => {
-    if (originalFetchDescriptor) {
-      Object.defineProperty(globalThis, 'fetch', originalFetchDescriptor);
-    } else {
-      delete (globalThis as any).fetch;
-    }
-    fs.rmSync(tempRoot, {recursive: true, force: true});
+    if (originalFetchDescriptor) Object.defineProperty(globalThis, 'fetch', originalFetchDescriptor);
+    else Reflect.deleteProperty(globalThis, 'fetch');
+    fs.rmSync(tempRoot, { recursive: true, force: true });
     sinon.restore();
   });
 
@@ -44,7 +43,7 @@ describe('sync-translation command', () => {
   function readJsonFile(filepath: string): unknown | undefined {
     let content: string;
     try {
-      content = fs.readFileSync(filepath, {encoding: 'utf8'}) ?? '';
+      content = fs.readFileSync(filepath, { encoding: 'utf8' }) ?? '';
     } catch (err) {
       if (err instanceof Error && 'code' in err && err.code === 'ENOENT') {
         // If the error indicates the path does not exist, return undefined.
@@ -59,37 +58,34 @@ describe('sync-translation command', () => {
 
   function buildProgram() {
     const program = new commander.Command();
-    program
-      .name('redbox-dev-tools')
-      .option('--dry-run', 'Print intended changes without writing files', false);
+    program.name('redbox-dev-tools').option('--dry-run', 'Print intended changes without writing files', false);
     syncTranslationCommand.registerSyncTranslationCommand(program);
     return program;
   }
 
-  function setFetchStub(opts?: {
-    url: string,
-    body: Record<string, unknown> | unknown[],
-    status?: number,
-    statusText?: string,
-    headers?: Record<string, string>
-  }[]) {
+  function setFetchStub(
+    opts?: {
+      url: string;
+      body: Record<string, unknown> | unknown[];
+      status?: number;
+      statusText?: string;
+      headers?: Record<string, string>;
+    }[]
+  ) {
     opts = opts ?? [];
     const callback = sinon.stub();
-    callback
-      .callsFake(function () {
-        console.error({error: 'unknown arguments', arguments});
-        throw new Error();
-      });
+    callback.callsFake(function () {
+      console.error({ error: 'unknown arguments', arguments });
+      throw new Error();
+    });
     for (const opt of opts) {
-      callback
-        .withArgs(new URL(opt.url), sinon.match.any)
-        .callsFake(function (url: URL, args: any) {
-          return new Response(JSON.stringify(opt.body), {
-            status: opt.status,
-            statusText: opt.statusText,
-            headers: opt.headers
-          })
+      callback.withArgs(new URL(opt.url), sinon.match.any).callsFake(function (url: URL, args: any) {
+        return new Response(JSON.stringify(opt.body), {
+          status: opt.status,
+          statusText: opt.statusText,
+          headers: opt.headers,
         });
+      });
     }
 
     (global as any).fetch = callback;
@@ -154,21 +150,21 @@ describe('sync-translation command', () => {
     // create temp dirs and files
 
     // input 1
-    fs.mkdirSync(temp01EnDir, {recursive: true});
+    fs.mkdirSync(temp01EnDir, { recursive: true });
     fs.writeFileSync(temp01EnTranslationFile, JSON.stringify(input01EnTranslationData), 'utf8');
-    fs.mkdirSync(temp01TestDir, {recursive: true});
+    fs.mkdirSync(temp01TestDir, { recursive: true });
     fs.writeFileSync(temp01TestTranslationFile, JSON.stringify(input01TestTranslationData), 'utf8');
     fs.writeFileSync(temp01MetaFile, JSON.stringify(input01MetaData), 'utf8');
 
     // input 2
-    fs.mkdirSync(temp02EnDir, {recursive: true});
+    fs.mkdirSync(temp02EnDir, { recursive: true });
     fs.writeFileSync(temp02EnTranslationFile, JSON.stringify(input02EnTranslationData), 'utf8');
-    fs.mkdirSync(temp02TestDir, {recursive: true});
+    fs.mkdirSync(temp02TestDir, { recursive: true });
     fs.writeFileSync(temp02TestTranslationFile, JSON.stringify(input02TestTranslationData), 'utf8');
     fs.writeFileSync(temp02MetaFile, JSON.stringify(input02MetaData), 'utf8');
 
-    fs.mkdirSync(tempDemoEsInputDir, {recursive: true});
-    fs.writeFileSync(tempDemoEsTranslationFile, JSON.stringify({greeting: 'Hola'}), 'utf8');
+    fs.mkdirSync(tempDemoEsInputDir, { recursive: true });
+    fs.writeFileSync(tempDemoEsTranslationFile, JSON.stringify({ greeting: 'Hola' }), 'utf8');
 
     return {
       input01EnTranslationFile,
@@ -212,19 +208,19 @@ describe('sync-translation command', () => {
       tempTestTranslationResultFile,
       tempMetaResultFile,
       tempEsTranslationResultFile,
-    }
+    };
   }
 
   function readResultFiles(opts: {
-    temp01EnTranslationFile: string,
-    temp01TestTranslationFile: string,
-    temp01MetaFile: string,
-    temp02EnTranslationFile: string,
-    temp02TestTranslationFile: string,
-    temp02MetaFile: string,
-    tempEnTranslationResultFile: string,
-    tempTestTranslationResultFile: string,
-    tempMetaResultFile: string,
+    temp01EnTranslationFile: string;
+    temp01TestTranslationFile: string;
+    temp01MetaFile: string;
+    temp02EnTranslationFile: string;
+    temp02TestTranslationFile: string;
+    temp02MetaFile: string;
+    tempEnTranslationResultFile: string;
+    tempTestTranslationResultFile: string;
+    tempMetaResultFile: string;
   }) {
     return {
       temp01EnTranslationData: readJsonFile(opts.temp01EnTranslationFile),
@@ -254,34 +250,32 @@ describe('sync-translation command', () => {
         url: 'http://localhost/default/rdmp/locales/en/translation.json',
         body: setupFiles.inputHttpTranslationData as Record<string, unknown>,
       },
-    ])
-    ;
+    ]);
 
     const cmds = [
       'node',
       'redbox-dev-tools',
       'sync-translation',
-      '--language-defaults', setupFiles.temp01LangDefaultsDir,
-      '--language-defaults', setupFiles.temp02LangDefaultsDir,
-      '--api-base', 'http://localhost',
+      '--language-defaults',
+      setupFiles.temp01LangDefaultsDir,
+      '--language-defaults',
+      setupFiles.temp02LangDefaultsDir,
+      '--api-base',
+      'http://localhost',
     ];
 
     return {
       program,
       setupFiles,
-      cmds
-    }
+      cmds,
+    };
   }
 
   it('writes translation keys and meta from API in language-defaults format', async () => {
-    const {program, setupFiles, cmds} = setupTestExample();
+    const { program, setupFiles, cmds } = setupTestExample();
     await program.parseAsync(
-      [
-        ...cmds,
-        '--output', setupFiles.tempLangDefaultsResultDir,
-        '--format', 'language-defaults',
-      ],
-      {from: 'node'}
+      [...cmds, '--output', setupFiles.tempLangDefaultsResultDir, '--format', 'language-defaults'],
+      { from: 'node' }
     );
 
     const resultFiles = readResultFiles(setupFiles);
@@ -293,15 +287,10 @@ describe('sync-translation command', () => {
   });
 
   it('does not write files in dry run', async () => {
-    const {program, setupFiles, cmds} = setupTestExample();
+    const { program, setupFiles, cmds } = setupTestExample();
     await program.parseAsync(
-      [
-        ...cmds,
-        '--dry-run',
-        '--output', setupFiles.tempLangDefaultsResultDir,
-        '--format', 'language-defaults'
-      ],
-      {from: 'node'}
+      [...cmds, '--dry-run', '--output', setupFiles.tempLangDefaultsResultDir, '--format', 'language-defaults'],
+      { from: 'node' }
     );
 
     const resultFiles = readResultFiles(setupFiles);
@@ -329,30 +318,30 @@ describe('sync-translation command', () => {
         url: 'http://localhost/1/default/rdmp/app/i18n/entries',
         body: [
           {
-            "locale": "en",
-            "key": "@name-test1",
-            "category": "api-base-1",
+            locale: 'en',
+            key: '@name-test1',
+            category: 'api-base-1',
           },
           {
-            "locale": "en",
-            "key": "@name-test2",
-            "category": "name",
-            "description": "Name for test 2.",
-            "contentFormat": "plain"
+            locale: 'en',
+            key: '@name-test2',
+            category: 'name',
+            description: 'Name for test 2.',
+            contentFormat: 'plain',
           },
           {
-            "locale": "en",
-            "key": "@name-test3",
-            "category": "api-base-3",
+            locale: 'en',
+            key: '@name-test3',
+            category: 'api-base-3',
           },
         ],
       },
       {
         url: 'http://localhost/1/default/rdmp/locales/en/translation.json',
         body: {
-          "@name-test1": "api-base-1 <a href='https://localhost'>localhost</a>",
-          "@name-test2": "Name 2",
-          "@name-test3": "api-base-3",
+          '@name-test1': "api-base-1 <a href='https://localhost'>localhost</a>",
+          '@name-test2': 'Name 2',
+          '@name-test3': 'api-base-3',
         },
       },
       // overwrite @name-test6 value and meta from input-02 en
@@ -360,80 +349,85 @@ describe('sync-translation command', () => {
         url: 'http://localhost/2/default/rdmp/app/i18n/entries',
         body: [
           {
-            "locale": "en",
-            "key": "@name-test6",
-            "category": "api-base-6",
+            locale: 'en',
+            key: '@name-test6',
+            category: 'api-base-6',
           },
         ],
       },
       {
         url: 'http://localhost/2/default/rdmp/locales/en/translation.json',
         body: {
-          "@name-test6": "api-base-6",
+          '@name-test6': 'api-base-6',
         },
       },
     ]);
 
     await program.parseAsync(
-      ['node',
+      [
+        'node',
         'redbox-dev-tools',
         'sync-translation',
-        '--api-base', 'http://localhost/1',
-        '--language-defaults', setupFiles.temp01LangDefaultsDir,
-        '--language-defaults', setupFiles.temp02LangDefaultsDir,
-        '--api-base', 'http://localhost/2',
-        '--output', setupFiles.tempLangDefaultsResultDir,
+        '--api-base',
+        'http://localhost/1',
+        '--language-defaults',
+        setupFiles.temp01LangDefaultsDir,
+        '--language-defaults',
+        setupFiles.temp02LangDefaultsDir,
+        '--api-base',
+        'http://localhost/2',
+        '--output',
+        setupFiles.tempLangDefaultsResultDir,
       ],
-      {from: 'node'}
+      { from: 'node' }
     );
 
     const resultFiles = readResultFiles(setupFiles);
 
     expect(resultFiles.tempEnTranslationResultData).to.deep.eql({
-      "@name-test1": "api-base-1 <a href='https://localhost'>localhost</a>",
-      "@name-test2": "Name 2",
-      "@name-test3": "Name 3",
-      "@name-test4": "",
-      "@name-test5": "Name 5",
-      "@name-test6": "api-base-6"
+      '@name-test1': "api-base-1 <a href='https://localhost'>localhost</a>",
+      '@name-test2': 'Name 2',
+      '@name-test3': 'Name 3',
+      '@name-test4': '',
+      '@name-test5': 'Name 5',
+      '@name-test6': 'api-base-6',
     });
     expect(resultFiles.tempTestTranslationResultData).to.deep.eql({
-      "@name-test1": "",
-      "@name-test2": "abc 123",
-      "@name-test3": "",
-      "@name-test4": "qwe 456",
-      "@name-test5": "",
-      "@name-test6": "Name 6",
+      '@name-test1': '',
+      '@name-test2': 'abc 123',
+      '@name-test3': '',
+      '@name-test4': 'qwe 456',
+      '@name-test5': '',
+      '@name-test6': 'Name 6',
     });
     expect(resultFiles.tempMetaResultData).to.deep.eql({
-        "@name-test1": {
-          "category": "naming",
-          "contentFormat": "html",
-          "description": "Name for test 1."
-        },
-        "@name-test2": {
-          "category": "name",
-          "description": "Name for test 2.",
-          "contentFormat": "plain"
-        },
-        "@name-test3": {
-          "category": "api-base-3",
-          "description": "Name for test 3."
-        },
-        "@name-test4": {
-          "category": "name",
-          "description": "Translation for @name-test4"
-        },
-        "@name-test5": {
-          "category": "name",
-          "description": "Translation for @name-test5"
-        },
-        "@name-test6": {
-          "category": "api-base-6",
-          "description": "Name for test 6."
-        }
-      }
-    );
+      '@name-test1': {
+        category: 'naming',
+        contentFormat: 'html',
+        description: 'Name for test 1.',
+      },
+      '@name-test2': {
+        category: 'name',
+        description: 'Name for test 2.',
+        contentFormat: 'plain',
+      },
+      '@name-test3': {
+        category: 'api-base-3',
+        description: 'Name for test 3.',
+      },
+      '@name-test4': {
+        category: 'name',
+        description: 'Translation for @name-test4',
+      },
+      '@name-test5': {
+        category: 'name',
+        description: 'Translation for @name-test5',
+      },
+      '@name-test6': {
+        category: 'api-base-6',
+        description: 'Name for test 6.',
+      },
+    });
   });
 
   it('does not reuse sources when the same program is parsed again', async () => {
@@ -445,32 +439,36 @@ describe('sync-translation command', () => {
         'node',
         'redbox-dev-tools',
         'sync-translation',
-        '--language-defaults', setupFiles.temp01LangDefaultsDir,
-        '--output', setupFiles.tempLangDefaultsResultDir,
+        '--language-defaults',
+        setupFiles.temp01LangDefaultsDir,
+        '--output',
+        setupFiles.tempLangDefaultsResultDir,
       ],
-      {from: 'node'}
+      { from: 'node' }
     );
 
-    fs.rmSync(setupFiles.tempLangDefaultsResultDir, {recursive: true, force: true});
+    fs.rmSync(setupFiles.tempLangDefaultsResultDir, { recursive: true, force: true });
 
     await program.parseAsync(
       [
         'node',
         'redbox-dev-tools',
         'sync-translation',
-        '--language-defaults', setupFiles.temp02LangDefaultsDir,
-        '--output', setupFiles.tempLangDefaultsResultDir,
+        '--language-defaults',
+        setupFiles.temp02LangDefaultsDir,
+        '--output',
+        setupFiles.tempLangDefaultsResultDir,
       ],
-      {from: 'node'}
+      { from: 'node' }
     );
 
     expect(readJsonFile(setupFiles.tempEnTranslationResultFile)).to.deep.equal({
-      "@name-test5": "Name 5",
-      "@name-test6": "",
+      '@name-test5': 'Name 5',
+      '@name-test6': '',
     });
     expect(readJsonFile(setupFiles.tempTestTranslationResultFile)).to.deep.equal({
-      "@name-test5": "",
-      "@name-test6": "Name 6",
+      '@name-test5': '',
+      '@name-test6': 'Name 6',
     });
   });
 });

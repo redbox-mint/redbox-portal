@@ -32,7 +32,7 @@ export interface PublishVariable {
   value?: import('@researchdatabox/sails-ng-common').NamedQueryJson;
   consumerAllowed: boolean;
 }
-const literal = (value: unknown): ValueNode =>
+const literal = (value: NamedQueryJson): ValueNode =>
   value === null
     ? { kind: Kind.NULL }
     : Array.isArray(value)
@@ -72,7 +72,7 @@ export function initializePublish(
       const object = filter as Record<string, unknown>;
       const operator = Object.keys(object).find(k => k !== 'field')!;
       const value = object[operator];
-      const node = literal(object);
+      const node = literal(filter);
       const scalarKey = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value)[0] : null;
       const scalar = scalarKey ? (value as Record<string, unknown>)[scalarKey] : value;
       if (
@@ -95,25 +95,24 @@ export function initializePublish(
         const variable: ValueNode = { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: name } };
         return {
           ...node,
-          fields: node.fields.map(
-            (field): ObjectFieldNode =>
-              field.name.value !== operator
-                ? field
-                : {
-                    ...field,
-                    value: scalarKey
-                      ? {
-                          kind: Kind.OBJECT,
-                          fields: [
-                            {
-                              kind: Kind.OBJECT_FIELD,
-                              name: { kind: Kind.NAME, value: scalarKey },
-                              value: variable,
-                            },
-                          ],
-                        }
-                      : variable,
-                  }
+          fields: node.fields.map((field): ObjectFieldNode =>
+            field.name.value !== operator
+              ? field
+              : {
+                  ...field,
+                  value: scalarKey
+                    ? {
+                        kind: Kind.OBJECT,
+                        fields: [
+                          {
+                            kind: Kind.OBJECT_FIELD,
+                            name: { kind: Kind.NAME, value: scalarKey },
+                            value: variable,
+                          },
+                        ],
+                      }
+                    : variable,
+                }
           ),
         };
       }
@@ -132,11 +131,10 @@ export function initializePublish(
           text('op-' + operator).replace(/^./, c => c.toLocaleLowerCase());
         return {
           ...node,
-          fields: node.fields.map(
-            (field): ObjectFieldNode =>
-              field.name.value !== operator
-                ? field
-                : { ...field, value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: name } } }
+          fields: node.fields.map((field): ObjectFieldNode =>
+            field.name.value !== operator
+              ? field
+              : { ...field, value: { kind: Kind.VARIABLE, name: { kind: Kind.NAME, value: name } } }
           ),
         };
       }
@@ -152,9 +150,8 @@ export function initializePublish(
             ? root
             : {
                 ...root,
-                arguments: root.arguments?.map(
-                  (arg): ArgumentNode =>
-                    arg.name.value === 'filters' ? { ...arg, value: { kind: Kind.LIST, values: inputs } } : arg
+                arguments: root.arguments?.map((arg): ArgumentNode =>
+                  arg.name.value === 'filters' ? { ...arg, value: { kind: Kind.LIST, values: inputs } } : arg
                 ),
               }
         ),

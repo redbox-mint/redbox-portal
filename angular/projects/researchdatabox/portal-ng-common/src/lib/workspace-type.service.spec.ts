@@ -38,7 +38,7 @@ describe('WorkspaceTypeService', () => {
       data: { status: true, workspaceTypes: [{ name: 'gitlab', label: 'GitLab' }, { label: 'invalid' }] },
     });
     let actual: unknown;
-    promise.then(value => actual = value);
+    void promise.then(value => (actual = value));
     flushMicrotasks();
     expect(actual).toEqual({ status: true, workspaceTypes: [{ name: 'gitlab', label: 'GitLab' }] });
   }));
@@ -50,7 +50,7 @@ describe('WorkspaceTypeService', () => {
     expect(request.request.method).toBe('GET');
     request.flush({ data: { status: true, workspaceType: { name: 'cloud space' } } });
     let actual: unknown;
-    promise.then(value => actual = value);
+    void promise.then(value => (actual = value));
     flushMicrotasks();
     expect(actual).toEqual({ name: 'cloud space' });
   }));

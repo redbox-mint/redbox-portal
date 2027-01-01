@@ -17,13 +17,13 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import {
+import type {
   ActionResult,
   StorageMutationApplicationState,
-  type RecordConcurrencyResolution,
+  RecordConcurrencyResolution,
 } from '@researchdatabox/sails-ng-common';
-import type { RecordModel } from './model';
-import type { StorageMutationNonApplicationReason } from './RecordStorageConcurrency';
+import type { RecordModel } from './model/index.js';
+import type { StorageMutationNonApplicationReason } from './RecordStorageConcurrency.js';
 
 /**
  * Response class for StorageService methods.
@@ -38,7 +38,7 @@ export class StorageServiceResponse<TData = unknown> implements ActionResult {
   message: string = '';
   data?: TData;
   /** False when retrying the same payload cannot succeed. */
-  retryable?: boolean;
+  declare retryable?: boolean;
   metadata: Record<string, unknown> | null = null;
   details?: Record<string, unknown> | string;
   totalItems: number = 0;

@@ -1,4 +1,4 @@
-import type { EditorContextSchema } from './schema-assist.model';
+import type { EditorContextSchema } from './schema-assist.model.js';
 export const safeSchemaKey = (key: string): boolean => !['__proto__', 'constructor', 'prototype'].includes(key);
 
 /** Local references only; never fetch schemas or evaluate schema text. */

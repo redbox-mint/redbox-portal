@@ -10,7 +10,7 @@ module.exports = function (config) {
       require('karma-jasmine-html-reporter'),
       require('karma-junit-reporter'),
       require('karma-coverage'),
-      require('@angular-devkit/build-angular/plugins/karma')
+      require('@angular-devkit/build-angular/plugins/karma'),
     ],
     client: {
       // Set CI mode for reduced logging verbosity
@@ -21,22 +21,18 @@ module.exports = function (config) {
         // for example, you can disable the random execution with `random: false`
         // or set a specific seed with `seed: 4321`
       },
-      clearContext: false // leave Jasmine Spec Runner output visible in browser
+      clearContext: false, // leave Jasmine Spec Runner output visible in browser
     },
     jasmineHtmlReporter: {
-      suppressAll: true // removes the duplicated traces
+      suppressAll: true, // removes the duplicated traces
     },
     coverageReporter: {
       dir: require('path').join(__dirname, './coverage/'),
       subdir: '.',
-      reporters: [
-        { type: 'html' },
-        { type: 'text-summary' },
-        { type: 'json' }
-      ]
+      reporters: [{ type: 'html' }, { type: 'text-summary' }, { type: 'json' }],
     },
     junitReporter: {
-      outputDir: require('path').join(__dirname, '../../../../.tmp/junit/frontend-core-lib')
+      outputDir: require('path').join(__dirname, '../../../../.tmp/junit/frontend-core-lib'),
     },
     reporters: ['progress', 'kjhtml', 'junit'],
     port: 9876,
@@ -50,17 +46,22 @@ module.exports = function (config) {
     customLaunchers: {
       ChromeHeadlessNoSandbox: {
         base: 'ChromeHeadless',
-        flags: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding']
-      }
+        flags: [
+          '--no-sandbox',
+          '--disable-gpu',
+          '--disable-dev-shm-usage',
+          '--disable-background-timer-throttling',
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding',
+        ],
+      },
     },
     browsers: isCI ? ['ChromeHeadlessNoSandbox'] : ['Chrome'],
     singleRun: isCI,
     restartOnFileChange: !isCI,
-    files: [
-      { pattern: 'test/locales/**/*.json', watched: true, included: false, served: true, nocache: true },
-    ],
+    files: [{ pattern: 'test/locales/**/*.json', watched: true, included: false, served: true, nocache: true }],
     proxies: {
-      '/base/locales/': '/base/test/locales/'
-    }
+      '/base/locales/': '/base/test/locales/',
+    },
   });
 };

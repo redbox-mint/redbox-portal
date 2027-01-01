@@ -1,6 +1,9 @@
 @if (isVisible) {
   <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
 
+  @if (formService.isDraftPreview) {
+    <p class="small text-muted">{{ 'form-preview-sample-results' | i18next }}</p>
+  }
   @if (!isInteractive) {
     <div class="rb-record-selector-current">
       <span>{{ selectedRecord?.title || selectedRecord?.oid || ('record-selector-no-record-selected' | i18next) }}</span>
@@ -26,7 +29,8 @@
                   class="form-control"
                   [formControl]="searchControl"
                   [attr.aria-controls]="filteredRecords.length > 0 ? listboxId : null"
-                  [attr.aria-describedby]="showStatusMessage ? statusId : null"
+                  [attr.aria-describedby]="showStatusMessage && layoutErrorDescription
+                    ? statusId + ' ' + layoutErrorDescription : showStatusMessage ? statusId : layoutErrorDescription"
                   [title]="tooltip | i18next"
                 />
               </div>

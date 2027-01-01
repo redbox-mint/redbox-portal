@@ -1,3 +1,3 @@
-export * from './SolrConfig';
-export * from './ReportConfig';
-export * from './VocabQueryConfig';
+export * from './SolrConfig.js';
+export * from './ReportConfig.js';
+export * from './VocabQueryConfig.js';

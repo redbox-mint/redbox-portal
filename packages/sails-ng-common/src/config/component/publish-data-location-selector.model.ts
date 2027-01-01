@@ -1,15 +1,15 @@
-import { FieldModelConfig, FieldModelDefinition } from "../field-model.model";
-import { FormComponentDefinition } from "../form-component.model";
-import { FormConfigVisitorOutline } from "../visitor/base.outline";
+import { FieldModelConfig, FieldModelDefinition } from '../field-model.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
   FieldComponentConfigKind,
   FieldComponentDefinitionKind,
   FieldModelConfigKind,
   FieldModelDefinitionKind,
   FormComponentDefinitionKind,
-} from "../shared.outline";
-import { FieldComponentConfig, FieldComponentDefinition } from "../field-component.model";
-import { AvailableFieldLayoutDefinitionOutlines } from "../dictionary.outline";
+} from '../shared.outline.js';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
 import {
   PublishDataLocationModelValueType,
   PublishDataLocationSelectorComponentName,
@@ -19,49 +19,51 @@ import {
   PublishDataLocationSelectorFieldModelDefinitionOutline,
   PublishDataLocationSelectorFormComponentDefinitionOutline,
   PublishDataLocationSelectorModelName,
-} from "./publish-data-location-selector.outline";
-import { DataLocationOption } from "./data-location.outline";
+} from './publish-data-location-selector.outline.js';
+import { DataLocationOption } from './data-location.outline.js';
 
 export class PublishDataLocationSelectorFieldComponentConfig
   extends FieldComponentConfig
-  implements PublishDataLocationSelectorFieldComponentConfigOutline {
+  implements PublishDataLocationSelectorFieldComponentConfigOutline
+{
   columns: string[] | Record<string, unknown>[] = [];
-  editNotesButtonText = "Edit";
-  editNotesTitle = "Edit Notes";
-  cancelEditNotesButtonText = "Cancel";
-  applyEditNotesButtonText = "Apply";
-  editNotesCssClasses = "form-control";
-  typeHeader = "Type";
-  locationHeader = "Location";
-  notesHeader = "Notes";
-  iscHeader = "Information Security Classification";
+  editNotesButtonText = 'Edit';
+  editNotesTitle = 'Edit Notes';
+  cancelEditNotesButtonText = 'Cancel';
+  applyEditNotesButtonText = 'Apply';
+  editNotesCssClasses = 'form-control';
+  typeHeader = 'Type';
+  locationHeader = 'Location';
+  notesHeader = 'Notes';
+  iscHeader = 'Information Security Classification';
   iscEnabled = false;
   notesEnabled = true;
-  metadataOnlyTitle = "No data locations selected";
-  metadataOnlyBody = "Publicise only metadata (or description)";
-  noLocationsAvailableTitle = "No data locations available";
-  noLocationsAvailableBody = "";
-  selectionSummaryTemplate = "{{selected}} of {{total}} locations selected for publication";
+  metadataOnlyTitle = 'No data locations selected';
+  metadataOnlyBody = 'Publicise only metadata (or description)';
+  noLocationsAvailableTitle = 'No data locations available';
+  noLocationsAvailableBody = '';
+  selectionSummaryTemplate = '{{selected}} of {{total}} locations selected for publication';
   headerActions = [];
-  publicCheck = "public";
-  selectionCriteria: Record<string, string>[] = [{ isc: "public", type: "attachment" }];
+  publicCheck = 'public';
+  selectionCriteria: Record<string, string>[] = [{ isc: 'public', type: 'attachment' }];
   dataTypes: DataLocationOption[] = [
-    { label: "URL", value: "url" },
-    { label: "Physical location", value: "physical" },
-    { label: "File path", value: "file" },
-    { label: "Attachment", value: "attachment" },
+    { label: 'URL', value: 'url' },
+    { label: 'Physical location', value: 'physical' },
+    { label: 'File path', value: 'file' },
+    { label: 'Attachment', value: 'attachment' },
   ];
   dataTypeLookup: Record<string, string> = {
-    url: "URL",
-    physical: "Physical location",
-    file: "File path",
-    attachment: "Attachment",
+    url: 'URL',
+    physical: 'Physical location',
+    file: 'File path',
+    attachment: 'Attachment',
   };
 }
 
 export class PublishDataLocationSelectorFieldComponentDefinition
   extends FieldComponentDefinition
-  implements PublishDataLocationSelectorFieldComponentDefinitionOutline {
+  implements PublishDataLocationSelectorFieldComponentDefinitionOutline
+{
   class = PublishDataLocationSelectorComponentName;
   config?: PublishDataLocationSelectorFieldComponentConfigOutline;
 
@@ -72,7 +74,8 @@ export class PublishDataLocationSelectorFieldComponentDefinition
 
 export class PublishDataLocationSelectorFieldModelConfig
   extends FieldModelConfig<PublishDataLocationModelValueType>
-  implements PublishDataLocationSelectorFieldModelConfigOutline {
+  implements PublishDataLocationSelectorFieldModelConfigOutline
+{
   defaultValue: PublishDataLocationModelValueType;
 
   constructor() {
@@ -83,7 +86,8 @@ export class PublishDataLocationSelectorFieldModelConfig
 
 export class PublishDataLocationSelectorFieldModelDefinition
   extends FieldModelDefinition<PublishDataLocationModelValueType>
-  implements PublishDataLocationSelectorFieldModelDefinitionOutline {
+  implements PublishDataLocationSelectorFieldModelDefinitionOutline
+{
   class = PublishDataLocationSelectorModelName;
   config?: PublishDataLocationSelectorFieldModelConfigOutline;
 
@@ -94,7 +98,8 @@ export class PublishDataLocationSelectorFieldModelDefinition
 
 export class PublishDataLocationSelectorFormComponentDefinition
   extends FormComponentDefinition
-  implements PublishDataLocationSelectorFormComponentDefinitionOutline {
+  implements PublishDataLocationSelectorFormComponentDefinitionOutline
+{
   public component!: PublishDataLocationSelectorFieldComponentDefinitionOutline;
   public model?: PublishDataLocationSelectorFieldModelDefinitionOutline;
   public layout?: AvailableFieldLayoutDefinitionOutlines;

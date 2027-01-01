@@ -24,7 +24,11 @@ export class ResourceLedger {
   }
 
   snapshot(): Array<{ kind: string; id: string; cleanup: string }> {
-    return this.resources.map(resource => ({ kind: resource.kind, id: resource.id, cleanup: this.outcomes.get(resource) ?? 'pending' }));
+    return this.resources.map(resource => ({
+      kind: resource.kind,
+      id: resource.id,
+      cleanup: this.outcomes.get(resource) ?? 'pending',
+    }));
   }
 
   async cleanup(): Promise<void> {

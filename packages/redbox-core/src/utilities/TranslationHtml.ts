@@ -1,4 +1,5 @@
 import domPurify = require('dompurify');
+import { requireFromCore } from './modulePaths.mjs';
 import {
   filterTranslationHtmlClasses,
   getTranslationHtmlClasses,
@@ -13,7 +14,7 @@ let sanitizer: { window: import('jsdom').DOMWindow; purifier: ReturnType<typeof 
 /** Create and cache the DOM and purifier on the first translation HTML sanitisation call. */
 function getSanitizer(): NonNullable<typeof sanitizer> {
   if (!sanitizer) {
-    const { JSDOM } = require('jsdom') as typeof import('jsdom');
+    const { JSDOM } = requireFromCore('jsdom') as typeof import('jsdom');
     const window = new JSDOM('').window;
     sanitizer = { window, purifier: domPurify(window) };
   }

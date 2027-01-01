@@ -66,14 +66,29 @@ const server = http.createServer(async (req, res) => {
   };
   const response = configuredResponse(req, url.pathname);
   const tile = req.method === 'GET' && /^\/tiles\/\d+\/\d+\/\d+\.png$/.test(url.pathname);
-  const fontCss = req.method === 'GET' && url.pathname === '/fonts/css' && ['Titillium Web:400,200,300,700,600', 'Roboto Condensed:400,700,300', 'Raleway:400,100', 'Open Sans:400italic,600'].includes(url.searchParams.get('family'));
+  const fontCss =
+    req.method === 'GET' &&
+    url.pathname === '/fonts/css' &&
+    [
+      'Titillium Web:400,200,300,700,600',
+      'Roboto Condensed:400,700,300',
+      'Raleway:400,100',
+      'Open Sans:400italic,600',
+    ].includes(url.searchParams.get('family'));
   entry.matched = Boolean(response) || tile || fontCss;
   entry.status = response ? Number(response.status || 200) : tile || fontCss ? 200 : 404;
   entry.completed = false;
   state.requests.push(entry);
   const finished = new Promise(resolve => {
-    res.once('finish', () => { entry.completed = true; state.pending.delete(entry.id); resolve(); });
-    res.once('close', () => { state.pending.delete(entry.id); resolve(); });
+    res.once('finish', () => {
+      entry.completed = true;
+      state.pending.delete(entry.id);
+      resolve();
+    });
+    res.once('close', () => {
+      state.pending.delete(entry.id);
+      resolve();
+    });
   });
   if (fontCss) {
     // Typography is outside this behavioural baseline. Use the browser's
@@ -83,7 +98,11 @@ const server = http.createServer(async (req, res) => {
     return res.end(css);
   }
   if (!response && tile) {
-    res.writeHead(200, { 'content-type': 'image/png', 'content-length': transparentTile.length, 'access-control-allow-origin': '*' });
+    res.writeHead(200, {
+      'content-type': 'image/png',
+      'content-length': transparentTile.length,
+      'access-control-allow-origin': '*',
+    });
     return res.end(transparentTile);
   }
   if (!response) return json(res, 404, { error: 'unexpected playwright stub request', path: url.pathname });

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { printSchema } from 'graphql';
-import { buildCatalogue } from '../../../src/record-graphql/catalogue';
-import { formatRecordFormFingerprint } from '../../../src/RecordFormFingerprint';
-import { gridEnvironment, gridHarness } from '../../fixtures/record-grid.fixtures';
-import { scuGridContracts } from '../../fixtures/scu-grid.fixtures';
+import { buildCatalogue } from '../../../src/record-graphql/catalogue.js';
+import { formatRecordFormFingerprint } from '../../../src/RecordFormFingerprint.js';
+import { gridEnvironment, gridHarness } from '../../fixtures/record-grid.fixtures.js';
+import { scuGridContracts } from '../../fixtures/scu-grid.fixtures.js';
 
 describe('SCU deployed multi-stage read catalogue regression', () => {
   it('retains all 16 variants and exact single-stage catalogue cardinalities', () => {

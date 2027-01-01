@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { Generator, GeneratorOptions } from '../utils/generator';
+import { Generator, GeneratorOptions } from '../utils/generator.js';
 
 export interface MigrationGeneratorOptions extends GeneratorOptions {
   description: string;
@@ -45,38 +45,31 @@ export class MigrationGenerator extends Generator {
     }
 
     this.migrationName = `${formatTimestamp(this.now)}-${slug}`;
-    this.migrationPath = path.join(this.root, 'api', 'migrations', `${this.migrationName}.js`);
+    this.migrationPath = path.join(this.root, 'src', 'migrations', `${this.migrationName}.ts`);
 
     this.writeFile(this.migrationPath, this.generateMigrationContent(slug));
   }
 
   private generateMigrationContent(slug: string): string {
-    return `'use strict';
+    return `import type { ExtensionWork } from '@researchdatabox/redbox-core/extensions';
 
 /**
  * Data migration: ${slug}
  *
- * Runs once during application lift, before coreBootstrap().
- * Migrations MUST be idempotent: if the process crashes after up() completes
- * but before the run is logged, the migration runs again on the next lift.
+ * Include this operation in the migrations returned by registerRedboxExtension().
+ * Migrations MUST be idempotent: if the process crashes after run() completes
+ * but before the run is logged, the migration runs again on the next initialization.
  * See the Data Migrations wiki page for the full contract.
  */
-module.exports = {
+export const migration = {
   name: '${this.migrationName}',
 
-  up: async ({ context: sails } = {}) => {
+  async run() {
     // TODO: implement the forward data transformation.
-    // Example:
-    // await sails.models.appconfig.update({ key: 'oldKey' }, { key: 'newKey' });
+    // Use core repository operations after persistence initialization.
     throw new Error('Migration ${this.migrationName} is not implemented yet');
   },
-
-  // Optional manual rollback - only ever invoked by operator-driven Umzug
-  // usage, never by a normal lift. Omit it entirely if a safe reverse is
-  // not possible.
-  // down: async ({ context: sails } = {}) => {
-  // },
-};
+} satisfies ExtensionWork;
 `;
   }
 }

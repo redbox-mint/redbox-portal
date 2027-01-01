@@ -1,12 +1,21 @@
 import { By } from '@angular/platform-browser';
 import { HttpClient } from '@angular/common/http';
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
-import { ChangeDetectorRef, LOCALE_ID, inject as inject_1, provideAppInitializer, provideZonelessChangeDetection } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  LOCALE_ID,
+  inject as inject_1,
+  provideAppInitializer,
+  provideZonelessChangeDetection,
+} from '@angular/core';
 import { fakeAsync, flushMicrotasks, tick, TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { APP_BASE_HREF } from '@angular/common';
 import {
-  RedboxPortalAdminModule, RedboxPortalCoreServicesModule, RedboxPortalRecordsModule, RedboxPortalRecordTableModule,
+  RedboxPortalAdminModule,
+  RedboxPortalCoreServicesModule,
+  RedboxPortalRecordsModule,
+  RedboxPortalRecordTableModule,
   UtilityService,
   LoggerService,
   TranslationService,
@@ -15,10 +24,11 @@ import {
   getStubTranslationService,
   getStubRecordService,
   RecordService,
-  RecordResponseTable, RecordTableComponent
+  RecordResponseTable,
+  RecordTableComponent,
 } from '@researchdatabox/portal-ng-common';
 import { BsDatepickerModule } from 'ngx-bootstrap/datepicker';
-import { FormsModule } from "@angular/forms";
+import { FormsModule } from '@angular/forms';
 import { PaginationModule } from 'ngx-bootstrap/pagination';
 import { DeletedRecordsComponent } from './deleted-records.component';
 import { A11yModule } from '@angular/cdk/a11y';
@@ -61,7 +71,8 @@ describe('DeletedRecordsComponent', () => {
       currentPage: 1,
       items: [
         {
-          oid: 'rdmp-record-1', revision: 3,
+          oid: 'rdmp-record-1',
+          revision: 3,
           title: 'rdmp record 1',
           dateCreated: '26-09-2024T14:00:00Z',
           dateModified: '26-09-2024T14:10:00Z',
@@ -76,7 +87,7 @@ describe('DeletedRecordsComponent', () => {
         },
       ],
       noItems: 2,
-      totalItems: 2
+      totalItems: 2,
     };
     mockData = {
       deletedRecords: mockDeletedRecords,
@@ -92,50 +103,53 @@ describe('DeletedRecordsComponent', () => {
           packageType: 'dataRecord',
           searchFilters: [],
           searchable: false,
-        }
-      ]
+        },
+      ],
     };
     recordService = getStubRecordService(mockData);
     const testModule = await TestBed.configureTestingModule({
-      declarations: [
-        DeletedRecordsComponent,
-      ],
+      declarations: [DeletedRecordsComponent],
       imports: [
         HttpClientTestingModule,
         FormsModule,
         BsDatepickerModule,
         PaginationModule,
         A11yModule,
-        RedboxPortalAdminModule, RedboxPortalCoreServicesModule, RedboxPortalRecordTableModule, RedboxPortalRecordsModule
+        RedboxPortalAdminModule,
+        RedboxPortalCoreServicesModule,
+        RedboxPortalRecordTableModule,
+        RedboxPortalRecordsModule,
       ],
       providers: [
         provideZonelessChangeDetection(),
         {
           provide: APP_BASE_HREF,
-          useValue: 'base'
+          useValue: 'base',
         },
         LoggerService,
         UtilityService,
         {
           provide: TranslationService,
-          useValue: translationService
+          useValue: translationService,
         },
         {
           provide: ConfigService,
-          useValue: configService
+          useValue: configService,
         },
         {
           provide: RecordService,
-          useValue: recordService
-        }
-      ]
+          useValue: recordService,
+        },
+      ],
     });
     await testModule.compileComponents();
   });
 
   it('hides filters when empty and retains them for a filtered empty result', async () => {
     const fixture = TestBed.createComponent(DeletedRecordsComponent);
-    fixture.detectChanges(); await fixture.componentInstance.waitForInit(); await settleView(fixture);
+    fixture.detectChanges();
+    await fixture.componentInstance.waitForInit();
+    await settleView(fixture);
     const component = fixture.componentInstance;
     component.deletedRecordsResult = { ...component.deletedRecordsResult, records: [], total: 0 };
     fixture.detectChanges();
@@ -149,16 +163,22 @@ describe('DeletedRecordsComponent', () => {
   it('selects only the current page, confirms the count, reports partial failures and clears selection after refresh', async () => {
     const fixture = TestBed.createComponent(DeletedRecordsComponent);
     const component = fixture.componentInstance;
-    fixture.detectChanges(); await fixture.componentInstance.waitForInit(); await settleView(fixture);
-    const bulk = recordService.bulkDeletedRecords = jasmine.createSpy().and.resolveTo({ results: [
-      { oid: 'rdmp-record-1', status: 'succeeded', reason: 'completed' },
-      { oid: 'dataRecord-record-2', status: 'failed', reason: 'record-changed' },
-    ] });
+    fixture.detectChanges();
+    await fixture.componentInstance.waitForInit();
+    await settleView(fixture);
+    const bulk = (recordService.bulkDeletedRecords = jasmine.createSpy().and.resolveTo({
+      results: [
+        { oid: 'rdmp-record-1', status: 'succeeded', reason: 'completed' },
+        { oid: 'dataRecord-record-2', status: 'failed', reason: 'record-changed' },
+      ],
+    }));
     const select = fixture.nativeElement.querySelector('thead input[type=checkbox]') as HTMLInputElement;
-    select.click(); fixture.detectChanges();
+    select.click();
+    fixture.detectChanges();
     expect(component.selectedRecords.size).toBe(2);
     expect(fixture.nativeElement.querySelector('.rb-admin-bulk-bar')).toBeTruthy();
-    component.showBulkDestroy(); fixture.detectChanges();
+    component.showBulkDestroy();
+    fixture.detectChanges();
     expect(component.bulkDestroy).toBeTrue();
     expect(bulk).not.toHaveBeenCalled();
     component.hideDestroyRecordModal();
@@ -166,7 +186,10 @@ describe('DeletedRecordsComponent', () => {
     component.showBulkDestroy();
     await component.confirmDestroyRecordModal(null);
     fixture.detectChanges();
-    expect(bulk).toHaveBeenCalledOnceWith('destroy', jasmine.arrayContaining([jasmine.objectContaining({ oid: 'rdmp-record-1', revision: 3 })]));
+    expect(bulk).toHaveBeenCalledOnceWith(
+      'destroy',
+      jasmine.arrayContaining([jasmine.objectContaining({ oid: 'rdmp-record-1', revision: 3 })])
+    );
     expect(component.isDestroyRecordModalShown).toBeFalse();
     expect(component.selectedRecords.size).toBe(0);
     expect(component.bulkResults[1].reason).toBe('record-changed');
@@ -176,9 +199,13 @@ describe('DeletedRecordsComponent', () => {
   it('bulk restores selected rows and prevents repeated submissions while pending', async () => {
     const fixture = TestBed.createComponent(DeletedRecordsComponent);
     const component = fixture.componentInstance;
-    fixture.detectChanges(); await fixture.componentInstance.waitForInit(); await settleView(fixture);
+    fixture.detectChanges();
+    await fixture.componentInstance.waitForInit();
+    await settleView(fixture);
     let complete: any;
-    const bulk = recordService.bulkDeletedRecords = jasmine.createSpy().and.returnValue(new Promise(resolve => complete = resolve));
+    const bulk = (recordService.bulkDeletedRecords = jasmine
+      .createSpy()
+      .and.returnValue(new Promise(resolve => (complete = resolve))));
     component.togglePage(true);
     const pending = component.runBulk('restore');
     await component.runBulk('restore');
@@ -191,10 +218,13 @@ describe('DeletedRecordsComponent', () => {
   it('passes deletion period and actor to server filtering and clears page selection', async () => {
     const fixture = TestBed.createComponent(DeletedRecordsComponent);
     const component = fixture.componentInstance;
-    fixture.detectChanges(); await fixture.componentInstance.waitForInit(); await settleView(fixture);
+    fixture.detectChanges();
+    await fixture.componentInstance.waitForInit();
+    await settleView(fixture);
     component.togglePage(true);
     const read = spyOn(recordService, 'getDeletedRecords').and.callThrough();
-    component.filterParams.deletedWithin = '7'; component.filterParams.deletedBy = 'alice';
+    component.filterParams.deletedWithin = '7';
+    component.filterParams.deletedBy = 'alice';
     await component.filter();
     expect(read.calls.mostRecent().args.slice(-2)).toEqual(['7', 'alice']);
     expect(component.selectedRecords.size).toBe(0);
@@ -207,19 +237,32 @@ describe('DeletedRecordsComponent', () => {
       const component = fixture.componentInstance;
       fixture.detectChanges();
       await component.waitForInit();
-      component.tableHeaders = [{ property: 'title', sortProperty: 'deletedRecordMetadata.metadata.title', label: 'Title' }] as any;
+      component.tableHeaders = [
+        { property: 'title', sortProperty: 'deletedRecordMetadata.metadata.title', label: 'Title' },
+      ] as any;
       component.deletedRecordsResult = { records: [{ title: 'Original' }], total: 30, pageNum: 1, recordsPerPage: 10 };
-      const realService = new RecordService(TestBed.inject(HttpClient), 'base', TestBed.inject(UtilityService), configService, TestBed.inject(LoggerService));
+      const realService = new RecordService(
+        TestBed.inject(HttpClient),
+        'base',
+        TestBed.inject(UtilityService),
+        configService,
+        TestBed.inject(LoggerService)
+      );
       await realService.waitForInit();
       realService.brandingAndPortalUrl = 'https://portal.example/base/default/rdmp';
       (component as any).recordService = realService;
       const http = TestBed.inject(HttpTestingController);
-      const settle = async () => { for (let i = 0; i < 15; i++) { await Promise.resolve(); } };
+      const settle = async () => {
+        for (let i = 0; i < 15; i++) {
+          await Promise.resolve();
+        }
+      };
       fixture.autoDetectChanges();
       await settleView(fixture);
       fixture.detectChanges();
-      const pageTwo = Array.from(fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>)
-        .find(link => link.textContent?.trim() === '2')!;
+      const pageTwo = Array.from(
+        fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>
+      ).find(link => link.textContent?.trim() === '2')!;
       pageTwo.click();
       fixture.detectChanges();
       const page = http.expectOne(req => req.url.includes('listDeleted'));
@@ -271,14 +314,26 @@ describe('DeletedRecordsComponent', () => {
     const component = fixture.componentInstance;
     fixture.detectChanges();
     await component.waitForInit();
-    component.tableHeaders = [{ property: 'title', sortProperty: 'deletedRecordMetadata.metadata.title', label: 'Title' }] as any;
+    component.tableHeaders = [
+      { property: 'title', sortProperty: 'deletedRecordMetadata.metadata.title', label: 'Title' },
+    ] as any;
     component.deletedRecordsResult = { records: [{ title: 'Original' }], total: 30, pageNum: 1, recordsPerPage: 10 };
-    const realService = new RecordService(TestBed.inject(HttpClient), 'base', TestBed.inject(UtilityService), configService, TestBed.inject(LoggerService));
+    const realService = new RecordService(
+      TestBed.inject(HttpClient),
+      'base',
+      TestBed.inject(UtilityService),
+      configService,
+      TestBed.inject(LoggerService)
+    );
     await realService.waitForInit();
     realService.brandingAndPortalUrl = 'https://portal.example/base/default/rdmp';
     (component as any).recordService = realService;
     const http = TestBed.inject(HttpTestingController);
-    const settle = async () => { for (let i = 0; i < 15; i++) { await Promise.resolve(); } };
+    const settle = async () => {
+      for (let i = 0; i < 15; i++) {
+        await Promise.resolve();
+      }
+    };
     fixture.detectChanges();
     await settleView(fixture);
     fixture.detectChanges();
@@ -292,8 +347,9 @@ describe('DeletedRecordsComponent', () => {
     fixture.detectChanges();
     expect(component.sort).toBe('deletedRecordMetadata.metadata.title:1');
     expect(header.closest('th')?.getAttribute('aria-sort')).toBe('ascending');
-    const pageTwo = Array.from(fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>)
-      .find(link => link.textContent?.trim() === '2')!;
+    const pageTwo = Array.from(
+      fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>
+    ).find(link => link.textContent?.trim() === '2')!;
     pageTwo.click();
     fixture.detectChanges();
     const page = http.expectOne(req => req.url.includes('listDeletedRecords'));
@@ -336,12 +392,16 @@ describe('DeletedRecordsComponent', () => {
     // A rejected configuration retry never reaches gotoPage. An ignored header
     // click must still leave its indicator aligned with the retained rows.
     const failedPage = component.gotoPage(2);
-    http.expectOne(req => req.url.includes('listDeletedRecords'))
+    http
+      .expectOne(req => req.url.includes('listDeletedRecords'))
       .flush('failed', { status: 500, statusText: 'Server Error' });
     await failedPage;
     let rejectConfig!: (reason: unknown) => void;
     configService.refreshConfig = jasmine.createSpy('refreshConfig').and.returnValue(
-      new Promise((_resolve, reject) => { rejectConfig = reject; }));
+      new Promise((_resolve, reject) => {
+        rejectConfig = reject;
+      })
+    );
     fixture.detectChanges();
     (fixture.nativeElement.querySelector('[role="alert"] button') as HTMLButtonElement).click();
     expect(component.loadPending).toBeTrue();
@@ -396,17 +456,26 @@ describe('DeletedRecordsComponent', () => {
     const component = fixture.componentInstance;
     fixture.detectChanges();
     await component.waitForInit();
-    component.tableHeaders = [{ property: 'title', sortProperty: 'deletedRecordMetadata.metadata.title', label: 'Title' }] as any;
+    component.tableHeaders = [
+      { property: 'title', sortProperty: 'deletedRecordMetadata.metadata.title', label: 'Title' },
+    ] as any;
     component.deletedRecordsResult = { records: [{ title: 'Page one' }], total: 30, pageNum: 1, recordsPerPage: 10 };
     const previous = component.deletedRecordsResult;
     fixture.detectChanges();
     await settleView(fixture);
     fixture.detectChanges();
-    const pageLink = (page: number) => Array.from(fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>)
-      .find(link => link.textContent?.trim() === String(page))!;
-    const activePage = () => fixture.nativeElement.querySelector('rb-admin-pager [aria-current="page"]')?.textContent.trim();
+    const pageLink = (page: number) =>
+      Array.from(
+        fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>
+      ).find(link => link.textContent?.trim() === String(page))!;
+    const activePage = () =>
+      fixture.nativeElement.querySelector('rb-admin-pager [aria-current="page"]')?.textContent.trim();
     let reject!: (reason: unknown) => void;
-    const read = spyOn(recordService, 'getDeletedRecords').and.returnValue(new Promise((_resolve, rejectRequest) => { reject = rejectRequest; }));
+    const read = spyOn(recordService, 'getDeletedRecords').and.returnValue(
+      new Promise((_resolve, rejectRequest) => {
+        reject = rejectRequest;
+      })
+    );
     expect(activePage()).toBe('1');
     pageLink(2).click();
     fixture.detectChanges();
@@ -425,9 +494,15 @@ describe('DeletedRecordsComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('Page one');
     expect(component.loadError).toContain('Unable to load');
     expect(component.currentPageNumber).toBe(1);
-    const restore = recordService.restoreDeletedRecord = jasmine.createSpy('restoreDeletedRecord').and.resolveTo({ success: true });
+    const restore = (recordService.restoreDeletedRecord = jasmine
+      .createSpy('restoreDeletedRecord')
+      .and.resolveTo({ success: true }));
     let resolve!: (value: any) => void;
-    read.and.returnValue(new Promise(resolveRequest => { resolve = resolveRequest; }));
+    read.and.returnValue(
+      new Promise(resolveRequest => {
+        resolve = resolveRequest;
+      })
+    );
     (fixture.nativeElement.querySelector('[role="alert"] button') as HTMLButtonElement).click();
     await Promise.resolve();
     await Promise.resolve();
@@ -483,7 +558,9 @@ describe('DeletedRecordsComponent', () => {
   it('does not let filtering skip a page retry while configuration refresh is pending', async () => {
     let refresh!: (value: any) => void;
     configService.refreshConfig = jasmine.createSpy('refreshConfig').and.returnValue(
-      new Promise(resolve => { refresh = resolve; })
+      new Promise(resolve => {
+        refresh = resolve;
+      })
     );
     const fixture = TestBed.createComponent(DeletedRecordsComponent);
     const component = fixture.componentInstance;
@@ -525,7 +602,7 @@ describe('DeletedRecordsComponent', () => {
     await settleView(fixture);
     expect(app.deletedRecordsResult.total).toEqual(2);
 
-    recordService.getDeletedRecords = async function(
+    recordService.getDeletedRecords = async function (
       recordType: string,
       state: string,
       pageNumber: number,
@@ -535,7 +612,7 @@ describe('DeletedRecordsComponent', () => {
       filterString: string = '',
       filterMode: string = '',
       secondarySort: string = ''
-      ){
+    ) {
       mockData.deletedRecords.items = mockData.deletedRecords.items.filter((item: any) => {
         if (recordType && !item.title.startsWith(recordType)) {
           console.debug(`item filtered out:
@@ -544,8 +621,12 @@ describe('DeletedRecordsComponent', () => {
         }
         console.info('filterFields', filterFields, filterFields.split(','));
         console.info('filterString', filterString, item.title);
-        if (filterFields && filterFields.split(',').includes('deletedRecordMetadata.metadata.title') &&
-          filterString && !item.title.includes(filterString)) {
+        if (
+          filterFields &&
+          filterFields.split(',').includes('deletedRecordMetadata.metadata.title') &&
+          filterString &&
+          !item.title.includes(filterString)
+        ) {
           console.debug(`item filtered out:
           filterFields does not include 'title' '${filterFields.split(',')}' or
           item title '${item.title}' does not contain filterString '${filterString}'`);
@@ -556,7 +637,7 @@ describe('DeletedRecordsComponent', () => {
       mockData.deletedRecords.noItems = mockData.deletedRecords.items.length;
       mockData.deletedRecords.totalItems = mockData.deletedRecords.items.length;
       return mockData.deletedRecords;
-    }
+    };
 
     // apply filter
     app.filterParams['title'] = 'record 1';
@@ -574,7 +655,7 @@ describe('DeletedRecordsComponent', () => {
     await settleView(fixture);
 
     const requestedSorts: string[] = [];
-    recordService.getDeletedRecords = async function(
+    recordService.getDeletedRecords = async function (
       recordType: string,
       state: string,
       pageNumber: number,
@@ -642,7 +723,7 @@ describe('DeletedRecordsComponent', () => {
     };
 
     // trigger restore
-    await app.recordTableAction(undefined, {oid: 'rdmp-record-1', revision: 4}, 'restore');
+    await app.recordTableAction(undefined, { oid: 'rdmp-record-1', revision: 4 }, 'restore');
     expect(selectedRevision).toBe(4);
     expect(app.deletedRecordsResult.total).toEqual(1);
     await settleView(fixture);
@@ -675,7 +756,7 @@ describe('DeletedRecordsComponent', () => {
 
     // trigger destroy
     translationService.translationMap['admin-deleted-confirm-target'] = 'Permanently delete “{{title}}”?';
-    await app.recordTableAction(undefined, {oid: 'rdmp-record-1', revision: 4, title: 'Target <record>'}, 'destroy');
+    await app.recordTableAction(undefined, { oid: 'rdmp-record-1', revision: 4, title: 'Target <record>' }, 'destroy');
     fixture.detectChanges();
     const confirmation = fixture.nativeElement.querySelector('#deleted-records-confirm-modal-description');
     expect(confirmation.textContent).toContain('Permanently delete “Target <record>”?');
@@ -722,12 +803,22 @@ describe('DeletedRecordsComponent', () => {
     it(`${action}: retains escaped v1 display diagnostics after HTTP 500 and locks writes across read retries`, async () => {
       const { fixture, app } = await setupAction();
       configService.refreshConfig = jasmine.createSpy('refreshConfig').and.resolveTo({});
-      const service = new RecordService(TestBed.inject(HttpClient), 'base', TestBed.inject(UtilityService), configService, TestBed.inject(LoggerService));
+      const service = new RecordService(
+        TestBed.inject(HttpClient),
+        'base',
+        TestBed.inject(UtilityService),
+        configService,
+        TestBed.inject(LoggerService)
+      );
       await service.waitForInit();
       service.brandingAndPortalUrl = 'https://portal.example/base/default/rdmp';
       (app as any).recordService = service;
       const http = TestBed.inject(HttpTestingController);
-      const settle = async () => { for (let i = 0; i < 15; i++) { await Promise.resolve(); } };
+      const settle = async () => {
+        for (let i = 0; i < 15; i++) {
+          await Promise.resolve();
+        }
+      };
       const previous = app.deletedRecordsResult;
       if (action === 'destroy') {
         await app.recordTableAction(null, { oid: 'rdmp-record-1', revision: 3 }, action);
@@ -740,8 +831,10 @@ describe('DeletedRecordsComponent', () => {
       await settle();
       const write = http.expectOne(req => req.method === (action === 'restore' ? 'PUT' : 'DELETE'));
       expect(write.request.headers.get('X-CSRF-Token')).toBe('testCsrfValue');
-      write.flush({ message: 'Action failed', details: 'Storage rejected <img src=x onerror=alert(1)> & ownership check' },
-        { status: 500, statusText: 'Server Error' });
+      write.flush(
+        { message: 'Action failed', details: 'Storage rejected <img src=x onerror=alert(1)> & ownership check' },
+        { status: 500, statusText: 'Server Error' }
+      );
       await settle();
       fixture.detectChanges();
       const feedback = fixture.nativeElement.querySelector('.action-feedback');
@@ -764,7 +857,10 @@ describe('DeletedRecordsComponent', () => {
         await app.confirmDestroyRecordModal(null);
         await app.retryRestore();
         await app.filter();
-        await app.headerSortChanged({ variable: 'title', sort: 'desc' }, app.tableHeaders.find(header => header.property === 'title')!);
+        await app.headerSortChanged(
+          { variable: 'title', sort: 'desc' },
+          app.tableHeaders.find(header => header.property === 'title')!
+        );
         http.expectNone(req => req.method !== 'GET');
         if (succeeds) {
           read.flush({ items: [], totalItems: 30, currentPage: 2 });
@@ -800,8 +896,9 @@ describe('DeletedRecordsComponent', () => {
         expect(app.actionMessage).not.toMatch(/Private|Proxy|Internal Server Error|object Object/);
         await app.refreshActionList();
       }
-      mutation.and.rejectWith(new HttpErrorResponse({ status: 500,
-        error: { message: 'Display failure', details: 'x'.repeat(5000) } }));
+      mutation.and.rejectWith(
+        new HttpErrorResponse({ status: 500, error: { message: 'Display failure', details: 'x'.repeat(5000) } })
+      );
       await run();
       expect(app.actionMessage).toContain('Display failure');
       expect(app.actionMessage.length).toBeLessThan(1400);
@@ -819,10 +916,20 @@ describe('DeletedRecordsComponent', () => {
         fixture.changeDetectorRef.detach();
         (app as any).isReady = true;
         app.currentPageNumber = 1;
-        app.deletedRecordsResult = { records: [{ oid: 'last', revision: 3, title: 'Retained row' }],
-          total: 1, pageNum: 1, recordsPerPage: 10 };
+        app.deletedRecordsResult = {
+          records: [{ oid: 'last', revision: 3, title: 'Retained row' }],
+          total: 1,
+          pageNum: 1,
+          recordsPerPage: 10,
+        };
         const previous = app.deletedRecordsResult;
-        const service = new RecordService(TestBed.inject(HttpClient), 'base', TestBed.inject(UtilityService), configService, TestBed.inject(LoggerService));
+        const service = new RecordService(
+          TestBed.inject(HttpClient),
+          'base',
+          TestBed.inject(UtilityService),
+          configService,
+          TestBed.inject(LoggerService)
+        );
         void service.waitForInit();
         flushMicrotasks();
         service.brandingAndPortalUrl = 'https://portal.example/base/default/rdmp';
@@ -890,15 +997,29 @@ describe('DeletedRecordsComponent', () => {
       (app as any).isReady = true;
       app.recordsPerPage = 5;
       app.currentPageNumber = 5;
-      app.deletedRecordsResult = { records: [{ oid: 'last', revision: 3, title: 'Last record' }],
-        total: 21, pageNum: 5, recordsPerPage: 5 };
+      app.deletedRecordsResult = {
+        records: [{ oid: 'last', revision: 3, title: 'Last record' }],
+        total: 21,
+        pageNum: 5,
+        recordsPerPage: 5,
+      };
       const previous = app.deletedRecordsResult;
-      const service = new RecordService(TestBed.inject(HttpClient), 'base', TestBed.inject(UtilityService), configService, TestBed.inject(LoggerService));
+      const service = new RecordService(
+        TestBed.inject(HttpClient),
+        'base',
+        TestBed.inject(UtilityService),
+        configService,
+        TestBed.inject(LoggerService)
+      );
       await service.waitForInit();
       service.brandingAndPortalUrl = 'https://portal.example/base/default/rdmp';
       (app as any).recordService = service;
       const http = TestBed.inject(HttpTestingController);
-      const settle = async () => { for (let i = 0; i < 15; i++) { await Promise.resolve(); } };
+      const settle = async () => {
+        for (let i = 0; i < 15; i++) {
+          await Promise.resolve();
+        }
+      };
       let running: Promise<unknown>;
       if (action === 'destroy') {
         await app.recordTableAction(null, { oid: 'last', revision: 3 }, action);
@@ -937,17 +1058,25 @@ describe('DeletedRecordsComponent', () => {
         reload.calls.reset();
         const previous = app.deletedRecordsResult;
         let markMutationStarted!: () => void;
-        const mutationStarted = new Promise<void>(resolve => { markMutationStarted = resolve; });
+        const mutationStarted = new Promise<void>(resolve => {
+          markMutationStarted = resolve;
+        });
         mutation.and.callFake(() => {
           markMutationStarted();
           return Promise.resolve({ success: true });
         });
         let finishFallback!: (value: any) => void;
-        reload.and.returnValues(Promise.resolve({ items: [], totalItems: total }),
-          new Promise(resolve => { finishFallback = resolve; }));
+        reload.and.returnValues(
+          Promise.resolve({ items: [], totalItems: total }),
+          new Promise(resolve => {
+            finishFallback = resolve;
+          })
+        );
         const running = run();
         await mutationStarted;
-        for (let i = 0; i < 15; i++) { await Promise.resolve(); }
+        for (let i = 0; i < 15; i++) {
+          await Promise.resolve();
+        }
         expect(reload.calls.count()).toBe(2);
         expect(reload.calls.mostRecent().args[2]).toBe(total === 0 ? 1 : 2);
         expect(app.actionNeedsRefresh).toBeTrue();
@@ -971,8 +1100,10 @@ describe('DeletedRecordsComponent', () => {
       reload.calls.reset();
       const previous = app.deletedRecordsResult;
       mutation.and.resolveTo({ success: true });
-      reload.and.returnValues(Promise.resolve({ items: [], totalItems: 20 }),
-        Promise.resolve({ items: [], totalItems: 0 }));
+      reload.and.returnValues(
+        Promise.resolve({ items: [], totalItems: 20 }),
+        Promise.resolve({ items: [], totalItems: 0 })
+      );
       await run();
       expect(reload).toHaveBeenCalledTimes(2);
       expect(app.deletedRecordsResult).toBe(previous);
@@ -989,7 +1120,9 @@ describe('DeletedRecordsComponent', () => {
       const previous = app.deletedRecordsResult;
       mutation.and.resolveTo({ success: true });
       reload.and.callFake(async (...args: any[]) => {
-        if (args[2] === 3) { return { items: [], totalItems: 20 }; }
+        if (args[2] === 3) {
+          return { items: [], totalItems: 20 };
+        }
         throw new HttpErrorResponse({ status: 500 });
       });
       await run();
@@ -1022,7 +1155,9 @@ describe('DeletedRecordsComponent', () => {
         expect(app.currentDestroyRecordModalOid).toBe('rdmp-record-1');
       }
       mutation.and.resolveTo({ success: true });
-      const retry = fixture.nativeElement.querySelector(action === 'restore' ? '.retry-restore' : '.modal-footer .rb-admin-danger-confirm') as HTMLButtonElement;
+      const retry = fixture.nativeElement.querySelector(
+        action === 'restore' ? '.retry-restore' : '.modal-footer .rb-admin-danger-confirm'
+      ) as HTMLButtonElement;
       retry.click();
       await settleView(fixture);
       fixture.detectChanges();
@@ -1036,7 +1171,7 @@ describe('DeletedRecordsComponent', () => {
     for (const failure of [
       new HttpErrorResponse({ status: 0 }),
       new HttpErrorResponse({ status: 500, error: { success: false } }),
-      new HttpErrorResponse({ status: 409 })
+      new HttpErrorResponse({ status: 409 }),
     ]) {
       it(`${action}: status ${failure.status} requires a successful refresh before any repeat`, async () => {
         const { fixture, app, mutation, reload, run } = await setupAction();
@@ -1090,9 +1225,12 @@ describe('DeletedRecordsComponent', () => {
       it(`${action}: ${outcome} with failed refresh retains the real page and retries only the read`, async () => {
         const { fixture, app, mutation, reload, run } = await setupAction();
         const previous = app.deletedRecordsResult;
-        const activePage = () => fixture.nativeElement.querySelector('rb-admin-pager [aria-current="page"]')?.textContent.trim();
-        const pageLink = (page: number) => Array.from(fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>)
-          .find(link => link.textContent?.trim() === String(page))!;
+        const activePage = () =>
+          fixture.nativeElement.querySelector('rb-admin-pager [aria-current="page"]')?.textContent.trim();
+        const pageLink = (page: number) =>
+          Array.from(
+            fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>
+          ).find(link => link.textContent?.trim() === String(page))!;
         expect(activePage()).toBe('2');
         if (outcome === 'success') {
           mutation.and.resolveTo({ success: true });
@@ -1125,7 +1263,11 @@ describe('DeletedRecordsComponent', () => {
         expect(mutation).toHaveBeenCalledTimes(1);
 
         let finishRead!: (result: any) => void;
-        reload.and.returnValue(new Promise(resolve => { finishRead = resolve; }));
+        reload.and.returnValue(
+          new Promise(resolve => {
+            finishRead = resolve;
+          })
+        );
         const retry = fixture.nativeElement.querySelector('.refresh-actions') as HTMLButtonElement;
         retry.click();
         retry.click();
@@ -1135,7 +1277,10 @@ describe('DeletedRecordsComponent', () => {
         pageLink(3).click();
         await app.gotoPage(3);
         await app.filter();
-        await app.headerSortChanged({ variable: 'title', sort: 'asc' }, app.tableHeaders.find(header => header.property === 'title')!);
+        await app.headerSortChanged(
+          { variable: 'title', sort: 'asc' },
+          app.tableHeaders.find(header => header.property === 'title')!
+        );
         await app.refreshActionList();
         await app.recordTableAction(null, { oid: 'other' }, 'restore');
         expect(reload).toHaveBeenCalledTimes(2);
@@ -1166,9 +1311,14 @@ describe('DeletedRecordsComponent', () => {
         fixture.detectChanges();
       }
       let finishRead!: (result: any) => void;
-      reload.and.returnValue(new Promise(resolve => { finishRead = resolve; }));
-      const pageThree = Array.from(fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>)
-        .find(link => link.textContent?.trim() === '3')!;
+      reload.and.returnValue(
+        new Promise(resolve => {
+          finishRead = resolve;
+        })
+      );
+      const pageThree = Array.from(
+        fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>
+      ).find(link => link.textContent?.trim() === '3')!;
       pageThree.click();
       // Exercise method guards before Angular updates disabled/hidden controls.
       await app.recordTableAction(null, { oid: 'rdmp-record-1', revision: 3 }, action);
@@ -1192,11 +1342,17 @@ describe('DeletedRecordsComponent', () => {
     it(`${action}: blocks double clicks and competing actions until mutation and refresh settle`, async () => {
       const { fixture, app, mutation, reload } = await setupAction();
       let complete!: (result: any) => void;
-      mutation.and.returnValue(new Promise(resolve => { complete = resolve; }));
+      mutation.and.returnValue(
+        new Promise(resolve => {
+          complete = resolve;
+        })
+      );
       if (action === 'destroy') {
         await app.recordTableAction(null, { oid: 'rdmp-record-1', revision: 3 }, action);
         fixture.detectChanges();
-        const confirm = fixture.nativeElement.querySelector('.modal-footer .rb-admin-danger-confirm') as HTMLButtonElement;
+        const confirm = fixture.nativeElement.querySelector(
+          '.modal-footer .rb-admin-danger-confirm'
+        ) as HTMLButtonElement;
         confirm.click();
         confirm.click();
         fixture.detectChanges();
@@ -1213,17 +1369,25 @@ describe('DeletedRecordsComponent', () => {
       await app.recordTableAction(null, { oid: 'another-record' }, 'destroy');
       await app.confirmDestroyRecordModal(null);
       expect(mutation).toHaveBeenCalledTimes(1);
-      const pageThree = Array.from(fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>)
-        .find(link => link.textContent?.trim() === '3')!;
+      const pageThree = Array.from(
+        fixture.nativeElement.querySelectorAll('rb-admin-pager button.page-link') as NodeListOf<HTMLButtonElement>
+      ).find(link => link.textContent?.trim() === '3')!;
       fixture.detectChanges();
       pageThree.click();
       await app.gotoPage(3);
       await app.filter();
-      await app.headerSortChanged({ variable: 'title', sort: 'desc' }, app.tableHeaders.find(header => header.property === 'title')!);
+      await app.headerSortChanged(
+        { variable: 'title', sort: 'desc' },
+        app.tableHeaders.find(header => header.property === 'title')!
+      );
       expect(app.sort).toBeUndefined();
       expect(reload).not.toHaveBeenCalled();
       let refresh!: (result: any) => void;
-      reload.and.returnValue(new Promise(resolve => { refresh = resolve; }));
+      reload.and.returnValue(
+        new Promise(resolve => {
+          refresh = resolve;
+        })
+      );
       complete({ success: true });
       await Promise.resolve();
       await Promise.resolve();
@@ -1252,7 +1416,9 @@ describe('DeletedRecordsComponent', () => {
     const fixture = TestBed.createComponent(DeletedRecordsComponent);
     const component = fixture.componentInstance;
     const records = TestBed.inject(RecordService);
-    const restore = records.restoreDeletedRecord = jasmine.createSpy('restoreDeletedRecord').and.resolveTo({ success: false, outcome: 'unknown', message: 'Backend unavailable' } as any);
+    const restore = (records.restoreDeletedRecord = jasmine
+      .createSpy('restoreDeletedRecord')
+      .and.resolveTo({ success: false, outcome: 'unknown', message: 'Backend unavailable' } as any));
     await component.recordTableAction({}, { oid: 'deleted', revision: 12 }, 'restore');
     expect(restore).toHaveBeenCalledWith('deleted', 12);
     expect(component.actionNeedsRefresh).toBeTrue();
@@ -1260,5 +1426,4 @@ describe('DeletedRecordsComponent', () => {
     expect(component.actionMessage).toContain('Backend unavailable');
     await destroyView(fixture);
   });
-
 });

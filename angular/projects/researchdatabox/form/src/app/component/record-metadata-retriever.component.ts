@@ -15,6 +15,7 @@ import {
   ExpressionsConditionKind,
   FormExpressionsConfigFrame,
   RecordMetadataRetrieverComponentName,
+  RecordMetadataFetchExpressionOperation,
 } from '@researchdatabox/sails-ng-common';
 import { FormComponent } from '../form.component';
 import { FormComponentEventBus } from '../form-state/events/form-component-event-bus.service';
@@ -166,11 +167,19 @@ export class RecordMetadataRetrieverComponent extends FormFieldBaseComponent<nev
   private expressionConsumer?: RecordMetadataRetrieverExpressionConsumer;
   private formReadyExpressionSubscription?: Subscription;
   private readonly metadataLoadWarningValue = signal(false);
-  public get metadataLoadWarning(): boolean { return this.metadataLoadWarningValue(); }
-  public set metadataLoadWarning(value: boolean) { this.metadataLoadWarningValue.set(value); }
+  public get metadataLoadWarning(): boolean {
+    return this.metadataLoadWarningValue();
+  }
+  public set metadataLoadWarning(value: boolean) {
+    this.metadataLoadWarningValue.set(value);
+  }
   private readonly metadataLoadingValue = signal(false);
-  public get metadataLoading(): boolean { return this.metadataLoadingValue(); }
-  public set metadataLoading(value: boolean) { this.metadataLoadingValue.set(value); }
+  public get metadataLoading(): boolean {
+    return this.metadataLoadingValue();
+  }
+  public set metadataLoading(value: boolean) {
+    this.metadataLoadingValue.set(value);
+  }
   private destroyed = false;
   private readonly requests = new RelatedRecordRequests();
   private readonly metadataRequests = new Map<FormExpressionsConfigFrame | undefined, MetadataRequest>();
@@ -188,11 +197,18 @@ export class RecordMetadataRetrieverComponent extends FormFieldBaseComponent<nev
     };
   }
 
-  private beginRequest(expression?: FormExpressionsConfigFrame, sequence = this.requests.nextSequence()): MetadataRequest {
+  private beginRequest(
+    expression?: FormExpressionsConfigFrame,
+    sequence = this.requests.nextSequence()
+  ): MetadataRequest {
     const previous = this.metadataRequests.get(expression);
     const request: MetadataRequest = {
-      sequence, expression, oid: previous?.oid ?? '', lastFetchedOid: previous?.lastFetchedOid,
-      failed: previous?.failed ?? false, loading: true,
+      sequence,
+      expression,
+      oid: previous?.oid ?? '',
+      lastFetchedOid: previous?.lastFetchedOid,
+      failed: previous?.failed ?? false,
+      loading: true,
       isCurrent: this.requests.guard(() => this.metadataRequests.get(expression) === request),
     };
     this.metadataRequests.set(expression, request);
@@ -303,7 +319,7 @@ export class RecordMetadataRetrieverComponent extends FormFieldBaseComponent<nev
   }
 
   private shouldHandleExpression(event: FormComponentEvent, expression: FormExpressionsConfigFrame): boolean {
-    if (expression.config.operation !== 'fetchMetadata') {
+    if (expression.config.operation !== RecordMetadataFetchExpressionOperation) {
       this.loggerService.warn(
         `${this.logName}: Unsupported operation '${expression.config.operation ?? ''}'.`,
         expression

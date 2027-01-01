@@ -1,4 +1,7 @@
-import { firstValueFrom } from 'rxjs';
+const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
+import { fixtureRemove, fixtureRow, fixtureCreate } from '../../helpers/persistenceFixtures';
+import supertest from 'supertest';
+import { csrf } from '../../helpers/csrf';
 
 describe('ReportsService report configuration integration', function () {
   const mutableReportName = 'report-config-integration';
@@ -10,7 +13,7 @@ describe('ReportsService report configuration integration', function () {
     if (!brand) {
       return;
     }
-    await RBReport.destroy({
+    await fixtureRemove('RBReport', {
       branding: brand.id,
       name: [mutableReportName, solrReportName],
     });
@@ -48,7 +51,7 @@ describe('ReportsService report configuration integration', function () {
   });
 
   before(async function () {
-    brand = BrandingService.getBrand('default');
+    brand = fixture.services.BrandingService.getBrand('default');
     await cleanupReports();
   });
 
@@ -57,7 +60,7 @@ describe('ReportsService report configuration integration', function () {
   });
 
   it('creates, reads, lists, updates, and deletes mutable database report configs in RBReport', async function () {
-    const created = await ReportsService.createConfig(brand, createConfig());
+    const created = await fixture.services.ReportsService.createConfig(brand, createConfig());
 
     expect(created).to.include({
       name: mutableReportName,
@@ -69,7 +72,7 @@ describe('ReportsService report configuration integration', function () {
       canPreview: true,
     });
 
-    const persisted = await RBReport.findOne({ key: `${brand.id}_${mutableReportName}` });
+    const persisted = await fixtureRow('RBReport', { key: `${brand.id}_${mutableReportName}` });
     expect(persisted).to.exist;
     expect(persisted).to.include({
       name: mutableReportName,
@@ -80,51 +83,68 @@ describe('ReportsService report configuration integration', function () {
     expect(persisted.databaseQuery).to.deep.equal({ queryName: 'listRDMPRecords' });
     expect(persisted.columns).to.deep.equal([
       { label: 'Title', property: 'title', hide: false, exportTemplate: '', template: '', multivalue: false },
-      { label: 'Date Modified', property: 'dateModified', hide: false, exportTemplate: '', template: '', multivalue: false },
+      {
+        label: 'Date Modified',
+        property: 'dateModified',
+        hide: false,
+        exportTemplate: '',
+        template: '',
+        multivalue: false,
+      },
     ]);
 
-    const fetched = await ReportsService.getConfig(brand, mutableReportName);
+    const fetched = await fixture.services.ReportsService.getConfig(brand, mutableReportName);
     expect(fetched).to.include({ name: mutableReportName, title: 'Integration report config' });
 
-    const listed = await ReportsService.listConfigs(brand);
+    const listed = await fixture.services.ReportsService.listConfigs(brand);
     expect(listed.map((report: any) => report.name)).to.include(mutableReportName);
 
-    const updated = await ReportsService.updateConfig(brand, mutableReportName, createConfig({
-      title: 'Updated integration report config',
-      columns: [{ label: 'Record OID', property: 'oid' }],
-    }));
+    const updated = await fixture.services.ReportsService.updateConfig(
+      brand,
+      mutableReportName,
+      createConfig({
+        title: 'Updated integration report config',
+        columns: [{ label: 'Record OID', property: 'oid' }],
+      })
+    );
     expect(updated).to.include({ name: mutableReportName, title: 'Updated integration report config' });
     expect(updated.columns).to.deep.equal([
       { label: 'Record OID', property: 'oid', hide: false, exportTemplate: '', template: '', multivalue: false },
     ]);
 
-    const persistedUpdate = await RBReport.findOne({ key: `${brand.id}_${mutableReportName}` });
+    const persistedUpdate = await fixtureRow('RBReport', { key: `${brand.id}_${mutableReportName}` });
     expect(persistedUpdate.title).to.equal('Updated integration report config');
     expect(persistedUpdate.columns).to.deep.equal([
       { label: 'Record OID', property: 'oid', hide: false, exportTemplate: '', template: '', multivalue: false },
     ]);
 
-    const deleted = await ReportsService.deleteConfig(brand, mutableReportName);
+    const deleted = await fixture.services.ReportsService.deleteConfig(brand, mutableReportName);
     expect(deleted).to.deep.equal({ deleted: true });
-    expect(await RBReport.findOne({ key: `${brand.id}_${mutableReportName}` })).to.not.exist;
+    expect(await fixtureRow('RBReport', { key: `${brand.id}_${mutableReportName}` })).to.not.exist;
   });
 
   it('previews a draft database report through the named-query execution path', async function () {
-    const req = {
-      param(name: string) {
-        const values: Record<string, string> = {
-          modified_fromDate: '2000-01-01T00:00:00.000Z',
-          modified_toDate: '2999-12-31T23:59:59.999Z',
-          title: '',
-        };
-        return values[name];
-      },
-    };
+    const agent = supertest.agent(fixture.server);
+    const loginCsrf = await csrf(agent);
+    await agent
+      .post('/user/login_local')
+      .set('X-CSRF-Token', loginCsrf)
+      .set('X-Source', 'jsclient')
+      .send({ username: 'admin', password: 'rbadmin', branding: 'default', portal: 'rdmp' })
+      .expect(200);
 
-    const result = await ReportsService.previewConfig(brand, createConfig(), req, {
-      portal: 'rdmp',
-      caller: { brand, user: await firstValueFrom(UsersService.getUserWithUsername('admin')) },
-    });
+    const previewCsrf = await csrf(agent);
+    const { body: result } = await agent
+      .post('/default/rdmp/admin/report-config/preview')
+      .set('X-Source', 'jsclient')
+      .set('X-CSRF-Token', previewCsrf)
+      .query({
+        modified_fromDate: '2000-01-01T00:00:00.000Z',
+        modified_toDate: '2999-12-31T23:59:59.999Z',
+        title: '',
+      })
+      .send(createConfig())
+      .expect(200);
 
     expect(result).to.include({ success: true });
     expect(result.total).to.be.a('number');
@@ -133,26 +153,30 @@ describe('ReportsService report configuration integration', function () {
 
   it('rejects invalid configs before writing to RBReport', async function () {
     try {
-      await ReportsService.createConfig(brand, createConfig({ name: 'not url safe' }));
+      await fixture.services.ReportsService.createConfig(brand, createConfig({ name: 'not url safe' }));
       expect.fail('Expected invalid name to throw');
     } catch (error: any) {
       expect(error.status).to.equal(400);
     }
 
     try {
-      await ReportsService.createConfig(brand, createConfig({ databaseQuery: { queryName: 'does-not-exist' } }));
+      await fixture.services.ReportsService.createConfig(
+        brand,
+        createConfig({ databaseQuery: { queryName: 'does-not-exist' } })
+      );
       expect.fail('Expected missing named query to throw');
     } catch (error: any) {
       expect(error.status).to.equal(400);
       expect(error.message).to.include("Named query 'does-not-exist' not found");
     }
 
-    expect(await RBReport.findOne({ key: `${brand.id}_${mutableReportName}` })).to.not.exist;
+    expect(await fixtureRow('RBReport', { key: `${brand.id}_${mutableReportName}` })).to.not.exist;
   });
 
   it('keeps solr report configs read-only for mutation APIs', async function () {
-    await RBReport.create({
+    await fixtureCreate('RBReport', {
       name: solrReportName,
+      key: `${brand.id}_${solrReportName}`,
       branding: brand.id,
       title: 'Read-only solr integration report',
       reportSource: 'solr',
@@ -162,7 +186,7 @@ describe('ReportsService report configuration integration', function () {
       columns: [{ label: 'Title', property: 'title' }],
     });
 
-    const report = await ReportsService.getConfig(brand, solrReportName);
+    const report = await fixture.services.ReportsService.getConfig(brand, solrReportName);
     expect(report).to.include({
       name: solrReportName,
       readOnly: true,
@@ -172,19 +196,19 @@ describe('ReportsService report configuration integration', function () {
     });
 
     try {
-      await ReportsService.updateConfig(brand, solrReportName, createConfig({ name: solrReportName }));
+      await fixture.services.ReportsService.updateConfig(brand, solrReportName, createConfig({ name: solrReportName }));
       expect.fail('Expected solr update to throw');
     } catch (error: any) {
       expect(error.status).to.equal(403);
     }
 
     try {
-      await ReportsService.deleteConfig(brand, solrReportName);
+      await fixture.services.ReportsService.deleteConfig(brand, solrReportName);
       expect.fail('Expected solr delete to throw');
     } catch (error: any) {
       expect(error.status).to.equal(403);
     }
 
-    expect(await RBReport.findOne({ key: `${brand.id}_${solrReportName}` })).to.exist;
+    expect(await fixtureRow('RBReport', { key: `${brand.id}_${solrReportName}` })).to.exist;
   });
 });

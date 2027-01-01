@@ -1,5 +1,12 @@
-import { apiRoute } from '../route-factory';
-import { apiErrorResponseSchema, formSchema, listApiResponseSchema, objectField, responseField, stringField } from '../schemas/common';
+import { apiRoute } from '../route-factory.js';
+import {
+  apiErrorResponseSchema,
+  formSchema,
+  listApiResponseSchema,
+  objectField,
+  responseField,
+  stringField,
+} from '../schemas/common.js';
 
 const badRequestResponse = responseField(apiErrorResponseSchema, 'Bad request');
 const internalServerErrorResponse = responseField(apiErrorResponseSchema, 'Internal server error');
@@ -11,13 +18,16 @@ export const getFormRoute = apiRoute(
   'webservice/FormManagementController',
   'getForm',
   {
-    query: objectField({
-      name: stringField(),
-      editable: stringField(),
-      oid: stringField('Optional record OID used to resolve current workflow and brand context'),
-      recordType: stringField('Optional record type used for new-record operation discovery'),
-      targetStep: stringField('Optional actor-authorized workflow target used to narrow operation discovery'),
-    }, ['name']),
+    query: objectField(
+      {
+        name: stringField(),
+        editable: stringField(),
+        oid: stringField('Optional record OID used to resolve current workflow and brand context'),
+        recordType: stringField('Optional record type used for new-record operation discovery'),
+        targetStep: stringField('Optional actor-authorized workflow target used to narrow operation discovery'),
+      },
+      ['name']
+    ),
   },
   {
     tags: ['Forms'],

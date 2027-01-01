@@ -3,11 +3,7 @@ import { FormArray, FormControl, FormGroup } from '@angular/forms';
 import { FormFieldBaseComponent, FormFieldCompMapEntry, LoggerService } from '@researchdatabox/portal-ng-common';
 import { FormComponentEventBus, ScopedEventBus } from './form-component-event-bus.service';
 import { FormComponentValueChangeEventProducer } from './form-component-change-event-producer';
-import {
-  FieldValueChangedEvent,
-  FormComponentEventResult,
-  FormComponentEventType
-} from './form-component-event.types';
+import { FieldValueChangedEvent, FormComponentEventResult, FormComponentEventType } from './form-component-event.types';
 import { EMPTY } from 'rxjs';
 import { applyExpressionTarget } from '../apply-expression-target';
 import { withExpressionValueNotifications } from '../control-value-notifications';
@@ -20,7 +16,7 @@ describe('FormComponentChangeEventProducer', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [LoggerService]
+      providers: [LoggerService],
     });
 
     eventBus = jasmine.createSpyObj<FormComponentEventBus>('FormComponentEventBus', ['publish', 'scoped', 'select$']);
@@ -36,12 +32,12 @@ describe('FormComponentChangeEventProducer', () => {
     const model = { formControl: control };
     const component = {
       model,
-      formFieldConfigName: () => fieldId
+      formFieldConfigName: () => fieldId,
     } as unknown as FormFieldBaseComponent<unknown>;
 
     const definition = {
       compConfigJson: { name: fieldId },
-      model
+      model,
     } as unknown as FormFieldCompMapEntry;
 
     return { control, component, definition };
@@ -55,8 +51,7 @@ describe('FormComponentChangeEventProducer', () => {
     control.setValue('updated');
 
     expect(eventBus.publish).toHaveBeenCalledTimes(1);
-    const eventArgs = eventBus.publish.calls.mostRecent()
-      .args[0] as FormComponentEventResult<FieldValueChangedEvent>;
+    const eventArgs = eventBus.publish.calls.mostRecent().args[0] as FormComponentEventResult<FieldValueChangedEvent>;
     expect(eventArgs.type).toBe(FormComponentEventType.FIELD_VALUE_CHANGED);
     expect(eventArgs.fieldId).toBe('title');
     expect(eventArgs.value).toBe('updated');
@@ -64,8 +59,7 @@ describe('FormComponentChangeEventProducer', () => {
     expect(eventArgs.sourceId).toBe('*');
 
     expect(scopedBus.publish).toHaveBeenCalledTimes(1);
-    const scopedArgs = scopedBus.publish.calls.mostRecent()
-      .args[0] as FormComponentEventResult<FieldValueChangedEvent>;
+    const scopedArgs = scopedBus.publish.calls.mostRecent().args[0] as FormComponentEventResult<FieldValueChangedEvent>;
     expect(scopedArgs.type).toBe(FormComponentEventType.FIELD_VALUE_CHANGED);
     expect(scopedArgs.fieldId).toBe('title');
     expect(scopedArgs.value).toBe('updated');
@@ -99,12 +93,18 @@ describe('FormComponentChangeEventProducer', () => {
       expect(scopedBus.publish).not.toHaveBeenCalled();
 
       options.control.setValue('changed');
-      expect(eventBus.publish).toHaveBeenCalledOnceWith(jasmine.objectContaining({
-        value: 'changed', previousValue: initialValue,
-      }));
-      expect(scopedBus.publish).toHaveBeenCalledOnceWith(jasmine.objectContaining({
-        value: 'changed', previousValue: initialValue,
-      }));
+      expect(eventBus.publish).toHaveBeenCalledOnceWith(
+        jasmine.objectContaining({
+          value: 'changed',
+          previousValue: initialValue,
+        })
+      );
+      expect(scopedBus.publish).toHaveBeenCalledOnceWith(
+        jasmine.objectContaining({
+          value: 'changed',
+          previousValue: initialValue,
+        })
+      );
     });
   }
 
@@ -115,21 +115,31 @@ describe('FormComponentChangeEventProducer', () => {
     const validateParent = jasmine.createSpy('parent validator').and.returnValue(null);
     parent.setValidators(validateParent);
     const observed: unknown[] = [];
-    eventBus.publish.and.callFake(() => { observed.push(root.value); });
+    eventBus.publish.and.callFake(() => {
+      observed.push(root.value);
+    });
     producer.bind({ component, definition });
 
-    await applyExpressionTarget('model.value', 'updated', { model: definition.model }, {
-      eventBus,
-      logger: TestBed.inject(LoggerService),
-    });
+    await applyExpressionTarget(
+      'model.value',
+      'updated',
+      { model: definition.model },
+      {
+        eventBus,
+        logger: TestBed.inject(LoggerService),
+      }
+    );
 
     expect(observed).toEqual([{ nested: { title: 'updated' } }]);
     expect(scopedBus.publish).toHaveBeenCalledTimes(1);
     expect(validateParent).toHaveBeenCalledTimes(1);
     control.setValue('original');
-    expect(eventBus.publish.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({
-      value: 'original', previousValue: 'updated',
-    }));
+    expect(eventBus.publish.calls.mostRecent().args[0]).toEqual(
+      jasmine.objectContaining({
+        value: 'original',
+        previousValue: 'updated',
+      })
+    );
   });
 
   it('preserves user edits and previous values during an asynchronous repeatable write', async () => {
@@ -137,10 +147,14 @@ describe('FormComponentChangeEventProducer', () => {
     const control = new FormArray([new FormControl('original')]);
     const form = new FormGroup({ people: control });
     const observedForms: unknown[] = [];
-    eventBus.publish.and.callFake(() => { observedForms.push(form.value); });
+    eventBus.publish.and.callFake(() => {
+      observedForms.push(form.value);
+    });
     options.definition.model!.formControl = control;
     let resume!: () => void;
-    const pause = new Promise<void>(resolve => { resume = resolve; });
+    const pause = new Promise<void>(resolve => {
+      resume = resolve;
+    });
     Object.assign(control, {
       async setCustomValue(_value: unknown, setOptions?: ControlSetValueOptions): Promise<void> {
         control.setValue(['expression'], setOptions);
@@ -150,18 +164,25 @@ describe('FormComponentChangeEventProducer', () => {
     });
     producer.bind(options);
 
-    const write = applyExpressionTarget('model.value', ['expression', 'second'], {
-      model: options.definition.model,
-    }, { eventBus, logger: TestBed.inject(LoggerService) });
+    const write = applyExpressionTarget(
+      'model.value',
+      ['expression', 'second'],
+      {
+        model: options.definition.model,
+      },
+      { eventBus, logger: TestBed.inject(LoggerService) }
+    );
     control.at(0).setValue('user edit');
     expect(eventBus.publish).toHaveBeenCalledTimes(2);
     resume();
     await write;
 
-    expect(eventBus.publish.calls.allArgs().map(([event]) => {
-      const change = event as FormComponentEventResult<FieldValueChangedEvent>;
-      return { value: change.value, previousValue: change.previousValue };
-    })).toEqual([
+    expect(
+      eventBus.publish.calls.allArgs().map(([event]) => {
+        const change = event as FormComponentEventResult<FieldValueChangedEvent>;
+        return { value: change.value, previousValue: change.previousValue };
+      })
+    ).toEqual([
       { value: ['expression'], previousValue: ['original'] },
       { value: ['user edit'], previousValue: ['expression'] },
       { value: ['user edit', 'second'], previousValue: ['user edit'] },
@@ -203,9 +224,13 @@ describe('FormComponentChangeEventProducer', () => {
     expect(eventBus.publish).not.toHaveBeenCalled();
     expect(scopedBus.publish).not.toHaveBeenCalled();
     newField.control.setValue('new update');
-    expect(eventBus.publish.calls.mostRecent().args[0]).toEqual(jasmine.objectContaining({
-      fieldId: 'new-field', value: 'new update', previousValue: 'initial',
-    }));
+    expect(eventBus.publish.calls.mostRecent().args[0]).toEqual(
+      jasmine.objectContaining({
+        fieldId: 'new-field',
+        value: 'new update',
+        previousValue: 'initial',
+      })
+    );
   });
 
   it('should skip binding when the field id cannot be resolved', () => {

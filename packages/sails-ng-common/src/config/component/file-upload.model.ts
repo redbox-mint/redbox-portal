@@ -1,109 +1,125 @@
-import { FieldModelConfig, FieldModelDefinition } from "../field-model.model";
-import { FormComponentDefinition } from "../form-component.model";
-import { FormConfigVisitorOutline } from "../visitor/base.outline";
+import { FieldModelConfig, FieldModelDefinition } from '../field-model.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
-    FieldComponentConfigKind,
-    FieldComponentDefinitionKind,
-    FieldModelConfigKind,
-    FieldModelDefinitionKind,
-    FormComponentDefinitionKind
-} from "../shared.outline";
-import { FieldComponentConfig, FieldComponentDefinition } from "../field-component.model";
-import { AvailableFieldLayoutDefinitionOutlines } from "../dictionary.outline";
+  FieldComponentConfigKind,
+  FieldComponentDefinitionKind,
+  FieldModelConfigKind,
+  FieldModelDefinitionKind,
+  FormComponentDefinitionKind,
+} from '../shared.outline.js';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
 import {
-    FileUploadAttachmentValue,
-    FileUploadComponentName,
-    FileUploadFieldComponentConfigOutline,
-    FileUploadFieldComponentDefinitionOutline,
-    FileUploadFieldModelConfigOutline,
-    FileUploadFieldModelDefinitionOutline,
-    FileUploadFormComponentDefinitionOutline,
-    FileUploadModelName,
-    FileUploadModelValueType,
-    FileUploadSourceType
-} from "./file-upload.outline";
+  FileUploadAttachmentValue,
+  FileUploadComponentName,
+  FileUploadFieldComponentConfigOutline,
+  FileUploadFieldComponentDefinitionOutline,
+  FileUploadFieldModelConfigOutline,
+  FileUploadFieldModelDefinitionOutline,
+  FileUploadFormComponentDefinitionOutline,
+  FileUploadModelName,
+  FileUploadModelValueType,
+  FileUploadSourceType,
+  type FileUploadRestrictions,
+} from './file-upload.outline.js';
 
 /* File Upload Component */
 
-export class FileUploadFieldComponentConfig extends FieldComponentConfig implements FileUploadFieldComponentConfigOutline {
-    restrictions?: Record<string, unknown>;
-    enabledSources: FileUploadSourceType[] = [];
-    companionUrl?: string;
-    allowUploadWithoutSave = false;
-    uppyDashboardNote = "Maximum upload size: 1 Gb per file";
-    tusHeaders?: Record<string, string>;
+export class FileUploadFieldComponentConfig
+  extends FieldComponentConfig
+  implements FileUploadFieldComponentConfigOutline
+{
+  restrictions?: FileUploadRestrictions;
+  enabledSources: FileUploadSourceType[] = [];
+  companionUrl?: string;
+  allowUploadWithoutSave = false;
+  uppyDashboardNote = 'Maximum upload size: 1 Gb per file';
+  tusHeaders?: Record<string, string>;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 }
 
-export class FileUploadFieldComponentDefinition extends FieldComponentDefinition implements FileUploadFieldComponentDefinitionOutline {
-    class = FileUploadComponentName;
-    config?: FileUploadFieldComponentConfigOutline;
+export class FileUploadFieldComponentDefinition
+  extends FieldComponentDefinition
+  implements FileUploadFieldComponentDefinitionOutline
+{
+  class = FileUploadComponentName;
+  config?: FileUploadFieldComponentConfigOutline;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitFileUploadFieldComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitFileUploadFieldComponentDefinition(this);
+  }
 }
 
 /* File Upload Model */
 
-export class FileUploadFieldModelConfig extends FieldModelConfig<FileUploadModelValueType> implements FileUploadFieldModelConfigOutline {
-    defaultValue: FileUploadAttachmentValue[];
+export class FileUploadFieldModelConfig
+  extends FieldModelConfig<FileUploadModelValueType>
+  implements FileUploadFieldModelConfigOutline
+{
+  defaultValue: FileUploadAttachmentValue[];
 
-    constructor() {
-        super();
-        this.defaultValue = [];
-    }
+  constructor() {
+    super();
+    this.defaultValue = [];
+  }
 }
 
-export class FileUploadFieldModelDefinition extends FieldModelDefinition<FileUploadModelValueType> implements FileUploadFieldModelDefinitionOutline {
-    class = FileUploadModelName;
-    config?: FileUploadFieldModelConfigOutline;
+export class FileUploadFieldModelDefinition
+  extends FieldModelDefinition<FileUploadModelValueType>
+  implements FileUploadFieldModelDefinitionOutline
+{
+  class = FileUploadModelName;
+  config?: FileUploadFieldModelConfigOutline;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitFileUploadFieldModelDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitFileUploadFieldModelDefinition(this);
+  }
 }
 
 /* File Upload Form Component */
 
-export class FileUploadFormComponentDefinition extends FormComponentDefinition implements FileUploadFormComponentDefinitionOutline {
-    public component!: FileUploadFieldComponentDefinitionOutline;
-    public model?: FileUploadFieldModelDefinitionOutline;
-    public layout?: AvailableFieldLayoutDefinitionOutlines;
+export class FileUploadFormComponentDefinition
+  extends FormComponentDefinition
+  implements FileUploadFormComponentDefinitionOutline
+{
+  public component!: FileUploadFieldComponentDefinitionOutline;
+  public model?: FileUploadFieldModelDefinitionOutline;
+  public layout?: AvailableFieldLayoutDefinitionOutlines;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitFileUploadFormComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitFileUploadFormComponentDefinition(this);
+  }
 }
 
 export const FileUploadMap = [
-    { kind: FieldComponentConfigKind, def: FileUploadFieldComponentConfig },
-    { kind: FieldComponentDefinitionKind, def: FileUploadFieldComponentDefinition, class: FileUploadComponentName },
-    { kind: FieldModelConfigKind, def: FileUploadFieldModelConfig },
-    { kind: FieldModelDefinitionKind, def: FileUploadFieldModelDefinition, class: FileUploadModelName },
-    { kind: FormComponentDefinitionKind, def: FileUploadFormComponentDefinition, class: FileUploadComponentName },
+  { kind: FieldComponentConfigKind, def: FileUploadFieldComponentConfig },
+  { kind: FieldComponentDefinitionKind, def: FileUploadFieldComponentDefinition, class: FileUploadComponentName },
+  { kind: FieldModelConfigKind, def: FileUploadFieldModelConfig },
+  { kind: FieldModelDefinitionKind, def: FileUploadFieldModelDefinition, class: FileUploadModelName },
+  { kind: FormComponentDefinitionKind, def: FileUploadFormComponentDefinition, class: FileUploadComponentName },
 ];
 
 export const FileUploadDefaults = {
-    [FormComponentDefinitionKind]: {
-        [FileUploadComponentName]: {
-            [FieldComponentDefinitionKind]: FileUploadComponentName,
-            [FieldModelDefinitionKind]: FileUploadModelName,
-        }
-    }
+  [FormComponentDefinitionKind]: {
+    [FileUploadComponentName]: {
+      [FieldComponentDefinitionKind]: FileUploadComponentName,
+      [FieldModelDefinitionKind]: FileUploadModelName,
+    },
+  },
 };

@@ -1,5 +1,5 @@
 import { handlebarsInstance, normaliseVisual } from '@researchdatabox/sails-ng-common';
-import { boundedJsonBytes } from './NamedQueryPreview';
+import { boundedJsonBytes } from './NamedQueryPreview.js';
 
 /** Internal control flow: discard the current row and return the bounded sample. */
 export class NamedQueryPreviewOutputLimitError extends Error {}

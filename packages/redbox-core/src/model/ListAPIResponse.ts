@@ -1,13 +1,8 @@
-import { ListAPISummary } from "./ListAPISummary";
-
+import { ListAPISummary } from './ListAPISummary.js';
 
 export class ListAPIResponse<T> {
+  summary: ListAPISummary = new ListAPISummary();
+  records: T[] = [];
 
-    summary: ListAPISummary = new ListAPISummary();
-    records: T[] = [];
-
-    constructor() {
-        
-    }
+  constructor() {}
 }
-

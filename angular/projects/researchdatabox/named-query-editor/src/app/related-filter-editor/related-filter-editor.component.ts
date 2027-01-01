@@ -1,4 +1,12 @@
-import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  Input,
+  Output,
+  EventEmitter,
+  OnChanges,
+  SimpleChanges,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import type {
   ContextSchemaField,
   EditorDiagnostic,
@@ -6,7 +14,6 @@ import type {
   NamedQuerySchemaSelection,
   RelatedRecordFilterDefinition,
 } from '@researchdatabox/sails-ng-common';
-
 
 interface FilterEntry extends RelatedRecordFilterDefinition {
   id: number;

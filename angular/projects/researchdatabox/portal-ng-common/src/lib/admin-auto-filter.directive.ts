@@ -46,8 +46,11 @@ export class AdminAutoFilterDirective implements OnDestroy {
   }
 
   private isText(target: HTMLElement): boolean {
-    return target instanceof HTMLInputElement && ['text', 'search', 'email'].includes(target.type)
-      && !target.hasAttribute('bsDatepicker');
+    return (
+      target instanceof HTMLInputElement &&
+      ['text', 'search', 'email'].includes(target.type) &&
+      !target.hasAttribute('bsDatepicker')
+    );
   }
 
   private apply(): void {
@@ -55,5 +58,7 @@ export class AdminAutoFilterDirective implements OnDestroy {
     this.rbAdminFilter.emit();
   }
 
-  ngOnDestroy(): void { this.cancel(); }
+  ngOnDestroy(): void {
+    this.cancel();
+  }
 }

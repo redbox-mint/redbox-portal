@@ -1,5 +1,5 @@
-import type { BrandingModel, RoleModel, UserModel } from '../model';
-import type { ReportingQuery, MongoReportingQuery } from './query';
+import type { BrandingModel, RoleModel, UserModel } from '../model/storage/index.js';
+import type { ReportingQuery, ReportingStorageQuery } from './query.js';
 
 export type ReportingUser = Record<string, unknown> &
   Pick<UserModel, 'id' | 'username' | 'type' | 'roles'> &
@@ -9,53 +9,14 @@ export interface ReportingPrincipal {
   readonly user: ReportingUser;
   readonly roles: RoleModel[];
 }
-export type ReportingOperation = 'filter' | 'group' | 'histogram' | 'sum' | 'average' | 'read';
-export interface ReportingFieldDefinition {
-  id: string;
-  label: string;
-  description?: string;
-  /** Trusted configuration only. Never included in public schema/results. */
-  path: string;
-  tokens?: readonly string[];
-  catalogueId?: string;
-  type: 'category' | 'date' | 'boolean' | 'number' | 'text';
-  operations: ReportingOperation[];
-  array?: boolean;
-  enabled?: boolean;
-  allowedRoles?: string[];
-}
-export type ReportingFieldOverride = Partial<
-  Pick<ReportingFieldDefinition, 'id' | 'label' | 'description' | 'type' | 'operations' | 'enabled' | 'allowedRoles'>
->;
-export interface RecordTypeReportingConfig {
-  enabled: boolean;
-  allowedRoles: string[];
-  source?: 'explicit' | 'catalogue';
-  /** Catalogue mode defaults to allowlist; an empty list exposes no fields. */
-  exposure?: 'all-safe' | 'allowlist';
-  workflowStages?: string[];
-  include?: string[];
-  exclude?: string[];
-  overrides?: Record<string, ReportingFieldOverride>;
-  includeConditionalReadFields?: boolean;
-  /** Explicit authoritative forms covered by metadata analytics. */
-  forms?: string[];
-  searchCore?: string;
-  /** Opt in only after verifying every indexed field is visible to all allowed reporting roles. */
-  searchFullTextVisibleToAllReportingRoles?: boolean;
-  fields?: ReportingFieldDefinition[];
-}
-export interface ReportingLimits {
-  maxPageSize: number;
-  maxGroups: number;
-  maxOffset: number;
-  maxFilters: number;
-  maxGroupDimensions: number;
-  maxDateRangeDays: number;
-  aggregationTimeoutMs: number;
-  maxSearchResults: number;
-  maxOutputBytes: number;
-}
+export type {
+  ReportingOperation,
+  ReportingFieldDefinition,
+  ReportingFieldOverride,
+  RecordTypeReportingConfig,
+  ReportingLimits,
+} from '../config/recordTypeReporting.js';
+import type { ReportingFieldDefinition, ReportingLimits } from '../config/recordTypeReporting.js';
 export interface ReportingSchema {
   recordType: string;
   fields: Array<Omit<ReportingFieldDefinition, 'path' | 'tokens' | 'catalogueId' | 'allowedRoles' | 'enabled'>>;
@@ -89,7 +50,7 @@ export interface ReportingProvider {
   /** Provider must independently validate the principal, registry, query and authorization. */
   executeReporting(
     principal: ReportingPrincipal,
-    query: MongoReportingQuery
+    query: ReportingStorageQuery
   ): Promise<{ count: number } | ReportingPage<ReportingGroup> | ReportingPage<string>>;
 }
 export interface ReportingApi {

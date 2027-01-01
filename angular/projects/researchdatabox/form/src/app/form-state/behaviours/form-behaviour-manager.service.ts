@@ -2,7 +2,7 @@ import { Injectable, OnDestroy } from '@angular/core';
 import { LoggerService, RecordService } from '@researchdatabox/portal-ng-common';
 import { FormComponent } from '../../form.component';
 import { FormComponentEventBus } from '../events/form-component-event-bus.service';
-import { BehaviourHandler } from './behaviour-handler';
+import { BehaviourHandler, type BehaviourHandlerContext } from './behaviour-handler';
 
 @Injectable({ providedIn: 'root' })
 /**
@@ -33,7 +33,10 @@ export class FormBehaviourManager implements OnDestroy {
    * This method must remain cheap and synchronous because the caller invokes it
    * immediately before publishing `FORM_DEFINITION_READY`.
    */
-  bind(formComponent: FormComponent): void {
+  bind(
+    formComponent: FormComponent,
+    options: Pick<BehaviourHandlerContext, 'preserveAnswers' | 'actionsFinished'> = {}
+  ): void {
     this.destroy();
     const behaviours =
       (formComponent.formDefMap?.formConfig as { behaviours?: unknown[] } | undefined)?.behaviours ?? [];
@@ -47,6 +50,7 @@ export class FormBehaviourManager implements OnDestroy {
         formComponent,
         logger: this.logger,
         recordService: this.recordService,
+        ...options,
       });
       handler.activate();
       this.handlers.push(handler);

@@ -1,3 +1,4 @@
+const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
 import sinon from 'sinon';
 
 const runLiveIntegrationTests = process.env.RUN_LIVE_INTEGRATION_TESTS === 'true';
@@ -15,7 +16,7 @@ describe('The FormVocabularyService', function () {
       id: 1,
       username: 'testuser',
       email: 'test@redboxresearchdata.com.au',
-      roles: ['Guest', 'Researcher', 'Admin']
+      roles: ['Guest', 'Researcher', 'Admin'],
     };
 
     const queryConfig = {
@@ -23,21 +24,21 @@ describe('The FormVocabularyService', function () {
       databaseQuery: 'test',
       queryField: {
         property: 'title',
-        type: 'string'
+        type: 'string',
       },
       userQueryFields: [
         {
           property: 'userEmail',
-          userValueProperty: 'email'
+          userValueProperty: 'email',
         },
         {
           property: 'userRole',
-          userValueProperty: 'roles'
-        }
-      ]
+          userValueProperty: 'roles',
+        },
+      ],
     };
 
-    const queryParamMap = FormVocabularyService.buildNamedQueryParamMap(queryConfig, 'test', user);
+    const queryParamMap = fixture.services.FormVocabularyService.buildNamedQueryParamMap(queryConfig, 'test', user);
     expect(queryParamMap).to.be.an('object');
     expect(queryParamMap).to.have.property('userEmail');
     expect(queryParamMap.userEmail).to.equal(user.email);
@@ -52,34 +53,42 @@ describe('The FormVocabularyService', function () {
       id: 1,
       username: 'testuser',
       email: 'test@redboxresearchdata.com.au',
-      roles: ['Guest', 'Researcher', 'Admin']
+      roles: ['Guest', 'Researcher', 'Admin'],
     };
 
     const queryConfig = {
       querySource: 'solr',
       searchQuery: {
-        baseQuery: 'metaMetadata_type:rdmp'
+        baseQuery: 'metaMetadata_type:rdmp',
       },
       queryField: {
         property: 'title',
-        type: 'text'
+        type: 'text',
       },
       userQueryFields: [
         {
           property: 'userEmail',
-          userValueProperty: 'email'
+          userValueProperty: 'email',
         },
         {
           property: 'userRole',
-          userValueProperty: 'roles'
-        }
-      ]
+          userValueProperty: 'roles',
+        },
+      ],
     };
     const brand = {
-      id: '1'
+      id: '1',
     };
 
-    const solrQuery = (FormVocabularyService as any).buildSolrParams(brand, 'test', queryConfig, 1, 1, 'json', user);
+    const solrQuery = (fixture.services.FormVocabularyService as any).buildSolrParams(
+      brand,
+      'test',
+      queryConfig,
+      1,
+      1,
+      'json',
+      user
+    );
     expect(solrQuery).to.be.instanceOf(URLSearchParams);
     expect(solrQuery.get('q')).to.equal('metaMetadata_type:rdmp');
     expect(solrQuery.get('sort')).to.equal('date_object_modified desc');
@@ -91,13 +100,13 @@ describe('The FormVocabularyService', function () {
       'metaMetadata_brandId:1',
       'title:test*',
       'userEmail:test@redboxresearchdata.com.au',
-      'userRole:Guest,Researcher,Admin'
+      'userRole:Guest,Researcher,Admin',
     ]);
     done();
   });
 
   it('resolves dataciteDois to DoiService.lookupDataciteDois and returns service lookup results in the required format', async function () {
-    const brand = BrandingService.getDefault();
+    const brand = fixture.services.BrandingService.getDefault();
     const expectedResponse = {
       data: [
         {
@@ -107,22 +116,22 @@ describe('The FormVocabularyService', function () {
           raw: {
             id: '10.5555/test-doi',
             attributes: {
-              doi: '10.5555/test-doi'
-            }
-          }
-        }
+              doi: '10.5555/test-doi',
+            },
+          },
+        },
       ],
       meta: {
         total: 1,
         start: 0,
         rows: 25,
-        source: 'datacite'
-      }
+        source: 'datacite',
+      },
     };
 
-    lookupStub = sinon.stub(sails.services.doiservice, 'lookupDataciteDois').resolves(expectedResponse);
+    lookupStub = sinon.stub(fixture.services.DOIService, 'lookupDataciteDois').resolves(expectedResponse);
 
-    const response = await FormVocabularyService.findInServiceLookup('dataciteDois', {
+    const response = await fixture.services.FormVocabularyService.findInServiceLookup('dataciteDois', {
       search: 'climate data',
       start: 0,
       rows: 25,
@@ -130,8 +139,8 @@ describe('The FormVocabularyService', function () {
       portal: 'rdmp',
       brand,
       user: {
-        username: 'admin'
-      }
+        username: 'admin',
+      },
     });
 
     expect(lookupStub.calledOnce).to.equal(true);
@@ -142,7 +151,7 @@ describe('The FormVocabularyService', function () {
       start: 0,
       rows: 25,
       branding: 'default',
-      portal: 'rdmp'
+      portal: 'rdmp',
     });
     expect(request.options).to.deep.include({
       baseUrl: 'https://api.datacite.org',
@@ -150,12 +159,12 @@ describe('The FormVocabularyService', function () {
       maxRows: 25,
       valueField: 'doi',
       includeRaw: true,
-      allowEmptySearch: false
+      allowEmptySearch: false,
     });
     expect(request.options.defaultParams).to.deep.equal({
       'disable-facets': true,
       state: 'findable',
-      sort: 'relevance'
+      sort: 'relevance',
     });
     expect(request.options.fields).to.deep.equal(['doi', 'titles', 'publisher', 'publicationYear', 'types', 'url']);
 
@@ -163,13 +172,13 @@ describe('The FormVocabularyService', function () {
     expect(response.data[0]).to.include({
       label: 'DataCite Test Record (10.5555/test-doi) - DataCite, 2024',
       value: '10.5555/test-doi',
-      sourceType: 'service'
+      sourceType: 'service',
     });
     expect(response.data[0].raw).to.deep.equal({
       id: '10.5555/test-doi',
       attributes: {
-        doi: '10.5555/test-doi'
-      }
+        doi: '10.5555/test-doi',
+      },
     });
   });
 
@@ -180,8 +189,8 @@ describe('The FormVocabularyService', function () {
       this.skip();
     }
 
-    const brand = BrandingService.getDefault();
-    const response = await FormVocabularyService.findInServiceLookup('dataciteDois', {
+    const brand = fixture.services.BrandingService.getDefault();
+    const response = await fixture.services.FormVocabularyService.findInServiceLookup('dataciteDois', {
       search: '10.5438/0014',
       start: 0,
       rows: 10,
@@ -189,8 +198,8 @@ describe('The FormVocabularyService', function () {
       portal: 'rdmp',
       brand,
       user: {
-        username: 'admin'
-      }
+        username: 'admin',
+      },
     });
 
     expect(response).to.be.an('object');
@@ -202,7 +211,7 @@ describe('The FormVocabularyService', function () {
     expect(matchingOption, 'Expected DataCite DOI 10.5438/0014 to be returned').to.exist;
     expect(matchingOption).to.include({
       value: '10.5438/0014',
-      sourceType: 'service'
+      sourceType: 'service',
     });
     expect(String(matchingOption.label ?? '')).to.contain('10.5438/0014');
     expect(matchingOption.raw).to.be.an('object');

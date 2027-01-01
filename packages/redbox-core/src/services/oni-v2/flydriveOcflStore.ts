@@ -1,7 +1,8 @@
 import { PassThrough, Readable, Writable } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import { ReadableStream, WritableStream } from 'node:stream/web';
 import { posix as pathPosix, relative } from 'node:path';
-import type { Services as StorageManagerServices } from '../StorageManagerService';
+import type { Services as StorageManagerServices } from '../../storage/StorageManager.js';
 
 type OcflStoreConstructor = new (options: Record<string, unknown>) => object;
 
@@ -50,7 +51,11 @@ async function listDiskEntries(
 }
 
 function normalizePrefix(prefix = ''): string {
-  return String(prefix).replace(/^\/+|\/+$/g, '');
+  const value = String(prefix).replace(/^\/+|\/+$/g, '');
+  if (value.includes('\\') || value.includes('\0') || value.split('/').includes('..')) {
+    throw new Error('OCFL keys must stay within their configured storage prefix');
+  }
+  return value;
 }
 
 function encodeFlydriveKey(key: string): string {
@@ -72,6 +77,9 @@ function decodeKey(filePath: string, options: { preserveEquals?: boolean } = {})
 
 function withPrefix(prefix: string, filePath: string, options: { preserveEquals?: boolean } = {}): string {
   const key = normalizeKey(filePath, options);
+  if ([prefix, key].some(value => value.includes('\\') || value.includes('\0') || value.split('/').includes('..'))) {
+    throw new Error('OCFL keys must stay within their configured storage prefix');
+  }
   if (!prefix) {
     return key;
   }
@@ -104,11 +112,25 @@ function getEntryKey(value: unknown): string {
 }
 
 const MISSING_FILE_CODES = new Set([
-  'ENOENT', 'NOSUCHKEY', 'NOTFOUND', 'FILENOTFOUND', 'E_FILE_NOT_FOUND', 'E_OBJECT_NOT_FOUND',
+  'ENOENT',
+  'NOSUCHKEY',
+  'NOTFOUND',
+  'FILENOTFOUND',
+  'E_FILE_NOT_FOUND',
+  'E_OBJECT_NOT_FOUND',
 ]);
 const FLYDRIVE_WRAPPER_CODES = new Set([
-  'E_CANNOT_READ_FILE', 'CANNOT_READ_FILE', 'E_CANNOT_GET_METADATA', 'E_CANNOT_CHECK_FILE_EXISTENCE',
+  'E_CANNOT_READ_FILE',
+  'CANNOT_READ_FILE',
+  'E_CANNOT_GET_METADATA',
+  'E_CANNOT_CHECK_FILE_EXISTENCE',
 ]);
+
+function driverErrorCode(value: unknown): string {
+  // A non-string code (e.g. a numeric provider error) must still block a missing-file fallback.
+  const code = String(value);
+  return value == null ? '' : code.toUpperCase();
+}
 
 // A 404 alone can also mean that the bucket or endpoint is missing. Only
 // driver-specific object errors authorize creation, even under a FlyDrive wrapper.
@@ -128,16 +150,22 @@ export function isMissingObjectError(error: unknown): boolean {
       response?: { status?: unknown };
       $metadata?: { httpStatusCode?: unknown };
     };
-    const code = String(err.Code ?? err.code ?? '').toUpperCase();
-    const name = String(err.name ?? '').toUpperCase();
+    const code = driverErrorCode(err.Code ?? err.code);
+    const name = driverErrorCode(err.name);
     const wrapper = FLYDRIVE_WRAPPER_CODES.has(code);
     // FlyDrive's Exception sets status=500 even for an underlying ENOENT.
     const status = Number(err.$metadata?.httpStatusCode ?? err.response?.status ?? err.statusCode ?? err.status);
     const defaultWrapperStatus = wrapper && name === 'EXCEPTION' && status === 500 && err.status === 500;
     if (status >= 400 && status !== 404 && !defaultWrapperStatus) return false;
     if (!wrapper && code && !MISSING_FILE_CODES.has(code)) return false;
-    if (name && name !== 'ERROR' && name !== 'EXCEPTION' && !MISSING_FILE_CODES.has(name) &&
-        !FLYDRIVE_WRAPPER_CODES.has(name)) return false;
+    if (
+      name &&
+      name !== 'ERROR' &&
+      name !== 'EXCEPTION' &&
+      !MISSING_FILE_CODES.has(name) &&
+      !FLYDRIVE_WRAPPER_CODES.has(name)
+    )
+      return false;
     if (MISSING_FILE_CODES.has(code) || MISSING_FILE_CODES.has(name)) missing = true;
     current = err.cause;
   }
@@ -162,7 +190,9 @@ export function createStorageManagerOcflStoreClass(
       this.disk = options.disk;
       const keyEncoding = options.keyEncoding ?? 'flydrive';
       const underlyingDriver = (options.disk as DiskWithDriver).driver;
-      // FlyDrive's normalizer rejects both '%' (encoded markers) and '=' (raw markers).
+      // Both encodings may contain characters rejected by Disk's URL-oriented
+      // normalizer (including the percent signs in the existing encoded layout).
+      // Retain the on-disk representation and use the owned driver's key API.
       this.ioDisk = underlyingDriver ?? options.disk;
       this.root = options.root;
       this.workspace = options.workspace;
@@ -233,11 +263,11 @@ export function createStorageManagerOcflStoreClass(
       throw toError('ENOENT', filePath);
     }
 
-    async createReadStream(filePath: string): Promise<NodeJS.ReadableStream> {
+    async createReadStream(filePath: string): Promise<Readable> {
       return this.ioDisk.getStream(this.keyFor(filePath));
     }
 
-    async createWriteStream(filePath: string): Promise<NodeJS.WritableStream> {
+    async createWriteStream(filePath: string): Promise<Writable> {
       const key = this.keyFor(filePath);
       const uploadStream = new PassThrough();
       const upload = this.ioDisk.putStream(key, uploadStream);
@@ -254,7 +284,12 @@ export function createStorageManagerOcflStoreClass(
         },
         destroy(error: Error | null, callback: (error?: Error | null) => void) {
           uploadStream.destroy(error ?? undefined);
-          callback(error);
+          // Stream destruction is not proof that the disk finished abort cleanup.
+          // Keep pipeline/Web Writable completion joined to the actual upload.
+          upload.then(
+            () => callback(error),
+            reason => callback(error ?? (reason instanceof Error ? reason : new Error(String(reason))))
+          );
         },
       });
       upload.catch(error => writable.destroy(error instanceof Error ? error : new Error(String(error))));
@@ -262,11 +297,26 @@ export function createStorageManagerOcflStoreClass(
     }
 
     async createReadable(filePath: string): Promise<ReadableStream> {
-      return Readable.toWeb(await this.ioDisk.getStream(this.keyFor(filePath)));
+      return Readable.toWeb(await this.createReadStream(filePath));
     }
 
     async createWritable(filePath: string): Promise<WritableStream> {
-      return Writable.toWeb(await this.createWriteStream(filePath) as Writable);
+      const writable = await this.createWriteStream(filePath);
+      const writer = Writable.toWeb(writable).getWriter();
+      return new WritableStream({
+        write: chunk => writer.write(chunk),
+        close: () => writer.close(),
+        abort: async reason => {
+          // Node's toWeb abort resolves before _destroy's callback. Join that
+          // callback as well so OCFL cannot release an upload still cleaning up.
+          const completion = finished(writable).catch(() => {});
+          try {
+            await writer.abort(reason);
+          } finally {
+            await completion;
+          }
+        },
+      });
     }
 
     async readFile(

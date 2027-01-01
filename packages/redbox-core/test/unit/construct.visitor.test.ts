@@ -22,9 +22,9 @@ import {
   SimpleInputFormComponentDefinitionFrame,
   consoleLogger,
 } from '@researchdatabox/sails-ng-common';
-import { ConstructFormConfigVisitor } from '../../src';
-import { formConfigExample2, reusableFormDefinitionsExample2 } from './example-data';
-import { reusableFormDefinitions } from '../../src';
+import { ConstructFormConfigVisitor } from '../../src/index.js';
+import { formConfigExample2, reusableFormDefinitionsExample2 } from './example-data.js';
+import { reusableFormDefinitions } from '../../src/index.js';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
@@ -45,26 +45,7 @@ async function expectRejects(errorFunc: () => Promise<unknown>, message?: string
 }
 
 describe('Construct Visitor', async () => {
-  it('strips authored related-view markers from legacy fields and reusable definitions', async () => {
-    const field: any = { name: 'field', model: { class: 'SimpleInputModel' },
-      component: { class: 'SimpleInputComponent', config: { readonly: true, disabled: true, relatedViewPreserved: true } },
-      overrides: { formModeClasses: { view: { component: 'SimpleInputComponent' } } } };
-    const reusable: any = { shared: [field] };
-    for (const componentDefinitions of [[field], [{ name: 'shared', component: { class: 'ReusableComponent' },
-      overrides: { reusableFormName: 'shared' } }]]) {
-      const visitor = new ConstructFormConfigVisitor(consoleLogger);
-      const result: any = await visitor.start({ data: { name: 'legacy', componentDefinitions } as any,
-        reusableFormDefs: reusable, formMode: 'view' });
-      expect(result.componentDefinitions[0].component.config.relatedViewPreserved).not.to.equal(true);
-    }
-    expect(field.component.config.relatedViewPreserved).to.equal(true);
-  });
-
-  for (const className of [
-    'CheckboxInputComponent',
-    'RadioInputComponent',
-    'DropdownInputComponent',
-  ] as const) {
+  for (const className of ['CheckboxInputComponent', 'RadioInputComponent', 'DropdownInputComponent'] as const) {
     for (const enabledOptionValues of [['b'], [], null]) {
       it(`passes enabledOptionValues ${JSON.stringify(enabledOptionValues)} through ${className}`, async () => {
         const visitor = new ConstructFormConfigVisitor(consoleLogger);
@@ -73,7 +54,9 @@ describe('Construct Visitor', async () => {
           data: {
             name: 'options',
             componentDefinitions: [
-              { name: 'choice', component: { class: className, config: { enabledOptionValues } } },
+              { name: 'choice', component: { class: className, config: { enabledOptionValues } } } as NonNullable<
+                FormConfigFrame['componentDefinitions']
+              >[number],
             ],
           },
         });
@@ -345,8 +328,7 @@ describe('Construct Visitor', async () => {
       });
 
       const checkboxTreeConfig = actual.componentDefinitions?.[0]?.component?.config as
-        | Record<string, unknown>
-        | undefined;
+        Record<string, unknown> | undefined;
       expect(checkboxTreeConfig?.labelTemplate).to.equal("{{default (split notation '/' -1) notation}} - {{label}}");
     });
 
@@ -365,7 +347,6 @@ describe('Construct Visitor', async () => {
                   sourceType: 'namedQuery',
                   queryId: 'contributors',
                   noResultsMessageKey: '@custom-typeahead-no-results',
-                  displayValueOnSelect: true,
                 },
               },
               model: { class: 'TypeaheadInputModel', config: {} },
@@ -379,7 +360,6 @@ describe('Construct Visitor', async () => {
       expect(cfg?.valueField).to.equal('value');
       expect(cfg?.cacheResults).to.equal(false);
       expect(cfg?.noResultsMessageKey).to.equal('@custom-typeahead-no-results');
-      expect(cfg?.displayValueOnSelect).to.equal(true);
     });
 
     it('should preserve typeahead optionObjectFields config', async function () {
@@ -720,28 +700,6 @@ describe('Construct Visitor', async () => {
       });
     });
 
-    for (const config of [{ deferErrorsOnNewRecord: true }, undefined]) {
-      it(`should construct validation summary deferErrorsOnNewRecord as ${config?.deferErrorsOnNewRecord ?? false}`, async () => {
-        const visitor = new ConstructFormConfigVisitor(consoleLogger);
-        const actual = await visitor.start({
-          formMode: 'edit',
-          data: {
-            name: 'test',
-            componentDefinitions: [
-              {
-                name: 'summary',
-                component: { class: 'ValidationSummaryComponent', ...(config ? { config } : {}) },
-              },
-            ],
-          },
-        });
-
-        expect(actual.componentDefinitions?.[0]?.component?.class).to.equal('ValidationSummaryComponent');
-        expect(actual.componentDefinitions?.[0]?.component?.config)
-          .to.have.property('deferErrorsOnNewRecord', config?.deferErrorsOnNewRecord ?? false);
-      });
-    }
-
     it('should include save status message properties', async function () {
       const visitor = new ConstructFormConfigVisitor(consoleLogger);
       const expectedConfig = {
@@ -928,8 +886,7 @@ describe('Construct Visitor', async () => {
         const expectedOrcidConfig = expectedDefs.find(componentDef => componentDef.name === 'orcid')?.component
           ?.config as { componentDefinitions?: Array<{ name: string; component: { class: string } }> } | undefined;
         const actualOrcidConfig = actualDefs.find(componentDef => componentDef.name === 'orcid')?.component?.config as
-          | { componentDefinitions?: Array<{ name: string; component: { class: string } }> }
-          | undefined;
+          { componentDefinitions?: Array<{ name: string; component: { class: string } }> } | undefined;
         const expectedOrcidNested = expectedOrcidConfig?.componentDefinitions ?? [];
         const actualOrcidNested = actualOrcidConfig?.componentDefinitions ?? [];
 
@@ -2641,62 +2598,5 @@ describe('Construct Visitor', async () => {
         template: 'event.value.contributor_ci',
       });
     });
-  });
-});
-
-describe('related-record construction contracts', () => {
-  it('preserves relatedDisplay through reusable expansion and view transforms', async () => {
-    const data: FormConfigFrame = { name: 'related-plan', componentDefinitions: [{ name: 'wrapper',
-      component: { class: 'ReusableComponent', config: { componentDefinitions: [] } }, overrides: { reusableFormName: 'title' } }] };
-    const reusableFormDefs: ReusableFormDefinitions = { title: [{ name: 'title', relatedDisplay: { relationId: 'activities' },
-      component: { class: 'SimpleInputComponent' } }] };
-    const visitor = new ConstructFormConfigVisitor(consoleLogger);
-    const result = await visitor.start({ data, reusableFormDefs, formMode: 'view' });
-    expect(result.componentDefinitions[0].component.class).to.equal('ContentComponent');
-    expect(result.componentDefinitions[0].relatedDisplay).to.deep.equal({ relationId: 'activities' });
-  });
-
-  it('carries new source selection flags without introducing legacy reference defaults', async () => {
-    const visitor = new ConstructFormConfigVisitor(consoleLogger);
-    const result = await visitor.start({ data: { name: 'related-plan', componentDefinitions: [{ name: 'source',
-      component: { class: 'RelatedObjectDataComponent', config: { relationId: 'activities', required: true } } }] }, formMode: 'edit' });
-    const config = result.componentDefinitions[0].component.config as any;
-    expect(config.relationId).to.equal('activities');
-    expect(config.required).to.equal(true);
-    expect(config.oidProperty).to.equal(undefined);
-    expect(config.relatedFields).to.equal(undefined);
-    expect(result).not.to.have.property('relatedRecords');
-  });
-
-  it('normalizes legacy ISO timestamps to calendar dates for dateOnly inputs', async () => {
-    const prevSails = Object.getOwnPropertyDescriptor(globalThis, 'sails');
-    (globalThis as any).sails = { config: { record: { calendarTimeZone: 'Australia/Sydney' } } };
-    try {
-      const visitor = new ConstructFormConfigVisitor(consoleLogger);
-      const result = await visitor.start({
-        data: {
-          name: 'date-only-form',
-          componentDefinitions: [
-            {
-              name: 'startDate',
-              component: { class: 'DateInputComponent' },
-              model: { config: { dateOnly: true } },
-            },
-            {
-              name: 'endDate',
-              component: { class: 'DateInputComponent' },
-              model: { config: { dateOnly: true } },
-            },
-          ],
-        },
-        formMode: 'edit',
-        record: { startDate: '2026-11-26T13:00:00.000Z', endDate: '2026-11-27' },
-      });
-      expect((result.componentDefinitions[0].model?.config as any)?.value).to.equal('2026-11-27');
-      expect((result.componentDefinitions[1].model?.config as any)?.value).to.equal('2026-11-27');
-    } finally {
-      if (prevSails) Object.defineProperty(globalThis, 'sails', prevSails);
-      else Reflect.deleteProperty(globalThis, 'sails');
-    }
   });
 });

@@ -1,10 +1,10 @@
-import {RecordTypeModel} from './RecordTypeModel';
-import {FormAttributes} from '../../waterline-models/Form';
+import type { RecordTypeModel } from './RecordTypeModel.js';
+import type { FormAttributes } from '../../persistence/rows/index.js';
 export interface WorkflowStepModel {
-    name: string;
-    form: FormAttributes;
-    config: unknown;
-    starting: boolean;
-    recordType: RecordTypeModel;
-    hidden: boolean;
-  }
+  name: string;
+  form: FormAttributes;
+  config: unknown;
+  starting: boolean;
+  recordType: RecordTypeModel;
+  hidden: boolean;
+}

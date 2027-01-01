@@ -1,0 +1,21 @@
+{
+  "source": "graphql",
+  "graphql": {
+    "document": "query Plans($search: String!, $first: Int, $after: String) { records(recordType: \"rdmp\", filters: [{field: \"record:oid\", iprefix: $search}], first: $first, after: $after) { nodes { oid workflowStep } hasNextPage endCursor } }",
+    "operationName": "Plans",
+    "variables": {
+      "search": { "ownership": "consumer", "parameter": "search", "inputType": "String!", "required": true }
+    },
+    "resultPath": ["records", "nodes"],
+    "mappings": { "oid": ["oid"], "title": ["workflowStep"], "metadata": [] },
+    "lookup": {
+      "mode": "firstPage",
+      "collectionPath": ["records"],
+      "hasNextPagePath": ["records", "hasNextPage"],
+      "endCursorPath": ["records", "endCursor"],
+      "firstVariable": "first",
+      "afterVariable": "after",
+      "searchParameter": "search"
+    }
+  }
+}

@@ -23,6 +23,7 @@ body:multipart-form {
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
+  await bruHelper.csrf({bru, req});
   const axios = require('axios');
   const state = await axios.get(bru.interpolate('{{host}}/default/rdmp/app/branding/config'), { headers: req.headers });
   bru.setVar('image_revision', state.data.draft.revision);

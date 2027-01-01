@@ -1,5 +1,5 @@
-import { cloneDeep as _cloneDeep, isEqual as _isEqual } from 'lodash';
-import { isPlainRecord } from './internal/plain-record';
+import lodash from 'lodash';
+import { isPlainRecord } from './internal/plain-record.js';
 
 /** A property or array-index path through a JSON-like record value. */
 export type RecordValuePath = Array<string | number>;
@@ -119,7 +119,7 @@ export function recordValuePathsOverlap(
 
 /** Deterministic deep equality for JSON-like values; object key order is ignored. */
 export function canonicallyEqualRecordValues(first: unknown, second: unknown): boolean {
-  return _isEqual(first, second);
+  return lodash.isEqual(first, second);
 }
 
 /**
@@ -218,10 +218,10 @@ export function compareThreeWayRecordValues(base: unknown, local: unknown, lates
  * shift a later delete onto the wrong item.
  */
 export function applyRecordValueChanges<T>(latest: T, changes: readonly RecordValueChange[]): T {
-  let result: unknown = _cloneDeep(latest);
+  let result: unknown = lodash.cloneDeep(latest);
   for (const change of changesInApplicationOrder(changes)) {
     if (change.path.length === 0) {
-      result = change.kind === 'delete' ? undefined : _cloneDeep(change.changed);
+      result = change.kind === 'delete' ? undefined : lodash.cloneDeep(change.changed);
       continue;
     }
     result = applyChangeAtPath(result, change);
@@ -335,7 +335,7 @@ function applyChangeAtPath(root: unknown, change: RecordValueChange): unknown {
       delete parent[finalSegment];
     }
   } else {
-    defineValue(parent, finalSegment, _cloneDeep(change.changed));
+    defineValue(parent, finalSegment, lodash.cloneDeep(change.changed));
   }
   return clonedRoot;
 }

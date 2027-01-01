@@ -10,16 +10,16 @@ module.exports = {
       viewOnly: true,
       definition: {
         name: 'title',
-        type: 'h1'
-      }
+        type: 'h1',
+      },
     },
     {
       class: 'TextField',
       definition: {
         name: 'title',
         label: '@title',
-        type: 'text'
-      }
+        type: 'text',
+      },
     },
     {
       class: 'Container',
@@ -29,8 +29,8 @@ module.exports = {
         value: '@dataPublication-temporalcoverage-heading',
         help: '@dataPublication-temporalcoverage-heading-help',
         type: 'span',
-        cssClasses: 'h4-header'
-      }
+        cssClasses: 'h4-header',
+      },
     },
     {
       class: 'LinkValueComponent',
@@ -38,8 +38,8 @@ module.exports = {
         name: 'citation_url',
         label: '@dataPublication-citation-url',
         help: '@dataPublication-citation-url-help',
-        type: 'text'
-      }
-    }
-  ]
+        type: 'text',
+      },
+    },
+  ],
 };

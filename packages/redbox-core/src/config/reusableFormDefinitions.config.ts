@@ -1,13 +1,16 @@
-import {ReusableFormDefinitions} from "@researchdatabox/sails-ng-common";
-import {buildRelatedObjectsFieldDefinition, reusableRelatedObjectsFormDefinitions} from "./reusableRelatedObjectsFormDefinitions.config";
-import {reusableViewFormDefinitions} from "./reusableViewFormDefinitions.config";
-import {reusableContributorFormDefinitions} from "./reusableContributorFormDefinitions.config";
+import type { ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
+import {
+  buildRelatedObjectsFieldDefinition,
+  reusableRelatedObjectsFormDefinitions,
+} from './reusableRelatedObjectsFormDefinitions.config.js';
+import { reusableViewFormDefinitions } from './reusableViewFormDefinitions.config.js';
+import { reusableContributorFormDefinitions } from './reusableContributorFormDefinitions.config.js';
 
 // Re-export the type for convenience
-export {ReusableFormDefinitions};
+export type { ReusableFormDefinitions };
 
 // Provide convenience build methods.
-export {buildRelatedObjectsFieldDefinition};
+export { buildRelatedObjectsFieldDefinition };
 
 /**
  * Reusable Form Definitions Config Interface and Default Values
@@ -27,19 +30,19 @@ export const reusableFormDefinitions: ReusableFormDefinitions = {
   /**
    * Question Tree components for single-answer input.
    */
-  "questiontree-answer-one": [
+  'questiontree-answer-one': [
     {
-      name: "questiontree_answer_one",
-      component: {class: "RadioInputComponent", config: {options: []}}
-    }
+      name: 'questiontree_answer_one',
+      component: { class: 'RadioInputComponent', config: { options: [] } },
+    },
   ],
   /**
    * Question Tree components for one or more-answer input.
    */
-  "questiontree-answer-one-more": [
+  'questiontree-answer-one-more': [
     {
-      name: "questiontree_answer_one_more",
-      component: {class: "CheckboxInputComponent", config: {options: []}}
-    }
+      name: 'questiontree_answer_one_more',
+      component: { class: 'CheckboxInputComponent', config: { options: [] } },
+    },
   ],
 };

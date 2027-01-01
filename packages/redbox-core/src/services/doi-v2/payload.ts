@@ -1,5 +1,6 @@
 import _ from 'lodash';
-import { DateTime } from 'luxon';
+import luxon = require('luxon');
+import DateTime = luxon.DateTime;
 import type {
   DoiAffiliationMapping,
   DoiArraySourceMapping,
@@ -8,11 +9,11 @@ import type {
   DoiGeoLocationMapping,
   DoiProfile,
   DoiRelatedItemMapping,
-} from '../../configmodels/DoiPublishing';
-import { RBValidationError } from '../../model/RBValidationError';
-import { asStringArray, asTrimmedString, evaluateBinding } from './bindings';
-import { createBindingContext } from './context';
-import type { DoiAction, DoiRecordModel } from './types';
+} from '../../configmodels/DoiPublishing.js';
+import { RBValidationError } from '../../model/RBValidationError.js';
+import { asStringArray, asTrimmedString, evaluateBinding } from './bindings.js';
+import { createBindingContext } from './context.js';
+import type { DoiAction, DoiRecordModel } from './types.js';
 
 type JsonObject = Record<string, unknown>;
 
@@ -53,7 +54,10 @@ async function mapAffiliations(mappings: DoiAffiliationMapping[] | undefined, co
   return values.length === 0 ? undefined : values;
 }
 
-async function mapNameIdentifiers(mappings: Array<Record<string, unknown>> | undefined, context: Record<string, unknown>) {
+async function mapNameIdentifiers(
+  mappings: Array<Record<string, unknown>> | undefined,
+  context: Record<string, unknown>
+) {
   if (!Array.isArray(mappings)) {
     return undefined;
   }
@@ -77,7 +81,7 @@ function getSourceItems(record: DoiRecordModel, sourcePath: string): Array<{ ite
   const items: Array<{ item: JsonObject; index: number }> = [];
   values.forEach((value, index) => {
     if (value != null) {
-      items.push({ item: _.isPlainObject(value) ? value as JsonObject : { value }, index });
+      items.push({ item: _.isPlainObject(value) ? (value as JsonObject) : { value }, index });
     }
   });
   return items;
@@ -98,7 +102,10 @@ async function mapCreators(
       const context = { ...createBindingContext(record, oid, profile), item, index };
       const mapped = await mapNamedFields(mapping as unknown as Record<string, unknown>, context);
       const affiliations = await mapAffiliations(mapping.affiliations, context);
-      const nameIdentifiers = await mapNameIdentifiers(mapping.nameIdentifiers as Array<Record<string, unknown>> | undefined, context);
+      const nameIdentifiers = await mapNameIdentifiers(
+        mapping.nameIdentifiers as Array<Record<string, unknown>> | undefined,
+        context
+      );
       if (affiliations != null) {
         mapped.affiliation = affiliations;
       }
@@ -121,8 +128,7 @@ interface EntryRequirement<T> {
 
 function meetsRequirement<T>(entry: JsonObject, requirement: EntryRequirement<T>): boolean {
   const present = (field: string) => entry[field] != null;
-  return (requirement.all ?? []).every(present)
-    && (requirement.any == null || requirement.any.some(present));
+  return (requirement.all ?? []).every(present) && (requirement.any == null || requirement.any.some(present));
 }
 
 /**
@@ -269,11 +275,12 @@ function validateDates(dates: JsonObject[], errors: string[]) {
     if (dateValue == null) {
       continue;
     }
-    const valid = DateTime.fromISO(dateValue).isValid
-      || DateTime.fromRFC2822(dateValue).isValid
-      || DateTime.fromHTTP(dateValue).isValid
-      || DateTime.fromFormat(dateValue, 'yyyy').isValid
-      || DateTime.fromFormat(dateValue, 'yyyy-MM-dd').isValid;
+    const valid =
+      DateTime.fromISO(dateValue).isValid ||
+      DateTime.fromRFC2822(dateValue).isValid ||
+      DateTime.fromHTTP(dateValue).isValid ||
+      DateTime.fromFormat(dateValue, 'yyyy').isValid ||
+      DateTime.fromFormat(dateValue, 'yyyy-MM-dd').isValid;
     if (!valid) {
       errors.push('date-invalid');
       return;
@@ -305,14 +312,22 @@ export async function buildDoiPayload(
   const subjects = await mapSimpleArray(profile.metadata.subjects, record, oid, profile, { all: ['subject'] });
   const contributors = await mapCreators(profile.metadata.contributors, record, oid, profile);
   const dates = await mapSimpleArray(profile.metadata.dates, record, oid, profile, { all: ['date', 'dateType'] });
-  const alternateIdentifiers = await mapSimpleArray(profile.metadata.alternateIdentifiers, record, oid, profile, { all: ['identifier', 'identifierType'] });
-  const relatedIdentifiers = await mapSimpleArray(profile.metadata.relatedIdentifiers, record, oid, profile, {
-    all: ['relatedIdentifier', 'relatedIdentifierType', 'relationType']
+  const alternateIdentifiers = await mapSimpleArray(profile.metadata.alternateIdentifiers, record, oid, profile, {
+    all: ['identifier', 'identifierType'],
   });
-  const rightsList = await mapSimpleArray(profile.metadata.rightsList, record, oid, profile, { any: ['rights', 'rightsUri', 'rightsIdentifier'] });
-  const descriptions = await mapSimpleArray(profile.metadata.descriptions, record, oid, profile, { all: ['description', 'descriptionType'] });
+  const relatedIdentifiers = await mapSimpleArray(profile.metadata.relatedIdentifiers, record, oid, profile, {
+    all: ['relatedIdentifier', 'relatedIdentifierType', 'relationType'],
+  });
+  const rightsList = await mapSimpleArray(profile.metadata.rightsList, record, oid, profile, {
+    any: ['rights', 'rightsUri', 'rightsIdentifier'],
+  });
+  const descriptions = await mapSimpleArray(profile.metadata.descriptions, record, oid, profile, {
+    all: ['description', 'descriptionType'],
+  });
   const geoLocations = await mapGeoLocations(profile.metadata.geoLocations, record, oid, profile);
-  const fundingReferences = await mapSimpleArray(profile.metadata.fundingReferences, record, oid, profile, { all: ['funderName'] });
+  const fundingReferences = await mapSimpleArray(profile.metadata.fundingReferences, record, oid, profile, {
+    all: ['funderName'],
+  });
   const relatedItems = await mapRelatedItems(profile.metadata.relatedItems, record, oid, profile);
   const types = await mapNamedFields(profile.metadata.types as unknown as Record<string, unknown>, context);
 
@@ -340,13 +355,13 @@ export async function buildDoiPayload(
     ...(geoLocations.length > 0 ? { geoLocations } : {}),
     ...(fundingReferences.length > 0 ? { fundingReferences } : {}),
     ...(relatedItems.length > 0 ? { relatedItems } : {}),
-    ...(Object.keys(types).length > 0 ? { types } : {})
+    ...(Object.keys(types).length > 0 ? { types } : {}),
   };
   const requestBody = {
     data: {
       type: 'dois',
-      attributes
-    }
+      attributes,
+    },
   };
 
   const errors: string[] = [];
@@ -378,12 +393,16 @@ export async function buildDoiPayload(
   if (errors.length > 0) {
     const error = new RBValidationError({
       message: `Could not build DOI payload for oid ${oid}: ${errors.join(', ')}`,
-      displayErrors: errors.map(code => ({ code, title: 'datacite-validation-error', meta: { oid, action, ...(event != null ? { event } : {}) } }))
+      displayErrors: errors.map(code => ({
+        code,
+        title: 'datacite-validation-error',
+        meta: { oid, action, ...(event != null ? { event } : {}) },
+      })),
     });
     (error as RBValidationError & { requestSummary?: Record<string, unknown> }).requestSummary = {
       ...(event != null ? { event } : {}),
       action,
-      requestBody
+      requestBody,
     };
     throw error;
   }

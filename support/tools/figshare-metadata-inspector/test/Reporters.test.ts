@@ -97,16 +97,20 @@ describe('report generation', () => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'figshare-csv-formula-'));
     const formulaModel: FigshareMetadataModel = {
       ...model,
-      itemTypes: [{
-        ...model.itemTypes[0],
-        name: '=HYPERLINK("https://example.test")',
-        fields: [{
-          ...model.itemTypes[0].fields[0],
-          name: '  +SUM(1,1)',
-          displayName: '\t-10',
-          values: [{ id: 'formula', value: 'Formula', label: '@user' }],
-        }],
-      }],
+      itemTypes: [
+        {
+          ...model.itemTypes[0],
+          name: '=HYPERLINK("https://example.test")',
+          fields: [
+            {
+              ...model.itemTypes[0].fields[0],
+              name: '  +SUM(1,1)',
+              displayName: '\t-10',
+              values: [{ id: 'formula', value: 'Formula', label: '@user' }],
+            },
+          ],
+        },
+      ],
     };
 
     await new CsvReporter().write(directory, formulaModel);

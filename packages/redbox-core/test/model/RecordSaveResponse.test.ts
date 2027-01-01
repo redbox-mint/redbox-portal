@@ -24,8 +24,8 @@ import {
   RecordSaveResponse,
   RecordSaveTracker,
   resolveStorageMutationState,
-} from '../../src/RecordSaveResponse';
-import { StorageMutationResponse, StorageServiceResponse } from '../../src/StorageServiceResponse';
+} from '../../src/RecordSaveResponse.js';
+import { StorageMutationResponse, StorageServiceResponse } from '../../src/StorageServiceResponse.js';
 
 const requestId = '11111111-1111-4111-8111-111111111111';
 
@@ -57,9 +57,19 @@ describe('RecordSaveResponse', function () {
 
     it('keeps pre-save and post-save advisories on a complete save', function () {
       const saveTracker = tracker();
-      saveTracker.recordWarning({ kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'suggestion' }] });
+      saveTracker.recordWarning({
+        kind: 'validation',
+        source: 'advisory',
+        phase: 'pre-save',
+        issues: [{ message: 'suggestion' }],
+      });
       saveTracker.confirmPrimaryPersistence('oid-1');
-      saveTracker.recordWarning({ kind: 'validation', source: 'advisory', phase: 'post-save', issues: [{ message: 'another suggestion' }] });
+      saveTracker.recordWarning({
+        kind: 'validation',
+        source: 'advisory',
+        phase: 'post-save',
+        issues: [{ message: 'another suggestion' }],
+      });
       const result = saveTracker.toResponse();
       expect(result.outcome).to.equal('saved');
       expect(result.isComplete()).to.be.true;
@@ -68,8 +78,18 @@ describe('RecordSaveResponse', function () {
 
     it('keeps schema warnings visible while allowing a complete save', function () {
       const saveTracker = tracker();
-      saveTracker.recordWarning({ kind: 'validation', source: 'schema', phase: 'schema', issues: [{ message: 'type mismatch' }] });
-      saveTracker.recordWarning({ kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'suggestion' }] });
+      saveTracker.recordWarning({
+        kind: 'validation',
+        source: 'schema',
+        phase: 'schema',
+        issues: [{ message: 'type mismatch' }],
+      });
+      saveTracker.recordWarning({
+        kind: 'validation',
+        source: 'advisory',
+        phase: 'pre-save',
+        issues: [{ message: 'suggestion' }],
+      });
       saveTracker.confirmPrimaryPersistence('oid-1');
       const result = saveTracker.toResponse();
       expect(result.outcome).to.equal('saved-with-warnings');
@@ -123,6 +143,14 @@ describe('RecordSaveResponse', function () {
       copy.oid = 'tampered';
       expect(saveTracker.result.problems).to.have.length(0);
       expect(saveTracker.result.oid).to.equal('oid-1');
+    });
+
+    it('retains the browser commit revision when the response reflects a later save', function () {
+      const saveTracker = tracker();
+      saveTracker.confirmPrimaryPersistence('oid-1');
+      saveTracker.setConcurrencyMetadata({ savedRevision: 0, revision: 1, currentRevision: 1 });
+      const result = JSON.parse(JSON.stringify(saveTracker.toResponse()));
+      expect(result.concurrency).to.deep.equal({ savedRevision: 0, revision: 1, currentRevision: 1 });
     });
 
     it('retains only bounded concurrency metadata in detached results', function () {
@@ -770,21 +798,20 @@ describe('RecordSaveResponse', function () {
       expect(recordSaveFailureStatus(validation)).to.equal(400);
 
       const stalePrecondition = new RecordSaveResponse(requestId);
-      stalePrecondition.addProblem(recordSaveProblem(
-        'validation',
-        'pre-save',
-        '@record-schema.precondition-failed',
-        'record-schema.precondition-failed'
-      ));
+      stalePrecondition.addProblem(
+        recordSaveProblem(
+          'validation',
+          'pre-save',
+          '@record-schema.precondition-failed',
+          'record-schema.precondition-failed'
+        )
+      );
       expect(recordSaveFailureStatus(stalePrecondition)).to.equal(412);
 
       const malformedPrecondition = new RecordSaveResponse(requestId);
-      malformedPrecondition.addProblem(recordSaveProblem(
-        'validation',
-        'pre-save',
-        '@record-schema.invalid-request',
-        'record-schema.invalid-request'
-      ));
+      malformedPrecondition.addProblem(
+        recordSaveProblem('validation', 'pre-save', '@record-schema.invalid-request', 'record-schema.invalid-request')
+      );
       expect(recordSaveFailureStatus(malformedPrecondition)).to.equal(400);
 
       const authorization = new RecordSaveResponse(requestId);

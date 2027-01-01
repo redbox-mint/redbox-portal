@@ -8,3 +8,17 @@ angular/dist/
 angular-legacy/dist/
 packages/*/dist/
 package-lock.json
+# Historical Fastify observations have provenance hashes for their original bytes.
+packages/redbox-core/test/http/fastify/fixtures/golden/**/*.json
+# Prisma verifies the committed contract generator's exact output.
+packages/redbox-core/src/persistence/prisma/generated/contract.*
+packages/redbox-core/src/persistence/prisma/storage-generated/contract.*
+packages/redbox-prisma-postgres/src/generated/contract.*
+# The NamedQueries compatibility test compares this retained source to its historical revision.
+packages/redbox-core/test/helpers/retainedNamedQueryParameters.ts
+# Archived migration evidence and generated documentation are retained as recorded.
+support/specs/**/evidence/
+support/docs/
+# Vendored browser widgets.
+assets/default/default/js/v0_3_1-leaflet-omnivore.min.js
+assets/default/default/js/vocab_widget_v2.js

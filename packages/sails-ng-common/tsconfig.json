@@ -5,39 +5,20 @@
     "moduleResolution": "nodenext",
     "declaration": true,
     "strict": true,
-    "outDir": "./dist",
-    "rootDir": "./",
+    "outDir": "./dist/node",
+    "rootDir": "./src",
     "composite": true,
-    "types": [
-      "node",
-      "mocha",
-      "lodash",
-      "luxon",
-      "chai"
-    ],
-    "lib": [
-      "ES2024",
-      "DOM"
-    ]
+    "types": ["node", "mocha", "lodash", "luxon", "chai"],
+    "lib": ["ES2024", "DOM"]
   },
-  "exclude": [
-    "node_modules/**"
-  ],
-  "include": [
-    "src/**/*.ts"
-  ],
+  "exclude": ["node_modules/**"],
+  "include": ["src/**/*.ts", "src/**/*.cts"],
   "compileOnSave": true,
   "buildOnSave": false,
   "atom": {
     "rewriteTsconfig": false
   },
   "typeAcquisition": {
-    "include": [
-      "node",
-      "mocha",
-      "lodash",
-      "luxon",
-      "chai"
-    ]
+    "include": ["node", "mocha", "lodash", "luxon", "chai"]
   }
 }

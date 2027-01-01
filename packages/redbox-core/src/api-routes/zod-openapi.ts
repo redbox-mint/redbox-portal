@@ -1,5 +1,6 @@
 import { extendZodWithOpenApi } from '@asteasolutions/zod-to-openapi';
-import { z } from 'zod';
+import zod = require('zod');
+import z = zod.z;
 
 extendZodWithOpenApi(z);
 

@@ -1,0 +1,65 @@
+<div class="fc-test-results">
+  @if (editor.testResult; as result) {
+    <p class="fc-result" [class.fc-error]="result.shouldBlock">{{ editor.simulationSummary(result) }}</p>
+    @if (result.requiredConditions?.length) {
+      <ul class="fc-result">
+        @for (condition of result.requiredConditions; track $index) {
+          <li><ng-container *ngTemplateOutlet="validationFinding; context: { $implicit: condition, messageId: 'fc-required-result-' + $index }"></ng-container></li>
+        }
+      </ul>
+    }
+    @if (result.blockingErrors.length) {
+      <div class="fc-result fc-error">
+        <strong>{{
+          result.mode === 'shadow'
+            ? 'Validation checks reported by the server'
+             : 'Blocking validation findings'
+        }}</strong>
+        <ul>
+          @for (issue of result.blockingErrors; track $index) {
+            <li><ng-container *ngTemplateOutlet="validationFinding; context: { $implicit: issue, messageId: 'fc-blocking-finding-' + $index }"></ng-container></li>
+          }
+        </ul>
+      </div>
+    }
+    @for (severity of diagnosticSeverities; track severity.key) {
+      @let diagnostics = editor.remainingDiagnostics(result, severity.key);
+      @if (diagnostics.length) {
+        <div class="fc-result" [class.fc-error]="severity.key === 'error'" [class.fc-warning]="severity.key === 'warning'">
+          <strong>{{ severity.label }}</strong>
+          <ul>
+            @for (issue of diagnostics; track $index) {
+              <li>{{ simulatorDiagnostic(editor, issue) }}</li>
+            }
+          </ul>
+        </div>
+      }
+    }
+    @if (result.advisoryErrors.length) {
+      <div class="fc-result fc-warning">
+        <strong>Advisory findings</strong>
+        <ul>
+          @for (issue of result.advisoryErrors; track $index) {
+            <li><ng-container *ngTemplateOutlet="validationFinding; context: { $implicit: issue, messageId: 'fc-advisory-finding-' + $index }"></ng-container></li>
+          }
+        </ul>
+      </div>
+    }
+    <details class="fc-muted">
+      <summary>Technical details</summary>
+      <p>Server mode <strong>{{ result.mode }}</strong></p>
+    </details>
+  }
+</div>
+
+<ng-template #validationFinding let-issue let-messageId="messageId">
+  @let linked = linkedFinding(issue);
+  @let label = linked ? validationFieldLabel(editor, linked) : '';
+  @if (linked && label) {
+    <button type="button" class="fc-finding-field" [attr.aria-describedby]="messageId" (click)="editor.jumpToValidationField(linked)">{{ label }}</button>&ngsp;
+  }
+  <span [id]="messageId">{{ editor.validationMessage(issue) }}</span>
+  @if (!label && (issue.field || issue.pointer); as identifier) {
+    <details><summary>Technical details</summary><code>{{ identifier }}</code></details>
+  }
+</ng-template>

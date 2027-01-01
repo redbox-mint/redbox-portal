@@ -1,9 +1,16 @@
-import type { AuthorizedDomainsEmails } from '../configmodels/AuthorizedDomainsEmails';
+import type { AuthorizedDomainsEmails } from '../configmodels/AuthorizedDomainsEmails.js';
 
 export interface AuthorizedEmailResult {
   allowed: boolean;
-  reason: 'missing-email' | 'invalid-address' | 'disabled' | 'unsupported-provider' |
-    'unrestricted' | 'allowed-domain' | 'allowed-exception' | 'denied';
+  reason:
+    | 'missing-email'
+    | 'invalid-address'
+    | 'disabled'
+    | 'unsupported-provider'
+    | 'unrestricted'
+    | 'allowed-domain'
+    | 'allowed-exception'
+    | 'denied';
   matchedRule?: string;
 }
 
@@ -23,7 +30,7 @@ export function normalizeAuthorizedRule(value: string, domain = false): string {
  */
 export function evaluateAuthorizedEmail(
   email: string,
-  config: Partial<AuthorizedDomainsEmails>,
+  config: Omit<Partial<AuthorizedDomainsEmails>, 'enabled'> & { enabled?: boolean | 'true' | 'false' },
   provider: string
 ): AuthorizedEmailResult {
   if (!email) return { allowed: false, reason: 'missing-email' };
@@ -44,7 +51,9 @@ export function evaluateAuthorizedEmail(
 
   if (!domains.length && !emails.length) return { allowed: true, reason: 'unrestricted' };
   const domain = normalizeAuthorizedRule(parts[1], true);
-  if (domains.some(rule => normalizeAuthorizedRule(rule, true) === domain)) return { allowed: true, reason: 'allowed-domain', matchedRule: domain };
-  if (emails.some(rule => normalizeAuthorizedRule(rule) === email)) return { allowed: true, reason: 'allowed-exception', matchedRule: email };
+  if (domains.some(rule => normalizeAuthorizedRule(rule, true) === domain))
+    return { allowed: true, reason: 'allowed-domain', matchedRule: domain };
+  if (emails.some(rule => normalizeAuthorizedRule(rule) === email))
+    return { allowed: true, reason: 'allowed-exception', matchedRule: email };
   return { allowed: false, reason: 'denied' };
 }

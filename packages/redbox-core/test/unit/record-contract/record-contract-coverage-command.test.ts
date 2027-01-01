@@ -4,10 +4,10 @@ import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import {
   RecordContractCoverageError,
   runRecordContractCoverage,
-} from '../../../scripts/verify-record-contract-coverage';
-import { recordSchema } from '../../../src/config/recordSchema.config';
-import { createCoreRecordContractContributors } from '../../../src/record-contract/core-contributors';
-import type { RecordContractComponentContributor } from '../../../src/record-contract/contributor-registry';
+} from '../../../scripts/verify-record-contract-coverage.js';
+import { recordSchema } from '../../../src/config/recordSchema.config.js';
+import { createCoreRecordContractContributors } from '../../../src/record-contract/core-contributors.js';
+import type { RecordContractComponentContributor } from '../../../src/record-contract/contributor-registry.js';
 
 function coreRegistrations() {
   return createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' as const }));

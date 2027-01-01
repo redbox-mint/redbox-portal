@@ -1,12 +1,12 @@
-import { AppConfig } from './AppConfig.interface';
+import { AppConfig } from './AppConfig.interface.js';
 import {
   DEFAULT_SIEM_EVENT_SELECTION,
   DEFAULT_SIEM_REDACTION,
   DEFAULT_SIEM_DELIVERY,
-  SiemDestinationConfig,
-  SiemEventSelectionConfig,
-  SiemRedactionConfig,
-  SiemDeliveryConfig,
+  type SiemDestinationConfig,
+  type SiemEventSelectionConfig,
+  type SiemRedactionConfig,
+  type SiemDeliveryConfig,
 } from '@researchdatabox/sails-ng-common';
 export {
   DEFAULT_SIEM_EVENT_SELECTION,

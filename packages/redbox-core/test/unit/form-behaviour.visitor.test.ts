@@ -1,7 +1,7 @@
 import { FormConfigFrame, consoleLogger } from '@researchdatabox/sails-ng-common';
-import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
-import { TemplateFormConfigVisitor } from '../../src/visitor/template.visitor';
-import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor.js';
+import { TemplateFormConfigVisitor } from '../../src/visitor/template.visitor.js';
+import { ClientFormConfigVisitor } from '../../src/visitor/client.visitor.js';
 
 let expect!: Chai.ExpectStatic;
 

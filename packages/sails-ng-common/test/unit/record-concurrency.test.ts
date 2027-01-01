@@ -25,7 +25,7 @@ import {
   type RecordConcurrencyMetadata,
   type RecordConcurrentModificationConfig,
   type RecordSaveProblemKind,
-} from '../../src';
+} from '../../src/index.js';
 
 describe('record concurrency contracts', function () {
   let expect: Chai.ExpectStatic;

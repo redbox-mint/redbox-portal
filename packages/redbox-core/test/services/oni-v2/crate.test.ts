@@ -1,8 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { expect } from 'chai';
-import { OniPublishing } from '../../../src/configmodels/OniPublishing';
-import { RBValidationError } from '../../../src/model/RBValidationError';
-import type { AnyRecord } from '../../../src/services/oni-v2/types';
+import { OniPublishing } from '../../../src/configmodels/OniPublishing.js';
+import { RBValidationError } from '../../../src/model/RBValidationError.js';
+import type { AnyRecord } from '../../../src/services/oni-v2/types.js';
 import {
   applyCitationWriteBack,
   applyPublicationError,
@@ -14,7 +14,7 @@ import {
   getPerson,
   getSelectedAttachments,
   getSelectedUrls,
-} from '../../../src/services/oni-v2/crate';
+} from '../../../src/services/oni-v2/crate.js';
 
 describe('Oni default creator mapping', () => {
   async function buildCreators(creators: AnyRecord[], publishing = new OniPublishing()) {
@@ -220,9 +220,7 @@ const config: any = {
 describe('Oni crate helpers', () => {
   it('builds clean and ARCP dataset URLs', () => {
     expect(generateArcpId('repo.example', 'oid 1')).to.equal('arcp://name,repo.example/oid 1');
-    expect(buildDatasetUrl(config, 'https://site.example/', true, 'oid 1')).to.equal(
-      'https://site.example/oid%201'
-    );
+    expect(buildDatasetUrl(config, 'https://site.example/', true, 'oid 1')).to.equal('https://site.example/oid%201');
     expect(buildDatasetUrl(config, 'https://site.example/', true, 'oid 1', true)).to.equal(
       'https://site.example/oid%201/'
     );
@@ -245,9 +243,7 @@ describe('Oni crate helpers', () => {
     expect(getDataRecordOid(record, config)).to.equal('data-1');
 
     applyPublicationError(record, config, new TypeError('broken'));
-    expect(record.metaMetadata.publication.error).to.equal(
-      'Data publication failed with error: TypeError broken'
-    );
+    expect(record.metaMetadata.publication.error).to.equal('Data publication failed with error: TypeError broken');
   });
 
   it('selects valid attachments and honors metadata-only mode', () => {
@@ -289,15 +285,18 @@ describe('Oni crate helpers', () => {
       publishing.selection.allowUnclassified = true;
       expect(files()).to.deep.equal(['0', '1', '3']);
       expect(getSelectedUrls(record, publishing)).to.deep.equal([
-        'https://example.org/0', 'https://example.org/1', 'https://example.org/3',
+        'https://example.org/0',
+        'https://example.org/1',
+        'https://example.org/3',
       ]);
     });
   }
 
   it('reports a structured error for a missing attachment name', () => {
     const entry = { type: 'attachment', selected: true, isc: 'public', fileId: 'file', name: '  ' };
-    assert.throws(() => getSelectedAttachments({ metadata: { dataLocations: [entry] } }, config), error =>
-      error instanceof RBValidationError && error.displayErrors[0].code === 'oni-attachment-name-invalid'
+    assert.throws(
+      () => getSelectedAttachments({ metadata: { dataLocations: [entry] } }, config),
+      error => error instanceof RBValidationError && error.displayErrors[0].code === 'oni-attachment-name-invalid'
     );
   });
 
@@ -315,23 +314,38 @@ describe('Oni crate helpers', () => {
       ['files/../{{name}}', 'oni-output-path-invalid'],
     ]) {
       publishing.selection.logicalPathTemplate = template;
-      await assert.rejects(buildOniRoCrate({
-        config: publishing, site: publishing.sites.public, siteName: 'public', oid: 'pub', record, creator: {}, approver: {},
-      }), error => error instanceof RBValidationError && error.displayErrors[0].code === code);
+      await assert.rejects(
+        buildOniRoCrate({
+          config: publishing,
+          site: publishing.sites.public,
+          siteName: 'public',
+          oid: 'pub',
+          record,
+          creator: {},
+          approver: {},
+        }),
+        error => error instanceof RBValidationError && error.displayErrors[0].code === code
+      );
     }
   });
 
   it('maps people and license variants', () => {
-    expect(getPerson({ orcid: '0000-0001', text_full_name: 'Ada Lovelace', email: 'ada@example.test' }, 'Person'))
-      .to.deep.include({ '@id': '0000-0001', '@type': 'Person', name: 'Ada Lovelace' });
+    expect(
+      getPerson({ orcid: '0000-0001', text_full_name: 'Ada Lovelace', email: 'ada@example.test' }, 'Person')
+    ).to.deep.include({ '@id': '0000-0001', '@type': 'Person', name: 'Ada Lovelace' });
     expect(getPerson({}, 'Person')).to.equal(undefined);
 
-    expect(getLicense({
-      license_other_url: 'https://license.example/custom',
-      license_notes: 'Custom',
-      license_identifier: 'https://license.example/id',
-      accessRights_url: 'https://rights.example',
-    }, config)).to.have.length(3);
+    expect(
+      getLicense(
+        {
+          license_other_url: 'https://license.example/custom',
+          license_notes: 'Custom',
+          license_identifier: 'https://license.example/id',
+          accessRights_url: 'https://rights.example',
+        },
+        config
+      )
+    ).to.have.length(3);
     expect(getLicense({}, config)).to.deep.equal([config.rootCollection.defaultLicense]);
   });
 
@@ -500,7 +514,9 @@ describe('Oni crate helpers', () => {
       caught = error;
     }
     expect(caught).to.be.instanceOf(RBValidationError);
-    expect((caught as RBValidationError).message).to.match(/"figure\(2\)\.csv" and "figure_2_\.csv" resolve to the same path/);
+    expect((caught as RBValidationError).message).to.match(
+      /"figure\(2\)\.csv" and "figure_2_\.csv" resolve to the same path/
+    );
     expect((caught as RBValidationError).displayErrors[0].code).to.equal('oni-attachment-path-collision');
   });
 

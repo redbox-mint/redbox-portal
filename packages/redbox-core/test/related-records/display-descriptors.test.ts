@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import * as sinon from 'sinon';
+import sinon from 'sinon';
 import { FormOverride, viewMetadataSource } from '@researchdatabox/sails-ng-common';
 import {
   compileRelatedDisplayContract as compile,
@@ -7,8 +7,8 @@ import {
   bindRelatedDisplayContract,
   cachedRelatedDisplayDeclarations,
   pruneRelatedViewValues,
-} from '../../src/related-records/display-descriptors';
-import { formatRecordFormFingerprint } from '../../src/RecordFormFingerprint';
+} from '../../src/related-records/display-descriptors.js';
+import { formatRecordFormFingerprint } from '../../src/RecordFormFingerprint.js';
 
 const relation = {
   id: 'activities',
@@ -36,38 +36,82 @@ const source = (config = {}): any => ({
 
 describe('related display descriptors', () => {
   it('does not treat empty authorized container provenance as an unrestricted scalar value', () => {
-    const emptyGroup = { component: { class: 'GroupComponent', config: { componentDefinitions: [] } },
-      model: { class: 'GroupModel', config: {} } };
-    const value = { denied: { secret: 'DENIED_GROUP' }, rows: [{ secret: 'DENIED_ROW' }], scalar: { allowed: 'PUBLIC' } };
-    const outer: any = { name: 'outer', model: { class: 'GroupModel', config: { value } },
-      component: { class: 'GroupComponent', config: { componentDefinitions: [
-        { name: 'denied', component: { class: 'ContentComponent', config: { content: {} } }, [viewMetadataSource]: { ...emptyGroup, name: 'denied' } },
-        { name: 'rows', component: { class: 'ContentComponent', config: { content: [] } }, [viewMetadataSource]: {
-          name: 'rows', component: { class: 'RepeatableComponent', config: { elementTemplate: emptyGroup } }, model: { class: 'RepeatableModel' },
-        } },
-        { name: 'scalar', component: { class: 'ContentComponent' }, [viewMetadataSource]: {
-          name: 'scalar', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' },
-        } },
-      ] } } };
+    const emptyGroup = {
+      component: { class: 'GroupComponent', config: { componentDefinitions: [] } },
+      model: { class: 'GroupModel', config: {} },
+    };
+    const value = {
+      denied: { secret: 'DENIED_GROUP' },
+      rows: [{ secret: 'DENIED_ROW' }],
+      scalar: { allowed: 'PUBLIC' },
+    };
+    const outer: any = {
+      name: 'outer',
+      model: { class: 'GroupModel', config: { value } },
+      component: {
+        class: 'GroupComponent',
+        config: {
+          componentDefinitions: [
+            {
+              name: 'denied',
+              component: { class: 'ContentComponent', config: { content: {} } },
+              [viewMetadataSource]: { ...emptyGroup, name: 'denied' },
+            },
+            {
+              name: 'rows',
+              component: { class: 'ContentComponent', config: { content: [] } },
+              [viewMetadataSource]: {
+                name: 'rows',
+                component: { class: 'RepeatableComponent', config: { elementTemplate: emptyGroup } },
+                model: { class: 'RepeatableModel' },
+              },
+            },
+            {
+              name: 'scalar',
+              component: { class: 'ContentComponent' },
+              [viewMetadataSource]: {
+                name: 'scalar',
+                component: { class: 'SimpleInputComponent' },
+                model: { class: 'SimpleInputModel' },
+              },
+            },
+          ],
+        },
+      },
+    };
     pruneRelatedViewValues(form(outer));
     expect(outer.model.config.value).to.deep.equal({ denied: {}, rows: [{}], scalar: { allowed: 'PUBLIC' } });
     expect(JSON.stringify(outer.model.config.value)).not.to.contain('DENIED_');
   });
 
   it('rejects display declarations on reusable usages, including nested usages', () => {
-    const usage: any = { name: 'wrapper', relatedDisplay: { relationId: 'activities' },
-      component: { class: 'ReusableComponent' }, overrides: { reusableFormName: 'fields' } };
+    const usage: any = {
+      name: 'wrapper',
+      relatedDisplay: { relationId: 'activities' },
+      component: { class: 'ReusableComponent' },
+      overrides: { reusableFormName: 'fields' },
+    };
     const definitions: any = { fields: [input('title')] };
     expect(() => compile(form(usage), definitions)).to.throw('Declare relatedDisplay on the effective reusable');
     definitions.nested = [usage];
-    expect(() => compile(form({ ...usage, relatedDisplay: undefined,
-      overrides: { reusableFormName: 'nested' } }), definitions)).to.throw('Declare relatedDisplay on the effective reusable');
+    expect(() =>
+      compile(form({ ...usage, relatedDisplay: undefined, overrides: { reusableFormName: 'nested' } }), definitions)
+    ).to.throw('Declare relatedDisplay on the effective reusable');
   });
 
   it('preserves explicitly flattened reusable groups', () => {
-    const usage: any = { name: 'wrapper', component: { class: 'ReusableComponent', config: {
-      componentDefinitions: [{ name: 'template', component: { class: 'GroupComponent' }, overrides: { replaceName: '' } }],
-    } }, overrides: { reusableFormName: 'fields' } };
+    const usage: any = {
+      name: 'wrapper',
+      component: {
+        class: 'ReusableComponent',
+        config: {
+          componentDefinitions: [
+            { name: 'template', component: { class: 'GroupComponent' }, overrides: { replaceName: '' } },
+          ],
+        },
+      },
+      overrides: { reusableFormName: 'fields' },
+    };
     const definitions: any = { fields: [group('template', [input('title', 'activities')])] };
     expect(compile(form(usage), definitions)?.displayTargets).to.deep.equal([
       { metadataPointer: '/title', relationId: 'activities' },
@@ -115,9 +159,12 @@ describe('related display descriptors', () => {
     const expand = sinon.spy(FormOverride.prototype, 'applyOverridesReusable');
     try {
       expect(compile(form(reusable('self')), { self: [reusable('self')] })).to.equal(undefined);
-      expect(compile(form(reusable('first')), {
-        first: [reusable('second')], second: [reusable('first')],
-      })).to.equal(undefined);
+      expect(
+        compile(form(reusable('first')), {
+          first: [reusable('second')],
+          second: [reusable('first')],
+        })
+      ).to.equal(undefined);
       expect(expand.callCount).to.equal(0);
     } finally {
       expand.restore();

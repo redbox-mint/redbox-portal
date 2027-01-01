@@ -1,8 +1,7 @@
 import * as sinon from 'sinon';
 import { Layer } from 'effect';
-import { runCreateDoiProgram } from '../../../src/services/doi-v2/runtime';
-import { DoiClientTag, DoiHttpError } from '../../../src/services/doi-v2/http';
-import * as httpModule from '../../../src/services/doi-v2/http';
+import { runCreateDoiProgram } from '../../../src/integrations/doi/runtime.js';
+import { DoiClientTag, DoiHttpError } from '../../../src/services/doi-v2/http.js';
 
 let expect: Chai.ExpectStatic;
 
@@ -12,7 +11,6 @@ describe('doi-v2 runtime', function () {
   });
 
   afterEach(function () {
-    delete (global as any).IntegrationAuditService;
     sinon.restore();
   });
 
@@ -20,17 +18,20 @@ describe('doi-v2 runtime', function () {
     const startAudit = sinon.stub();
     const completeAudit = sinon.stub();
     const failAudit = sinon.stub();
-    (global as any).IntegrationAuditService = { startAudit, completeAudit, failAudit };
     startAudit.returns({ traceId: 'trace-child', spanId: 'span-child', redboxOid: 'oid-1' });
 
-    sinon.stub(httpModule, 'makeClientLayer').returns(
+    const clientLayer = () =>
       Layer.succeed(DoiClientTag, {
         createDoi: sinon.stub().resolves({
           statusCode: 201,
-          data: { data: { id: '10.1234/5678' } }
-        })
-      } as any)
-    );
+          data: { data: { id: '10.1234/5678' } },
+        }),
+      } as any);
+    const input = {
+      audit: { start: startAudit, complete: completeAudit, fail: failAudit },
+      log: { warn: sinon.stub() },
+      clientLayer,
+    };
 
     const config = {
       connection: {
@@ -43,31 +44,37 @@ describe('doi-v2 runtime', function () {
           baseDelayMs: 1,
           maxDelayMs: 1,
           retryOnStatusCodes: [],
-          retryOnMethods: ['post']
-        }
-      }
+          retryOnMethods: ['post'],
+        },
+      },
     } as any;
 
     const runContext = {
       recordOid: 'oid-1',
       brandId: 'default',
       correlationId: 'corr-1',
-      triggerSource: 'publishDoi'
+      triggerSource: 'publishDoi',
     } as any;
 
     const parentAuditContext = { traceId: 'trace-parent', spanId: 'span-parent', redboxOid: 'oid-1' } as any;
-    const result = await runCreateDoiProgram(config, runContext, {
-      data: { type: 'dois', attributes: { titles: [{ title: 'Example' }] } }
-    }, {
-      auditContext: parentAuditContext,
-      requestSummary: { requestBody: { data: { type: 'dois' } } }
-    });
+    const result = await runCreateDoiProgram(
+      input,
+      config,
+      runContext,
+      {
+        data: { type: 'dois', attributes: { titles: [{ title: 'Example' }] } },
+      },
+      {
+        auditContext: parentAuditContext,
+        requestSummary: { requestBody: { data: { type: 'dois' } } },
+      }
+    );
 
     expect(result.doi).to.equal('10.1234/5678');
     expect(startAudit.calledOnce).to.be.true;
     expect(startAudit.firstCall.args[1]).to.equal('createDoiRequest');
-    expect(startAudit.firstCall.args[2].traceId).to.equal('trace-parent');
-    expect(startAudit.firstCall.args[2].parentSpanId).to.equal('span-parent');
+    expect(startAudit.firstCall.args[4].traceId).to.equal('trace-parent');
+    expect(startAudit.firstCall.args[4].spanId).to.equal('span-parent');
     expect(completeAudit.calledOnce).to.be.true;
     expect(completeAudit.firstCall.args[1].message).to.equal('DataCite create DOI request completed.');
     expect(completeAudit.firstCall.args[1].responseSummary).to.deep.equal({ data: { id: '10.1234/5678' } });
@@ -78,19 +85,22 @@ describe('doi-v2 runtime', function () {
     const startAudit = sinon.stub();
     const completeAudit = sinon.stub();
     const failAudit = sinon.stub();
-    (global as any).IntegrationAuditService = { startAudit, completeAudit, failAudit };
     startAudit.returns({ traceId: 'trace-child', spanId: 'span-child', redboxOid: 'oid-1' });
 
     const transportCause = Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
-    sinon.stub(httpModule, 'makeClientLayer').returns(
+    const clientLayer = () =>
       Layer.succeed(DoiClientTag, {
         createDoi: sinon.stub().rejects(
           new DoiHttpError('DOI HTTP request failed for post /dois', {
             cause: transportCause,
           })
-        )
-      } as any)
-    );
+        ),
+      } as any);
+    const input = {
+      audit: { start: startAudit, complete: completeAudit, fail: failAudit },
+      log: { warn: sinon.stub() },
+      clientLayer,
+    };
 
     const config = {
       connection: {
@@ -103,26 +113,32 @@ describe('doi-v2 runtime', function () {
           baseDelayMs: 1,
           maxDelayMs: 1,
           retryOnStatusCodes: [],
-          retryOnMethods: ['post']
-        }
-      }
+          retryOnMethods: ['post'],
+        },
+      },
     } as any;
 
     const runContext = {
       recordOid: 'oid-1',
       brandId: 'default',
       correlationId: 'corr-1',
-      triggerSource: 'test'
+      triggerSource: 'test',
     } as any;
 
     let thrown: unknown;
     try {
-      await runCreateDoiProgram(config, runContext, {
-        data: { type: 'dois', attributes: { titles: [{ title: 'Example' }] } }
-      }, {
-        auditContext: { traceId: 'trace-parent', spanId: 'span-parent', redboxOid: 'oid-1' } as any,
-        requestSummary: { requestBody: { data: { type: 'dois' } } }
-      });
+      await runCreateDoiProgram(
+        input,
+        config,
+        runContext,
+        {
+          data: { type: 'dois', attributes: { titles: [{ title: 'Example' }] } },
+        },
+        {
+          auditContext: { traceId: 'trace-parent', spanId: 'span-parent', redboxOid: 'oid-1' } as any,
+          requestSummary: { requestBody: { data: { type: 'dois' } } },
+        }
+      );
     } catch (error) {
       thrown = error;
     }

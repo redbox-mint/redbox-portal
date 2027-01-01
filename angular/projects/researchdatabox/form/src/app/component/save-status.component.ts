@@ -8,21 +8,17 @@ import {
   SaveStatusFieldComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { filter, merge } from 'rxjs';
-import { FormComponentEventBus, FormComponentEventType, FormSaveFailureEvent, FormSaveSuccessEvent, FormStateFacade } from '../form-state';
+import {
+  FormComponentEventBus,
+  FormComponentEventType,
+  FormSaveFailureEvent,
+  FormSaveSuccessEvent,
+  FormStateFacade,
+} from '../form-state';
 
-type SaveStatusMessageType =
-  | 'saving'
-  | 'deleting'
-  | 'error'
-  | 'server-sync-review'
-  | 'unknown'
-  | 'success'
-  | null;
+type SaveStatusMessageType = 'saving' | 'deleting' | 'error' | 'server-sync-review' | 'unknown' | 'success' | null;
 type SaveStatusMessageConfigProperty =
-  | 'warningMessageCreate'
-  | 'warningMessageUpdate'
-  | 'unknownMessageCreate'
-  | 'unknownMessageUpdate';
+  'warningMessageCreate' | 'warningMessageUpdate' | 'unknownMessageCreate' | 'unknownMessageUpdate';
 
 @Component({
   selector: 'redbox-form-save-status',
@@ -80,7 +76,7 @@ type SaveStatusMessageConfigProperty =
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class SaveStatusComponent extends FormFieldBaseComponent<undefined> {
   private static readonly defaultSuccessDisplayDurationMs = 3000;
@@ -90,10 +86,13 @@ export class SaveStatusComponent extends FormFieldBaseComponent<undefined> {
   protected readonly formStateFacade = inject(FormStateFacade);
   private readonly eventBus = inject(FormComponentEventBus);
   private readonly deleteSuccessEvent = this.eventBus.selectSignal(FormComponentEventType.FORM_DELETE_SUCCESS);
-  private readonly saveEvent = toSignal(merge(
-    this.eventBus.select$(FormComponentEventType.FORM_SAVE_SUCCESS),
-    this.eventBus.select$(FormComponentEventType.FORM_SAVE_FAILURE),
-  ).pipe(filter(event => this.scopedEvent(event) !== null)), { initialValue: null });
+  private readonly saveEvent = toSignal(
+    merge(
+      this.eventBus.select$(FormComponentEventType.FORM_SAVE_SUCCESS),
+      this.eventBus.select$(FormComponentEventType.FORM_SAVE_FAILURE)
+    ).pipe(filter(event => this.scopedEvent(event) !== null)),
+    { initialValue: null }
+  );
   private readonly messageState = signal<SaveStatusMessageType>(null);
   private readonly lastOperation = signal<'save' | 'delete' | null>(null);
   private readonly lastSaveResult = signal<FormSaveSuccessEvent | FormSaveFailureEvent | null>(null);
@@ -107,7 +106,7 @@ export class SaveStatusComponent extends FormFieldBaseComponent<undefined> {
   constructor() {
     super();
 
-    effect((onCleanup) => {
+    effect(onCleanup => {
       const lastSavedAt = this.formStateFacade.lastSavedAt();
       const deleteSuccessEvent = this.scopedEvent(this.deleteSuccessEvent());
       const saveEvent = this.saveEvent();
@@ -137,8 +136,11 @@ export class SaveStatusComponent extends FormFieldBaseComponent<undefined> {
         return;
       }
 
-      if (deleteSuccessEvent && deleteSuccessEvent.timestamp !== this.lastHandledDeleteSuccessAt &&
-          this.pendingOperation === 'delete') {
+      if (
+        deleteSuccessEvent &&
+        deleteSuccessEvent.timestamp !== this.lastHandledDeleteSuccessAt &&
+        this.pendingOperation === 'delete'
+      ) {
         this.lastHandledDeleteSuccessAt = deleteSuccessEvent.timestamp;
         this.lastOperation.set('delete');
         this.pendingOperation = null;
@@ -148,8 +150,10 @@ export class SaveStatusComponent extends FormFieldBaseComponent<undefined> {
 
       if (saveEvent && saveEvent !== this.lastHandledSaveEvent) {
         this.lastHandledSaveEvent = saveEvent;
-        if (saveEvent.type === FormComponentEventType.FORM_SAVE_FAILURE &&
-            (this.pendingOperation === 'save' || saveEvent.formScopeId || saveEvent.kind)) {
+        if (
+          saveEvent.type === FormComponentEventType.FORM_SAVE_FAILURE &&
+          (this.pendingOperation === 'save' || saveEvent.formScopeId || saveEvent.kind)
+        ) {
           this.lastOperation.set('save');
           this.pendingOperation = null;
           this.lastSaveResult.set(saveEvent);
@@ -201,18 +205,21 @@ export class SaveStatusComponent extends FormFieldBaseComponent<undefined> {
   protected readonly errorMessage = computed(() => this.formStateFacade.error() ?? '');
   protected readonly saveDiagnostics = computed(() => {
     const result = this.lastSaveResult();
-    const persisted = result?.type === FormComponentEventType.FORM_SAVE_SUCCESS || result?.kind === 'server-sync-review';
+    const persisted =
+      result?.type === FormComponentEventType.FORM_SAVE_SUCCESS || result?.kind === 'server-sync-review';
     const response = persisted ? result.response : null;
     const problems = response?.problems ?? [];
     return {
       requestId: result?.requestId ?? result?.response?.requestId ?? '',
-      advisoryIssues: problems.flatMap(problem => problem.source === 'advisory' ? problem.issues : []),
+      advisoryIssues: problems.flatMap(problem => (problem.source === 'advisory' ? problem.issues : [])),
       hasSchemaWarning: problems.some(problem => problem.source === 'schema'),
-      processingIncomplete: response?.outcome === 'saved-with-warnings' && !isRecordSaveComplete({
-        outcome: response.outcome,
-        problems,
-        completion: response.completion ?? emptyRecordSaveCompletion(),
-      }),
+      processingIncomplete:
+        response?.outcome === 'saved-with-warnings' &&
+        !isRecordSaveComplete({
+          outcome: response.outcome,
+          problems,
+          completion: response.completion ?? emptyRecordSaveCompletion(),
+        }),
     };
   });
   protected readonly messageType = computed<SaveStatusMessageType>(() => {
@@ -222,10 +229,13 @@ export class SaveStatusComponent extends FormFieldBaseComponent<undefined> {
   protected readonly errorPrefix = computed(() => {
     if (this.lastOperation() === 'delete') return '@dmpt-form-delete-error';
     const message = this.errorMessage();
-    if (message === '@record-save-record-validation-timeout' || message === '@form-server-sync-review-message') return null;
+    if (message === '@record-save-record-validation-timeout' || message === '@form-server-sync-review-message')
+      return null;
     return '@dmpt-form-save-error';
   });
-  protected readonly successMessage = computed(() => this.lastOperation() === 'delete' ? '@dmpt-form-delete-success' : '@dmpt-form-save-success');
+  protected readonly successMessage = computed(() =>
+    this.lastOperation() === 'delete' ? '@dmpt-form-delete-success' : '@dmpt-form-save-success'
+  );
   protected readonly warningMessage = computed(() => {
     const isCreate = this.isCreateSave();
     return this.configuredMessage(
@@ -253,7 +263,8 @@ export class SaveStatusComponent extends FormFieldBaseComponent<undefined> {
 
   private saveFailureMessageType(event: FormSaveFailureEvent): SaveStatusMessageType {
     if (event.kind === 'server-sync-review') return 'server-sync-review';
-    if (event.kind === 'client-validation' && this.componentDefinition?.config?.showClientValidationFailure === false) return null;
+    if (event.kind === 'client-validation' && this.componentDefinition?.config?.showClientValidationFailure === false)
+      return null;
     return event.response?.outcome === 'unknown' ? 'unknown' : 'error';
   }
 

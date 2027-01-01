@@ -337,7 +337,12 @@ describe('MCP connection setup', () => {
     expect(fixture.nativeElement.querySelector('[role="radiogroup"]')).toBeNull();
   });
   it('keeps in-page links on the current page despite the layout <base href>', async () => {
-    await renderStatus({ ...ready, state: 'needs-configuration', isAdmin: true, configurationProblems: ['mcp.issuer'] });
+    await renderStatus({
+      ...ready,
+      state: 'needs-configuration',
+      isAdmin: true,
+      configurationProblems: ['mcp.issuer'],
+    });
     const review = fixture.nativeElement.querySelector('a.btn-primary');
     expect(review.getAttribute('href')).toBe(window.location.pathname + window.location.search + '#mcp-admin-details');
     await renderStatus(ready);

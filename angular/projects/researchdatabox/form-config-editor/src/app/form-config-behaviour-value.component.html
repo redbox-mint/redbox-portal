@@ -1,0 +1,71 @@
+<div class="fc-pipeline-fields">
+  <label>{{ announce ? 'Announced value' : 'Answer value' }}
+    <select [id]="controlId" [attr.aria-invalid]="invalid ? 'true' : null"
+      [attr.aria-describedby]="invalid ? 'fc-behaviour-errors' : sourceKind === 'tree' ? controlId + '-tree-help' : null"
+      [ngModel]="mode" (ngModelChange)="changeMode($event)">
+      <option value="pipeline" [disabled]="!canPass && mode !== 'pipeline'">{{ announce ? 'Use processed value (no override)' : 'Use processed value' }}</option>
+      <option value="literal" [disabled]="!literalAllowed && mode !== 'literal'">Set a specific answer</option>
+      <option value="mapping" [disabled]="!canMap && mode !== 'mapping'">Map source choices</option>
+      <option value="formula">Use a formula</option>
+    </select>
+  </label>
+  @if (sourceKind === 'tree') {
+    <p class="fc-muted" [id]="controlId + '-tree-help'">Checkbox tree answers include selection details. Use a formula to read the selected choices.</p>
+  }
+  @if (mode === 'literal') {
+    <ng-container *ngTemplateOutlet="answerInput; context: { $implicit: answer, label: 'Answer to use', id: controlId + '-literal', index: -2 }" />
+  } @else if (mapping; as table) {
+    @if (table.multiple) {
+      <p class="fc-muted" [id]="controlId + '-precedence'">If several are checked, the first listed match is used.</p>
+    } @else if (sourceKind === 'code-list') {
+      <p class="fc-guidance">This older mapping was built for a single-choice answer. Use checked choices to match any checked box.</p>
+      @if (canMap) {
+        <button type="button" (click)="useCheckedChoices()">Use checked choices</button>
+      }
+    }
+    @for (entry of table.entries; track $index) {
+      <ng-container *ngTemplateOutlet="answerInput; context: { $implicit: entry.value, label: (table.multiple ? 'When checked: ' : 'When the answer is ') + choiceName(entry.code), id: controlId + '-choice-' + $index, index: $index, help: table.multiple ? controlId + '-precedence' : null }" />
+    }
+    <ng-container *ngTemplateOutlet="answerInput; context: { $implicit: table.fallback, label: 'Default answer', id: controlId + '-default', index: -1, help: controlId + '-default-help' }" />
+    <p class="fc-muted" [id]="controlId + '-default-help'">
+      {{ kind === 'string' ? 'Leave blank to clear ' + fieldLabel + ' when no choice matches.' : 'Used when no choice matches.' }}
+    </p>
+  } @else if (mode === 'formula') {
+    <label>Value formula
+      <input [id]="controlId + '-formula'" type="text" spellcheck="false" [ngModel]="formula"
+        [attr.aria-invalid]="formulaInvalid ? 'true' : null"
+        [attr.aria-describedby]="controlId + (formulaInvalid ? '-formula-error' : '-formula-help')"
+        (ngModelChange)="formulaChange.emit($event)">
+    </label>
+    @if (formulaInvalid) {
+      <p [id]="controlId + '-formula-error'" class="fc-inline-error">This formula cannot compile.</p>
+    } @else {
+      <p [id]="controlId + '-formula-help'" class="fc-muted">Try the formula in Preview to check the answer it supplies.</p>
+    }
+  } @else if (!pipelineKind && !announce) {
+    <p class="fc-muted">Check in Preview that the processed value fits this field, or choose a specific answer.</p>
+  }
+</div>
+
+<ng-template #answerInput let-value let-label="label" let-id="id" let-index="index" let-help="help">
+  @let choices = options(value);
+  <label>{{ label }}
+    @if (kind === 'code-list') {
+      <select [id]="id" [attr.aria-describedby]="help" multiple [ngModel]="value" (ngModelChange)="index === -2 ? changeLiteral($event) : changeMapping(index, $event)">
+        @for (choice of choices; track choice.code) {
+          <option [ngValue]="choice.code" [disabled]="choice.disabled">{{ choice.label }}</option>
+        }
+      </select>
+    } @else if (choices.length) {
+      <select [id]="id" [attr.aria-describedby]="help" [ngModel]="value" (ngModelChange)="index === -2 ? changeLiteral($event) : changeMapping(index, $event)">
+        @if (kind !== 'boolean') { <option [ngValue]="''">Blank answer</option> }
+        @for (choice of choices; track choice.code) {
+          <option [ngValue]="choice.code" [disabled]="choice.disabled && value !== choice.code">{{ choice.label }}</option>
+        }
+      </select>
+    } @else {
+      <input [id]="id" [attr.aria-describedby]="help" [type]="inputType" [value]="value ?? ''"
+        (input)="index === -2 ? changeLiteral(inputValue($any($event.target).value)) : changeMapping(index, inputValue($any($event.target).value))">
+    }
+  </label>
+</ng-template>

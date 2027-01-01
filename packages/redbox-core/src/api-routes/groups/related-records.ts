@@ -1,6 +1,6 @@
-import { z } from '../zod-openapi';
-import { apiRoute } from '../route-factory';
-import { apiErrorResponseSchema, oidParams, responseField } from '../schemas/common';
+import { z } from '../zod-openapi.js';
+import { apiRoute } from '../route-factory.js';
+import { apiErrorResponseSchema, oidParams, responseField } from '../schemas/common.js';
 
 const relationId = z
   .string()
@@ -76,6 +76,7 @@ const response = (data: typeof safeRecord | z.ZodObject<{ relatedMetadata: typeo
 });
 const errors = {
   400: responseField(apiErrorResponseSchema, 'Malformed input or unknown relation'),
+  401: responseField(apiErrorResponseSchema, 'Authentication required'),
   403: responseField(apiErrorResponseSchema, 'Access denied'),
   404: responseField(apiErrorResponseSchema, 'Root unavailable'),
   500: responseField(apiErrorResponseSchema, 'Resolution configuration or operation failed'),
@@ -104,8 +105,6 @@ export const refreshRelatedMetadataRoute = {
     'RecordController',
     'resolveRelatedMetadata',
     {
-      // CSRF is enforced by the Sails security hook via `csrf: true` (when enabled for the deployment),
-      // matching other browser POST routes; a schema-level header requirement would break CSRF-disabled deployments.
       body: { required: true, content: { 'application/json': { schema: relatedRefreshBodySchema } } },
     },
     {

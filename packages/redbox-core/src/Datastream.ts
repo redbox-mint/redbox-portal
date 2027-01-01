@@ -32,4 +32,4 @@ export class Datastream {
     }
   }
 }
-export default Datastream
+export default Datastream;

@@ -1,3 +1,6 @@
+const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
+import { fixtureRemove, fixtureCreate } from '../../helpers/persistenceFixtures';
+import { I18nEntries } from '@researchdatabox/redbox-core/translations';
 /*
  Integration tests for I18nEntriesService covering its public API.
  Follows the style of existing tests in test/integration/services.
@@ -19,41 +22,47 @@ describe('I18nEntriesService', function () {
     section: { title: 'Hello', note: 'First' },
     _meta: {
       'section.title': { category: 'General', description: 'Title text' },
-      'section.note': { category: 'General', description: 'Note text' }
-    }
+      'section.note': { category: 'General', description: 'Note text' },
+    },
   };
 
   const dataV2 = {
     section: { title: 'World', note: 'Second' },
     _meta: {
       'section.title': { category: 'Changed', description: 'Changed desc' },
-      'section.note': { category: 'General', description: 'Note text' }
-    }
+      'section.note': { category: 'General', description: 'Note text' },
+    },
   };
 
   async function cleanup() {
     try {
       if (branding?.id) {
-        await I18nTranslation.destroy({ branding: branding.id }).fetch();
+        await fixtureRemove('I18nTranslation', { branding: branding.id });
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      /* ignore */
+    }
     try {
       if (branding?.id) {
-        await I18nBundle.destroy({ branding: branding.id }).fetch();
+        await fixtureRemove('I18nBundle', { branding: branding.id });
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      /* ignore */
+    }
     try {
       if (branding?.id) {
-        await BrandingConfig.destroy({ id: branding.id }).fetch();
+        await fixtureRemove('BrandingConfig', { id: branding.id });
       }
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      /* ignore */
+    }
   }
 
   before(async function () {
     await cleanup();
     // Create a branding config to reference. Use random unique name to avoid clashes.
     const name = `testbrand-i18n-${Date.now()}`;
-    const created = await BrandingConfig.create({ name }).fetch();
+    const created = await fixtureCreate('BrandingConfig', { name });
     branding = { id: created.id, name: created.name };
   });
 
@@ -62,16 +71,18 @@ describe('I18nEntriesService', function () {
   });
 
   it('setBundle creates bundle and splits to entries', async function () {
-    const bundle = await I18nEntriesService.setBundle(branding, locale, ns, dataV1, undefined, { overwriteEntries: true });
-  expect(bundle).to.be.ok;
-  expect(bundle).to.have.property('data');
-  expect(bundle?.data?.section?.title).to.equal('Hello');
+    const bundle = await fixture.services.I18nEntriesService.setBundle(branding, locale, ns, dataV1, undefined, {
+      overwriteEntries: true,
+    });
+    expect(bundle).to.be.ok;
+    expect(bundle).to.have.property('data');
+    expect(bundle?.data?.section?.title).to.equal('Hello');
 
-    const got = await I18nEntriesService.getBundle(branding, locale, ns);
+    const got = await fixture.services.I18nEntriesService.getBundle(branding, locale, ns);
     expect(got).to.be.ok;
     expect(got).to.have.property('id');
 
-    const entries = await I18nEntriesService.listEntries(branding, locale, ns);
+    const entries = await fixture.services.I18nEntriesService.listEntries(branding, locale, ns);
     const flatKeys = entries.map(e => e.key);
     expect(flatKeys).to.include('section.title');
     expect(flatKeys).to.include('section.note');
@@ -83,62 +94,71 @@ describe('I18nEntriesService', function () {
   });
 
   it('getEntry retrieves a specific key', async function () {
-    const e = await I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
+    const e = await fixture.services.I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
     expect(e).to.be.ok;
     expect(e).to.have.property('key', 'section.title');
     expect(e).to.have.property('value', 'Hello');
   });
 
   it('setEntry updates an entry and syncs bundle JSON', async function () {
-    const saved = await I18nEntriesService.setEntry(branding, locale, ns, 'section.title', 'World', { category: 'Changed', description: 'Changed desc' });
+    const saved = await fixture.services.I18nEntriesService.setEntry(branding, locale, ns, 'section.title', 'World', {
+      category: 'Changed',
+      description: 'Changed desc',
+    });
     expect(saved).to.be.ok;
 
-    const e = await I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
+    const e = await fixture.services.I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
     expect(e).to.have.property('value', 'World');
     expect(e).to.have.property('category', 'Changed');
     expect(e).to.have.property('description', 'Changed desc');
 
-  const b = await I18nEntriesService.getBundle(branding, locale, ns);
-  expect(b).to.be.ok;
-  expect(b?.data?.section?.title).to.equal('World');
+    const b = await fixture.services.I18nEntriesService.getBundle(branding, locale, ns);
+    expect(b).to.be.ok;
+    expect(b?.data?.section?.title).to.equal('World');
   });
 
   it('listEntries supports keyPrefix filtering', async function () {
     // Add an extra entry with different prefix
-    await I18nEntriesService.setEntry(branding, locale, ns, 'other.test', 'X');
+    await fixture.services.I18nEntriesService.setEntry(branding, locale, ns, 'other.test', 'X');
 
-    const prefixed = await I18nEntriesService.listEntries(branding, locale, ns, 'section.');
+    const prefixed = await fixture.services.I18nEntriesService.listEntries(branding, locale, ns, 'section.');
     expect(prefixed.length).to.be.greaterThan(0);
     const keys = prefixed.map(e => e.key);
     expect(keys.every(k => k.startsWith('section.'))).to.equal(true);
   });
 
   it('composeNamespace builds nested object from flat entries', function () {
-    const composed = I18nEntriesService.composeNamespace([
+    const composed = fixture.services.I18nEntriesService.composeNamespace([
       { key: 'a.b', value: 'x' },
       { key: 'a.c', value: 'y' },
-      { key: 'd', value: 'z' }
+      { key: 'd', value: 'z' },
     ]);
     expect(composed).to.deep.equal({ a: { b: 'x', c: 'y' }, d: 'z' });
   });
 
   it('syncEntriesFromBundle respects overwrite=false, then true', async function () {
     // First ensure baseline from V1 already in place from earlier test
-    const e1 = await I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
+    const e1 = await fixture.services.I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
     expect(e1.value).to.equal('World');
 
-  // Try to sync V2 without overwrite; should not change existing entry value
-  const existingBundle = await I18nEntriesService.getBundle(branding, locale, ns);
-  await I18nEntriesService.syncEntriesFromBundle({ branding, locale, namespace: ns, id: existingBundle.id, data: dataV2 }, false);
-    const eNoOverwrite = await I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
+    // Try to sync V2 without overwrite; should not change existing entry value
+    const existingBundle = await fixture.services.I18nEntriesService.getBundle(branding, locale, ns);
+    await fixture.services.I18nEntriesService.syncEntriesFromBundle(
+      { branding, locale, namespace: ns, id: existingBundle.id, data: dataV2 },
+      false
+    );
+    const eNoOverwrite = await fixture.services.I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
     expect(eNoOverwrite.value).to.equal('World');
 
-  // Now overwrite = true
-  await I18nEntriesService.syncEntriesFromBundle({ branding, locale, namespace: ns, id: existingBundle.id, data: dataV2 }, true);
-    const eOverwrite = await I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
+    // Now overwrite = true
+    await fixture.services.I18nEntriesService.syncEntriesFromBundle(
+      { branding, locale, namespace: ns, id: existingBundle.id, data: dataV2 },
+      true
+    );
+    const eOverwrite = await fixture.services.I18nEntriesService.getEntry(branding, locale, ns, 'section.title');
     expect(eOverwrite.value).to.equal('World'); // value was already World from setEntry
     // But ensure another key is updated/created appropriately
-    const note = await I18nEntriesService.getEntry(branding, locale, ns, 'section.note');
+    const note = await fixture.services.I18nEntriesService.getEntry(branding, locale, ns, 'section.note');
     expect(note).to.have.property('value', 'Second');
     expect(note).to.have.property('category', 'General');
   });
@@ -147,52 +167,79 @@ describe('I18nEntriesService', function () {
     const objectNs = `${ns}-object-sync`;
     const data = { section: { title: 'FromObject', empty: '', nullish: null } };
 
-    await I18nEntriesService.syncEntriesFromBundle({ branding: branding.id, locale, namespace: objectNs, data }, true);
+    await fixture.services.I18nEntriesService.syncEntriesFromBundle(
+      { branding: branding.id, locale, namespace: objectNs, data },
+      true
+    );
 
-    const title = await I18nEntriesService.getEntry(branding, locale, objectNs, 'section.title');
+    const title = await fixture.services.I18nEntriesService.getEntry(branding, locale, objectNs, 'section.title');
     expect(title).to.have.property('value', 'FromObject');
 
-    const empty = await I18nEntriesService.getEntry({ _id: branding.id } as any, locale, objectNs, 'section.empty');
+    const empty = await fixture.services.I18nEntriesService.getEntry(
+      { _id: branding.id } as any,
+      locale,
+      objectNs,
+      'section.empty'
+    );
     expect(empty).to.have.property('value', '');
 
-    const nullish = await I18nEntriesService.getEntry(branding.id as any, locale, objectNs, 'section.nullish');
+    const nullish = await fixture.services.I18nEntriesService.getEntry(
+      branding.id as any,
+      locale,
+      objectNs,
+      'section.nullish'
+    );
     expect(nullish).to.have.property('value', 'section.nullish');
 
-    const bundle = await I18nEntriesService.getBundle(branding.id as any, locale, objectNs);
+    const bundle = await fixture.services.I18nEntriesService.getBundle(branding.id as any, locale, objectNs);
     expect(bundle).to.be.ok;
   });
 
   for (const normalise of [false, true]) {
     it(`non-overwriting object sync merges missing keys into stored data (normalise=${normalise})`, async function () {
       const objectNs = `${ns}-merge-${normalise}`;
-      const stored = await I18nEntriesService.setBundle(
-        branding, locale, objectNs,
+      const stored = await fixture.services.I18nEntriesService.setBundle(
+        branding,
+        locale,
+        objectNs,
         { section: { title: 'Custom', storedOnly: 'Retained' } },
-        undefined, { splitToEntries: false }
+        undefined,
+        { splitToEntries: false }
       );
-      await I18nEntriesService.setEntry(branding, locale, objectNs, 'section.title', 'Custom');
+      await fixture.services.I18nEntriesService.setEntry(branding, locale, objectNs, 'section.title', 'Custom');
       const data = {
         section: { title: 'Default', added: normalise ? null : 'Added' },
-        ...(normalise ? {
-          html: '<p onclick="bad()">Safe</p>',
-          _meta: { html: { contentFormat: 'html' } },
-        } : {}),
+        ...(normalise
+          ? {
+              html: '<p onclick="bad()">Safe</p>',
+              _meta: { html: { contentFormat: 'html' } },
+            }
+          : {}),
       };
 
-      await I18nEntriesService.syncEntriesFromBundle({
-        id: stored.id, branding, locale, namespace: objectNs, data,
-      }, false);
+      await fixture.services.I18nEntriesService.syncEntriesFromBundle(
+        {
+          id: stored.id,
+          branding,
+          locale,
+          namespace: objectNs,
+          data,
+        },
+        false
+      );
 
-      const bundle = await I18nEntriesService.getBundle(branding, locale, objectNs);
+      const bundle = await fixture.services.I18nEntriesService.getBundle(branding, locale, objectNs);
       expect(bundle.data.section).to.deep.equal({
-        title: 'Custom', storedOnly: 'Retained', added: normalise ? 'section.added' : 'Added',
+        title: 'Custom',
+        storedOnly: 'Retained',
+        added: normalise ? 'section.added' : 'Added',
       });
-      const added = await I18nEntriesService.getEntry(branding, locale, objectNs, 'section.added');
+      const added = await fixture.services.I18nEntriesService.getEntry(branding, locale, objectNs, 'section.added');
       expect(added.value).to.equal(bundle.data.section.added);
       expect(String(added.bundle)).to.equal(String(stored.id));
       if (normalise) {
         expect(bundle.data.html).to.equal('<p>Safe</p>');
-        const html = await I18nEntriesService.getEntry(branding, locale, objectNs, 'html');
+        const html = await fixture.services.I18nEntriesService.getEntry(branding, locale, objectNs, 'html');
         expect(html.value).to.equal('<p>Safe</p>');
         expect(html.contentFormat).to.equal('html');
       }
@@ -201,29 +248,35 @@ describe('I18nEntriesService', function () {
 
   it('non-overwriting sync creates a missing bundle and links all entries without a supplied id', async function () {
     const objectNs = `${ns}-new-object`;
-    await I18nEntriesService.syncEntriesFromBundle({
-      branding, locale, namespace: objectNs, data: { title: 'New', empty: '', nullish: null },
-    }, false);
+    await fixture.services.I18nEntriesService.syncEntriesFromBundle(
+      {
+        branding,
+        locale,
+        namespace: objectNs,
+        data: { title: 'New', empty: '', nullish: null },
+      },
+      false
+    );
 
-    const bundle = await I18nEntriesService.getBundle(branding, locale, objectNs);
+    const bundle = await fixture.services.I18nEntriesService.getBundle(branding, locale, objectNs);
     expect(bundle.data).to.deep.equal({ title: 'New', empty: '', nullish: 'nullish' });
-    const entries = await I18nEntriesService.listEntries(branding, locale, objectNs);
+    const entries = await fixture.services.I18nEntriesService.listEntries(branding, locale, objectNs);
     expect(entries).to.have.length(3);
     expect(entries.every(entry => String(entry.bundle) === String(bundle.id))).to.equal(true);
     expect(entries.every(entry => entry.uid === `${branding.id}:${locale}:${objectNs}:${entry.key}`)).to.equal(true);
   });
 
   it('deleteEntry removes an entry', async function () {
-  // Re-create the key (it may have been pruned during syncEntriesFromBundle overwrite phase)
-  await I18nEntriesService.setEntry(branding, locale, ns, 'other.test', 'X');
-  const ok = await I18nEntriesService.deleteEntry(branding, locale, ns, 'other.test');
+    // Re-create the key (it may have been pruned during syncEntriesFromBundle overwrite phase)
+    await fixture.services.I18nEntriesService.setEntry(branding, locale, ns, 'other.test', 'X');
+    const ok = await fixture.services.I18nEntriesService.deleteEntry(branding, locale, ns, 'other.test');
     expect(ok).to.equal(true);
-    const gone = await I18nEntriesService.getEntry(branding, locale, ns, 'other.test');
-  expect(gone == null).to.equal(true); // allow null or undefined
+    const gone = await fixture.services.I18nEntriesService.getEntry(branding, locale, ns, 'other.test');
+    expect(gone == null).to.equal(true); // allow null or undefined
   });
 
   it('getBundle returns the bundle by uid fields', async function () {
-    const b = await I18nEntriesService.getBundle(branding, locale, ns);
+    const b = await fixture.services.I18nEntriesService.getBundle(branding, locale, ns);
     expect(b).to.be.ok;
     expect(b).to.have.property('locale', locale);
     expect(b).to.have.property('namespace', ns);
@@ -235,20 +288,23 @@ describe('I18nEntriesService', function () {
     const path = await import('node:path');
     const testLocale = `zz-i18n-${Date.now()}`;
     const testNamespace = 'translation';
-    const localesDir = path.join(sails.config.appPath, 'language-defaults');
+    const os = await import('node:os');
+    const localesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'redbox-i18n-defaults-'));
     const localeDir = path.join(localesDir, testLocale);
     const defaults = { section: { title: 'Default Title', extra: 'Added' } };
     const filePath = path.join(localeDir, `${testNamespace}.json`);
-    const originalGetBrand = BrandingService.getBrand;
-
-    fs.mkdirSync(localeDir, { recursive: true });
-    fs.writeFileSync(filePath, JSON.stringify(defaults));
+    const input = Reflect.get(fixture.services.I18nEntriesService, 'input');
+    const entries = new I18nEntries({
+      ...input,
+      localesDirectory: localesDir,
+      getBrand: name => (name === 'default' ? branding : input.getBrand(name)),
+    });
 
     try {
-      // Point bootstrap at the test branding so we can assert against the same DB rows.
-      BrandingService.getBrand = (name) => (name === 'default' ? branding : originalGetBrand?.call(BrandingService, name));
+      fs.mkdirSync(localeDir, { recursive: true });
+      fs.writeFileSync(filePath, JSON.stringify(defaults));
 
-      await I18nEntriesService.setBundle(
+      await entries.setBundle(
         branding,
         testLocale,
         testNamespace,
@@ -257,48 +313,62 @@ describe('I18nEntriesService', function () {
         { overwriteEntries: true }
       );
 
-      await I18nEntriesService.bootstrap([testLocale]);
+      await entries.bootstrap([testLocale]);
 
-      const merged = await I18nEntriesService.getBundle(branding, testLocale, testNamespace);
+      const merged = await entries.getBundle(branding, testLocale, testNamespace);
       expect(merged).to.be.ok;
-      expect(merged?.data?.section?.title).to.equal('Existing Title');
-      expect(merged?.data?.section?.extra).to.equal('Added');
+      expect((merged?.data?.section as { title: string })?.title).to.equal('Existing Title');
+      expect((merged?.data?.section as { extra: string })?.extra).to.equal('Added');
     } finally {
-      BrandingService.getBrand = originalGetBrand;
-      try { fs.rmSync(localeDir, { recursive: true, force: true }); } catch (_e) { /* ignore */ }
+      fs.rmSync(localesDir, { recursive: true, force: true });
     }
   });
 
   it('updateBundleEnabled enables and disables bundles correctly', async function () {
     // First create a bundle to test with
-    const testBundle = await I18nEntriesService.setBundle(branding, locale, ns + '-enabled-test', dataV1);
+    const testBundle = await fixture.services.I18nEntriesService.setBundle(
+      branding,
+      locale,
+      ns + '-enabled-test',
+      dataV1
+    );
     expect(testBundle).to.be.ok;
     expect(testBundle).to.have.property('enabled', true); // Bundles are enabled by default
 
     // Disable the bundle
-    const disabledBundle = await I18nEntriesService.updateBundleEnabled(branding, locale, ns + '-enabled-test', false);
+    const disabledBundle = await fixture.services.I18nEntriesService.updateBundleEnabled(
+      branding,
+      locale,
+      ns + '-enabled-test',
+      false
+    );
     expect(disabledBundle).to.be.ok;
     expect(disabledBundle).to.have.property('enabled', false);
     expect(disabledBundle).to.have.property('locale', locale);
     expect(disabledBundle).to.have.property('namespace', ns + '-enabled-test');
 
     // Verify the change persisted by fetching the bundle again
-    const fetchedDisabled = await I18nEntriesService.getBundle(branding, locale, ns + '-enabled-test');
+    const fetchedDisabled = await fixture.services.I18nEntriesService.getBundle(branding, locale, ns + '-enabled-test');
     expect(fetchedDisabled).to.have.property('enabled', false);
 
     // Re-enable the bundle
-    const enabledBundle = await I18nEntriesService.updateBundleEnabled(branding, locale, ns + '-enabled-test', true);
+    const enabledBundle = await fixture.services.I18nEntriesService.updateBundleEnabled(
+      branding,
+      locale,
+      ns + '-enabled-test',
+      true
+    );
     expect(enabledBundle).to.be.ok;
     expect(enabledBundle).to.have.property('enabled', true);
 
     // Verify the change persisted
-    const fetchedEnabled = await I18nEntriesService.getBundle(branding, locale, ns + '-enabled-test');
+    const fetchedEnabled = await fixture.services.I18nEntriesService.getBundle(branding, locale, ns + '-enabled-test');
     expect(fetchedEnabled).to.have.property('enabled', true);
   });
 
   it('updateBundleEnabled throws error for non-existent bundle', async function () {
     try {
-      await I18nEntriesService.updateBundleEnabled(branding, 'nonexistent', 'locale', true);
+      await fixture.services.I18nEntriesService.updateBundleEnabled(branding, 'nonexistent', 'locale', true);
       expect.fail('Should have thrown an error for non-existent bundle');
     } catch (error) {
       expect(error).to.be.an('error');
@@ -307,6 +377,4 @@ describe('I18nEntriesService', function () {
       expect(error.message).to.include('locale');
     }
   });
-
-  
 });

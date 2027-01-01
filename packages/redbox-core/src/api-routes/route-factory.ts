@@ -1,6 +1,6 @@
-import { defineApiRoute } from './define';
-import { getRedboxRoleExtension } from './helpers';
-import { ApiOpenApiMetadata, ApiRequestDefinition, HttpMethod } from './types';
+import { defineApiRoute } from './define.js';
+import { type AuthRuleLike, getRedboxRoleExtension } from './helpers.js';
+import type { ApiOpenApiMetadata, ApiRequestDefinition, HttpMethod } from './types.js';
 
 export function apiRoute(
   method: HttpMethod,
@@ -8,15 +8,17 @@ export function apiRoute(
   controller: string,
   action: string,
   request?: ApiRequestDefinition,
-  metadata: ApiOpenApiMetadata = {}
+  metadata: ApiOpenApiMetadata = {},
+  authRules?: readonly AuthRuleLike[]
 ) {
-  const redboxRoleExtension = getRedboxRoleExtension(path);
-  const extensions = redboxRoleExtension || metadata.extensions
-    ? {
-      ...(metadata.extensions ?? {}),
-      ...(redboxRoleExtension ?? {}),
-    }
-    : undefined;
+  const redboxRoleExtension = getRedboxRoleExtension(path, authRules);
+  const extensions =
+    redboxRoleExtension || metadata.extensions
+      ? {
+          ...(metadata.extensions ?? {}),
+          ...(redboxRoleExtension ?? {}),
+        }
+      : undefined;
 
   return defineApiRoute({
     method,

@@ -1,10 +1,14 @@
-import type { RecordTypeValidationConfig, RecordTypeIntegrationStatusConfig, RecordTypeWorkflowGuards } from '../../config/recordtype.config';
+import type {
+  RecordTypeValidationConfig,
+  RecordTypeWorkflowGuards,
+  RecordTypeIntegrationStatusConfig,
+} from '../../config/recordtype.config.js';
 import type { RecordConcurrentModificationConfig } from '@researchdatabox/sails-ng-common';
-import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config';
+import type { RecordTypeRecordSchemaConfig } from '../../config/recordSchema.config.js';
 
 export class RecordTypeModel {
-  definitionSettings?: { enforceFormWritePolicy?: boolean; [key: string]: unknown };
   packageName?: string;
+  definitionSettings?: { enforceFormWritePolicy?: boolean; [key: string]: unknown };
   packageType: string = '';
   searchCore?: string = '';
   hooks?: RecordTypeHooks = new RecordTypeHooks();
@@ -16,8 +20,8 @@ export class RecordTypeModel {
   concurrentModification?: RecordConcurrentModificationConfig;
   recordSchema?: RecordTypeRecordSchemaConfig;
   deleteRoles?: string[];
-  integrationStatus?: RecordTypeIntegrationStatusConfig;
   workflowGuards?: RecordTypeWorkflowGuards;
+  integrationStatus?: RecordTypeIntegrationStatusConfig;
 }
 
 export class SearchFilter {
@@ -29,7 +33,7 @@ export class SearchFilter {
 
 export class RelatedTo {
   oidProperty?: string;
-  resolution?: import('../../related-records/types').RelatedRelationResolutionConfig;
+  resolution?: import('../../related-records/types.js').RelatedRelationResolutionConfig;
   id?: string;
   label?: string;
   recordType: string = '';

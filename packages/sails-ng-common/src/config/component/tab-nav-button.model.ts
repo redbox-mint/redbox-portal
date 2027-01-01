@@ -1,14 +1,18 @@
-import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model';
-import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline';
-import { FormComponentDefinition } from '../form-component.model';
-import { FormConfigVisitorOutline } from '../visitor/base.outline';
-import { FieldComponentConfigKind, FieldComponentDefinitionKind, FormComponentDefinitionKind } from '../shared.outline';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
+import {
+  FieldComponentConfigKind,
+  FieldComponentDefinitionKind,
+  FormComponentDefinitionKind,
+} from '../shared.outline.js';
 import {
   TabNavButtonComponentName,
   TabNavButtonFieldComponentConfigOutline,
   TabNavButtonFieldComponentDefinitionOutline,
   TabNavButtonFormComponentDefinitionOutline,
-} from './tab-nav-button.outline';
+} from './tab-nav-button.outline.js';
 
 /* Tab Nav Button Component */
 

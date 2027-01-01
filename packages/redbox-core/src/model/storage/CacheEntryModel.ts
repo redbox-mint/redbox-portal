@@ -1,5 +1,5 @@
 export interface CacheEntryModel {
-    name: string;
-    data: unknown;
-    ts_added: number;
-  }
+  name: string;
+  data: unknown;
+  ts_added: number;
+}

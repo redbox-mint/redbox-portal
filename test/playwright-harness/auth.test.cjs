@@ -3,10 +3,9 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { once } = require('node:events');
 const { request } = require('playwright');
-require('ts-node').register({ skipProject: true, transpileOnly: true, compilerOptions: { module: 'commonjs', moduleResolution: 'node' } });
-const { loginWithCsrf } = require('../playwright/fixtures/auth.ts');
+const { loginWithCsrf } = require('../../.tmp/playwright-harness/fixtures/auth.js');
 
-test('a fresh browser session supplies brand context before CSRF and login', async t => {
+void test('a fresh browser session supplies brand context before CSRF and login', async t => {
   const calls = [];
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -26,9 +25,13 @@ test('a fresh browser session supplies brand context before CSRF and login', asy
       let body = '';
       for await (const chunk of req) body += chunk;
       const form = new URLSearchParams(body);
-      if (form.get('branding') !== 'default' || form.get('portal') !== 'rdmp' ||
-          form.get('_csrf') !== 'fixture-csrf' || req.headers['x-csrf-token'] !== 'fixture-csrf' ||
-          !req.headers.cookie?.includes('fixture=session')) {
+      if (
+        form.get('branding') !== 'default' ||
+        form.get('portal') !== 'rdmp' ||
+        form.get('_csrf') !== 'fixture-csrf' ||
+        req.headers['x-csrf-token'] !== 'fixture-csrf' ||
+        !req.headers.cookie?.includes('fixture=session')
+      ) {
         res.writeHead(403).end('{}');
         return;
       }
@@ -37,7 +40,10 @@ test('a fresh browser session supplies brand context before CSRF and login', asy
     }
     res.writeHead(404).end('{}');
   });
-  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const api = await request.newContext({ baseURL: `http://127.0.0.1:${server.address().port}` });

@@ -1,7 +1,7 @@
 import { GraphQLError } from 'graphql';
-import { buildSharedCatalogue, ReadCatalogueLimitError } from '../record-catalogue/catalogue';
-import type { RecordContract } from '../record-contract';
-import { fieldName, hash, metadataTypeName, type ReadShape } from './renderer';
+import { buildSharedCatalogue, ReadCatalogueLimitError } from '../record-catalogue/catalogue.js';
+import type { RecordContract } from '../record-contract/index.js';
+import { fieldName, hash, metadataTypeName, type ReadShape } from './renderer.js';
 import {
   GRID_LIMITS,
   type GridCatalogue,
@@ -10,14 +10,14 @@ import {
   type GridScalar,
   type GridEnvironment,
   type GridSelection,
-} from './grid-types';
-import { applyReadPresentationHints } from './read-contract';
-import { formatRecordGridFingerprint } from '../RecordFormFingerprint';
+} from './grid-types.js';
+import { applyReadPresentationHints } from './read-contract.js';
+import { formatRecordGridFingerprint } from '../RecordFormFingerprint.js';
 
 export function gridError(code: string, message: string): never {
   throw new GraphQLError(message, { extensions: { code } });
 }
-export { metadataFieldId } from '../record-catalogue/catalogue';
+export { metadataFieldId } from '../record-catalogue/catalogue.js';
 
 export interface CatalogueSnapshot {
   catalogue: GridCatalogue;

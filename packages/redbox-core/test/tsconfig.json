@@ -1,18 +1,30 @@
 {
-    "extends": "../tsconfig.json",
-    "compilerOptions": {
-        "noEmit": true,
-        "rootDir": "..",
-        "types": [
-            "node",
-            "mocha",
-            "chai"
-        ]
-    },
-    "include": [
-        "./**/*.ts",
-        "./**/*.d.ts",
-        "../src/**/*.ts",
-        "../src/**/*.d.ts"
-    ]
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "verbatimModuleSyntax": false,
+    "composite": false,
+    "rootDir": "../..",
+    "types": ["node", "mocha", "chai"],
+    "outDir": "../dist-test",
+    "tsBuildInfoFile": "../dist-test/tsconfig.tsbuildinfo",
+    "incremental": true,
+    "noEmitOnError": true,
+    "declaration": false,
+    "declarationMap": false,
+    "inlineSourceMap": true,
+    "inlineSources": true,
+    "paths": {
+      "@researchdatabox/redbox-core": ["../src/index.ts"]
+    }
+  },
+  "include": [
+    "./**/*.ts",
+    "./**/*.d.ts",
+    "../src/**/*.ts",
+    "../src/**/*.mts",
+    "../src/**/*.d.ts",
+    "../scripts/*.ts",
+    "../../redbox-hook-dev/src/form-config/**/*.ts"
+  ],
+  "exclude": ["browser/**", "http/fastify/fixtures/**/*.ts"]
 }

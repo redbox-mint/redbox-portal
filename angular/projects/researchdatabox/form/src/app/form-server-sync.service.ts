@@ -1,5 +1,8 @@
 import { relatedDisplayPointerTokens } from '@researchdatabox/sails-ng-common';
-import { relatedDisplayEmptyValue, setRelatedDisplayAbsent } from './form-state/related-records/related-display-control-state';
+import {
+  relatedDisplayEmptyValue,
+  setRelatedDisplayAbsent,
+} from './form-state/related-records/related-display-control-state';
 import { retainRelatedDisplayValues, relatedDisplayActive } from '@researchdatabox/sails-ng-common';
 import { Injectable, inject } from '@angular/core';
 import { AbstractControl, FormArray, FormGroup, ValueChangeEvent } from '@angular/forms';
@@ -10,13 +13,7 @@ import { setControlValue } from './form-state/custom-set-value.control';
 
 export type ServerSyncMode = 'always' | 'preserveLocalEdits' | 'never';
 export type ServerSyncSkipReason =
-  | 'not-in-server'
-  | 'no-control'
-  | 'excluded'
-  | 'unchanged'
-  | 'local-edit'
-  | 'local-edit-during-sync'
-  | 'set-failed';
+  'not-in-server' | 'no-control' | 'excluded' | 'unchanged' | 'local-edit' | 'local-edit-during-sync' | 'set-failed';
 
 export interface ServerSyncResult {
   patched: string[];
@@ -25,14 +22,19 @@ export interface ServerSyncResult {
 
 // The server may omit optional group children that were blank when submitted.
 function completeBlankGroupChildren(control: AbstractControl, sent: unknown, server: unknown): unknown {
-  if (control instanceof FormArray && Array.isArray(sent) && Array.isArray(server) &&
-      sent.length === server.length && control.length === server.length) {
+  if (
+    control instanceof FormArray &&
+    Array.isArray(sent) &&
+    Array.isArray(server) &&
+    sent.length === server.length &&
+    control.length === server.length
+  ) {
     return server.map((row, index) => completeBlankGroupChildren(control.at(index), sent[index], row));
   }
   if (!(control instanceof FormGroup) || !isPlainObject(sent) || !isPlainObject(server)) return server;
 
   const submitted = sent as Record<string, unknown>;
-  const result = { ...server as Record<string, unknown> };
+  const result = { ...(server as Record<string, unknown>) };
   for (const [name, child] of Object.entries(control.controls)) {
     if (Object.hasOwn(result, name)) {
       result[name] = completeBlankGroupChildren(child, submitted[name], result[name]);
@@ -82,13 +84,16 @@ export class FormServerSyncService {
 
     const contract = formDefMap.formConfig?.relatedRecords;
     const initial = contract?.displayTargets.length ? form.getRawValue() : undefined;
-    const targets = initial ? contract!.displayTargets.map(target => ({
-        ...target,
-        display: relatedDisplayActive(initial, contract!, target.relationId) ||
-          relatedDisplayActive(serverValue, contract!, target.relationId),
-        path: relatedDisplayPointerTokens(target.metadataPointer),
-        reference: contract!.relations.find(relation => relation.relationId === target.relationId),
-      })) : [];
+    const targets = initial
+      ? contract!.displayTargets.map(target => ({
+          ...target,
+          display:
+            relatedDisplayActive(initial, contract!, target.relationId) ||
+            relatedDisplayActive(serverValue, contract!, target.relationId),
+          path: relatedDisplayPointerTokens(target.metadataPointer),
+          reference: contract!.relations.find(relation => relation.relationId === target.relationId),
+        }))
+      : [];
     const originalServer = serverValue;
     if (targets.length) {
       serverValue = retainRelatedDisplayValues(serverValue, initial!, contract);
@@ -101,8 +106,24 @@ export class FormServerSyncService {
     const controls = formDefMap.withFormControl ?? {};
     const completeGroupMap = formDefMap.completeGroupMap ?? {};
     const classification = (path: string[]) => {
-      if (targets.some(target => target.display && target.path.length <= path.length && target.path.every((token, index) => token === path[index]))) return 'display';
-      if (targets.some(target => target.display && path.length < target.path.length && path.every((token, index) => token === target.path[index]))) return 'ancestor';
+      if (
+        targets.some(
+          target =>
+            target.display &&
+            target.path.length <= path.length &&
+            target.path.every((token, index) => token === path[index])
+        )
+      )
+        return 'display';
+      if (
+        targets.some(
+          target =>
+            target.display &&
+            path.length < target.path.length &&
+            path.every((token, index) => token === target.path[index])
+        )
+      )
+        return 'ancestor';
       return 'local';
     };
     // Compare only the non-target part of an atomic legacy ancestor. Display
@@ -123,8 +144,10 @@ export class FormServerSyncService {
       const children = Object.entries(control.controls);
       // A directly dirtied ancestor (pristine children) retains legacy atomic
       // protection. Dirtiness propagated solely from display children does not.
-      return children.some(([name, child]) => localDirty(child, [...path, name])) ||
-        (control.dirty && children.every(([, child]) => child.pristine));
+      return (
+        children.some(([name, child]) => localDirty(child, [...path, name])) ||
+        (control.dirty && children.every(([, child]) => child.pristine))
+      );
     };
     const preserveReason = (control: AbstractControl, path: string[]): ServerSyncSkipReason | undefined => {
       const ancestor = classification(path) === 'ancestor';
@@ -133,21 +156,29 @@ export class FormServerSyncService {
       const sent = get(sentValue, path);
       const server = completeBlankGroupChildren(control, sent, get(comparison, path));
       if (!present && !replaceMissing) return 'not-in-server';
-      if (isEqual(ancestor ? localView(sent, path) : sent, ancestor ? localView(server, path) : server) &&
-        (!replaceMissing || present)) return 'unchanged';
+      if (
+        isEqual(ancestor ? localView(sent, path) : sent, ancestor ? localView(server, path) : server) &&
+        (!replaceMissing || present)
+      )
+        return 'unchanged';
       if (mode === 'preserveLocalEdits' && (ancestor ? localDirty(control, path) : control.dirty)) return 'local-edit';
       return undefined;
     };
-    type Target = typeof targets[number];
+    type Target = (typeof targets)[number];
     const pendingTargets = new Map<Target, Record<string, unknown> | undefined>();
     const preservedDirty = new Set<AbstractControl>();
     const appliedTargets = new Map<Target, { reference: unknown; value: unknown; absent: boolean }>();
     const edits = new Map<Target, { value: unknown; version: number; local: boolean }>();
-    const targetSubscriptions = targets.map(target => form.get(target.path)?.valueChanges.subscribe(value => {
-      const control = form.get(target.path)!;
-      edits.set(target, { value: structuredClone(value), version: (edits.get(target)?.version ?? 0) + 1,
-        local: control.dirty || !relatedDisplayActive(form.getRawValue(), contract!, target.relationId) });
-    }));
+    const targetSubscriptions = targets.map(target =>
+      form.get(target.path)?.valueChanges.subscribe(value => {
+        const control = form.get(target.path)!;
+        edits.set(target, {
+          value: structuredClone(value),
+          version: (edits.get(target)?.version ?? 0) + 1,
+          local: control.dirty || !relatedDisplayActive(form.getRawValue(), contract!, target.relationId),
+        });
+      })
+    );
     const hasTargetEdit = (target: Target) => {
       const edit = edits.get(target);
       if (edit && form.get(target.path)?.dirty) edit.local = true;
@@ -160,7 +191,8 @@ export class FormServerSyncService {
       while (restored !== edits.get(target)!.version) {
         const edit = edits.get(target)!;
         const version = edit.version;
-        if (!isEqual(control.getRawValue(), edit.value)) await setControlValue(control, structuredClone(edit.value), { emitEvent: false });
+        if (!isEqual(control.getRawValue(), edit.value))
+          await setControlValue(control, structuredClone(edit.value), { emitEvent: false });
         restored = version;
       }
       control.markAsDirty();
@@ -168,35 +200,53 @@ export class FormServerSyncService {
       result.skipped.push({ name: target.path[0], reason: 'local-edit-during-sync' });
       return true;
     };
-    const expectedReferences = new Map(targets.map(target => {
-      const tokens = target.reference?.referenceTokens;
-      if (!tokens) return [target, undefined];
-      const owner = controls[tokens[0]] as AbstractControl | undefined;
-      const component = completeGroupMap[tokens[0]];
-      return [target, !owner || (component && !this.formService.shouldIncludeInFormControlMap(component)) ||
-        preserveReason(owner, [tokens[0]]) ? get(initial, tokens) : get(originalServer, tokens)];
-    }));
-    const actualReference = (target: Target) => target.reference
-      ? get(form.getRawValue(), target.reference.referenceTokens) : undefined;
+    const expectedReferences = new Map(
+      targets.map(target => {
+        const tokens = target.reference?.referenceTokens;
+        if (!tokens) return [target, undefined];
+        const owner = controls[tokens[0]] as AbstractControl | undefined;
+        const component = completeGroupMap[tokens[0]];
+        return [
+          target,
+          !owner ||
+          (component && !this.formService.shouldIncludeInFormControlMap(component)) ||
+          preserveReason(owner, [tokens[0]])
+            ? get(initial, tokens)
+            : get(originalServer, tokens),
+        ];
+      })
+    );
+    const actualReference = (target: Target) =>
+      target.reference ? get(form.getRawValue(), target.reference.referenceTokens) : undefined;
     // Expected values provide one complete atomic ancestor write; observations
     // after awaits decide whether that optimistic write needs correction.
     const displayValue = (target: Target, latest?: Record<string, unknown>, actual = actualReference(target)) => {
       const before = target.reference && get(initial, target.reference.referenceTokens);
       const incoming = target.reference && get(originalServer, target.reference.referenceTokens);
-      const retain = isEqual(actual, before) &&
+      const retain =
+        isEqual(actual, before) &&
         (!isEqual(actual, incoming) || relatedDisplayActive(initial!, contract!, target.relationId));
       const unexpected = !isEqual(actual, before) && !isEqual(actual, incoming);
-      const source = retain ? latest ?? initial : originalServer;
+      const source = retain ? (latest ?? initial) : originalServer;
       const control = form.get(target.path)!;
       const absent = unexpected || !has(source, target.path);
-      return { reference: actual, value: absent ? relatedDisplayEmptyValue(control) : get(source, target.path),
-        absent };
+      return {
+        reference: actual,
+        value: absent ? relatedDisplayEmptyValue(control) : get(source, target.path),
+        absent,
+      };
     };
     const needsStructuralWrite = (control: AbstractControl, value: unknown): boolean => {
-      if (control instanceof FormArray) return !Array.isArray(value) || control.length !== value.length ||
-        control.controls.some((child, index) => needsStructuralWrite(child, value[index]));
-      if (control instanceof FormGroup) return Object.entries(control.controls).some(
-        ([name, child]) => needsStructuralWrite(child, get(value, [name])));
+      if (control instanceof FormArray)
+        return (
+          !Array.isArray(value) ||
+          control.length !== value.length ||
+          control.controls.some((child, index) => needsStructuralWrite(child, value[index]))
+        );
+      if (control instanceof FormGroup)
+        return Object.entries(control.controls).some(([name, child]) =>
+          needsStructuralWrite(child, get(value, [name]))
+        );
       return false;
     };
     const writeDisplay = async (target: Target, latest?: Record<string, unknown>): Promise<void> => {
@@ -206,8 +256,7 @@ export class FormServerSyncService {
         if (await preserveTargetEdit(target)) return;
         const display = displayValue(target, latest);
         const applied = appliedTargets.get(target);
-        if (applied && isEqual(applied.reference, display.reference) &&
-          isEqual(control.getRawValue(), display.value)) {
+        if (applied && isEqual(applied.reference, display.reference) && isEqual(control.getRawValue(), display.value)) {
           setRelatedDisplayAbsent(control, display.absent);
           return;
         }
@@ -215,7 +264,8 @@ export class FormServerSyncService {
         // while pristine; a genuine dirty local edit restores ordinary presence.
         control.markAsPristine();
         setRelatedDisplayAbsent(control, true);
-        if (!isEqual(control.getRawValue(), display.value)) await setControlValue(control, display.value, { emitEvent: false });
+        if (!isEqual(control.getRawValue(), display.value))
+          await setControlValue(control, display.value, { emitEvent: false });
         if (await preserveTargetEdit(target)) return;
         if (!isEqual(actualReference(target), display.reference)) {
           // Observe again after every corrective await. A return to A restores
@@ -243,16 +293,24 @@ export class FormServerSyncService {
       const name = path[0];
       const kind = classification(path);
       let server = get(serverValue, path);
-      const ancestor = targets.some(target => path.length < target.path.length && path.every((token, index) => token === target.path[index]));
+      const ancestor = targets.some(
+        target => path.length < target.path.length && path.every((token, index) => token === target.path[index])
+      );
       if (kind === 'display') {
-        for (const target of targets.filter(item => item.display && path.every((token, index) => token === item.path[index]))) pendingTargets.set(target, undefined);
+        for (const target of targets.filter(
+          item => item.display && path.every((token, index) => token === item.path[index])
+        ))
+          pendingTargets.set(target, undefined);
         return;
       }
       const preserve = preserveReason(control, path);
       if (preserve) {
         result.skipped.push({ name, reason: preserve });
         if (ancestor) {
-          for (const target of targets.filter(item => item.display && path.every((token, index) => token === item.path[index]))) pendingTargets.set(target, undefined);
+          for (const target of targets.filter(
+            item => item.display && path.every((token, index) => token === item.path[index])
+          ))
+            pendingTargets.set(target, undefined);
           if (preserve === 'local-edit' && localDirty(control, path)) preservedDirty.add(control);
         }
         return;
@@ -266,7 +324,10 @@ export class FormServerSyncService {
         for (const target of targets.filter(item => path.every((token, index) => token === item.path[index]))) {
           // Authoritative descriptors can include controls removed by role
           // constraints. They must not add unknown keys to FormGroup.setValue.
-          if (!form.get(target.path)) { unset(merged, target.path); continue; }
+          if (!form.get(target.path)) {
+            unset(merged, target.path);
+            continue;
+          }
           const targetControl = form.get(target.path)!;
           const display = displayValue(target, undefined, expectedReferences.get(target));
           mergedDisplays.set(target, display);
@@ -274,7 +335,6 @@ export class FormServerSyncService {
             deferredTargets.push(target);
             set(merged, target.path, targetControl.getRawValue());
           } else set(merged, target.path, display.value);
-
         }
         server = get(merged, path);
       }
@@ -283,9 +343,11 @@ export class FormServerSyncService {
       let latestDisplay: Record<string, unknown> | undefined;
       let previousLocal = ancestor ? localView(control.getRawValue(), path) : undefined;
       let eventSource: AbstractControl | undefined;
-      const eventSubscription = ancestor ? control.events.subscribe(event => {
-        if (event instanceof ValueChangeEvent) eventSource = event.source;
-      }) : undefined;
+      const eventSubscription = ancestor
+        ? control.events.subscribe(event => {
+            if (event instanceof ValueChangeEvent) eventSource = event.source;
+          })
+        : undefined;
       const subscription = control.valueChanges.subscribe(value => {
         const source = eventSource;
         eventSource = undefined;
@@ -334,14 +396,18 @@ export class FormServerSyncService {
           if (!deferredTargets.includes(target)) appliedTargets.set(target, display);
         }
         if (!ancestor) {
-          for (const target of targets.filter(item => item.path.length === path.length && item.path.every((token, index) => token === path[index]))) {
+          for (const target of targets.filter(
+            item => item.path.length === path.length && item.path.every((token, index) => token === path[index])
+          )) {
             const targetControl = form.get(target.path);
             if (targetControl && has(originalServer, target.path)) setRelatedDisplayAbsent(targetControl, false);
           }
         }
         result.patched.push(name);
       } catch (error) {
-        for (const target of targets.filter(item => item.display && path.every((token, index) => token === item.path[index]))) {
+        for (const target of targets.filter(
+          item => item.display && path.every((token, index) => token === item.path[index])
+        )) {
           const targetControl = form.get(target.path);
           if (targetControl) {
             setRelatedDisplayAbsent(targetControl, true);
@@ -351,10 +417,19 @@ export class FormServerSyncService {
         control.markAsDirty();
         result.skipped.push({ name, reason: 'set-failed' });
         this.logger.warn(`Failed to sync server value for form control '${name}'.`, error);
-      } finally { subscription.unsubscribe(); eventSubscription?.unsubscribe(); }
+      } finally {
+        subscription.unsubscribe();
+        eventSubscription?.unsubscribe();
+      }
     };
-    const names = new Set([...Object.keys(sentValue), ...Object.keys(serverValue), ...(replaceMissing ? Object.keys(controls) : [])]);
-    const orderedNames = [...names].sort((left, right) => Number(classification([left]) !== 'local') - Number(classification([right]) !== 'local'));
+    const names = new Set([
+      ...Object.keys(sentValue),
+      ...Object.keys(serverValue),
+      ...(replaceMissing ? Object.keys(controls) : []),
+    ]);
+    const orderedNames = [...names].sort(
+      (left, right) => Number(classification([left]) !== 'local') - Number(classification([right]) !== 'local')
+    );
     for (const name of orderedNames) {
       const component = completeGroupMap[name];
       if (!has(serverValue, [name]) && !replaceMissing) {
@@ -382,5 +457,4 @@ export class FormServerSyncService {
     form.updateValueAndValidity({ emitEvent: false });
     return result;
   }
-
 }

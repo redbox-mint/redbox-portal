@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { buildCatalogue } from '../../../src/record-graphql/catalogue';
-import { gridContracts, gridEnvironment } from '../../fixtures/record-grid.fixtures';
+import { buildCatalogue } from '../../../src/record-graphql/catalogue.js';
+import { gridContracts, gridEnvironment } from '../../fixtures/record-grid.fixtures.js';
 
 describe('Business metadata capabilities with Mongo collections', () => {
   it('exposes declared business scalars without Solr opt-in mappings', () => {

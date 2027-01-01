@@ -1,11 +1,13 @@
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
 const { expect } = require('chai');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const ts: typeof import('typescript') = require('typescript');
-const loadTs = require('../support/load-ts.cjs');
-const formComponentGeneratorModule = loadTs(module, '../../src/generators/form-component');
-const pathsModule = loadTs(module, '../../src/utils/paths');
+const formComponentGeneratorModule = require('../../src/generators/form-component');
+const pathsModule = require('../../src/utils/paths');
 
 describe('FormComponentGenerator', () => {
   let tempRoot: string;
@@ -44,7 +46,7 @@ const RawDefaults = [
     for (const entrypoint of ['index.ts', 'browser.ts', 'runtime.ts', 'shared.ts']) {
       writeFile(
         `packages/sails-ng-common/src/${entrypoint}`,
-        fs.readFileSync(path.resolve(__dirname, '../../../sails-ng-common/src', entrypoint), 'utf-8')
+        fs.readFileSync(path.resolve(import.meta.dirname, '../../../../sails-ng-common/src', entrypoint), 'utf-8')
       );
     }
     writeFile(
@@ -248,7 +250,7 @@ export class FormModule { }
     await generator.generate();
     expect(fs.readFileSync(path.join(sourceDir, 'shared.ts'), 'utf-8')).to.equal(shared);
     for (const kind of ['model', 'outline']) {
-      expect(shared.split(`export * from "./config/component/my-widget.${kind}";`).length - 1).to.equal(1);
+      expect(shared.split(`export * from "./config/component/my-widget.${kind}.js";`).length - 1).to.equal(1);
     }
 
     const program = ts.createProgram(

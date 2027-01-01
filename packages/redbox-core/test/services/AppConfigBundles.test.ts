@@ -1,17 +1,35 @@
+import _ from 'lodash';
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { CreateSecretCommand, GetSecretValueCommand, PutSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
-import { APP_CONFIG_SECRET_CLEAR, APP_CONFIG_SECRET_MASK, APP_CONFIG_SECRET_RETAIN_PREFIX, Services } from '../../src/services/AppConfigService';
-import { ConfigModels } from '../../src/configmodels/ConfigModels';
-import { AppConfigSecrets } from '../../src/services/AppConfigSecrets';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals, createBundleLockCollection } from './testHelper';
+import {
+  CreateSecretCommand,
+  GetSecretValueCommand,
+  PutSecretValueCommand,
+  SecretsManagerClient,
+} from '@aws-sdk/client-secrets-manager';
+import { APP_CONFIG_SECRET_CLEAR, APP_CONFIG_SECRET_MASK, AppConfigs } from '../../src/services/AppConfigService.js';
+import { ConfigModelRegistry } from '../../src/configuration/ConfigModelRegistry.js';
+import { configurationFixtures } from '../helpers/serviceRepositories.js';
+import { AppConfigSecrets } from '../../src/configuration/AppConfigSecrets.js';
+import { createDomainFixture, createBundleLockCollection } from './testHelper.js';
 
 describe('AppConfig per-brand JSON bundles', function () {
-  const brand = { id: 'brand1', name: 'default' };
+  const brand = { id: 'brand1', name: 'default' } as import('../../src/model/storage/BrandingModel.js').BrandingModel;
   type Row = { branding: string; configKey: string; configData: Record<string, unknown> };
-  let service: Services.AppConfigs;
+  let fixture: any;
+  let models: ConfigModelRegistry;
+  const input = () => ({
+    repository: configurationFixtures(),
+    models,
+    config: fixture.config,
+    log: fixture.log,
+    availableBrands: () => [brand.name],
+    getBrand: () => brand,
+  });
+  let service: AppConfigs;
   let rows: Row[];
   let secrets: Map<string, { arn: string; name?: string; value: string }>;
   let send: sinon.SinonStub;
@@ -20,9 +38,14 @@ describe('AppConfig per-brand JSON bundles', function () {
   let locks: ReturnType<typeof createBundleLockCollection>;
 
   beforeEach(function () {
-    const mockSails = createMockSails();
-    mockSails.config.appConfigSecrets = { provider: 'aws-secrets-manager', layout: 'brand-json', region: 'ap-southeast-2', namePrefix: 'test/appconfig' };
-    setupServiceTestGlobals(mockSails);
+    fixture = createDomainFixture();
+    models = new ConfigModelRegistry();
+    fixture.config.appConfigSecrets = {
+      provider: 'aws-secrets-manager',
+      layout: 'brand-json',
+      region: 'ap-southeast-2',
+      namePrefix: 'test/appconfig',
+    };
     rows = [];
     secrets = new Map();
     persist = sinon.stub().callsFake(async (criteria, data) => {
@@ -30,67 +53,61 @@ describe('AppConfig per-brand JSON bundles', function () {
       Object.assign(row, data);
       return row;
     });
-    const globals = globalThis as unknown as Record<string, unknown>;
     locks = createBundleLockCollection();
-    globals.BrandingService = { getBrand: () => brand };
-    globals.AppConfig = {
-      find: async (criteria: { configKey?: string }) => rows.filter(row => !criteria.configKey || row.configKey === criteria.configKey),
-      create: async (data: Row) => { rows.push(data); return data; },
+    repositoryFixtures.secretLocks = locks;
+    repositoryFixtures.AppConfig = {
+      find: async (criteria: { configKey?: string }) =>
+        rows.filter(row => !criteria.configKey || row.configKey === criteria.configKey),
+      create: async (data: Row) => {
+        rows.push(data);
+        return data;
+      },
       updateOne: (criteria: object) => ({ set: (data: object) => persist(criteria, data) }),
-      getDatastore: () => ({ manager: { collection: () => locks } })
     };
-    sinon.stub(ConfigModels, 'getConfigKeys').returns([]);
-    modelInfo = sinon.stub(ConfigModels, 'getModelInfo').returns({ modelName: 'BundleModel', class: class {}, schema: {}, secretFields: ['connection.token', 'connection.password', 'sites.*.ingestion.adminToken'] });
+    sinon.stub(models, 'getConfigKeys').returns([]);
+    modelInfo = sinon.stub(models, 'getModelInfo').returns({
+      modelName: 'BundleModel',
+      class: class {},
+      schema: {},
+      secretFields: ['connection.token', 'connection.password', 'sites.*.ingestion.adminToken'],
+    });
     send = sinon.stub(SecretsManagerClient.prototype, 'send').callsFake(async command => {
       if (command instanceof CreateSecretCommand) {
         const name = command.input.Name!;
-        const secret = { arn: `arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:${name}-123456`, name, value: command.input.SecretString! };
+        const secret = {
+          arn: `arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:${name}-123456`,
+          name,
+          value: command.input.SecretString!,
+        };
         secrets.set(name, secret);
         secrets.set(secret.arn, secret);
         return { ARN: secret.arn, Name: name };
       }
-      const secret = secrets.get(command.input.SecretId);
+      const secret = secrets.get((command.input as { SecretId: string }).SecretId);
       if (!secret) throw Object.assign(new Error('Missing'), { name: 'ResourceNotFoundException' });
       if (command instanceof PutSecretValueCommand) secret.value = command.input.SecretString!;
       return { ARN: secret.arn, Name: secret.name, SecretString: secret.value };
     });
-    service = new Services.AppConfigs();
+    service = new AppConfigs(input());
   });
 
   afterEach(function () {
     sinon.restore();
-    cleanupServiceTestGlobals();
-    const globals = globalThis as unknown as Record<string, unknown>;
-    delete globals.AppConfig;
-    delete globals.BrandingService;
+    delete repositoryFixtures.AppConfig;
   });
 
-  it('copies and renames dictionary entries without losing retained bundle credentials', async function () {
-    await service.createConfig('default', 'first', { sites: { 'old.site[0]': { ingestion: { adminToken: 'original-token' } } } });
-    const retain = APP_CONFIG_SECRET_RETAIN_PREFIX + JSON.stringify(['sites', 'old.site[0]', 'ingestion', 'adminToken']);
-    await service.createOrUpdateConfig(brand, 'first', { sites: {
-      'old.site[0]': { ingestion: { adminToken: APP_CONFIG_SECRET_MASK } }, copy: { ingestion: { adminToken: retain } }
-    } });
-    let runtime = service.getAppConfigurationForBrand('default') as any;
-    expect(runtime.first.sites.copy.ingestion.adminToken).to.equal('original-token');
-    expect(runtime.first.sites['old.site[0]'].ingestion.adminToken).to.equal('original-token');
-    await service.createOrUpdateConfig(brand, 'first', { sites: {
-      renamed: { ingestion: { adminToken: retain } }, copy: { ingestion: { adminToken: APP_CONFIG_SECRET_MASK } }
-    } });
-    runtime = service.getAppConfigurationForBrand('default') as any;
-    expect(runtime.first.sites.renamed.ingestion.adminToken).to.equal('original-token');
-    expect(runtime.first.sites.copy.ingestion.adminToken).to.equal('original-token');
-    const reloaded = new Services.AppConfigs();
-    reloaded.brandingAppConfigMap.default = await reloaded.loadAppConfigurationModel('brand1');
-    expect((reloaded.getAppConfigurationForBrand('default') as any).first.sites.renamed.ingestion.adminToken).to.equal('original-token');
-  });
-
-  function calls(type: typeof CreateSecretCommand | typeof GetSecretValueCommand | typeof PutSecretValueCommand): number {
+  function calls(
+    type: typeof CreateSecretCommand | typeof GetSecretValueCommand | typeof PutSecretValueCommand
+  ): number {
     return send.getCalls().filter(call => call.args[0] instanceof type).length;
   }
 
   function stored(key: string, field = 'connection.token') {
-    return _.get(rows.find(row => row.configKey === key)!.configData, field).$appConfigSecret;
+    return (
+      _.get(rows.find(row => row.configKey === key)!.configData, field) as {
+        $appConfigSecret: { arn: string; key: string };
+      }
+    ).$appConfigSecret;
   }
 
   it('shares one secret across configurations and reads it once on reload', async function () {
@@ -115,7 +132,10 @@ describe('AppConfig per-brand JSON bundles', function () {
     await service.createConfig('default', 'first', { connection: { token: 'one', password: 'two' } });
     send.resetHistory();
     for (let attempt = 0; attempt < 3; attempt++) {
-      await service.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_MASK, password: APP_CONFIG_SECRET_MASK }, label: 'edited' });
+      await service.createOrUpdateConfig(brand, 'first', {
+        connection: { token: APP_CONFIG_SECRET_MASK, password: APP_CONFIG_SECRET_MASK },
+        label: 'edited',
+      });
       await service.createOrUpdateConfig(brand, 'first', { connection: { token: 'one', password: 'two' } });
     }
     expect(send.called).to.equal(false);
@@ -126,7 +146,9 @@ describe('AppConfig per-brand JSON bundles', function () {
     await service.createConfig('default', 'first', { connection: { token: 'one', password: 'two' } });
     const arn = stored('first').arn;
     send.resetHistory();
-    const response = await service.createOrUpdateConfig(brand, 'first', { connection: { token: 'changed-one', password: 'changed-two' } });
+    const response = await service.createOrUpdateConfig(brand, 'first', {
+      connection: { token: 'changed-one', password: 'changed-two' },
+    });
     expect(response).to.deep.equal({ connection: { token: APP_CONFIG_SECRET_MASK, password: APP_CONFIG_SECRET_MASK } });
     expect(stored('first').arn).to.equal(arn);
     expect(calls(GetSecretValueCommand)).to.equal(1);
@@ -137,10 +159,13 @@ describe('AppConfig per-brand JSON bundles', function () {
 
   it('refreshes stale bundled passwords on masked saves after another node changes them', async function () {
     await service.createConfig('default', 'first', { connection: { token: 'one' } });
-    const otherProcess = new Services.AppConfigs();
+    const otherProcess = new AppConfigs(input());
     await otherProcess.createOrUpdateConfig(brand, 'first', { connection: { token: 'two' } });
     send.resetHistory();
-    await service.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_MASK }, label: 'edited' });
+    await service.createOrUpdateConfig(brand, 'first', {
+      connection: { token: APP_CONFIG_SECRET_MASK },
+      label: 'edited',
+    });
     expect(_.get(service.getAppConfigurationForBrand('default'), 'first.connection.token')).to.equal('two');
     expect(calls(GetSecretValueCommand)).to.equal(1);
     expect(calls(PutSecretValueCommand)).to.equal(0);
@@ -151,11 +176,13 @@ describe('AppConfig per-brand JSON bundles', function () {
 
   it('resubmits an older plaintext value after another node changes the password', async function () {
     await service.createConfig('default', 'first', { connection: { token: 'one' } });
-    const otherProcess = new Services.AppConfigs();
+    const otherProcess = new AppConfigs(input());
     await otherProcess.createOrUpdateConfig(brand, 'first', { connection: { token: 'two' } });
     send.resetHistory();
     await service.createOrUpdateConfig(brand, 'first', { connection: { token: 'one' } });
-    expect(JSON.parse(secrets.get(stored('first').arn)!.value).values['["first","connection","token"]']).to.equal('one');
+    expect(JSON.parse(secrets.get(stored('first').arn)!.value).values['["first","connection","token"]']).to.equal(
+      'one'
+    );
     expect(_.get(service.getAppConfigurationForBrand('default'), 'first.connection.token')).to.equal('one');
     expect(calls(GetSecretValueCommand)).to.equal(1);
     expect(calls(PutSecretValueCommand)).to.equal(1);
@@ -164,10 +191,14 @@ describe('AppConfig per-brand JSON bundles', function () {
   it('clears a password added by another node after this node loaded the brand', async function () {
     await service.createConfig('default', 'first', { connection: { token: 'one' } });
     const arn = stored('first').arn;
-    const otherProcess = new Services.AppConfigs();
-    await otherProcess.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_MASK, password: 'two' } });
+    const otherProcess = new AppConfigs(input());
+    await otherProcess.createOrUpdateConfig(brand, 'first', {
+      connection: { token: APP_CONFIG_SECRET_MASK, password: 'two' },
+    });
     send.resetHistory();
-    await service.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_MASK, password: APP_CONFIG_SECRET_CLEAR } });
+    await service.createOrUpdateConfig(brand, 'first', {
+      connection: { token: APP_CONFIG_SECRET_MASK, password: APP_CONFIG_SECRET_CLEAR },
+    });
     expect(JSON.parse(secrets.get(arn)!.value).values).to.deep.equal({ '["first","connection","token"]': 'one' });
     expect(calls(GetSecretValueCommand)).to.equal(1);
     expect(calls(PutSecretValueCommand)).to.equal(1);
@@ -175,7 +206,7 @@ describe('AppConfig per-brand JSON bundles', function () {
 
   it('keeps unchanged saves free of AWS calls after an explicit reload', async function () {
     await service.createConfig('default', 'first', { connection: { token: 'one' } });
-    const otherProcess = new Services.AppConfigs();
+    const otherProcess = new AppConfigs(input());
     otherProcess.brandingAppConfigMap.default = await otherProcess.loadAppConfigurationModel('brand1');
     send.resetHistory();
     await otherProcess.createOrUpdateConfig(brand, 'first', { connection: { token: 'one' } });
@@ -187,17 +218,28 @@ describe('AppConfig per-brand JSON bundles', function () {
     await service.createConfig('default', 'first', { connection: { token: 'one' } });
     const arn = stored('first').arn;
     const lock = [...locks.documents.values()][0];
-    Object.assign(lock, { owner: 'foreign-writer', expiresAt: new Date(Date.now() + 120_000), cacheToken: 'write-already-dispatched' });
-    const startingProcess = new Services.AppConfigs();
+    Object.assign(lock, {
+      owner: 'foreign-writer',
+      expiresAt: new Date(Date.now() + 120_000),
+      cacheToken: 'write-already-dispatched',
+    });
+    const startingProcess = new AppConfigs(input());
     send.resetHistory();
     startingProcess.brandingAppConfigMap.default = await startingProcess.loadAppConfigurationModel('brand1');
     expect(_.get(startingProcess.getAppConfigurationForBrand('default'), 'first.connection.token')).to.equal('one');
     expect(calls(GetSecretValueCommand)).to.equal(1);
-    try { await startingProcess.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_MASK } }); expect.fail('Expected rejection'); }
-    catch (error) { expect(String(error)).to.contain('update is in progress'); }
+    try {
+      await startingProcess.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_MASK } });
+      expect.fail('Expected rejection');
+    } catch (error) {
+      expect(String(error)).to.contain('update is in progress');
+    }
     // The in-flight AWS write finishes after startup's read, without changing
     // its already-published token again.
-    secrets.get(arn)!.value = JSON.stringify({ format: 'redbox-appconfig-v1', values: { '["first","connection","token"]': 'two' } });
+    secrets.get(arn)!.value = JSON.stringify({
+      format: 'redbox-appconfig-v1',
+      values: { '["first","connection","token"]': 'two' },
+    });
     delete lock.owner;
     lock.expiresAt = new Date(0);
     send.resetHistory();
@@ -212,10 +254,13 @@ describe('AppConfig per-brand JSON bundles', function () {
 
   it('saves non-secret keys without lock access during a foreign write or with an invalid prefix', async function () {
     await service.createConfig('default', 'first', { connection: { token: 'one' } });
-    Object.assign([...locks.documents.values()][0], { owner: 'foreign-writer', expiresAt: new Date(Date.now() + 120_000) });
+    Object.assign([...locks.documents.values()][0], {
+      owner: 'foreign-writer',
+      expiresAt: new Date(Date.now() + 120_000),
+    });
     modelInfo.withArgs('ordinary').returns({ modelName: 'Ordinary', class: class {}, schema: {}, secretFields: [] });
     const lockRead = sinon.spy(locks, 'findOne');
-    sails.config.appConfigSecrets.namePrefix = 'invalid prefix';
+    fixture.config.appConfigSecrets.namePrefix = 'invalid prefix';
     send.resetHistory();
     await service.createConfig('default', 'ordinary', { label: 'created' });
     await service.createOrUpdateConfig(brand, 'ordinary', { label: 'updated' });
@@ -226,12 +271,17 @@ describe('AppConfig per-brand JSON bundles', function () {
 
   it('coordinates registered secret configurations even when their current secret paths are absent', async function () {
     await service.createConfig('default', 'first', { connection: { token: 'one' } });
-    Object.assign([...locks.documents.values()][0], { owner: 'foreign-writer', expiresAt: new Date(Date.now() + 120_000) });
+    Object.assign([...locks.documents.values()][0], {
+      owner: 'foreign-writer',
+      expiresAt: new Date(Date.now() + 120_000),
+    });
     send.resetHistory();
     try {
       await service.createConfig('default', 'second', { label: 'created' });
       expect.fail('Expected overlapping save to be rejected');
-    } catch (error) { expect(String(error)).to.contain('update is in progress'); }
+    } catch (error) {
+      expect(String(error)).to.contain('update is in progress');
+    }
     const lock = [...locks.documents.values()][0];
     delete lock.owner;
     lock.expiresAt = new Date(0);
@@ -242,13 +292,19 @@ describe('AppConfig per-brand JSON bundles', function () {
   });
 
   it('removes cleared and omitted fields while preserving other configurations and literal site keys', async function () {
-    await service.createConfig('default', 'first', { connection: { token: 'one', password: 'two' }, sites: { 'site.one[2]': { ingestion: { adminToken: 'site-token' } } } });
+    await service.createConfig('default', 'first', {
+      connection: { token: 'one', password: 'two' },
+      sites: { 'site.one[2]': { ingestion: { adminToken: 'site-token' } } },
+    });
     await service.createConfig('default', 'second', { connection: { token: 'keep' } });
     const arn = stored('first').arn;
-    await service.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_CLEAR }, sites: { 'site.one[2]': { ingestion: { adminToken: APP_CONFIG_SECRET_MASK } } } });
+    await service.createOrUpdateConfig(brand, 'first', {
+      connection: { token: APP_CONFIG_SECRET_CLEAR },
+      sites: { 'site.one[2]': { ingestion: { adminToken: APP_CONFIG_SECRET_MASK } } },
+    });
     expect(JSON.parse(secrets.get(arn)!.value).values).to.deep.equal({
       '["first","sites","site.one[2]","ingestion","adminToken"]': 'site-token',
-      '["second","connection","token"]': 'keep'
+      '["second","connection","token"]': 'keep',
     });
   });
 
@@ -268,72 +324,104 @@ describe('AppConfig per-brand JSON bundles', function () {
   for (const scenario of [
     { name: 'an unresponsive migration read', partialBody: false, creatingField: false },
     { name: 'a migration read with a stalled response body', partialBody: true, creatingField: false },
-    { name: 'a per-field creation with a stalled response body', partialBody: true, creatingField: true }
-  ]) it(`times out ${scenario.name} and releases its renewable lease`, async function () {
-    // Exercise the real SDK transport, including deserialization after headers.
-    // A send() stub would bypass the timeout and response-body handling.
-    if (scenario.creatingField) {
-      await service.createConfig('default', 'first', { connection: { token: 'one' } });
-      sails.config.appConfigSecrets.layout = 'per-field';
-      persist.resetHistory();
-    }
-    send.restore();
-    let received!: () => void;
-    const requestReceived = new Promise<void>(resolve => { received = resolve; });
-    const server = createServer((request, response) => {
-      request.resume();
-      if (scenario.partialBody) {
-        response.writeHead(200, { 'content-type': 'application/x-amz-json-1.1', 'content-length': '200' });
-        response.write('{"ARN":', () => received());
-      } else received();
+    { name: 'a per-field creation with a stalled response body', partialBody: true, creatingField: true },
+  ])
+    it(`times out ${scenario.name} and releases its renewable lease`, async function () {
+      // Exercise the real SDK transport, including deserialization after headers.
+      // A send() stub would bypass the timeout and response-body handling.
+      if (scenario.creatingField) {
+        await service.createConfig('default', 'first', { connection: { token: 'one' } });
+        fixture.config.appConfigSecrets.layout = 'per-field';
+        persist.resetHistory();
+      }
+      send.restore();
+      let received!: () => void;
+      const requestReceived = new Promise<void>(resolve => {
+        received = resolve;
+      });
+      const server = createServer((request, response) => {
+        request.resume();
+        if (scenario.partialBody) {
+          response.writeHead(200, { 'content-type': 'application/x-amz-json-1.1', 'content-length': '200' });
+          response.write('{"ARN":', () => received());
+        } else received();
+      });
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+      const attemptsBeforeTest = process.env.AWS_MAX_ATTEMPTS;
+      process.env.AWS_MAX_ATTEMPTS = '1';
+      const store = scenario.creatingField
+        ? (service as unknown as { secretStore: AppConfigSecrets }).secretStore
+        : new AppConfigSecrets(fixture.config.appConfigSecrets, {
+            leases: () => configurationFixtures().secretLeases,
+            log: fixture.log,
+          });
+      const client = (store as unknown as { client: SecretsManagerClient }).client;
+      client.config.endpointProvider = () => ({
+        url: new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+      });
+      client.config.credentials = async () => ({ accessKeyId: 'test', secretAccessKey: 'test' });
+      (service as unknown as { secretStore: AppConfigSecrets }).secretStore = store;
+      if (!scenario.creatingField) {
+        rows.push({
+          branding: 'brand1',
+          configKey: 'first',
+          configData: {
+            connection: {
+              token: {
+                $appConfigSecret: {
+                  provider: 'aws-secrets-manager',
+                  arn: 'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:legacy-123456',
+                },
+              },
+            },
+          },
+        });
+      }
+      const clock = sinon.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      let settled = false;
+      const saving = service
+        .createOrUpdateConfig(brand, 'first', {
+          connection: { token: scenario.creatingField ? 'changed' : APP_CONFIG_SECRET_MASK },
+        })
+        .then(
+          value => {
+            settled = true;
+            return value;
+          },
+          error => {
+            settled = true;
+            return error;
+          }
+        );
+      try {
+        await requestReceived;
+        // Let the client consume the headers before advancing its deadline.
+        await new Promise(resolve => setImmediate(resolve));
+        await new Promise(resolve => setImmediate(resolve));
+        await clock.tickAsync(30_001);
+        await new Promise(resolve => setImmediate(resolve));
+        expect(settled).to.equal(true);
+        expect(String(await saving)).to.equal(
+          `Error: Unable to ${scenario.creatingField ? 'store' : 'resolve'} AppConfig secret in AWS Secrets Manager`
+        );
+        expect([...locks.documents.values()].every(lock => !lock.owner)).to.equal(true);
+        expect(clock.countTimers()).to.equal(0);
+        expect(persist.called).to.equal(false);
+      } finally {
+        clock.restore();
+        if (attemptsBeforeTest === undefined) delete process.env.AWS_MAX_ATTEMPTS;
+        else process.env.AWS_MAX_ATTEMPTS = attemptsBeforeTest;
+        client.destroy();
+        server.closeAllConnections();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+        await saving;
+      }
     });
-    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-    const attemptsBeforeTest = process.env.AWS_MAX_ATTEMPTS;
-    process.env.AWS_MAX_ATTEMPTS = '1';
-    const store = scenario.creatingField
-      ? (service as unknown as { secretStore: AppConfigSecrets }).secretStore
-      : new AppConfigSecrets(sails.config.appConfigSecrets);
-    const client = (store as unknown as { client: SecretsManagerClient }).client;
-    client.config.endpointProvider = () => ({ url: new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}`) });
-    client.config.credentials = async () => ({ accessKeyId: 'test', secretAccessKey: 'test' });
-    (service as unknown as { secretStore: AppConfigSecrets }).secretStore = store;
-    if (!scenario.creatingField) {
-      rows.push({ branding: 'brand1', configKey: 'first', configData: { connection: {
-        token: { $appConfigSecret: { provider: 'aws-secrets-manager', arn: 'arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:legacy-123456' } }
-      } } });
-    }
-    const clock = sinon.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
-    let settled = false;
-    const saving = service.createOrUpdateConfig(brand, 'first', { connection: { token: scenario.creatingField ? 'changed' : APP_CONFIG_SECRET_MASK } }).then(
-      value => { settled = true; return value; }, error => { settled = true; return error; }
-    );
-    try {
-      await requestReceived;
-      // Let the client consume the headers before advancing its deadline.
-      await new Promise(resolve => setImmediate(resolve));
-      await new Promise(resolve => setImmediate(resolve));
-      await clock.tickAsync(30_001);
-      await new Promise(resolve => setImmediate(resolve));
-      expect(settled).to.equal(true);
-      expect(String(await saving)).to.equal(`Error: Unable to ${scenario.creatingField ? 'store' : 'resolve'} AppConfig secret in AWS Secrets Manager`);
-      expect([...locks.documents.values()].every(lock => !lock.owner)).to.equal(true);
-      expect(clock.countTimers()).to.equal(0);
-      expect(persist.called).to.equal(false);
-    } finally {
-      clock.restore();
-      if (attemptsBeforeTest === undefined) delete process.env.AWS_MAX_ATTEMPTS;
-      else process.env.AWS_MAX_ATTEMPTS = attemptsBeforeTest;
-      client.destroy();
-      server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
-      await saving;
-    }
-  });
 
   it('serializes different configuration keys within one brand without losing fields', async function () {
     await Promise.all([
       service.createConfig('default', 'first', { connection: { token: 'one' } }),
-      service.createConfig('default', 'second', { connection: { token: 'two' } })
+      service.createConfig('default', 'second', { connection: { token: 'two' } }),
     ]);
     expect(stored('first').arn).to.equal(stored('second').arn);
     const values = JSON.parse(secrets.get(stored('first').arn)!.value).values;
@@ -347,8 +435,12 @@ describe('AppConfig per-brand JSON bundles', function () {
     const arn = stored('first').arn;
     let resume!: () => void;
     let entered!: () => void;
-    const pending = new Promise<void>(resolve => { entered = resolve; });
-    const gate = new Promise<void>(resolve => { resume = resolve; });
+    const pending = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      resume = resolve;
+    });
     persist.onFirstCall().callsFake(async (criteria, data) => {
       entered();
       await gate;
@@ -359,18 +451,27 @@ describe('AppConfig per-brand JSON bundles', function () {
     const first = service.createOrUpdateConfig(brand, 'first', { connection: { token: 'two' } });
     await pending;
     await clock.tickAsync(180_000);
-    const otherNode = new Services.AppConfigs();
-    const reads = sinon.spy(AppConfig, 'find');
+    const otherNode = new AppConfigs(input());
+    const reads = sinon.spy(repositoryFixtures.AppConfig, 'find');
     send.resetHistory();
     try {
       try {
         await otherNode.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_CLEAR } });
         expect.fail('Expected overlapping save to be rejected');
-      } catch (error) { expect(String(error)).to.contain('update is in progress'); }
+      } catch (error) {
+        expect(String(error)).to.contain('update is in progress');
+      }
       expect(send.called).to.equal(false);
       expect(persist.callCount).to.equal(1);
       expect(reads.called).to.equal(false);
-    } finally { resume(); try { await first; } finally { clock.restore(); } }
+    } finally {
+      resume();
+      try {
+        await first;
+      } finally {
+        clock.restore();
+      }
+    }
     await otherNode.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_CLEAR } });
     expect(_.get(rows[0].configData, 'connection.token')).to.equal(undefined);
     expect(JSON.parse(secrets.get(arn)!.value).values).to.deep.equal({});
@@ -378,12 +479,19 @@ describe('AppConfig per-brand JSON bundles', function () {
   });
 
   it('holds the bundle lease until a new configuration row is persisted', async function () {
-    const model = AppConfig as unknown as { create: (data: Row) => Promise<Row> };
+    const model = repositoryFixtures.AppConfig as unknown as { create: (data: Row) => Promise<Row> };
     let resume!: () => void;
     let entered!: () => void;
-    const pending = new Promise<void>(resolve => { entered = resolve; });
-    const gate = new Promise<void>(resolve => { resume = resolve; });
-    const create = sinon.stub(model, 'create').callsFake(async data => { rows.push(data); return data; });
+    const pending = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const gate = new Promise<void>(resolve => {
+      resume = resolve;
+    });
+    const create = sinon.stub(model, 'create').callsFake(async data => {
+      rows.push(data);
+      return data;
+    });
     create.onFirstCall().callsFake(async data => {
       entered();
       await gate;
@@ -392,20 +500,27 @@ describe('AppConfig per-brand JSON bundles', function () {
     });
     const first = service.createConfig('default', 'first', { connection: { token: 'one' } });
     await pending;
-    const otherNode = new Services.AppConfigs();
+    const otherNode = new AppConfigs(input());
     send.resetHistory();
     try {
       try {
         await otherNode.createConfig('default', 'first', { connection: { token: 'two' } });
         expect.fail('Expected overlapping create to be rejected');
-      } catch (error) { expect(String(error)).to.contain('update is in progress'); }
+      } catch (error) {
+        expect(String(error)).to.contain('update is in progress');
+      }
       expect(create.callCount).to.equal(1);
       expect(send.called).to.equal(false);
-    } finally { resume(); await first; }
+    } finally {
+      resume();
+      await first;
+    }
     try {
       await otherNode.createConfig('default', 'first', { connection: { token: 'two' } });
       expect.fail('Expected existing configuration to be rejected');
-    } catch (error) { expect(String(error)).to.contain('already exists'); }
+    } catch (error) {
+      expect(String(error)).to.contain('already exists');
+    }
     expect(rows).to.have.length(1);
     expect(_.get(await service.loadAppConfigurationModel('brand1'), 'first.connection.token')).to.equal('one');
   });
@@ -414,8 +529,12 @@ describe('AppConfig per-brand JSON bundles', function () {
     await service.createConfig('default', 'first', { connection: { token: 'one' } });
     const arn = stored('first').arn;
     persist.onFirstCall().rejects(new Error('Database failed'));
-    try { await service.createOrUpdateConfig(brand, 'first', { connection: { token: 'changed' } }); expect.fail('Expected rejection'); }
-    catch (error) { expect(String(error)).to.contain('Database failed'); }
+    try {
+      await service.createOrUpdateConfig(brand, 'first', { connection: { token: 'changed' } });
+      expect.fail('Expected rejection');
+    } catch (error) {
+      expect(String(error)).to.contain('Database failed');
+    }
     expect(_.get(service.getAppConfigurationForBrand('default'), 'first.connection.token')).to.equal('one');
     expect(JSON.parse(secrets.get(arn)!.value).values['["first","connection","token"]']).to.equal('changed');
     send.resetHistory();
@@ -428,15 +547,21 @@ describe('AppConfig per-brand JSON bundles', function () {
     await service.createConfig('default', 'first', { connection: { token: 'one', password: 'keep' } });
     persist.onFirstCall().rejects(new Error('Database failed'));
     try {
-      await service.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_CLEAR, password: APP_CONFIG_SECRET_MASK } });
+      await service.createOrUpdateConfig(brand, 'first', {
+        connection: { token: APP_CONFIG_SECRET_CLEAR, password: APP_CONFIG_SECRET_MASK },
+      });
       expect.fail('Expected rejection');
-    } catch (error) { expect(String(error)).to.contain('Database failed'); }
-    const startingNode = new Services.AppConfigs();
+    } catch (error) {
+      expect(String(error)).to.contain('Database failed');
+    }
+    const startingNode = new AppConfigs(input());
     const loaded = await startingNode.loadAppConfigurationModel('brand1');
     expect(_.get(loaded, 'first.connection.token')).to.equal('');
     expect(_.get(loaded, 'first.connection.password')).to.equal('keep');
     send.resetHistory();
-    await startingNode.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_CLEAR, password: APP_CONFIG_SECRET_MASK } });
+    await startingNode.createOrUpdateConfig(brand, 'first', {
+      connection: { token: APP_CONFIG_SECRET_CLEAR, password: APP_CONFIG_SECRET_MASK },
+    });
     expect(_.get(rows[0].configData, 'connection.token')).to.equal(undefined);
     expect(send.called).to.equal(false);
   });
@@ -444,20 +569,22 @@ describe('AppConfig per-brand JSON bundles', function () {
   for (const provider of ['database', 'aws-secrets-manager'] as const) {
     it(`coordinates existing bundled references after switching to ${provider} per-field mode`, async function () {
       await service.createConfig('default', 'first', { connection: { token: 'one' } });
-      sails.config.appConfigSecrets.provider = provider;
-      sails.config.appConfigSecrets.layout = 'per-field';
+      fixture.config.appConfigSecrets.provider = provider;
+      fixture.config.appConfigSecrets.layout = 'per-field';
       const lock = [...locks.documents.values()][0];
       Object.assign(lock, { owner: 'foreign-writer', expiresAt: new Date(Date.now() + 120_000) });
-      const otherNode = new Services.AppConfigs();
+      const otherNode = new AppConfigs(input());
       send.resetHistory();
       try {
         await otherNode.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_MASK } });
         expect.fail('Expected overlapping save to be rejected');
-      } catch (error) { expect(String(error)).to.contain('update is in progress'); }
+      } catch (error) {
+        expect(String(error)).to.contain('update is in progress');
+      }
       expect(send.called).to.equal(false);
       delete lock.owner;
       lock.expiresAt = new Date(0);
-      const reads = sinon.spy(AppConfig, 'find');
+      const reads = sinon.spy(repositoryFixtures.AppConfig, 'find');
       await otherNode.createOrUpdateConfig(brand, 'first', { connection: { token: APP_CONFIG_SECRET_MASK } });
       expect(reads.callCount).to.equal(2); // optimistic read, then authoritative read inside the lease
       expect(_.get(otherNode.getAppConfigurationForBrand('default'), 'first.connection.token')).to.equal('one');

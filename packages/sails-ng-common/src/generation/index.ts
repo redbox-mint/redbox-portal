@@ -1,11 +1,11 @@
-export * from './runtime-action';
-export * from './question';
-export * from './candidate-patch';
-export * from './provenance';
-export * from './run';
-export * from './form-runtime-meta';
-export * from './document';
+export * from './runtime-action.js';
+export * from './question.js';
+export * from './candidate-patch.js';
+export * from './provenance.js';
+export * from './run.js';
+export * from './form-runtime-meta.js';
+export * from './document.js';
 
-export * from './model-admin';
+export * from './model-admin.js';
 
-export * from './profile-admin';
+export * from './profile-admin.js';

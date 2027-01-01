@@ -1,14 +1,11 @@
-import {
-  AvailableFieldLayoutDefinitionFrames,
-  AvailableFieldLayoutDefinitionOutlines,
-} from '../dictionary.outline';
+import { AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
 import {
   FieldComponentConfigFrame,
   FieldComponentConfigOutline,
   FieldComponentDefinitionFrame,
   FieldComponentDefinitionOutline,
-} from '../field-component.outline';
-import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline';
+} from '../field-component.outline.js';
+import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline.js';
 import {
   FieldComponentConfigFrameKindType,
   FieldComponentConfigKindType,
@@ -16,7 +13,9 @@ import {
   FieldComponentDefinitionKindType,
   FormComponentDefinitionFrameKindType,
   FormComponentDefinitionKindType,
-} from '../shared.outline';
+} from '../shared.outline.js';
+
+export const RecordMetadataFetchExpressionOperation = 'fetchMetadata' as const;
 
 export const RecordMetadataRetrieverComponentName = 'RecordMetadataRetrieverComponent' as const;
 export type RecordMetadataRetrieverComponentNameType = typeof RecordMetadataRetrieverComponentName;
@@ -24,8 +23,7 @@ export type RecordMetadataRetrieverComponentNameType = typeof RecordMetadataRetr
 export interface RecordMetadataRetrieverFieldComponentConfigFrame extends FieldComponentConfigFrame {}
 
 export interface RecordMetadataRetrieverFieldComponentConfigOutline
-  extends RecordMetadataRetrieverFieldComponentConfigFrame,
-    FieldComponentConfigOutline {}
+  extends RecordMetadataRetrieverFieldComponentConfigFrame, FieldComponentConfigOutline {}
 
 export interface RecordMetadataRetrieverFieldComponentDefinitionFrame extends FieldComponentDefinitionFrame {
   class: RecordMetadataRetrieverComponentNameType;
@@ -33,8 +31,7 @@ export interface RecordMetadataRetrieverFieldComponentDefinitionFrame extends Fi
 }
 
 export interface RecordMetadataRetrieverFieldComponentDefinitionOutline
-  extends RecordMetadataRetrieverFieldComponentDefinitionFrame,
-    FieldComponentDefinitionOutline {
+  extends RecordMetadataRetrieverFieldComponentDefinitionFrame, FieldComponentDefinitionOutline {
   class: RecordMetadataRetrieverComponentNameType;
   config?: RecordMetadataRetrieverFieldComponentConfigOutline;
 }
@@ -52,8 +49,7 @@ export interface RecordMetadataRetrieverFormComponentDefinitionFrame extends For
  * @see https://github.com/redbox-mint/redbox-portal/wiki/Configuring-Record-Forms
  */
 export interface RecordMetadataRetrieverFormComponentDefinitionOutline
-  extends RecordMetadataRetrieverFormComponentDefinitionFrame,
-    FormComponentDefinitionOutline {
+  extends RecordMetadataRetrieverFormComponentDefinitionFrame, FormComponentDefinitionOutline {
   component: RecordMetadataRetrieverFieldComponentDefinitionOutline;
   model?: never;
   layout?: AvailableFieldLayoutDefinitionOutlines;

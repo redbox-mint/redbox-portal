@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { recordGridRequest } from '../../src/record-grid-query';
+import { recordGridRequest } from '../../src/record-grid-query.js';
 
 describe('shared visual grid query', () => {
   it('binds discovery revisions only when supplied', () => {

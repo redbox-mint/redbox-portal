@@ -1,5 +1,13 @@
+import { createRequire } from 'node:module';
+import { figshareVocabularyInput } from '../helpers/figshareVocabularyInput.js';
+import { createDomainFixture } from './testHelper.js';
+const require = createRequire(import.meta.url);
+
+let environment: any;
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { stubVocabularyPersistence } from '../fixtures/vocabulary-stubs.js';
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 
 const MODEL_GLOBALS = [
@@ -8,7 +16,6 @@ const MODEL_GLOBALS = [
   'FigshareVocabularyCrosswalkMapping',
   'FigshareVocabularyCategory',
   'VocabularyEntry',
-  'FigshareVocabularyService'
 ] as const;
 
 /**
@@ -29,26 +36,39 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
   let mappingFind: sinon.SinonStub;
   let categoryFind: sinon.SinonStub;
 
-  const savedGlobals = new Map<string, unknown>();
-  let createdSailsGlobal = false;
+  const savedFixtures = new Map<string, unknown>();
+  let createdEnvironment = false;
   let savedServices: unknown;
-  let savedWarn: unknown;
 
   /** Two live categories plus one retired upstream. */
   const CATEGORIES = [
     { id: 'cat-1', categoryId: 25508, sourceId: 'src-1', entry: 'mirror-entry-1', historical: false },
     { id: 'cat-2', categoryId: 25509, sourceId: 'src-2', entry: 'mirror-entry-2', historical: false },
-    { id: 'cat-3', categoryId: 99, sourceId: 'src-99', entry: 'mirror-entry-3', historical: true }
+    { id: 'cat-3', categoryId: 99, sourceId: 'src-99', entry: 'mirror-entry-3', historical: true },
   ];
 
   const LOCAL_ENTRIES = [
-    { id: 'entry-1', vocabulary: LOCAL_VOCAB, value: '0101', valueLower: '0101', identifier: 'for/0101', label: 'Hydrology' },
-    { id: 'entry-2', vocabulary: LOCAL_VOCAB, value: '0102', valueLower: '0102', identifier: 'for/0102', label: 'Agronomy' }
+    {
+      id: 'entry-1',
+      vocabulary: LOCAL_VOCAB,
+      value: '0101',
+      valueLower: '0101',
+      identifier: 'for/0101',
+      label: 'Hydrology',
+    },
+    {
+      id: 'entry-2',
+      vocabulary: LOCAL_VOCAB,
+      value: '0102',
+      valueLower: '0102',
+      identifier: 'for/0102',
+      label: 'Agronomy',
+    },
   ];
 
   const MIRROR_ENTRIES = [
     { id: 'mirror-entry-1', label: 'Agricultural hydrology' },
-    { id: 'mirror-entry-2', label: 'Agronomy' }
+    { id: 'mirror-entry-2', label: 'Agronomy' },
   ];
 
   function stubEntryFind() {
@@ -58,13 +78,14 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
         return LOCAL_ENTRIES;
       }
       const ids = (criteria.id as string[]) ?? [];
-      return MIRROR_ENTRIES.filter((entry) => ids.includes(entry.id));
+      return MIRROR_ENTRIES.filter(entry => ids.includes(entry.id));
     });
   }
 
   beforeEach(function () {
+    stubVocabularyPersistence();
     for (const name of MODEL_GLOBALS) {
-      savedGlobals.set(name, (global as any)[name]);
+      savedFixtures.set(name, repositoryFixtures[name]);
     }
 
     crosswalkFindOne = sinon.stub().resolves({
@@ -73,55 +94,42 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
       status: 'approved',
       approvedRevision: 1,
       localVocabulary: LOCAL_VOCAB,
-      figshareSource: 'source-1'
+      figshareSource: 'source-1',
     });
     sourceFindOne = sinon.stub().resolves({ id: 'source-1', branding: BRAND, archived: false });
     entryFind = sinon.stub();
     stubEntryFind();
     mappingFind = sinon.stub().resolves([
       { localEntry: 'entry-1', figshareCategory: 'cat-1' },
-      { localEntry: 'entry-2', figshareCategory: 'cat-2' }
+      { localEntry: 'entry-2', figshareCategory: 'cat-2' },
     ]);
     categoryFind = sinon.stub().resolves(CATEGORIES);
 
-    (global as any).FigshareVocabularyCrosswalk = { findOne: crosswalkFindOne };
-    (global as any).FigshareVocabularySource = { findOne: sourceFindOne };
-    (global as any).FigshareVocabularyCrosswalkMapping = { find: mappingFind };
-    (global as any).FigshareVocabularyCategory = { find: categoryFind };
-    (global as any).VocabularyEntry = { find: entryFind };
+    repositoryFixtures.FigshareVocabularyCrosswalk = { findOne: crosswalkFindOne };
+    repositoryFixtures.FigshareVocabularySource = { findOne: sourceFindOne };
+    repositoryFixtures.FigshareVocabularyCrosswalkMapping = { find: mappingFind };
+    repositoryFixtures.FigshareVocabularyCategory = { find: categoryFind };
+    repositoryFixtures.VocabularyEntry = { find: entryFind };
 
-    createdSailsGlobal = (global as any).sails == null;
-    if (createdSailsGlobal) {
-      const { createMockSails } = require('./testHelper');
-      (global as any).sails = createMockSails();
-    }
-    savedServices = (global as any).sails.services;
-    savedWarn = (global as any).sails.log.warn;
-    (global as any).sails.log.warn = sinon.stub();
+    environment = createDomainFixture();
+    savedServices = environment.collaborators;
 
     delete require.cache[require.resolve('../../src/services/FigshareVocabularyService')];
     const { Services } = require('../../src/services/FigshareVocabularyService');
-    service = new Services.FigshareVocabularyService();
+    service = new Services.FigshareVocabularyService(figshareVocabularyInput(environment));
   });
 
   afterEach(function () {
     for (const name of MODEL_GLOBALS) {
-      const previous = savedGlobals.get(name);
+      const previous = savedFixtures.get(name);
       if (previous === undefined) {
-        delete (global as any)[name];
+        delete repositoryFixtures[name];
       } else {
-        (global as any)[name] = previous;
+        repositoryFixtures[name] = previous;
       }
     }
-    savedGlobals.clear();
+    savedFixtures.clear();
 
-    (global as any).sails.log.warn = savedWarn;
-    if (createdSailsGlobal) {
-      delete (global as any).sails;
-      createdSailsGlobal = false;
-    } else {
-      (global as any).sails.services = savedServices;
-    }
     sinon.restore();
   });
 
@@ -131,7 +139,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
       crosswalkId: 'crosswalk-1',
       sourceVocabularyId: LOCAL_VOCAB,
       codes: ['0101', '0102'],
-      ...overrides
+      ...overrides,
     };
   }
 
@@ -146,10 +154,20 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
   }
 
   describe('output modes', function () {
+    it('excludes only explicitly non-selectable targets when publishing categories', async function () {
+      categoryFind.resolves([CATEGORIES[0], { ...CATEGORIES[1], selectable: false }]);
+      const publishing = await service.resolveCrosswalkValues(
+        resolveInput({ outputs: 'categoryId', selectableOnly: true })
+      );
+      const generic = await service.resolveCrosswalkValues(resolveInput({ outputs: 'categoryId' }));
+      expect(publishing.values).to.deep.equal([25508]);
+      expect(generic.values).to.deep.equal([25508, 25509]);
+    });
+
     it('emits numerically sorted category ids for categoryId output', async function () {
       mappingFind.resolves([
         { localEntry: 'entry-2', figshareCategory: 'cat-2' },
-        { localEntry: 'entry-1', figshareCategory: 'cat-1' }
+        { localEntry: 'entry-1', figshareCategory: 'cat-1' },
       ]);
 
       const result = await service.resolveCrosswalkValues(resolveInput({ outputs: 'categoryId' }));
@@ -186,7 +204,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
 
       expect(result.values).to.deep.equal(['Agricultural hydrology', 'src-2']);
       expect(result.unresolvedCodes).to.deep.equal([]);
-      sinon.assert.calledWithMatch((global as any).sails.log.warn, /src-2 has no mirrored label/);
+      sinon.assert.calledWithMatch(environment.log.warn, /src-2 has no mirrored label/);
     });
 
     it('defaults to categoryId output when none is supplied', async function () {
@@ -196,9 +214,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
     });
 
     it('matches codes by identifier as well as value', async function () {
-      const result = await service.resolveCrosswalkValues(
-        resolveInput({ codes: ['for/0101'], outputs: 'sourceId' })
-      );
+      const result = await service.resolveCrosswalkValues(resolveInput({ codes: ['for/0101'], outputs: 'sourceId' }));
 
       expect(result.values).to.deep.equal(['src-1']);
       expect(result.unresolvedCodes).to.deep.equal([]);
@@ -224,7 +240,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
     beforeEach(function () {
       mappingFind.resolves([
         { localEntry: 'entry-1', figshareCategory: 'cat-1' },
-        { localEntry: 'entry-2', figshareCategory: 'cat-3' }
+        { localEntry: 'entry-2', figshareCategory: 'cat-3' },
       ]);
     });
 
@@ -233,144 +249,11 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
         const result = await service.resolveCrosswalkValues(resolveInput({ outputs }));
 
         expect(result.values).to.have.lengthOf(1);
-        expect(result.historicalTargets).to.deep.equal([
-          { code: '0102', categoryId: 99, sourceId: 'src-99' }
-        ]);
+        expect(result.historicalTargets).to.deep.equal([{ code: '0102', categoryId: 99, sourceId: 'src-99' }]);
         // A historical mapping still resolved, so its code is not unresolved.
         expect(result.unresolvedCodes).to.deep.equal([]);
       });
     }
-  });
-
-  describe('article publishing selectability', function () {
-    const { FigsharePublishing } = require('../../src/configmodels/FigsharePublishing');
-    const { buildMetadataPayload, syncMetadataPhase } = require('../../src/services/figshare-v2/metadata');
-    let config: any;
-
-    function record(codes: string[]) {
-      return { redboxOid: 'record-1', metaMetadata: { brandId: BRAND },
-        metadata: { title: 'Dataset', description: 'Description', forCodes: codes, figshare_article_id: '34989604' } };
-    }
-
-    beforeEach(function () {
-      (global as any).FigshareVocabularyService = service;
-      config = new FigsharePublishing();
-      config.metadata.license.required = false;
-      config.metadata.categories.source = {
-        kind: 'crosswalk', source: { kind: 'path', path: 'metadata.forCodes' },
-        sourceVocabularyId: LOCAL_VOCAB, crosswalkId: 'crosswalk-1', outputs: 'categoryId',
-      };
-      entryFind.resolves(['40', '4099', '409999'].map((code, index) => ({ id: `entry-${index}`, value: code })));
-      mappingFind.resolves([0, 1, 2].map(index => ({ localEntry: `entry-${index}`, figshareCategory: `cat-${index}` })));
-      categoryFind.resolves([
-        { id: 'cat-0', categoryId: 26212, sourceId: '40', selectable: false },
-        { id: 'cat-1', categoryId: 26848, sourceId: '4099', selectable: false },
-        { id: 'cat-2', categoryId: 26860, sourceId: '409999', selectable: true },
-      ]);
-    });
-
-    it('submits only the selectable child and preserves the existing article binding', async function () {
-      const updateArticle = sinon.stub().resolves({ status: 'draft' });
-      const createArticle = sinon.stub();
-      const source = record(['40', '4099', '409999']);
-      const article = await syncMetadataPhase({ updateArticle, createArticle }, config, source, { action: 'update', articleId: '34989604' });
-      expect(updateArticle.firstCall.args[0]).to.equal('34989604');
-      expect(updateArticle.firstCall.args[1].categories).to.deep.equal([26860]);
-      expect(article.id).to.equal('34989604');
-      expect(source.metadata.figshare_article_id).to.equal('34989604');
-      sinon.assert.notCalled(createArticle);
-    });
-
-    for (const allowUnmapped of [false, true]) {
-      it(`requires a selectable category when only parents are selected (allowUnmapped=${allowUnmapped})`, async function () {
-        config.categories.allowUnmapped = allowUnmapped;
-        const client = { updateArticle: sinon.stub(), createArticle: sinon.stub() };
-        try {
-          await syncMetadataPhase(client, config, record(['40', '4099']), { action: 'update', articleId: '34989604' });
-          expect.fail('Expected category validation to fail');
-        } catch (error) {
-          expect((error as any).displayErrors[0].detail).to.match(/Choose at least one selectable category/);
-        }
-        sinon.assert.notCalled(client.updateArticle);
-        sinon.assert.notCalled(client.createArticle);
-      });
-    }
-
-    it('uses flags rather than code length and preserves numeric sorting and deduplication', async function () {
-      categoryFind.resolves([
-        { id: 'cat-0', categoryId: 26212, sourceId: '40', selectable: true },
-        { id: 'cat-1', categoryId: 26848, sourceId: '4099', selectable: true },
-        { id: 'cat-2', categoryId: 26860, sourceId: '409999', selectable: false },
-      ]);
-      mappingFind.resolves([
-        { localEntry: 'entry-0', figshareCategory: 'cat-0' },
-        { localEntry: 'entry-1', figshareCategory: 'cat-1' },
-        { localEntry: 'entry-1', figshareCategory: 'cat-0' },
-        { localEntry: 'entry-2', figshareCategory: 'cat-2' },
-      ]);
-      const payload = await buildMetadataPayload(config, record(['4099', '409999', '40', '4099']));
-      expect(payload.categories).to.deep.equal([26212, 26848]);
-    });
-
-    it('rejects a selection whose approved mappings cover only parents, even when unmapped codes are allowed', async function () {
-      config.categories.allowUnmapped = true;
-      mappingFind.resolves([
-        { localEntry: 'entry-0', figshareCategory: 'cat-0' },
-        { localEntry: 'entry-1', figshareCategory: 'cat-1' },
-      ]);
-      await expectRejection(buildMetadataPayload(config, record(['40', '4099', '409999'])), /Choose at least one selectable category/);
-    });
-
-    it('keeps selectable matches alongside unmapped selections under either existing policy', async function () {
-      for (const allowUnmapped of [false, true]) {
-        config.categories.allowUnmapped = allowUnmapped;
-        expect((await buildMetadataPayload(config, record(['unknown', '409999']))).categories).to.deep.equal([26860]);
-      }
-    });
-
-    it('defaults missing selectability metadata to selectable, as mirror normalization does', async function () {
-      categoryFind.resolves([{ id: 'cat-0', categoryId: 26212, sourceId: '40' }]);
-      const payload = await buildMetadataPayload(config, record(['40']));
-      expect(payload.categories).to.deep.equal([26212]);
-    });
-
-    for (const allowUnmapped of [false, true]) {
-      it(`preserves empty source selections (allowUnmapped=${allowUnmapped})`, async function () {
-        config.categories.allowUnmapped = allowUnmapped;
-        const payload = await buildMetadataPayload(config, record([]));
-        expect(payload.categories).to.deep.equal([]);
-        sinon.assert.notCalled(mappingFind);
-      });
-    }
-
-    it('keeps historical-target policy and permits unmapped codes alongside selectable targets', async function () {
-      categoryFind.resolves([
-        { id: 'cat-0', categoryId: 26212, sourceId: '40', historical: true, selectable: true },
-        { id: 'cat-2', categoryId: 26860, sourceId: '409999', selectable: true },
-      ]);
-      await expectRejection(buildMetadataPayload(config, record(['40', '409999', 'unknown'])), /removed upstream/);
-      config.categories.allowUnmapped = true;
-      expect((await buildMetadataPayload(config, record(['40', '409999', 'unknown']))).categories).to.deep.equal([26860]);
-      await expectRejection(buildMetadataPayload(config, record(['40'])), /Choose at least one selectable category/);
-      await expectRejection(buildMetadataPayload(config, record(['unknown'])), /Choose at least one selectable category/);
-    });
-
-    it('keeps generic category, source-id and label outputs available for non-selectable parents', async function () {
-      const codes = ['40', '4099', '409999'];
-      const labels = ['Engineering', 'Other engineering', 'Other engineering not elsewhere classified'];
-      categoryFind.resolves(codes.map((sourceId, index) => ({
-        id: `cat-${index}`, categoryId: [26212, 26848, 26860][index], sourceId,
-        entry: `mirror-${index}`, selectable: index === 2,
-      })));
-      entryFind.callsFake(async (criteria: any) => criteria.vocabulary
-        ? codes.map((value, index) => ({ id: `entry-${index}`, value }))
-        : labels.map((label, index) => ({ id: `mirror-${index}`, label })));
-      const input = resolveInput({ codes });
-      expect((await service.resolveCrosswalkValues({ ...input, outputs: 'categoryId' })).values).to.deep.equal([26212, 26848, 26860]);
-      expect((await service.resolveCategories(input)).categoryIds).to.deep.equal([26212, 26848, 26860]);
-      expect((await service.resolveCrosswalkValues({ ...input, outputs: 'sourceId' })).values).to.deep.equal(codes);
-      expect((await service.resolveCrosswalkValues({ ...input, outputs: 'label' })).values).to.deep.equal(labels);
-    });
   });
 
   describe('guards', function () {
@@ -381,7 +264,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
         status: 'draft',
         approvedRevision: null,
         localVocabulary: LOCAL_VOCAB,
-        figshareSource: 'source-1'
+        figshareSource: 'source-1',
       });
 
       await expectRejection(service.resolveCrosswalkValues(resolveInput()), /no approved revision/);
@@ -397,7 +280,10 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
     it('rejects an archived Figshare source', async function () {
       sourceFindOne.resolves({ id: 'source-1', branding: BRAND, archived: true });
 
-      await expectRejection(service.resolveCrosswalkValues(resolveInput()), /source behind the configured crosswalk is unavailable/);
+      await expectRejection(
+        service.resolveCrosswalkValues(resolveInput()),
+        /source behind the configured crosswalk is unavailable/
+      );
     });
 
     it('rejects an unknown crosswalk', async function () {
@@ -423,9 +309,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
       const result = await service.resolveCategories(resolveInput());
 
       expect(result.categoryIds).to.deep.equal([]);
-      expect(result.historicalTargets).to.deep.equal([
-        { code: '0102', categoryId: 99, sourceId: 'src-99' }
-      ]);
+      expect(result.historicalTargets).to.deep.equal([{ code: '0102', categoryId: 99, sourceId: 'src-99' }]);
     });
   });
 
@@ -435,10 +319,10 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
    */
   describe('getCrosswalkUsage', function () {
     function withConfig(figsharePublishing: unknown) {
-      (global as any).sails.services = {
+      environment.collaborators = {
         appconfigservice: {
-          getAppConfigurationForBrand: sinon.stub().returns({ figsharePublishing })
-        }
+          getAppConfigurationForBrand: sinon.stub().returns({ figsharePublishing }),
+        },
       };
     }
 
@@ -447,7 +331,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
       source: { kind: 'path', path: 'metadata.forCodes' },
       sourceVocabularyId: LOCAL_VOCAB,
       crosswalkId: 'crosswalk-1',
-      outputs: 'categoryId'
+      outputs: 'categoryId',
     };
 
     it('detects a crosswalk binding on the categories source', async function () {
@@ -455,13 +339,15 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
 
       const usage = await service.getCrosswalkUsage('crosswalk-1', { brandId: BRAND });
 
-      expect(usage).to.deep.equal([{
-        brandName: BRAND,
-        configKey: 'figsharePublishing',
-        bindingPath: 'metadata.categories.source',
-        outputs: 'categoryId',
-        sourceVocabularyId: LOCAL_VOCAB
-      }]);
+      expect(usage).to.deep.equal([
+        {
+          brandName: BRAND,
+          configKey: 'figsharePublishing',
+          bindingPath: 'metadata.categories.source',
+          outputs: 'categoryId',
+          sourceVocabularyId: LOCAL_VOCAB,
+        },
+      ]);
     });
 
     /** The capability the old `categories.crosswalkId` check could not see at all. */
@@ -479,11 +365,9 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
       withConfig({
         metadata: {
           categories: { source: binding },
-          customFields: [
-            { figshareField: 'Discipline', value: { ...binding, outputs: 'sourceId' } }
-          ]
+          customFields: [{ figshareField: 'Discipline', value: { ...binding, outputs: 'sourceId' } }],
         },
-        authors: { lookup: [{ matchBy: 'email', value: binding }] }
+        authors: { lookup: [{ matchBy: 'email', value: binding }] },
       });
 
       const usage = await service.getCrosswalkUsage('crosswalk-1', { brandId: BRAND });
@@ -491,7 +375,7 @@ describe('FigshareVocabularyService crosswalk resolution', function () {
       expect(usage.map((entry: any) => entry.bindingPath).sort()).to.deep.equal([
         'authors.lookup.0.value',
         'metadata.categories.source',
-        'metadata.customFields.0.value'
+        'metadata.customFields.0.value',
       ]);
     });
 

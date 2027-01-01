@@ -17,11 +17,17 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { Observable, of } from 'rxjs';
+import { defer, type Observable, of } from 'rxjs';
+import _ = require('lodash');
+import type { CacheEntryRepository } from '../persistence/cache/CacheEntryRepository.js';
+import type { ILogger } from '@researchdatabox/sails-ng-common';
+import { assertCacheEntryWrite } from '../persistence/cache/validation.js';
+import { cacheOperationFailureForLog } from '../persistence/cache/errors.js';
 import { mergeMap as flatMap } from 'rxjs/operators';
-import { Services as services } from '../CoreService';
-import { default as NodeCache } from "node-cache";
-import { DateTime } from 'luxon';
+import { Services as services } from '../CoreService.js';
+import { default as NodeCache } from 'node-cache';
+import luxon = require('luxon');
+import DateTime = luxon.DateTime;
 import { readdir, access } from 'node:fs/promises';
 
 export namespace Services {
@@ -32,107 +38,121 @@ export namespace Services {
    *
    */
   export class Cache extends services.Core.Service {
+    protected override _exportedMethods: string[] = ['bootstrap', 'get', 'set', 'getNgAppFileHash'];
 
-    protected override _exportedMethods: string[] = [
-      'bootstrap',
-      'get',
-      'set',
-      'getNgAppFileHash',
-      'getAdminInitialStylesheet'
-    ];
+    constructor(
+      private readonly input: {
+        entries(): CacheEntryRepository;
+        config: { custom_cache: { cacheExpiry: number; checkPeriod?: number }; appPath: string };
+        log: ILogger;
+      }
+    ) {
+      super(input.log);
+    }
 
     protected cache!: NodeCache;
     protected ngFileAppHash: Record<string, string> = {};
-    private adminInitialStylesheet = '';
 
     public async bootstrap() {
-      const cacheOpts = {stdTTL: sails.config.custom_cache.cacheExpiry, checkperiod: sails.config.custom_cache.checkPeriod ? sails.config.custom_cache.checkPeriod : 600};
-      sails.log.verbose(`Using node cache options: `);
-      sails.log.verbose(cacheOpts);
+      const cacheOpts = {
+        stdTTL: this.input.config.custom_cache.cacheExpiry,
+        checkperiod: this.input.config.custom_cache.checkPeriod ? this.input.config.custom_cache.checkPeriod : 600,
+      };
+      this.input.log.verbose(`Using node cache options: `);
+      this.input.log.verbose(cacheOpts);
       this.cache = new NodeCache(cacheOpts);
       await this.buildNgAppFileHash();
-      // Webpack cleans this directory on each build. Resolve once, never on a page request.
-      try {
-        const styles = await readdir(`${sails.config.appPath}/.tmp/public/default/default/styles`);
-        this.adminInitialStylesheet = styles.find(file => /^admin-initial\.[a-f0-9]{12}\.min\.css$/.test(file)) || '';
-      } catch (_error) {
-        sails.log.verbose('Admin initial stylesheet unavailable; using complete portal styles');
-      }
     }
 
     public get(name: string): Observable<unknown | null> {
       const cacheGet = of(this.cache.get(name));
-      return cacheGet.pipe(flatMap(data => {
-        if (data) {
-          return of(data);
-        } else {
-          sails.log.verbose(`Getting DB cache entry for name: ${name}`);
-          return super.getObservable<Record<string, unknown> | null>(CacheEntry.findOne({name: name})).pipe(flatMap(dbData => {
-            if (!_.isEmpty(dbData)) {
-              sails.log.verbose(`Got DB cache entry`);
-              // check if entry is expired...
-              const dbDataObj = dbData as { ts_added?: number; data?: unknown };
-              if (Math.floor(DateTime.local().toSeconds()) - (dbDataObj.ts_added ?? 0) > sails.config.custom_cache.cacheExpiry) {
-                sails.log.verbose(`Cache entry for ${name} has expired while on the DB, returning null...`);
+      return cacheGet.pipe(
+        flatMap(data => {
+          if (data) {
+            return of(data);
+          } else {
+            this.input.log.verbose(`Getting DB cache entry for name: ${name}`);
+            return defer(() => this.input.entries().findByName(name)).pipe(
+              flatMap(dbData => {
+                if (dbData) {
+                  this.input.log.verbose(`Got DB cache entry`);
+                  // check if entry is expired...
+                  if (
+                    Math.floor(DateTime.local().toSeconds()) - (dbData.ts_added ?? 0) >
+                    this.input.config.custom_cache.cacheExpiry
+                  ) {
+                    this.input.log.verbose(`Cache entry for ${name} has expired while on the DB, returning null...`);
+                    return of(null);
+                  } else {
+                    this.cache.set(name, dbData.data);
+                    return of(dbData.data ?? null);
+                  }
+                }
+                this.input.log.verbose(`No DB cache entry for: ${name}`);
                 return of(null);
-              } else {
-                this.cache.set(name, dbDataObj.data);
-                return of(dbDataObj.data ?? null);
-              }
-            }
-            sails.log.verbose(`No DB cache entry for: ${name}`);
-            return of(null);
-          }));
-        }
-      }));
-      
-      
+              })
+            );
+          }
+        })
+      );
     }
 
-    public set(name: string, data: unknown, expiry = sails.config.custom_cache.cacheExpiry): void {
+    public set(name: string, data: unknown, expiry = this.input.config.custom_cache.cacheExpiry): void {
       // update local cache then persist to DB...
-      sails.log.verbose(`Setting cache for entry: ${name}...`);
+      this.input.log.verbose(`Setting cache for entry: ${name}...`);
       this.cache.set(name, data, expiry);
-      super.getObservable(CacheEntry.findOne({name: name}))
-      .pipe(flatMap(dbData => {
-        if (!_.isEmpty(dbData)) {
-          sails.log.verbose(`Updating entry name: ${name}`)
-          return super.getObservable(CacheEntry.update({name: name}, {name: name, data:data, ts_added: Math.floor(DateTime.local().toSeconds())}));
-        } else {
-          sails.log.verbose(`Creating entry name: ${name}`);
-          return super.getObservable(CacheEntry.create({name: name, data:data, ts_added: Math.floor(DateTime.local().toSeconds())}));
-        }
-      })
-      ,flatMap(dbData => {
-        return of(dbData);
-      }))
-      .subscribe(_data => {
-        sails.log.verbose(`Saved local and remote cache for entry:${name}`);
-      }, error => {
-        sails.log.error(`Error updating cache for entry ${name}:`);
-        sails.log.error(error);
-      });
+      defer(() => this.input.entries().findByName(name))
+        .pipe(
+          flatMap(dbData => {
+            const entry = {
+              name,
+              ...(data === undefined ? {} : { data }),
+              ts_added: Math.floor(DateTime.local().toSeconds()),
+            };
+            // Validation stays in the asynchronous error path, after the local write.
+            assertCacheEntryWrite(entry);
+            if (dbData) {
+              this.input.log.verbose(`Updating entry name: ${name}`);
+              return defer(() => this.input.entries().updateByName(name, entry));
+            } else {
+              this.input.log.verbose(`Creating entry name: ${name}`);
+              return defer(() => this.input.entries().create(entry));
+            }
+          }),
+          flatMap(dbData => {
+            return of(dbData);
+          })
+        )
+        .subscribe(
+          _data => {
+            this.input.log.verbose(`Saved local and remote cache for entry:${name}`);
+          },
+          error => {
+            this.input.log.error(`Error updating cache for entry ${name}:`);
+            this.input.log.error(cacheOperationFailureForLog(error));
+          }
+        );
     }
 
     public async buildNgAppFileHash() {
       this.ngFileAppHash = {};
-      const ngRootPath = `${sails.config.appPath}/assets/angular/`;
+      const ngRootPath = `${this.input.config.appPath}/assets/angular/`;
       try {
         await access(ngRootPath);
       } catch (_error) {
-        sails.log.verbose(`Angular app asset directory not found: ${ngRootPath}`);
-        sails.log.verbose(JSON.stringify(this.ngFileAppHash));
+        this.input.log.verbose(`Angular app asset directory not found: ${ngRootPath}`);
+        this.input.log.verbose(JSON.stringify(this.ngFileAppHash));
         return;
       }
       const ngAppDirs = await readdir(ngRootPath);
       const targetFilesPrefix = ['runtime', 'polyfills', 'main', 'styles'];
       for (const appName of ngAppDirs) {
-        let ngPath = `${sails.config.appPath}/assets/angular/${appName}`;
+        let ngPath = `${this.input.config.appPath}/assets/angular/${appName}`;
         try {
           await access(`${ngPath}/browser`);
           ngPath = `${ngPath}/browser`;
         } catch (_error) {
-          sails.log.verbose(`Detected legacy angular app: ${ngPath}`);
+          this.input.log.verbose(`Detected legacy angular app: ${ngPath}`);
           continue;
         }
         const ngFiles = await readdir(ngPath);
@@ -155,24 +175,21 @@ export namespace Services {
           _.set(this.ngFileAppHash, `${appName}.${fileNamePrefix}`, appHash);
         }
       }
-      sails.log.verbose(JSON.stringify(this.ngFileAppHash));
+      this.input.log.verbose(JSON.stringify(this.ngFileAppHash));
     }
 
-    public getAdminInitialStylesheet(): string {
-      return this.adminInitialStylesheet;
-    }
-
-    public getNgAppFileHash(appName: string, fileNamePrefix: string, namePrefix: string = '', nameSuffix: string = '', insertEvenOnEmpty:boolean = false): string {
+    public getNgAppFileHash(
+      appName: string,
+      fileNamePrefix: string,
+      namePrefix: string = '',
+      nameSuffix: string = '',
+      insertEvenOnEmpty: boolean = false
+    ): string {
       let appHash = _.get(this.ngFileAppHash, `${appName}.${fileNamePrefix}`);
       if (!_.isEmpty(appHash) || insertEvenOnEmpty) {
         appHash = `${namePrefix}${appHash}${nameSuffix}`;
       }
       return appHash;
     }
-
   }
-}
-
-declare global {
-  let CacheService: Services.Cache;
 }

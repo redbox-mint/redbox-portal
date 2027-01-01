@@ -12,13 +12,7 @@ import {
 export type { RecordEntityTag } from '@researchdatabox/sails-ng-common';
 
 export type RecordEntityTagParseFailureReason =
-  | 'missing'
-  | 'malformed'
-  | 'too-long'
-  | 'multiple'
-  | 'weak'
-  | 'wildcard'
-  | 'record-mismatch';
+  'missing' | 'malformed' | 'too-long' | 'multiple' | 'weak' | 'wildcard' | 'record-mismatch';
 
 export interface ParsedRecordEntityTag {
   readonly entityTag: RecordEntityTag;

@@ -1,4 +1,11 @@
 <div class="rb-form-shell">
+  @if (previewMode) {
+    <button type="button" class="btn btn-default visually-hidden-focusable rb-preview-return"
+      (click)="returnFromPreview()">{{ 'form-preview-return' | i18next }}</button>
+    @let actionMessage = (previewActionNotice() ?? '') | i18next;
+    <span class="visually-hidden" role="status">{{ actionMessage }}</span>
+    <span #previewActionStatus class="rb-preview-action-status" aria-hidden="true">{{ actionMessage }}</span>
+  }
   <redbox-form-conflict-presenter
     [conflict]="conflictState()"
     [review]="conflictReview()"
@@ -21,7 +28,7 @@
       <div class="rb-form-loading">
         <img
           class="center-block rb-form-loading__spinner"
-          src="/images/loading.svg"
+          [src]="configService.rootContext + '/images/loading.svg'"
           [attr.alt]="'loading-alt-text' | i18next"
         />
       </div>
@@ -48,21 +55,23 @@
 
   <redbox-confirmation-dialog></redbox-confirmation-dialog>
 
-  <record-audit-launcher
-    [oid]="trimmedParams.oid()"
-    [branding]="trimmedParams.branding()"
-    [portal]="trimmedParams.portal()"
-    [allowedRoles]="viewAuditRoles()"
-  />
+  @if (!previewMode) {
+    <record-audit-launcher
+      [oid]="trimmedParams.oid()"
+      [branding]="trimmedParams.branding()"
+      [portal]="trimmedParams.portal()"
+      [allowedRoles]="viewAuditRoles()"
+    />
 
-  <redbox-form-runtime-actions [actions]="runtimeActions" />
+    <redbox-form-runtime-actions [actions]="runtimeActions" />
 
-  <redbox-generation-side-panel
-    [session]="generationSession"
-    [launches]="generationLaunches"
-    [inline]="true"
-    [form]="form"
-    [recordType]="trimmedParams.recordType()"
-    [formName]="trimmedParams.formName()"
-  />
+    <redbox-generation-side-panel
+      [session]="generationSession"
+      [launches]="generationLaunches"
+      [inline]="true"
+      [form]="form"
+      [recordType]="trimmedParams.recordType()"
+      [formName]="trimmedParams.formName()"
+    />
+  }
 </div>

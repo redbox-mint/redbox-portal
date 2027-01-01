@@ -1,9 +1,9 @@
 import * as Effect from 'effect/Effect';
 import * as Cause from 'effect/Cause';
-import type * as Fiber from 'effect/Fiber';
+import * as Fiber from 'effect/Fiber';
 import { randomUUID } from 'node:crypto';
-import { ActionInterruptedFailure, ActionTimeoutFailure, normalizeActionFailure } from './failure';
-import { retryDelayMs, validateActionExecutionPolicy } from './policy';
+import { ActionInterruptedFailure, ActionTimeoutFailure, normalizeActionFailure } from './failure.js';
+import { retryDelayMs, validateActionExecutionPolicy } from './policy.js';
 import type {
   ActionExecutionAction,
   ActionExecutionContext,
@@ -16,7 +16,7 @@ import type {
   ActionFailureKind,
   ActionSkippedReason,
   SafeActionFailure,
-} from './types';
+} from './types.js';
 
 /** A single attempt that fulfilled. */
 interface AttemptSuccess {
@@ -203,7 +203,7 @@ function shouldRetry(action: ActionExecutionAction, attemptNumber: number, failu
   if (!retry || attemptNumber >= retry.maxAttempts) {
     return false;
   }
-  // An opaque Promise keeps running after Effect times out. Retrying it here
+  // An opaque asynchronous result may keep running after Effect times out. Retrying it here
   // would overlap the original side effect with a second invocation. The
   // idempotent acknowledgement alone is not enough to make that safe.
   if ((failure.kind === 'timeout' || failure.kind === 'interrupted') && failure.cancellationCooperative === false) {
@@ -251,7 +251,7 @@ function executeAction(
       retryFields.delay_ms = delay;
       dependencies.logger?.warn?.('record_hook_action_retry_scheduled', retryFields);
       if (delay > 0) {
-        yield* (dependencies.sleep?.(delay) ?? Effect.sleep(`${delay} millis`));
+        yield* dependencies.sleep?.(delay) ?? Effect.sleep(`${delay} millis`);
       }
     }
 
@@ -338,16 +338,28 @@ export function createActionExecutionOperation(
 }
 
 /**
- * Owns detached fibers for the lifetime of a service. A Sails `lower` hook can
- * interrupt the set so shutdown does not leave post-save work running against
- * a closed datastore.
+ * Owns detached fibers for the lifetime of a service. Application drain can
+ * join fibers and opaque asynchronous lifetimes before closing their datastores.
  */
 export function createActionExecutionSupervisor(): ActionExecutionDependencies['supervisor'] {
   const fibers = new Set<Fiber.Fiber<unknown, unknown>>();
+  const promises = new Set<Promise<unknown>>();
   return {
     register(fiber): void {
       fibers.add(fiber);
       fiber.addObserver(() => fibers.delete(fiber));
+    },
+    track(work): void {
+      promises.add(work);
+      void work.then(
+        () => promises.delete(work),
+        () => promises.delete(work)
+      );
+    },
+    async drain(): Promise<void> {
+      while (fibers.size || promises.size) {
+        await Promise.allSettled([...promises, ...Array.from(fibers, fiber => Effect.runPromise(Fiber.await(fiber)))]);
+      }
     },
     interruptAll(): void {
       const active = Array.from(fibers);
@@ -482,9 +494,7 @@ export function dispatchDetachedActionPlan(
     // each action still happens in configuration order.
     const fiber = Effect.runFork(
       executeAction(action, dependencies, context, true).pipe(
-        Effect.tap(executed =>
-          Effect.sync(() => dependencies.onDetachedActionComplete?.(context, executed.result))
-        ),
+        Effect.tap(executed => Effect.sync(() => dependencies.onDetachedActionComplete?.(context, executed.result))),
         Effect.onExit(exit => {
           if (exit._tag === 'Failure') {
             const interrupted = Cause.hasInterruptsOnly(exit.cause);

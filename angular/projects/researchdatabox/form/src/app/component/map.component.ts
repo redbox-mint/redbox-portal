@@ -511,8 +511,12 @@ export class MapComponent extends FormFieldBaseComponent<MapModelValueType> impl
   public importDataString = '';
   public importError = '';
   private readonly mapErrorMessage = signal('');
-  public get mapError(): string { return this.mapErrorMessage(); }
-  public set mapError(value: string) { this.mapErrorMessage.set(value); }
+  public get mapError(): string {
+    return this.mapErrorMessage();
+  }
+  public set mapError(value: string) {
+    this.mapErrorMessage.set(value);
+  }
 
   private map?: OLMap;
   private draw?: any;

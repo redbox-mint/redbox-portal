@@ -1,89 +1,94 @@
 import {
-    FieldComponentConfigFrameKindType, FieldComponentConfigKindType,
-    FieldComponentDefinitionFrameKindType, FieldComponentDefinitionKindType,
-    FieldModelConfigFrameKindType,
-    FieldModelConfigKindType, FieldModelDefinitionFrameKindType,
-    FieldModelDefinitionKindType, FormComponentDefinitionFrameKindType, FormComponentDefinitionKindType
-} from "../shared.outline";
+  FieldComponentConfigFrameKindType,
+  FieldComponentConfigKindType,
+  FieldComponentDefinitionFrameKindType,
+  FieldComponentDefinitionKindType,
+  FieldModelConfigFrameKindType,
+  FieldModelConfigKindType,
+  FieldModelDefinitionFrameKindType,
+  FieldModelDefinitionKindType,
+  FormComponentDefinitionFrameKindType,
+  FormComponentDefinitionKindType,
+} from '../shared.outline.js';
 import {
-    FieldComponentConfigFrame,
-    FieldComponentConfigOutline,
-    FieldComponentDefinitionFrame, FieldComponentDefinitionOutline
-} from "../field-component.outline";
+  FieldComponentConfigFrame,
+  FieldComponentConfigOutline,
+  FieldComponentDefinitionFrame,
+  FieldComponentDefinitionOutline,
+} from '../field-component.outline.js';
 
 import {
-    FieldModelConfigFrame,
-    FieldModelConfigOutline,
-    FieldModelDefinitionFrame,
-    FieldModelDefinitionOutline
-} from "../field-model.outline";
-import {FormComponentDefinitionFrame, FormComponentDefinitionOutline} from "../form-component.outline";
-import {AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline";
-import type {HistoricalVocabMode} from "./dropdown-input.outline";
+  FieldModelConfigFrame,
+  FieldModelConfigOutline,
+  FieldModelDefinitionFrame,
+  FieldModelDefinitionOutline,
+} from '../field-model.outline.js';
+import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline.js';
+import { AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
+import type { HistoricalVocabMode } from './dropdown-input.outline.js';
 
 /* Checkbox Input Component */
-export const CheckboxInputComponentName = "CheckboxInputComponent" as const;
+export const CheckboxInputComponentName = 'CheckboxInputComponent' as const;
 export type CheckboxInputComponentNameType = typeof CheckboxInputComponentName;
 
 export interface CheckboxOption {
-    label: string;
-    value: string;
-    disabled?: boolean;
+  label: string;
+  value: string | number | boolean;
+  disabled?: boolean;
 }
 
 export interface CheckboxInputFieldComponentConfigFrame extends FieldComponentConfigFrame {
-    placeholder?: string;
-    options?: CheckboxOption[];
-    multipleValues?: boolean;
-    booleanMode?: boolean;
-    vocabRef?: string;
-    inlineVocab?: boolean;
-    /** When set, options whose value is not listed are disabled. */
-    enabledOptionValues?: string[] | null;
-    historicalVocabMode?: HistoricalVocabMode;
+  placeholder?: string;
+  options?: CheckboxOption[];
+  multipleValues?: boolean;
+  booleanMode?: boolean;
+  vocabRef?: string;
+  inlineVocab?: boolean;
+  /** When set, options whose value is not listed are disabled. */
+  enabledOptionValues?: string[] | null;
+  historicalVocabMode?: HistoricalVocabMode;
 }
 
-export interface CheckboxInputFieldComponentConfigOutline extends CheckboxInputFieldComponentConfigFrame, FieldComponentConfigOutline {
-}
+export interface CheckboxInputFieldComponentConfigOutline
+  extends CheckboxInputFieldComponentConfigFrame, FieldComponentConfigOutline {}
 
 export interface CheckboxInputFieldComponentDefinitionFrame extends FieldComponentDefinitionFrame {
-    class: CheckboxInputComponentNameType;
-    config?: CheckboxInputFieldComponentConfigFrame;
+  class: CheckboxInputComponentNameType;
+  config?: CheckboxInputFieldComponentConfigFrame;
 }
 
-export interface CheckboxInputFieldComponentDefinitionOutline extends CheckboxInputFieldComponentDefinitionFrame, FieldComponentDefinitionOutline {
-    class: CheckboxInputComponentNameType;
-    config?: CheckboxInputFieldComponentConfigOutline;
+export interface CheckboxInputFieldComponentDefinitionOutline
+  extends CheckboxInputFieldComponentDefinitionFrame, FieldComponentDefinitionOutline {
+  class: CheckboxInputComponentNameType;
+  config?: CheckboxInputFieldComponentConfigOutline;
 }
 
 /* Checkbox Input Model */
-export const CheckboxInputModelName = "CheckboxInputModel" as const;
+export const CheckboxInputModelName = 'CheckboxInputModel' as const;
 export type CheckboxInputModelNameType = typeof CheckboxInputModelName;
-export type CheckboxInputModelValueType = string | boolean | null | Array<string>;
+export type CheckboxInputModelValueType = string | number | boolean | null | Array<string | number | boolean>;
 
-export interface CheckboxInputFieldModelConfigFrame extends FieldModelConfigFrame<CheckboxInputModelValueType> {
-}
+export interface CheckboxInputFieldModelConfigFrame extends FieldModelConfigFrame<CheckboxInputModelValueType> {}
 
-
-export interface CheckboxInputFieldModelConfigOutline extends CheckboxInputFieldModelConfigFrame, FieldModelConfigOutline<CheckboxInputModelValueType> {
-
-}
+export interface CheckboxInputFieldModelConfigOutline
+  extends CheckboxInputFieldModelConfigFrame, FieldModelConfigOutline<CheckboxInputModelValueType> {}
 
 export interface CheckboxInputFieldModelDefinitionFrame extends FieldModelDefinitionFrame<CheckboxInputModelValueType> {
-    class: CheckboxInputModelNameType;
-    config?: CheckboxInputFieldModelConfigFrame;
+  class: CheckboxInputModelNameType;
+  config?: CheckboxInputFieldModelConfigFrame;
 }
 
-export interface CheckboxInputFieldModelDefinitionOutline extends CheckboxInputFieldModelDefinitionFrame, FieldModelDefinitionOutline<CheckboxInputModelValueType> {
-    class: CheckboxInputModelNameType;
-    config?: CheckboxInputFieldModelConfigOutline;
+export interface CheckboxInputFieldModelDefinitionOutline
+  extends CheckboxInputFieldModelDefinitionFrame, FieldModelDefinitionOutline<CheckboxInputModelValueType> {
+  class: CheckboxInputModelNameType;
+  config?: CheckboxInputFieldModelConfigOutline;
 }
 
 /* Checkbox Input Form Component */
 export interface CheckboxInputFormComponentDefinitionFrame extends FormComponentDefinitionFrame {
-    component: CheckboxInputFieldComponentDefinitionFrame;
-    model?: CheckboxInputFieldModelDefinitionFrame;
-    layout?: AvailableFieldLayoutDefinitionFrames;
+  component: CheckboxInputFieldComponentDefinitionFrame;
+  model?: CheckboxInputFieldModelDefinitionFrame;
+  layout?: AvailableFieldLayoutDefinitionFrames;
 }
 
 /**
@@ -92,22 +97,21 @@ export interface CheckboxInputFormComponentDefinitionFrame extends FormComponent
  * @extensionPoint Use `CheckboxInputComponent` with `CheckboxInputModel`; vocabulary-aware hooks may populate `vocabRef` or `inlineVocab` through the standard visitor pipeline.
  * @see https://github.com/redbox-mint/redbox-portal/wiki/Configuring-Record-Forms
  */
-export interface CheckboxInputFormComponentDefinitionOutline extends CheckboxInputFormComponentDefinitionFrame, FormComponentDefinitionOutline {
-    component: CheckboxInputFieldComponentDefinitionOutline;
-    model?: CheckboxInputFieldModelDefinitionOutline;
-    layout?: AvailableFieldLayoutDefinitionOutlines;
+export interface CheckboxInputFormComponentDefinitionOutline
+  extends CheckboxInputFormComponentDefinitionFrame, FormComponentDefinitionOutline {
+  component: CheckboxInputFieldComponentDefinitionOutline;
+  model?: CheckboxInputFieldModelDefinitionOutline;
+  layout?: AvailableFieldLayoutDefinitionOutlines;
 }
 
-
 export type CheckboxInputTypes =
-    | { kind: FieldComponentConfigFrameKindType, class: CheckboxInputFieldComponentConfigFrame }
-    | { kind: FieldComponentDefinitionFrameKindType, class: CheckboxInputFieldComponentDefinitionFrame }
-    | { kind: FieldModelConfigFrameKindType, class: CheckboxInputFieldModelConfigFrame }
-    | { kind: FieldModelDefinitionFrameKindType, class: CheckboxInputFieldModelDefinitionFrame }
-    | { kind: FormComponentDefinitionFrameKindType, class: CheckboxInputFormComponentDefinitionFrame }
-    | { kind: FieldComponentConfigKindType, class: CheckboxInputFieldComponentConfigOutline }
-    | { kind: FieldComponentDefinitionKindType, class: CheckboxInputFieldComponentDefinitionOutline }
-    | { kind: FieldModelConfigKindType, class: CheckboxInputFieldModelConfigOutline }
-    | { kind: FieldModelDefinitionKindType, class: CheckboxInputFieldModelDefinitionOutline }
-    | { kind: FormComponentDefinitionKindType, class: CheckboxInputFormComponentDefinitionOutline }
-    ;
+  | { kind: FieldComponentConfigFrameKindType; class: CheckboxInputFieldComponentConfigFrame }
+  | { kind: FieldComponentDefinitionFrameKindType; class: CheckboxInputFieldComponentDefinitionFrame }
+  | { kind: FieldModelConfigFrameKindType; class: CheckboxInputFieldModelConfigFrame }
+  | { kind: FieldModelDefinitionFrameKindType; class: CheckboxInputFieldModelDefinitionFrame }
+  | { kind: FormComponentDefinitionFrameKindType; class: CheckboxInputFormComponentDefinitionFrame }
+  | { kind: FieldComponentConfigKindType; class: CheckboxInputFieldComponentConfigOutline }
+  | { kind: FieldComponentDefinitionKindType; class: CheckboxInputFieldComponentDefinitionOutline }
+  | { kind: FieldModelConfigKindType; class: CheckboxInputFieldModelConfigOutline }
+  | { kind: FieldModelDefinitionKindType; class: CheckboxInputFieldModelDefinitionOutline }
+  | { kind: FormComponentDefinitionKindType; class: CheckboxInputFormComponentDefinitionOutline };

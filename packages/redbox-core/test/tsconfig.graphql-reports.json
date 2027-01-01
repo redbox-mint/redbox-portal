@@ -1,5 +1,0 @@
-{
-  "extends": "./tsconfig.json",
-  "include": ["./services/GraphqlReports.test.ts", "./setup.ts"],
-  "exclude": []
-}

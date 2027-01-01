@@ -29,9 +29,21 @@ export interface BehaviourConditionMatchContext {
 }
 
 function isFormReady(event: FormComponentEvent, behaviour: FormBehaviourConfigFrame): boolean {
-  return (event.sourceId === FormComponentEventType.FORM_DEFINITION_READY && behaviour.runOnFormReady !== false) ||
-    (event.type === FormComponentEventType.FORM_DEFINITION_READY && event.sourceId === undefined &&
-      event.fieldId === undefined && behaviour.runOnFormReady === true);
+  return (
+    (event.sourceId === FormComponentEventType.FORM_DEFINITION_READY && behaviour.runOnFormReady !== false) ||
+    (event.type === FormComponentEventType.FORM_DEFINITION_READY &&
+      event.sourceId === undefined &&
+      event.fieldId === undefined &&
+      behaviour.runOnFormReady === true)
+  );
+}
+
+export function isCanonicalReadyBehaviour(behaviour: FormBehaviourConfigFrame): boolean {
+  return (
+    behaviour.runOnFormReady === true &&
+    (behaviour.conditionKind === undefined || behaviour.conditionKind === ExpressionsConditionKind.JSONPointer) &&
+    behaviour.condition === '::form.definition.ready'
+  );
 }
 
 export async function matchBehaviourCondition(
@@ -67,6 +79,9 @@ export function matchJSONPointerCondition(
   behaviourConfig: FormBehaviourConfigFrame,
   querySource: FormComponentEventQuerySource | undefined
 ): boolean {
+  if (isCanonicalReadyBehaviour(behaviourConfig)) {
+    return event.type === FormComponentEventType.FORM_DEFINITION_READY;
+  }
   if (!querySource) {
     return false;
   }
@@ -82,8 +97,8 @@ export function matchJSONPointerCondition(
   const hasMatchedTargetEvent = pointerCondition.event === '*' || pointerCondition.event === querySource.event.type;
   const hasScopedMatch = ref !== undefined && pointerCondition.jsonPointer === event.sourceId;
   const eventFieldId = event.fieldId || '';
-  const isRunOnFormReady = event.sourceId === FormComponentEventType.FORM_DEFINITION_READY &&
-    behaviourConfig.runOnFormReady !== false;
+  const isRunOnFormReady =
+    event.sourceId === FormComponentEventType.FORM_DEFINITION_READY && behaviourConfig.runOnFormReady !== false;
   const hasPointerMatch =
     pointerCondition.jsonPointer === '' ||
     eventFieldId === pointerCondition.jsonPointer ||
@@ -118,7 +133,7 @@ async function matchJSONataCondition(
 
   const requestParams = ctx.requestParams;
   const runtimeContext = ctx.querySource?.runtimeContext ?? { requestParams };
-  const evaluator = ctx.compiledTemplateEvaluator ?? await ctx.getCompiledTemplateEvaluator?.();
+  const evaluator = ctx.compiledTemplateEvaluator ?? (await ctx.getCompiledTemplateEvaluator?.());
   if (!evaluator) throw new Error('Compiled behaviour condition is unavailable.');
   const result = await evaluator.evaluate(ctx.behaviourIndex, ['condition'], {
     value: (event as { value?: unknown }).value,

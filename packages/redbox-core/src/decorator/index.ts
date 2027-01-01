@@ -1,3 +1,1 @@
-export {
-    PopulateExportedMethods
-} from './PopulateExportedMethods.decorator';
+export { PopulateExportedMethods } from './PopulateExportedMethods.decorator.js';

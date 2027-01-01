@@ -15,7 +15,7 @@ type VocabularyListQueryState = {
   templateUrl: './admin-vocabulary.component.html',
   styleUrls: ['./admin-vocabulary.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class AdminVocabularyComponent extends BaseComponent implements OnDestroy {
   vocabularies: VocabularySummary[] = [];
@@ -25,7 +25,7 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
   listQuery: VocabularyListQueryState = {
     searchTerm: '',
     sourceFilter: 'all',
-    typeFilter: 'all'
+    typeFilter: 'all',
   };
   selectedVocabulary: VocabularyDetail | null = null;
   selectedEntries: VocabularyEntry[] = [];
@@ -39,16 +39,31 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
   isSyncInProgress = false;
   isSyncConfirmationOpen = false;
   private readonly isDeleteVocabularyModalOpenState = signal(false);
-  get isDeleteVocabularyModalOpen(): boolean { return this.isDeleteVocabularyModalOpenState(); }
-  set isDeleteVocabularyModalOpen(value: boolean) { this.isDeleteVocabularyModalOpenState.set(value); }
+  get isDeleteVocabularyModalOpen(): boolean {
+    return this.isDeleteVocabularyModalOpenState();
+  }
+  set isDeleteVocabularyModalOpen(value: boolean) {
+    this.isDeleteVocabularyModalOpenState.set(value);
+  }
   isEditModalOpen = false;
   confirmDiscard = false;
   private initialDraft = '';
   private draftSnapshot(): string {
-    return JSON.stringify({ ...this.draft, entries: this.draft.entries?.map(({ id, ...entry }) => ({ ...entry, historical: entry.historical === true })) });
+    return JSON.stringify({
+      ...this.draft,
+      entries: this.draft.entries?.map(({ id: _id, ...entry }) => ({
+        ...entry,
+        historical: entry.historical === true,
+      })),
+    });
   }
-  get editDirty(): boolean { return !this.isSelectedReadOnly && this.draftSnapshot() !== this.initialDraft; }
-  discardEdit(): void { this.confirmDiscard = false; this.closeEditModal(true); }
+  get editDirty(): boolean {
+    return !this.isSelectedReadOnly && this.draftSnapshot() !== this.initialDraft;
+  }
+  discardEdit(): void {
+    this.confirmDiscard = false;
+    this.closeEditModal(true);
+  }
   isImportModalOpen = false;
   pendingDeleteVocabularyId: string | null = null;
   pendingDeleteVocabularyName = '';
@@ -61,7 +76,7 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
     name: '',
     type: 'flat',
     source: 'local',
-    entries: []
+    entries: [],
   };
 
   constructor(
@@ -101,7 +116,13 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
   }
 
   get canSyncSelected(): boolean {
-    return this.isEditModalOpen && !!this.selectedVocabulary?.id && this.draft.source === 'rva' && !this.isSyncInProgress && !this.isSyncConfirmationOpen;
+    return (
+      this.isEditModalOpen &&
+      !!this.selectedVocabulary?.id &&
+      this.draft.source === 'rva' &&
+      !this.isSyncInProgress &&
+      !this.isSyncConfirmationOpen
+    );
   }
 
   protected override async initComponent(): Promise<void> {
@@ -124,7 +145,7 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
       const [all, local, rva] = await Promise.all([
         this.vocabularyApi.list({ limit: 1, offset: 0 }),
         this.vocabularyApi.list({ source: 'local', limit: 1, offset: 0 }),
-        this.vocabularyApi.list({ source: 'rva', limit: 1, offset: 0 })
+        this.vocabularyApi.list({ source: 'rva', limit: 1, offset: 0 }),
       ]);
       this.catalogueCounts = { total: all.meta.total, local: local.meta.total, rva: rva.meta.total };
     } catch (err) {
@@ -142,7 +163,7 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
   async onListQueryChanged(query: VocabularyListQueryState): Promise<void> {
     this.listQuery = {
       ...query,
-      searchTerm: String(query.searchTerm ?? '')
+      searchTerm: String(query.searchTerm ?? ''),
     };
     this.listOffset = 0;
     await this.loadVocabularyPage();
@@ -160,14 +181,16 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
         source: this.listQuery.sourceFilter === 'all' ? undefined : this.listQuery.sourceFilter,
         type: this.listQuery.typeFilter === 'all' ? undefined : this.listQuery.typeFilter,
         limit: this.listLimit,
-        offset: this.listOffset
+        offset: this.listOffset,
       });
       this.vocabularies = response.data;
       this.totalVocabularyCount = Number(response.meta?.total ?? response.data.length);
       this.listLimit = Number(response.meta?.limit ?? this.listLimit);
       this.listOffset = Number(response.meta?.offset ?? this.listOffset);
     } catch (err) {
-      this.error = this.t('admin-vocabulary-error-load-vocabularies', 'Failed to load vocabularies: {{error}}', { error: this.asErrorMessage(err) });
+      this.error = this.t('admin-vocabulary-error-load-vocabularies', 'Failed to load vocabularies: {{error}}', {
+        error: this.asErrorMessage(err),
+      });
       this.logger.error(this.error);
     }
   }
@@ -183,7 +206,7 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
       this.selectedEntries = flattenedEntries;
       this.draft = {
         ...result.vocabulary,
-        entries: flattenedEntries
+        entries: flattenedEntries,
       };
       this.clearSyncStatus();
       this.isSyncInProgress = false;
@@ -192,7 +215,9 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
       this.isEditModalOpen = true;
       this.isImportModalOpen = false;
     } catch (err) {
-      this.error = this.t('admin-vocabulary-error-load-vocabulary', 'Failed to load vocabulary: {{error}}', { error: this.asErrorMessage(err) });
+      this.error = this.t('admin-vocabulary-error-load-vocabulary', 'Failed to load vocabulary: {{error}}', {
+        error: this.asErrorMessage(err),
+      });
       this.logger.error(this.error);
     }
   }
@@ -208,7 +233,7 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
       description: '',
       type: 'flat',
       source: 'local',
-      entries: []
+      entries: [],
     };
     this.clearSyncStatus();
     this.isSyncInProgress = false;
@@ -231,7 +256,10 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
 
   closeEditModal(force = false): void {
     if (this.confirmDiscard || (!force && this.isSyncInProgress)) return;
-    if (!force && this.editDirty) { this.confirmDiscard = true; return; }
+    if (!force && this.editDirty) {
+      this.confirmDiscard = true;
+      return;
+    }
     this.isEditModalOpen = false;
     this.restoreEditModalTrigger();
   }
@@ -289,7 +317,9 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
       await this.refresh();
       this.closeEditModal(true);
     } catch (err) {
-      this.error = this.t('admin-vocabulary-error-save-vocabulary', 'Failed to save vocabulary: {{error}}', { error: this.asErrorMessage(err) });
+      this.error = this.t('admin-vocabulary-error-save-vocabulary', 'Failed to save vocabulary: {{error}}', {
+        error: this.asErrorMessage(err),
+      });
       this.logger.error(this.error);
     }
   }
@@ -314,7 +344,9 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
       }
       await this.refresh();
     } catch (err) {
-      this.error = this.t('admin-vocabulary-error-delete-vocabulary', 'Failed to delete vocabulary: {{error}}', { error: this.asErrorMessage(err) });
+      this.error = this.t('admin-vocabulary-error-delete-vocabulary', 'Failed to delete vocabulary: {{error}}', {
+        error: this.asErrorMessage(err),
+      });
       this.logger.error(this.error);
     }
   }
@@ -343,7 +375,9 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
       await this.refresh();
       this.closeImportModal();
     } catch (err) {
-      this.error = this.t('admin-vocabulary-error-import-rva', 'Failed to import RVA vocabulary: {{error}}', { error: this.asErrorMessage(err) });
+      this.error = this.t('admin-vocabulary-error-import-rva', 'Failed to import RVA vocabulary: {{error}}', {
+        error: this.asErrorMessage(err),
+      });
       this.importStatusMessage = this.error;
       this.importStatusVariant = 'danger';
       this.logger.error(this.error);
@@ -362,7 +396,10 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
 
     this.isSyncConfirmationOpen = true;
     this.clearSyncStatusTimer();
-    this.syncStatusMessage = this.t('admin-vocabulary-sync-warning', 'Syncing will replace local changes for this vocabulary.');
+    this.syncStatusMessage = this.t(
+      'admin-vocabulary-sync-warning',
+      'Syncing will replace local changes for this vocabulary.'
+    );
     this.syncStatusVariant = 'warning';
   }
 
@@ -399,7 +436,9 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
       this.syncStatusVariant = 'success';
       this.scheduleSyncStatusClear();
     } catch (err) {
-      this.error = this.t('admin-vocabulary-error-sync-vocabulary', 'Failed to sync vocabulary: {{error}}', { error: this.asErrorMessage(err) });
+      this.error = this.t('admin-vocabulary-error-sync-vocabulary', 'Failed to sync vocabulary: {{error}}', {
+        error: this.asErrorMessage(err),
+      });
       this.syncStatusMessage = this.error;
       this.syncStatusVariant = 'danger';
       this.logger.error(this.error);
@@ -492,7 +531,7 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
       const normalized: VocabularyEntry = {
         ...entry,
         parent: entry.parent ?? parentId,
-        children: []
+        children: [],
       };
       flattened.push(normalized);
 
@@ -505,7 +544,7 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
 
     return flattened.map((entry: VocabularyEntry, index: number) => ({
       ...entry,
-      order: index
+      order: index,
     }));
   }
 
@@ -516,7 +555,10 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
 
   private rememberDeleteModalTrigger(): void {
     const activeElement = document.activeElement;
-    this.deleteModalTrigger = activeElement instanceof HTMLElement ? activeElement.closest('details')?.querySelector('summary') ?? activeElement : null;
+    this.deleteModalTrigger =
+      activeElement instanceof HTMLElement
+        ? (activeElement.closest('details')?.querySelector('summary') ?? activeElement)
+        : null;
   }
 
   private rememberImportModalTrigger(): void {
@@ -602,5 +644,4 @@ export class AdminVocabularyComponent extends BaseComponent implements OnDestroy
   private t(key: string, defaultValue: string, options?: Record<string, unknown>): string {
     return String(this.translationService.t(key, defaultValue, options));
   }
-
 }

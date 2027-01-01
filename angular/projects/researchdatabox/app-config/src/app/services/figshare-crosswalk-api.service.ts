@@ -67,7 +67,7 @@ export class FigshareCrosswalkApiService extends HttpClientService {
   private getJsonRequestOptions(): JsonRequestOptions {
     return {
       ...(this.reqOptsJsonBodyOnly as { responseType: 'json'; observe: 'body' }),
-      context: this.httpContext
+      context: this.httpContext,
     };
   }
 
@@ -88,19 +88,23 @@ export class FigshareCrosswalkApiService extends HttpClientService {
    * by local vocabulary client-side, so the unfiltered list is fetched once.
    */
   public async listAllApprovedCrosswalks(): Promise<FigshareCrosswalkOption[]> {
-    this.crosswalksPromise = this.crosswalksPromise ?? this.listApprovedCrosswalks().catch((error) => {
-      this.crosswalksPromise = undefined;
-      throw error;
-    });
+    this.crosswalksPromise =
+      this.crosswalksPromise ??
+      this.listApprovedCrosswalks().catch(error => {
+        this.crosswalksPromise = undefined;
+        throw error;
+      });
     return this.crosswalksPromise;
   }
 
   /** Local vocabulary options, memoised across binding editors. */
   public async listAllLocalVocabularies(): Promise<FigshareLocalVocabularyOption[]> {
-    this.vocabulariesPromise = this.vocabulariesPromise ?? this.listLocalVocabularies().catch((error) => {
-      this.vocabulariesPromise = undefined;
-      throw error;
-    });
+    this.vocabulariesPromise =
+      this.vocabulariesPromise ??
+      this.listLocalVocabularies().catch(error => {
+        this.vocabulariesPromise = undefined;
+        throw error;
+      });
     return this.vocabulariesPromise;
   }
 
@@ -117,9 +121,7 @@ export class FigshareCrosswalkApiService extends HttpClientService {
     if (localVocabularyId && localVocabularyId.trim()) {
       params['localVocabularyId'] = localVocabularyId.trim();
     }
-    const response = await firstValueFrom(
-      this.http.get(url, { ...this.getJsonRequestOptions(), params })
-    );
+    const response = await firstValueFrom(this.http.get(url, { ...this.getJsonRequestOptions(), params }));
     return this.unwrapRecords<FigshareCrosswalkOption>(response);
   }
 
@@ -129,8 +131,9 @@ export class FigshareCrosswalkApiService extends HttpClientService {
     const response = await firstValueFrom(
       this.http.get(url, { ...this.getJsonRequestOptions(), params: { limit: '200' } })
     );
-    return this.unwrapRecords<FigshareLocalVocabularyOption>(response)
-      .filter((vocabulary) => vocabulary.source !== 'external');
+    return this.unwrapRecords<FigshareLocalVocabularyOption>(response).filter(
+      vocabulary => vocabulary.source !== 'external'
+    );
   }
 
   public getCrosswalkAdminUrl(): string {

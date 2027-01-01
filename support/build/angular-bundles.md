@@ -138,3 +138,21 @@ are included in each CircleCI workflow matrix. The local full-suite pass is
 2,911 tests; shared, dashboard, report configuration and export suites also pass
 after the browser-import changes. Full image and integration verification remains
 with CircleCI.
+
+## V6 integration with the form editor
+
+The production builds include the record editor, the new form runtime actions
+and the shared field controls. With Angular CLI 22.3.2, the combined form
+exceeded its previous 1,910 kB limit. The report configuration and named query
+editors also exceeded their limits after the shared library update.
+
+| Application | Initial bytes measured during integration | Error limit |
+| --- | ---: | ---: |
+| form | 1,948,176 | 1,950 kB |
+| report-config | 711,542 | 712 kB |
+| named-query-editor | 911,083 | 912 kB |
+
+The warning thresholds and component style limits are unchanged. Rebuild with
+`--stats-json` and run
+`node support/build/angular-bundle-stats.cjs form report-config named-query-editor`
+to check the limits against current output.

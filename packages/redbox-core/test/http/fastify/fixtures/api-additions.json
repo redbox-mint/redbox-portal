@@ -1,0 +1,475 @@
+{
+  "forms": [
+    {
+      "path": "/api/form-config/forms",
+      "method": "get",
+      "summary": "List installed forms and the component catalog"
+    },
+    {
+      "path": "/api/form-config/forms/{name}",
+      "method": "get",
+      "summary": "Read a stored form and its registered default"
+    },
+    {
+      "path": "/api/form-config/forms/{name}/validate",
+      "method": "post",
+      "summary": "Lint a draft form definition",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "configuration": {
+                  "type": "object",
+                  "description": "Complete draft FormConfig definition"
+                },
+                "arrangement": {
+                  "type": "object",
+                  "description": "Optional draft arrangement and affected definition pointers"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/form-config/forms/{name}/test",
+      "method": "post",
+      "summary": "Run authoritative validation of a sample record against a draft form",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "configuration": {
+                  "type": "object",
+                  "description": "Complete draft FormConfig definition"
+                },
+                "metadata": {
+                  "type": "object",
+                  "description": "Sample record metadata"
+                },
+                "recordType": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "additionalRoles": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Other roles held by the simulated user"
+                },
+                "stage": {
+                  "type": "string"
+                },
+                "targetStep": {
+                  "type": "string"
+                },
+                "operation": {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[A-Za-z][A-Za-z0-9._-]{0,63}$",
+                  "description": "Case-sensitive server validation operation identifier",
+                  "example": "submit"
+                }
+              },
+              "required": ["recordType", "role"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/form-config/forms/{name}/save",
+      "method": "put",
+      "summary": "Replace a stored form definition with a revision check",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "configuration": {
+                  "type": "object",
+                  "description": "Complete draft FormConfig definition"
+                },
+                "expectedRevision": {
+                  "type": "string",
+                  "description": "Revision from the latest form read"
+                }
+              },
+              "required": ["expectedRevision"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "path": "/api/form-config/forms/{name}/reset",
+      "method": "post",
+      "summary": "Restore the registered form definition with a revision check",
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "expectedRevision": {
+                  "type": "string",
+                  "description": "Revision from the latest form read"
+                }
+              },
+              "required": ["expectedRevision"]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "parameters": [
+    {
+      "name": "name",
+      "in": "path",
+      "required": true,
+      "schema": {
+        "type": "string",
+        "description": "Logical form name"
+      }
+    },
+    {
+      "name": "locale",
+      "in": "query",
+      "required": false,
+      "schema": {
+        "type": "string",
+        "description": "Locale for resolving translation keys"
+      }
+    }
+  ],
+  "errors": {
+    "400": {
+      "description": "Bad request",
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "description": "Legacy API error response with a message and optional details"
+          }
+        }
+      }
+    },
+    "500": {
+      "description": "Internal server error",
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "description": "Legacy API error response with a message and optional details"
+          }
+        }
+      }
+    }
+  },
+  "audit": {
+    "403": {
+      "description": "Record view authorization failure",
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "description": "Legacy API error response with a message and optional details"
+          }
+        }
+      }
+    },
+    "404": {
+      "description": "Record not found in the active brand",
+      "content": {
+        "application/json": {
+          "schema": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "string"
+              }
+            },
+            "required": ["message"],
+            "description": "Legacy API error response with a message and optional details"
+          }
+        }
+      }
+    }
+  },
+  "description": "Supply additional query parameters using the names configured in the named query queryParams. Each filter value must be a scalar string, including empty strings. Objects and arrays are rejected.",
+  "additional": {
+    "name": "additionalQueryParams",
+    "in": "query",
+    "required": false,
+    "style": "form",
+    "explode": true,
+    "description": "Additional query parameters sent as top-level name=value pairs.",
+    "schema": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "description": "Configured named-query parameter value"
+      }
+    }
+  },
+  "historyRetention": {
+    "type": "object",
+    "properties": {
+      "prunedAt": {
+        "type": "string"
+      },
+      "successfulDays": {
+        "type": "integer"
+      },
+      "failedDays": {
+        "type": "integer"
+      },
+      "complete": {
+        "type": "boolean"
+      }
+    },
+    "required": ["prunedAt", "successfulDays", "failedDays", "complete"]
+  },
+  "operations": [
+    {
+      "path": "/api/harvest-runs/summary",
+      "method": "get",
+      "before": "GET /api/harvest-runs",
+      "tags": ["Harvest Runs"],
+      "summary": "Get global harvest run statistics for the current brand (Admin only)",
+      "parameters": [],
+      "responses": {
+        "200": "Global harvest run statistics",
+        "400": "Bad request",
+        "500": "Internal server error"
+      }
+    },
+    {
+      "path": "/api/harvest-runs/{id}/chunks",
+      "method": "get",
+      "before": "GET /api/vocabulary",
+      "tags": ["Harvest Runs"],
+      "summary": "List harvest run chunks",
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "description": "Identifier"
+          }
+        },
+        {
+          "name": "page",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "description": "Page number"
+          }
+        },
+        {
+          "name": "pageSize",
+          "in": "query",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "description": "Page size"
+          }
+        }
+      ],
+      "responses": {
+        "200": "Harvest run chunk list",
+        "400": "Bad request",
+        "404": "Harvest run not found",
+        "500": "Internal server error"
+      }
+    },
+    {
+      "path": "/export/jobs/{id}/cancel",
+      "method": "post",
+      "before": "POST /api/sendNotification",
+      "tags": ["Export"],
+      "summary": "Cancel an owned queued or preparing export (Admin only)",
+      "description": "Brand, portal and effective-user scoped. No request body. Session callers must send a CSRF token. Returns 409 if completion or another terminal transition wins. Storage cleanup is cooperative and may finish after the response.",
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        {
+          "name": "x-csrf-token",
+          "in": "header",
+          "required": false,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": "Cancelled export (v1 DTO or v2 data envelope)",
+        "400": "Bad request",
+        "401": "Sign in required",
+        "403": "Admin permission or CSRF token required",
+        "404": "Export not found in the caller scope",
+        "409": "Export already terminal",
+        "500": "Internal server error"
+      }
+    }
+  ],
+  "statistics": {
+    "type": "object",
+    "properties": {
+      "runsLast7Days": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "failedLast7Days": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "runningNow": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "lastSuccessfulRun": {
+        "type": "object",
+        "nullable": true,
+        "properties": {
+          "completedAt": {
+            "type": "string"
+          },
+          "sourceName": {
+            "type": "string"
+          }
+        },
+        "required": ["completedAt", "sourceName"]
+      }
+    },
+    "required": ["runsLast7Days", "failedLast7Days", "runningNow", "lastSuccessfulRun"],
+    "description": "Global brand statistics over retained run summaries. Seven-day counts use startedAt within the inclusive rolling seven-day window. Running and failed match those exact statuses; success means completed. Latest success is ordered by completedAt across all retained history. List filters and pagination do not apply."
+  },
+  "cancelledJob": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "recordType": {
+        "type": "string"
+      },
+      "format": {
+        "type": "string",
+        "enum": ["csv"]
+      },
+      "modifiedBefore": {
+        "type": "string",
+        "nullable": true
+      },
+      "modifiedAfter": {
+        "type": "string",
+        "nullable": true
+      },
+      "status": {
+        "type": "string",
+        "enum": ["cancelled"]
+      },
+      "createdAt": {
+        "type": "string"
+      },
+      "startedAt": {
+        "type": "string",
+        "nullable": true
+      },
+      "completedAt": {
+        "type": "string"
+      },
+      "expiresAt": {
+        "type": "string"
+      },
+      "filename": {
+        "type": "string"
+      },
+      "byteLength": {
+        "type": "number",
+        "nullable": true
+      },
+      "downloadUrl": {
+        "nullable": true
+      },
+      "errorCode": {
+        "nullable": true
+      },
+      "errorMessage": {
+        "nullable": true
+      }
+    },
+    "required": [
+      "id",
+      "recordType",
+      "format",
+      "modifiedBefore",
+      "modifiedAfter",
+      "status",
+      "createdAt",
+      "startedAt",
+      "completedAt",
+      "expiresAt",
+      "filename",
+      "byteLength",
+      "downloadUrl",
+      "errorCode",
+      "errorMessage"
+    ]
+  }
+}

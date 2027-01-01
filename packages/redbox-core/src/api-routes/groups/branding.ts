@@ -1,6 +1,6 @@
-import { defineApiRoute } from '../define';
-import { z } from '../zod-openapi';
-import { apiRoute } from '../route-factory';
+import { defineApiRoute } from '../define.js';
+import { z } from '../zod-openapi.js';
+import { apiRoute } from '../route-factory.js';
 import {
   arrayField,
   brandingAdminStateSchema,
@@ -20,7 +20,7 @@ import {
   faviconUploadBody,
   logoUploadBody,
   responseField,
-} from '../schemas/common';
+} from '../schemas/common.js';
 
 export const brandingConfigRoute = apiRoute(
   'get',

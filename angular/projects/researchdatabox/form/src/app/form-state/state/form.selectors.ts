@@ -1,6 +1,6 @@
 /**
  * Form Selectors
- * 
+ *
  * Memoized selectors for form state.
  * Per R6.1-R6.3
  */
@@ -24,30 +24,18 @@ export const selectModelSnapshot = createSelector(selectFormFeature, state => st
 export const selectInitialDataLoaded = createSelector(selectFormFeature, state => state.initialDataLoaded);
 
 // Derived selectors (R6.1, R6.2)
-export const selectIsSaving = createSelector(
-  selectStatus,
-  status => status === FormStatus.SAVING
-);
+export const selectIsSaving = createSelector(selectStatus, status => status === FormStatus.SAVING);
 
-export const selectIsDeleting = createSelector(
-  selectStatus,
-  status => status === FormStatus.DELETING
-);
+export const selectIsDeleting = createSelector(selectStatus, status => status === FormStatus.DELETING);
 
 export const selectIsValidationPending = createSelector(
   selectStatus,
   status => status === FormStatus.VALIDATION_PENDING
 );
 
-export const selectHasValidationError = createSelector(
-  selectStatus,
-  status => status === FormStatus.VALIDATION_ERROR
-);
+export const selectHasValidationError = createSelector(selectStatus, status => status === FormStatus.VALIDATION_ERROR);
 
-export const selectHasLoadError = createSelector(
-  selectStatus,
-  status => status === FormStatus.LOAD_ERROR
-);
+export const selectHasLoadError = createSelector(selectStatus, status => status === FormStatus.LOAD_ERROR);
 
 export const selectIsInitializing = createSelector(
   selectStatus,
@@ -55,22 +43,16 @@ export const selectIsInitializing = createSelector(
   (status, loaded) => status === FormStatus.INIT && !loaded
 );
 
-export const selectIsReady = createSelector(
-  selectStatus,
-  status => status === FormStatus.READY
-);
+export const selectIsReady = createSelector(selectStatus, status => status === FormStatus.READY);
 
 // Debug selector (R11.4)
-export const selectDebugInfo = createSelector(
-  selectFormFeature,
-  state => ({
-    status: state.status,
-    initialDataLoaded: state.initialDataLoaded,
-    isDirty: state.isDirty,
-    pendingActions: state.pendingActions,
-    resetToken: state.resetToken,
-    submissionAttempt: state.submissionAttempt,
-    hasError: !!state.error,
-    errorMessage: state.error,
-  })
-);
+export const selectDebugInfo = createSelector(selectFormFeature, state => ({
+  status: state.status,
+  initialDataLoaded: state.initialDataLoaded,
+  isDirty: state.isDirty,
+  pendingActions: state.pendingActions,
+  resetToken: state.resetToken,
+  submissionAttempt: state.submissionAttempt,
+  hasError: !!state.error,
+  errorMessage: state.error,
+}));

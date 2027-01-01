@@ -4,7 +4,7 @@ meta {
   seq: 14
 }
 
-get {
+post {
   url: {{host}}/default/rdmp/user/logout
   body: none
   auth: none
@@ -15,7 +15,9 @@ headers {
 }
 
 script:pre-request {
-  require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "backgroundExportCookie" });
+  const helper = require("./bruno-helpers.js");
+  helper.setCookies({ bru, req, bruCookieVar: "backgroundExportCookie" });
+  await helper.csrf({ bru, req });
 }
 
 tests {

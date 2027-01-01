@@ -1,17 +1,20 @@
+const require = createRequire(import.meta.url);
+
 let expect: Chai.ExpectStatic;
+import { createRequire } from 'node:module';
 import * as sinon from 'sinon';
-import { GridFSDriver } from '../../src/storage/GridFSDriver';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { GridFSDriver } from '../../src/storage/GridFSDriver.js';
+import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper.js';
 
 describe('StorageManagerService', function () {
-  let mockSails: any;
+  let fixture: any;
 
   before(async function () {
     ({ expect } = await import('chai'));
   });
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    fixture = createDomainFixture({
       config: {
         appPath: '/app',
         storage: {
@@ -32,19 +35,19 @@ describe('StorageManagerService', function () {
         },
       },
     });
-    setupServiceTestGlobals(mockSails);
+    installRepositoryFixtures();
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
+    restoreRepositoryFixtures();
     sinon.restore();
   });
 
   describe('exports', function () {
     it('should export bootstrap, disk, stagingDisk, primaryDisk, isBootstrapped, getMergedStorageConfig, getDiskConfig, and getStagingDiskConfig methods', function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
-      const exported = service.exports();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
+      const exported = service;
 
       expect(exported).to.have.property('bootstrap');
       expect(exported).to.have.property('disk');
@@ -59,11 +62,11 @@ describe('StorageManagerService', function () {
 
   describe('bootstrap', function () {
     it('should fall back to default disks when no disks are configured', async function () {
-      mockSails.config.storage.disks = {};
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.disks = {};
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const mockDisk = { exists: sinon.stub(), get: sinon.stub() };
       (service as any)._DiskConstructor = class {
@@ -72,21 +75,26 @@ describe('StorageManagerService', function () {
         }
       };
       (service as any)._FSDriver = class {
-        constructor(_opts: unknown) { }
+        constructor(_opts: unknown) {}
       };
 
       await service.bootstrap();
 
       expect(service.isBootstrapped()).to.be.true;
       expect(service.disk('staging')).to.equal(mockDisk);
+      expect(service.disk('exports')).to.equal(mockDisk);
+      expect(service.getDiskConfig('exports')).to.deep.equal({
+        driver: 'fs',
+        config: { root: '/attachments/exports', visibility: 'private' },
+      });
     });
 
     it('should fall back to default disks when disks is undefined', async function () {
-      mockSails.config.storage.disks = undefined;
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.disks = undefined;
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const mockDisk = { exists: sinon.stub(), get: sinon.stub() };
       (service as any)._DiskConstructor = class {
@@ -95,7 +103,7 @@ describe('StorageManagerService', function () {
         }
       };
       (service as any)._FSDriver = class {
-        constructor(_opts: unknown) { }
+        constructor(_opts: unknown) {}
       };
 
       await service.bootstrap();
@@ -105,11 +113,11 @@ describe('StorageManagerService', function () {
     });
 
     it('should throw if stagingDisk references a non-existent disk', async function () {
-      mockSails.config.storage.stagingDisk = 'nonexistent';
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.stagingDisk = 'nonexistent';
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       try {
         await service.bootstrap();
@@ -120,11 +128,11 @@ describe('StorageManagerService', function () {
     });
 
     it('should throw if primaryDisk references a non-existent disk', async function () {
-      mockSails.config.storage.primaryDisk = 'nonexistent';
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.primaryDisk = 'nonexistent';
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       try {
         await service.bootstrap();
@@ -136,7 +144,7 @@ describe('StorageManagerService', function () {
 
     it('should not re-bootstrap if already bootstrapped', async function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       // Manually inject a mock Disk constructor to simulate processDynamicImports having run
       const mockDiskInstance = { exists: sinon.stub(), get: sinon.stub() };
@@ -146,7 +154,7 @@ describe('StorageManagerService', function () {
         }
       };
       (service as any)._FSDriver = class {
-        constructor(_opts: unknown) { }
+        constructor(_opts: unknown) {}
       };
 
       await service.bootstrap();
@@ -159,7 +167,7 @@ describe('StorageManagerService', function () {
 
     it('should create disks when Disk constructor is available', async function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const createdDisks: unknown[] = [];
       (service as any)._DiskConstructor = class {
@@ -185,7 +193,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should register mixed filesystem staging and S3 primary disks', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         staging: {
           driver: 'fs',
           config: { root: '/tmp/test-staging' },
@@ -202,10 +210,10 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      setupServiceTestGlobals(mockSails);
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
       const mockPrimaryDisk = { exists: sinon.stub(), name: 'primary-disk' };
@@ -220,7 +228,7 @@ describe('StorageManagerService', function () {
       };
       (service as any)._FSDriver = class {
         _driverName = 'fs';
-        constructor(_opts: any) { }
+        constructor(_opts: any) {}
       };
       (service as any)._S3Driver = class {
         _driverName = 's3';
@@ -244,7 +252,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should omit explicit S3 credentials when key and secret are empty so instance roles can be used', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         staging: {
           driver: 'fs',
           config: { root: '/tmp/test-staging' },
@@ -259,10 +267,10 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      setupServiceTestGlobals(mockSails);
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
       const mockPrimaryDisk = { exists: sinon.stub(), name: 'primary-disk' };
@@ -275,7 +283,7 @@ describe('StorageManagerService', function () {
       };
       (service as any)._FSDriver = class {
         _driverName = 'fs';
-        constructor(_opts: any) { }
+        constructor(_opts: any) {}
       };
       (service as any)._S3Driver = class {
         _driverName = 's3';
@@ -292,7 +300,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should register a GridFS primary disk', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         staging: {
           driver: 'fs',
           config: { root: '/tmp/test-staging' },
@@ -302,10 +310,10 @@ describe('StorageManagerService', function () {
           config: { datastore: 'mongodb', bucketName: 'attachments' },
         },
       };
-      setupServiceTestGlobals(mockSails);
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const createdDrivers: unknown[] = [];
       const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
@@ -314,15 +322,14 @@ describe('StorageManagerService', function () {
       (service as any)._DiskConstructor = class {
         constructor(driver: any) {
           createdDrivers.push(driver);
-          return driver?.constructor?.name === 'GridFSDriver' ? mockPrimaryDisk : mockStagingDisk;
+          return driver instanceof GridFSDriver ? mockPrimaryDisk : mockStagingDisk;
         }
       };
       (service as any)._FSDriver = class {
-        constructor(_opts: any) { }
+        constructor(_opts: any) {}
       };
       const incomplete = [{ key: 'exports/unfinished.csv', lastModified: new Date() }];
       const listIncomplete = sinon.stub(GridFSDriver.prototype, 'listIncompleteUploads').resolves(incomplete);
-
       await service.bootstrap();
 
       expect(service.primaryDisk()).to.equal(mockPrimaryDisk);
@@ -330,11 +337,11 @@ describe('StorageManagerService', function () {
       expect(listIncomplete.calledOnceWith('exports/')).to.equal(true);
       expect(listIncomplete.firstCall.thisValue).to.be.instanceOf(GridFSDriver);
       expect(service.stagingDisk()).not.to.have.property('listIncompleteUploads');
-      expect(createdDrivers.some((driver: any) => driver?.constructor?.name === 'GridFSDriver')).to.equal(true);
+      expect(createdDrivers).to.include(listIncomplete.firstCall.thisValue);
     });
 
     it('should not leave partially registered disks when S3 bootstrap fails', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         staging: {
           driver: 'fs',
           config: { root: '/tmp/test-staging' },
@@ -349,10 +356,10 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      setupServiceTestGlobals(mockSails);
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) {
@@ -360,7 +367,7 @@ describe('StorageManagerService', function () {
         }
       };
       (service as any)._FSDriver = class {
-        constructor(_opts: any) { }
+        constructor(_opts: any) {}
       };
       (service as any)._S3Driver = class {
         constructor(_opts: any) {
@@ -388,7 +395,7 @@ describe('StorageManagerService', function () {
 
     it('should share concurrent bootstrap calls without duplicating disk registration', async function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const createdDisks: unknown[] = [];
       (service as any)._DiskConstructor = class {
@@ -398,7 +405,7 @@ describe('StorageManagerService', function () {
         }
       };
       (service as any)._FSDriver = class {
-        constructor(_opts: unknown) { }
+        constructor(_opts: unknown) {}
       };
 
       await Promise.all([service.bootstrap(), service.bootstrap(), service.bootstrap()]);
@@ -411,7 +418,7 @@ describe('StorageManagerService', function () {
   describe('disk', function () {
     it('should throw when requesting an unregistered disk', function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       try {
         service.disk('nonexistent');
@@ -423,7 +430,7 @@ describe('StorageManagerService', function () {
 
     it('should return a registered disk by name', async function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const mockDisk = { exists: sinon.stub(), get: sinon.stub() };
       (service as any)._DiskConstructor = class {
@@ -432,7 +439,7 @@ describe('StorageManagerService', function () {
         }
       };
       (service as any)._FSDriver = class {
-        constructor(_opts: unknown) { }
+        constructor(_opts: unknown) {}
       };
 
       await service.bootstrap();
@@ -443,7 +450,7 @@ describe('StorageManagerService', function () {
 
     it('should include available disks when a registered manager is asked for a missing disk', async function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       (service as any)._DiskConstructor = class {
         constructor(_driver: unknown) {
@@ -451,7 +458,7 @@ describe('StorageManagerService', function () {
         }
       };
       (service as any)._FSDriver = class {
-        constructor(_opts: unknown) { }
+        constructor(_opts: unknown) {}
       };
 
       await service.bootstrap();
@@ -469,7 +476,7 @@ describe('StorageManagerService', function () {
   describe('stagingDisk', function () {
     it('should return the disk configured as stagingDisk', async function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const diskMap = new Map<string, unknown>();
       const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
@@ -501,7 +508,7 @@ describe('StorageManagerService', function () {
   describe('getDiskConfig', function () {
     it('should return the merged config for a named disk', function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       expect(service.getDiskConfig('staging')).to.deep.equal({
         driver: 'fs',
@@ -511,16 +518,18 @@ describe('StorageManagerService', function () {
 
     it('should throw when a disk config is requested for a missing disk', function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
-      expect(() => service.getDiskConfig('missing')).to.throw("StorageManagerService: disk 'missing' is not registered");
+      expect(() => service.getDiskConfig('missing')).to.throw(
+        "StorageManagerService: disk 'missing' is not registered"
+      );
     });
   });
 
   describe('getStagingDiskConfig', function () {
     it('should return the merged config for the staging disk', function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       expect(service.getStagingDiskConfig()).to.deep.equal({
         driver: 'fs',
@@ -532,7 +541,7 @@ describe('StorageManagerService', function () {
   describe('primaryDisk', function () {
     it('should return the disk configured as primaryDisk', async function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       const mockStagingDisk = { exists: sinon.stub(), name: 'staging-disk' };
       const mockPrimaryDisk = { exists: sinon.stub(), name: 'primary-disk' };
@@ -559,11 +568,11 @@ describe('StorageManagerService', function () {
   describe('createDriver', function () {
     it('should throw if FSDriver is not available but disk requires it', async function () {
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       // _FSDriver is null by default (no dynamic import ran)
       (service as any)._DiskConstructor = class {
-        constructor(_driver: unknown) { }
+        constructor(_driver: unknown) {}
       };
       // Leave _FSDriver as null
 
@@ -576,21 +585,21 @@ describe('StorageManagerService', function () {
     });
 
     it('should throw for an unknown driver type', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         custom: {
           driver: 'gcs',
           config: { bucket: 'test' },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.stagingDisk = undefined;
+      fixture.config.storage.primaryDisk = undefined;
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       (service as any)._DiskConstructor = class {
-        constructor(_driver: unknown) { }
+        constructor(_driver: unknown) {}
       };
 
       try {
@@ -602,7 +611,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should throw if S3Driver is not available but disk requires it', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -613,15 +622,15 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.stagingDisk = undefined;
+      fixture.config.storage.primaryDisk = undefined;
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       (service as any)._DiskConstructor = class {
-        constructor(_driver: unknown) { }
+        constructor(_driver: unknown) {}
       };
       // Leave _S3Driver as null
 
@@ -634,7 +643,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should create an S3 driver when S3Driver is available', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -646,16 +655,16 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.stagingDisk = undefined;
+      fixture.config.storage.primaryDisk = undefined;
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       let capturedOpts: any = null;
       (service as any)._DiskConstructor = class {
-        constructor(_driver: unknown) { }
+        constructor(_driver: unknown) {}
         exists() {
           return Promise.resolve(false);
         }
@@ -678,7 +687,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should create a GridFS driver when configured', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         gridfsdisk: {
           driver: 'gridfs',
           config: {
@@ -687,16 +696,16 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.stagingDisk = undefined;
+      fixture.config.storage.primaryDisk = undefined;
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       let capturedDriver: any = null;
       (service as any)._DiskConstructor = class {
-        constructor(_driver: unknown) { }
+        constructor(_driver: unknown) {}
       };
       (service as any)._GridFSDriver = class GridFSDriver {
         constructor(opts: any) {
@@ -715,7 +724,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should pass through extended S3 driver options when configured', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -733,16 +742,16 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.stagingDisk = undefined;
+      fixture.config.storage.primaryDisk = undefined;
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       let capturedOpts: any = null;
       (service as any)._DiskConstructor = class {
-        constructor(_driver: unknown) { }
+        constructor(_driver: unknown) {}
         exists() {
           return Promise.resolve(false);
         }
@@ -764,7 +773,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should normalize string S3 boolean options from environment config', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -780,16 +789,16 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.stagingDisk = undefined;
+      fixture.config.storage.primaryDisk = undefined;
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       let capturedOpts: any = null;
       (service as any)._DiskConstructor = class {
-        constructor(_driver: unknown) { }
+        constructor(_driver: unknown) {}
         exists() {
           return Promise.resolve(false);
         }
@@ -810,7 +819,7 @@ describe('StorageManagerService', function () {
     });
 
     it('should omit extended S3 driver options when they are not configured', async function () {
-      mockSails.config.storage.disks = {
+      fixture.config.storage.disks = {
         s3disk: {
           driver: 's3',
           config: {
@@ -821,16 +830,16 @@ describe('StorageManagerService', function () {
           },
         },
       };
-      mockSails.config.storage.stagingDisk = undefined;
-      mockSails.config.storage.primaryDisk = undefined;
-      setupServiceTestGlobals(mockSails);
+      fixture.config.storage.stagingDisk = undefined;
+      fixture.config.storage.primaryDisk = undefined;
+      installRepositoryFixtures();
 
       const { Services } = require('../../src/services/StorageManagerService');
-      const service = new Services.StorageManager();
+      const service = new Services.StorageManager({ config: fixture.config.storage, log: fixture.log });
 
       let capturedOpts: any = null;
       (service as any)._DiskConstructor = class {
-        constructor(_driver: unknown) { }
+        constructor(_driver: unknown) {}
         exists() {
           return Promise.resolve(false);
         }

@@ -1,7 +1,7 @@
 module.exports = {
-    settings: {
-      skipUnparsablefields: true,
-      inputFilesFolderPath: './inputFiles',
-      outputFilesFolderPath: './outputFiles'
-    }
-}
+  settings: {
+    skipUnparsablefields: true,
+    inputFilesFolderPath: './inputFiles',
+    outputFilesFolderPath: './outputFiles',
+  },
+};

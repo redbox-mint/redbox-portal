@@ -3,6 +3,10 @@
 @import "@uppy/core/css/style.css";
 @import "@uppy/dashboard/css/style.css";
 
+html:has(redbox-form[preview-mode]) {
+  scroll-behavior: auto;
+}
+
 :root {
   --rb-form-color-danger: #be3b2f;
   --rb-form-color-danger-strong: #7f1a13;
@@ -21,6 +25,12 @@
 .rb-form-view input[type="checkbox"],
 .rb-form-edit input[type="checkbox"] {
   border-radius: 0.2rem;
+}
+
+@media (forced-colors: active) {
+  .rb-form-edit input.form-check-input[type="checkbox"] {
+    appearance: auto;
+  }
 }
 
 .rb-inline-help-heading {

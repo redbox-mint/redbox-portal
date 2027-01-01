@@ -1,5 +1,5 @@
-import { RBValidationError } from '../model/RBValidationError';
-import { ACTION_FAILURE_KINDS, type ActionFailureKind, type SafeActionFailure } from './types';
+import { RBValidationError } from '../model/RBValidationError.js';
+import { ACTION_FAILURE_KINDS, type ActionFailureKind, type SafeActionFailure } from './types.js';
 
 interface TaggedActionFailure {
   _tag?: string;

@@ -49,7 +49,7 @@ function summarizeForCI(data: any, maxDepth: number = 2): any {
   if (data === null || data === undefined) {
     return data;
   }
-  
+
   if (typeof data !== 'object') {
     return data;
   }
@@ -75,10 +75,10 @@ function summarizeForCI(data: any, maxDepth: number = 2): any {
 
   // Extract useful identifying information from common object types
   const summary: Record<string, any> = {};
-  
+
   // Common identifying properties to preserve
   const identifyingProps = ['name', 'logName', 'className', 'type', 'class', 'status', 'id'];
-  
+
   for (const prop of identifyingProps) {
     if (prop in data && data[prop] !== undefined) {
       const val = data[prop];
@@ -106,9 +106,10 @@ function summarizeForCI(data: any, maxDepth: number = 2): any {
   // Show available keys for context
   const otherKeys = Object.keys(data).filter(k => !identifyingProps.includes(k));
   if (otherKeys.length > 0) {
-    summary['_keys'] = otherKeys.length > 5 
-      ? `[${otherKeys.slice(0, 5).join(', ')}, ... +${otherKeys.length - 5} more]`
-      : `[${otherKeys.join(', ')}]`;
+    summary['_keys'] =
+      otherKeys.length > 5
+        ? `[${otherKeys.slice(0, 5).join(', ')}, ... +${otherKeys.length - 5} more]`
+        : `[${otherKeys.join(', ')}]`;
   }
 
   return summary;
@@ -117,20 +118,19 @@ function summarizeForCI(data: any, maxDepth: number = 2): any {
 /**
  *
  * LoggerService
- * 
+ *
  * Note: The implementation is bare-boned and serves as a sort of placeholder. This will likely require a refactor as more use-cases and candidate remote backend solutions are identified.
- * 
+ *
  * In CI environments, debug logging automatically reduces verbosity to prevent massive console output
  * that can cause browser disconnects. Set globalThis.__REDBOX_CI_MODE__ = true to force CI mode,
  * or it will auto-detect when running in Karma.
- * 
+ *
  * Author: <a href='https://github.com/shilob' target='_blank'>Shilo Banihit</a>
  *
- * 
+ *
  */
 @Injectable()
 export class LoggerService {
-
   private ciMode: boolean;
   private debugEnabled: boolean;
 
@@ -187,5 +187,4 @@ export class LoggerService {
   error(textOrData: string | any, data?: any): void {
     this.write('error', textOrData, data);
   }
-
 }

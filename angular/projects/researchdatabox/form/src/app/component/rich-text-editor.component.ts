@@ -1,4 +1,15 @@
-import { Component, CSP_NONCE, inject, Input, OnDestroy, DoCheck, ElementRef, ViewChild, PendingTasks, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  CSP_NONCE,
+  inject,
+  Input,
+  OnDestroy,
+  DoCheck,
+  ElementRef,
+  ViewChild,
+  PendingTasks,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import type { Editor, AnyExtension } from '@tiptap/core';
 import type * as RichTextRuntime from './rich-text-editor.runtime';
 import { Subscription } from 'rxjs';
@@ -225,7 +236,7 @@ export class RichTextEditorComponent extends FormFieldBaseComponent<string> impl
   private valueSyncSub?: Subscription;
 
   @ViewChild('editorSurface')
-  private set editorSurface(surface: ElementRef<HTMLElement> | undefined) {
+  protected set editorSurface(surface: ElementRef<HTMLElement> | undefined) {
     if (!surface || !this.editor) {
       return;
     }
@@ -238,7 +249,14 @@ export class RichTextEditorComponent extends FormFieldBaseComponent<string> impl
   }
 
   ngDoCheck(): void {
-    if (this.runtime && this.isVisible && !this.editor && !this.isReadonly && !this.editorLoadFailed && !this.destroyed) {
+    if (
+      this.runtime &&
+      this.isVisible &&
+      !this.editor &&
+      !this.isReadonly &&
+      !this.editorLoadFailed &&
+      !this.destroyed
+    ) {
       this.createEditor(this.formControl.value ?? '');
     }
     if (this.editor) {
@@ -247,8 +265,15 @@ export class RichTextEditorComponent extends FormFieldBaseComponent<string> impl
         this.editor.setEditable(editable, false);
       }
     }
-    if (this.configured && this.isVisible && (!this.isReadonly || this.outputFormat === 'markdown') &&
-        !this.runtime && !this.editorLoading && !this.editorLoadFailed && !this.destroyed) {
+    if (
+      this.configured &&
+      this.isVisible &&
+      (!this.isReadonly || this.outputFormat === 'markdown') &&
+      !this.runtime &&
+      !this.editorLoading &&
+      !this.editorLoadFailed &&
+      !this.destroyed
+    ) {
       this.editorTaskCleanup = this.pendingTasks.add();
       void this.loadEditor();
     }

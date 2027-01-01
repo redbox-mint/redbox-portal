@@ -44,7 +44,7 @@ export const rdmpReporting: RecordTypeReportingConfig = {
 };
 export const reportingConfig = { ...reporting, enabled: true };
 
-/** Illustrates fields retained in the effective view metadata contract. Register through the customer hook. */
+/** Illustrates fields retained in the effective view metadata contract. Register through the customer extension. */
 export const rdmpReportingView: FormConfigFrame = {
   name: 'rdmp-reporting-view',
   type: 'rdmp',
@@ -63,7 +63,7 @@ export const rdmpReportingView: FormConfigFrame = {
     },
   ],
 };
-// Export this AppConfig object from branded-config/default/override/mcp.js in the customer hook.
+// Supply this object as the default brand’s mcp AppConfig or brandingConfigurationDefaults.mcp.
 // The portal process also requires REDBOX_MCP_ENABLED=true; both switches are required.
 export const mcpConfig = {
   enabled: true,

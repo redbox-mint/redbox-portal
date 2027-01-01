@@ -17,10 +17,28 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-
 import { Injectable } from '@angular/core';
 import { DateTime } from 'luxon';
-import { get as _get, set as _set, extend as _extend, isEmpty as _isEmpty, isUndefined as _isUndefined, merge as _merge, trim as _trim, isNull as _isNull, orderBy as _orderBy, map as _map, find as _find, indexOf as _indexOf, isArray as _isArray, forEach as _forEach, join as _join, first as _first, template as _template, toLower as _toLower } from 'lodash-es';
+import {
+  get as _get,
+  set as _set,
+  extend as _extend,
+  isEmpty as _isEmpty,
+  isUndefined as _isUndefined,
+  merge as _merge,
+  trim as _trim,
+  isNull as _isNull,
+  orderBy as _orderBy,
+  map as _map,
+  find as _find,
+  indexOf as _indexOf,
+  isArray as _isArray,
+  forEach as _forEach,
+  join as _join,
+  first as _first,
+  template as _template,
+  toLower as _toLower,
+} from 'lodash-es';
 
 /**
  * Utility functions to run and render loadash templates
@@ -28,7 +46,7 @@ import { get as _get, set as _set, extend as _extend, isEmpty as _isEmpty, isUnd
  *
  */
 @Injectable({
-  providedIn: 'platform'
+  providedIn: 'platform',
 })
 export class LoDashTemplateUtilityService {
   presetMap: Record<string, Intl.DateTimeFormatOptions> = {
@@ -52,7 +70,7 @@ export class LoDashTemplateUtilityService {
     DATETIME_SHORT_WITH_SECONDS: DateTime.DATETIME_SHORT_WITH_SECONDS,
     DATETIME_MED_WITH_SECONDS: DateTime.DATETIME_MED_WITH_SECONDS,
     DATETIME_FULL_WITH_SECONDS: DateTime.DATETIME_FULL_WITH_SECONDS,
-    DATETIME_HUGE_WITH_SECONDS: DateTime.DATETIME_HUGE_WITH_SECONDS
+    DATETIME_HUGE_WITH_SECONDS: DateTime.DATETIME_HUGE_WITH_SECONDS,
   };
 
   lodashWrapper: object = {
@@ -73,8 +91,8 @@ export class LoDashTemplateUtilityService {
     merge: _merge,
     extend: _extend,
     template: _template,
-    toLower: _toLower
-  }
+    toLower: _toLower,
+  };
 
   public formatDate(date: Date, format: string): string {
     let dateTime = DateTime.fromJSDate(date);
@@ -83,7 +101,7 @@ export class LoDashTemplateUtilityService {
 
   public formatDateLocale(date: Date, presetName?: string, locale?: string): string {
     let dateTime = DateTime.fromJSDate(date);
-    
+
     if (locale != undefined) {
       dateTime = dateTime.setLocale(locale);
     } else {
@@ -91,7 +109,7 @@ export class LoDashTemplateUtilityService {
     }
 
     if (presetName != undefined) {
-      const preset: Intl.DateTimeFormatOptions = this.presetMap[presetName]
+      const preset: Intl.DateTimeFormatOptions = this.presetMap[presetName];
       return dateTime.toLocaleString(preset);
     }
     return dateTime.toLocaleString();
@@ -113,13 +131,31 @@ export class LoDashTemplateUtilityService {
     }
   }
 
-  public runTemplate(data: any, config: any, additionalImports: any = {}, field: any = undefined, model: any = undefined) {
-    let imports = _extend({ data: data, config: config, DateTime: DateTime, numberFormat: this.numberFormat, field: field, model: model, util: this, _: this.lodashWrapper }, this);
+  public runTemplate(
+    data: any,
+    config: any,
+    additionalImports: any = {},
+    field: any = undefined,
+    model: any = undefined
+  ) {
+    let imports = _extend(
+      {
+        data: data,
+        config: config,
+        DateTime: DateTime,
+        numberFormat: this.numberFormat,
+        field: field,
+        model: model,
+        util: this,
+        _: this.lodashWrapper,
+      },
+      this
+    );
     imports = _merge(imports, additionalImports);
     const templateOptions = {
       imports: imports,
       sourceURL: '',
-      variable: 'data'
+      variable: 'data',
     };
     const template = _template(config.template, templateOptions);
     const templateRes = template(data);

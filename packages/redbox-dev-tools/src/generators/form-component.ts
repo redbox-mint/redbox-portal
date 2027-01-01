@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { Generator, GeneratorOptions } from '../utils/generator';
-import { RedboxPaths } from '../utils/paths';
+import { Generator, GeneratorOptions } from '../utils/generator.js';
+import { RedboxPaths } from '../utils/paths.js';
 
 export interface FormComponentGeneratorOptions extends GeneratorOptions {
   name: string;
@@ -285,20 +285,20 @@ export class FormComponentGenerator extends Generator {
     FieldModelConfigFrameKindType,
     FieldModelConfigKindType, FieldModelDefinitionFrameKindType,
     FieldModelDefinitionKindType, FormComponentDefinitionFrameKindType, FormComponentDefinitionKindType
-} from "../shared.outline";
+} from "../shared.outline.js";
 import {
     FieldComponentConfigFrame,
     FieldComponentConfigOutline,
     FieldComponentDefinitionFrame, FieldComponentDefinitionOutline
-} from "../field-component.outline";
+} from "../field-component.outline.js";
 import {
     FieldModelConfigFrame,
     FieldModelConfigOutline,
     FieldModelDefinitionFrame,
     FieldModelDefinitionOutline
-} from "../field-model.outline";
-import {FormComponentDefinitionFrame, FormComponentDefinitionOutline} from "../form-component.outline";
-import {AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline";
+} from "../field-model.outline.js";
+import {FormComponentDefinitionFrame, FormComponentDefinitionOutline} from "../form-component.outline.js";
+import {AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline.js";
 
 /* ${this.pascalName} Component */
 export const ${this.componentNameConstant} = "${this.componentClassName}" as const;
@@ -368,17 +368,17 @@ export type ${this.pascalName}Types =
     ;
 `;
 
-    const modelContent = `import {FieldModelConfig, FieldModelDefinition} from "../field-model.model";
-import {FormComponentDefinition} from "../form-component.model";
-import {FormConfigVisitorOutline} from "../visitor/base.outline";
+    const modelContent = `import {FieldModelConfig, FieldModelDefinition} from "../field-model.model.js";
+import {FormComponentDefinition} from "../form-component.model.js";
+import {FormConfigVisitorOutline} from "../visitor/base.outline.js";
 import {
     FieldComponentConfigKind,
     FieldComponentDefinitionKind,
     FieldModelConfigKind,
     FieldModelDefinitionKind, FormComponentDefinitionKind
-} from "../shared.outline";
-import {FieldComponentConfig, FieldComponentDefinition} from "../field-component.model";
-import {AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline";
+} from "../shared.outline.js";
+import {FieldComponentConfig, FieldComponentDefinition} from "../field-component.model.js";
+import {AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline.js";
 import {
     ${this.componentNameConstant},
     ${this.pascalName}FieldComponentConfigOutline,
@@ -388,7 +388,7 @@ import {
     ${this.pascalName}FormComponentDefinitionOutline,
     ${this.modelNameConstant},
     ${this.pascalName}ModelValueType
-} from "./${this.kebabName}.outline";
+} from "./${this.kebabName}.outline.js";
 
 /* ${this.pascalName} Component */
 
@@ -624,7 +624,7 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(dictionaryOutlinePath, content => {
       let updated = this.ensureImport(
         content,
-        `import {${this.pascalName}Types} from "./component/${this.kebabName}.outline";`
+        `import {${this.pascalName}Types} from "./component/${this.kebabName}.outline.js";`
       );
       updated = this.insertBeforeMarker(updated, '    ;', `    | ${this.pascalName}Types\n`);
       return updated;
@@ -641,7 +641,7 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(dictionaryModelPath, content => {
       let updated = this.ensureImport(
         content,
-        `import {${this.pascalName}Defaults, ${this.pascalName}Map} from "./component/${this.kebabName}.model";`
+        `import {${this.pascalName}Defaults, ${this.pascalName}Map} from "./component/${this.kebabName}.model.js";`
       );
       updated = this.appendToArrayLiteral(updated, /export const AllDefs\s*=\s*\[/, `    ...${this.pascalName}Map,\n`);
       updated = this.appendToArrayLiteral(updated, /const RawDefaults\s*=\s*\[/, `    ${this.pascalName}Defaults,\n`);
@@ -654,8 +654,8 @@ describe("${serviceClassName}", () => {
     const sharedPath = path.join(this.root, 'packages', 'sails-ng-common', 'src', 'shared.ts');
     this.updateTextFile(sharedPath, content => {
       let updated = content;
-      const exportModelLine = `export * from "./config/component/${this.kebabName}.model";`;
-      const exportOutlineLine = `export * from "./config/component/${this.kebabName}.outline";`;
+      const exportModelLine = `export * from "./config/component/${this.kebabName}.model.js";`;
+      const exportOutlineLine = `export * from "./config/component/${this.kebabName}.outline.js";`;
       if (!updated.includes(exportModelLine)) {
         updated = this.insertBeforeMarker(updated, '// validation', `${exportModelLine}\n`);
       }
@@ -679,7 +679,7 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(baseOutlinePath, content => {
       let updated = this.ensureImport(
         content,
-        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline";`
+        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline.js";`
       );
       const methodsBlock = `
     /* ${this.pascalName} */
@@ -706,7 +706,7 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(baseModelPath, content => {
       let updated = this.ensureImport(
         content,
-        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline";`
+        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline.js";`
       );
       const methodsBlock = `
     /* ${this.pascalName} */
@@ -751,7 +751,7 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(filePath, content => {
       let updated = this.ensureImport(
         content,
-        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline";`
+        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline.js";`
       );
       const block = `
     /* ${this.pascalName} */
@@ -787,7 +787,7 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(filePath, content => {
       let updated = this.ensureImport(
         content,
-        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline";`
+        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline.js";`
       );
       const block = `
     /* ${this.pascalName} */
@@ -822,7 +822,7 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(filePath, content => {
       let updated = this.ensureImport(
         content,
-        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline";`
+        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline.js";`
       );
       const block = `
     /* ${this.pascalName} */
@@ -862,7 +862,7 @@ describe("${serviceClassName}", () => {
       if (!isCoreValidator) {
         updated = this.ensureImport(
           content,
-          `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline";`
+          `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline.js";`
         );
       }
       const block = `
@@ -896,7 +896,7 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(filePath, content => {
       let updated = this.ensureImport(
         content,
-        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline";`
+        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline.js";`
       );
       const block = `
     /* ${this.pascalName} */
@@ -929,11 +929,11 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(filePath, content => {
       let updated = this.ensureImport(
         content,
-        `import {\n    ${this.componentNameConstant},\n    ${this.pascalName}FieldComponentDefinitionFrame,\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionFrame,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline,\n    ${this.modelNameConstant}\n} from "../component/${this.kebabName}.outline";`
+        `import {\n    ${this.componentNameConstant},\n    ${this.pascalName}FieldComponentDefinitionFrame,\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionFrame,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline,\n    ${this.modelNameConstant}\n} from "../component/${this.kebabName}.outline.js";`
       );
       updated = this.ensureImport(
         updated,
-        `import {${this.pascalName}FieldComponentConfig, ${this.pascalName}FieldModelConfig} from "../component/${this.kebabName}.model";`
+        `import {${this.pascalName}FieldComponentConfig, ${this.pascalName}FieldModelConfig} from "../component/${this.kebabName}.model.js";`
       );
       const block = `
     /* ${this.pascalName} */
@@ -986,11 +986,11 @@ describe("${serviceClassName}", () => {
     this.updateTextFile(filePath, content => {
       let updated = this.ensureImport(
         content,
-        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline";`
+        `import {\n    ${this.pascalName}FieldComponentDefinitionOutline,\n    ${this.pascalName}FieldModelDefinitionOutline,\n    ${this.pascalName}FormComponentDefinitionOutline\n} from "../component/${this.kebabName}.outline.js";`
       );
       updated = this.ensureImport(
         updated,
-        `import {${this.pascalName}FieldComponentConfig, ${this.pascalName}FieldModelConfig} from "../component/${this.kebabName}.model";`
+        `import {${this.pascalName}FieldComponentConfig, ${this.pascalName}FieldModelConfig} from "../component/${this.kebabName}.model.js";`
       );
       const block = `
     /* ${this.pascalName} */

@@ -11,7 +11,7 @@
  */
 
 import { Injectable, inject, InjectionToken } from '@angular/core';
-import { Actions, createEffect } from '@ngrx/effects';
+import { createEffect } from '@ngrx/effects';
 import { Store } from '@ngrx/store';
 import { Observable, EMPTY, from } from 'rxjs';
 import { map, mergeMap, throttleTime, tap, filter, catchError, withLatestFrom } from 'rxjs/operators';
@@ -53,36 +53,35 @@ export const FORM_EVENT_BUS_ADAPTER_CONFIG = new InjectionToken<FormEventBusAdap
 const DEFAULT_CONFIG: Required<FormEventBusAdapterConfig> = {
   diagnosticsEnabled: false,
   throttleWindowMs: 250,
-  disabled: false
+  disabled: false,
 };
 
 /**
  * Promotion criterion codes for diagnostics (R15.26)
  */
 enum PromotionCriterion {
-  AFFECTS_STATE = 'a',        // Affects persistent global state
+  AFFECTS_STATE = 'a', // Affects persistent global state
   TRIGGERS_SIDE_EFFECT = 'b', // Triggers a side-effect
-  REQUIRES_REPLAY = 'c'       // Requires replay in debugging
+  REQUIRES_REPLAY = 'c', // Requires replay in debugging
 }
 
 /**
  * Logs promotion decisions in diagnostic mode (R15.26)
  */
-function logPromotion(logger: LoggerService, eventType: string, criterion: PromotionCriterion, actionType: string): void {
-  logger.debug(
-    `[FormEventBusAdapter] Promoting event → action`,
-    { eventType, criterion, actionType }
-  );
+function logPromotion(
+  logger: LoggerService,
+  eventType: string,
+  criterion: PromotionCriterion,
+  actionType: string
+): void {
+  logger.debug(`[FormEventBusAdapter] Promoting event → action`, { eventType, criterion, actionType });
 }
 
 /**
  * Logs skipped events in diagnostic mode
  */
 function logSkipped(logger: LoggerService, eventType: string, reason: string): void {
-  logger.debug(
-    `[FormEventBusAdapter] Skipped event`,
-    { eventType, reason }
-  );
+  logger.debug(`[FormEventBusAdapter] Skipped event`, { eventType, reason });
 }
 
 /**
@@ -97,16 +96,14 @@ function formatErrorsForMessage(errors: any): string {
   try {
     if (typeof errors === 'string') return errors;
     if (Array.isArray(errors)) {
-      return errors
-        .map((e) => (typeof e === 'string' ? e : JSON.stringify(e)))
-        .join('; ');
+      return errors.map(e => (typeof e === 'string' ? e : JSON.stringify(e))).join('; ');
     }
     if (typeof errors === 'object') {
       const entries = Object.entries(errors as Record<string, any>).map(([key, value]) => {
         if (value == null) return key;
         if (typeof value === 'string') return `${key}: ${value}`;
         if (Array.isArray(value))
-          return `${key}: ${value.map((v) => (typeof v === 'string' ? v : JSON.stringify(v))).join('; ')}`;
+          return `${key}: ${value.map(v => (typeof v === 'string' ? v : JSON.stringify(v))).join('; ')}`;
         return `${key}: ${JSON.stringify(value)}`;
       });
       if (entries.length) return entries.join(', ');
@@ -125,7 +122,6 @@ function formatErrorsForMessage(errors: any): string {
  */
 @Injectable()
 export class FormEventBusAdapterEffects {
-  private readonly actions$ = inject(Actions);
   private readonly store = inject(Store);
   private readonly eventBus = inject(FormComponentEventBus);
   private readonly logger = inject(LoggerService);
@@ -133,7 +129,7 @@ export class FormEventBusAdapterEffects {
   /** Configuration injected via token */
   private readonly config: Required<FormEventBusAdapterConfig> = {
     ...DEFAULT_CONFIG,
-    ...(inject(FORM_EVENT_BUS_ADAPTER_CONFIG, { optional: true }) || {})
+    ...(inject(FORM_EVENT_BUS_ADAPTER_CONFIG, { optional: true }) || {}),
   };
 
   /**
@@ -146,11 +142,12 @@ export class FormEventBusAdapterEffects {
     this.createPromotionStream(
       FormComponentEventType.FIELD_DEPENDENCY_TRIGGER,
       PromotionCriterion.TRIGGERS_SIDE_EFFECT,
-      (event) => FormActions.dependencyEvaluated({
-        fieldId: event.fieldId,
-        dependentFields: event.dependentFields,
-        reason: event.reason
-      })
+      event =>
+        FormActions.dependencyEvaluated({
+          fieldId: event.fieldId,
+          dependentFields: event.dependentFields,
+          reason: event.reason,
+        })
     )
   );
 
@@ -164,12 +161,12 @@ export class FormEventBusAdapterEffects {
     this.createPromotionStream(
       FormComponentEventType.FORM_VALIDATION_BROADCAST,
       PromotionCriterion.AFFECTS_STATE,
-      (event) =>
+      event =>
         event.isValid
           ? FormActions.formValidationSuccess()
           : FormActions.formValidationFailure({
-            error: formatErrorsForMessage(event.errors)
-          })
+              error: formatErrorsForMessage(event.errors),
+            })
     )
   );
 
@@ -213,11 +210,16 @@ export class FormEventBusAdapterEffects {
           redirectDelaySeconds: event.redirectDelaySeconds,
         });
         if (this.config.diagnosticsEnabled) {
-          logPromotion(this.logger, FormComponentEventType.FORM_SAVE_REQUESTED, PromotionCriterion.TRIGGERS_SIDE_EFFECT, action.type);
+          logPromotion(
+            this.logger,
+            FormComponentEventType.FORM_SAVE_REQUESTED,
+            PromotionCriterion.TRIGGERS_SIDE_EFFECT,
+            action.type
+          );
         }
         return action;
       }),
-      catchError((err) => {
+      catchError(err => {
         if (this.config.diagnosticsEnabled) {
           this.logger.error('[FormEventBusAdapter] Promotion stream error', err);
         }
@@ -239,7 +241,7 @@ export class FormEventBusAdapterEffects {
       }),
       throttleTime(this.config.throttleWindowMs, undefined, {
         leading: true,
-        trailing: false
+        trailing: false,
       }),
       withLatestFrom(this.store.select(FormSelectors.selectStatus)),
       filter(([event, status]) => {
@@ -258,11 +260,16 @@ export class FormEventBusAdapterEffects {
           redirectDelaySeconds: event.redirectDelaySeconds,
         });
         if (this.config.diagnosticsEnabled) {
-          logPromotion(this.logger, FormComponentEventType.FORM_DELETE_REQUESTED, PromotionCriterion.TRIGGERS_SIDE_EFFECT, action.type);
+          logPromotion(
+            this.logger,
+            FormComponentEventType.FORM_DELETE_REQUESTED,
+            PromotionCriterion.TRIGGERS_SIDE_EFFECT,
+            action.type
+          );
         }
         return action;
       }),
-      catchError((err) => {
+      catchError(err => {
         if (this.config.diagnosticsEnabled) {
           this.logger.error('[FormEventBusAdapter] Promotion stream error', err);
         }
@@ -306,8 +313,7 @@ export class FormEventBusAdapterEffects {
     this.createPromotionStream(
       FormComponentEventType.FORM_SAVE_FAILURE,
       PromotionCriterion.TRIGGERS_SIDE_EFFECT,
-      (event: FormSaveFailureEvent) =>
-        FormActions.submitFormFailure({ error: formatErrorsForMessage(event.error) }),
+      (event: FormSaveFailureEvent) => FormActions.submitFormFailure({ error: formatErrorsForMessage(event.error) }),
       false
     )
   );
@@ -357,7 +363,7 @@ export class FormEventBusAdapterEffects {
   promoteFieldValueChanged$ = createEffect(
     () =>
       this.eventBus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).pipe(
-        tap((event) => {
+        tap(event => {
           if (this.config.diagnosticsEnabled) {
             logSkipped(this.logger, event.type, 'Field value changes not promoted by default (R15.24)');
           }
@@ -404,7 +410,7 @@ export class FormEventBusAdapterEffects {
       : events$;
     return promotedEvents$.pipe(
       // R15.23 & R15.26: Map to action and (optionally) log promotion in one step
-      mergeMap((event) => {
+      mergeMap(event => {
         const mapped = actionMapper(event);
         const actions = Array.isArray(mapped) ? mapped : [mapped];
         if (this.config.diagnosticsEnabled) {
@@ -413,7 +419,7 @@ export class FormEventBusAdapterEffects {
         return from(actions);
       }),
       // Ensure errors in the stream do not terminate the effect
-      catchError((err) => {
+      catchError(err => {
         if (this.config.diagnosticsEnabled) {
           this.logger.error('[FormEventBusAdapter] Promotion stream error', err);
         }
@@ -427,11 +433,9 @@ export class FormEventBusAdapterEffects {
  * Factory function to create adapter effects with config (R15.27)
  * Allows optional registration in provideFormFeature
  */
-export function provideFormEventBusAdapter(
-  config?: FormEventBusAdapterConfig
-): any[] {
+export function provideFormEventBusAdapter(config?: FormEventBusAdapterConfig): any[] {
   return [
     FormEventBusAdapterEffects,
-    ...(config ? [{ provide: FORM_EVENT_BUS_ADAPTER_CONFIG, useValue: config }] : [])
+    ...(config ? [{ provide: FORM_EVENT_BUS_ADAPTER_CONFIG, useValue: config }] : []),
   ];
 }

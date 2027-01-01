@@ -1,19 +1,10 @@
 jobs:
   build:
-    parameters:
-      stage_tested_image:
-        type: boolean
-        default: false
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     resource_class: large
-    environment:
-      STAGING_RUN_ID: << pipeline.id >>
     steps:
       - checkout
-      - run:
-          name: Fingerprint checkout before host setup
-          command: node support/build/docker-context-fingerprint.cjs . /tmp/ci-build-context/checkout
       - restore_cache:
           keys:
             - v1-npm-cache-{{ arch }}-{{ .Branch }}-{{ checksum "package-lock.json" }}
@@ -21,65 +12,104 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            sudo npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
+      - run:
+          name: Verify committed Prisma contracts before compilation
+          command: npm run check:prisma
+      - run:
+          name: Verify formatting
+          command: npm run format:check
+      - run:
+          name: Build backend workspace declarations
+          command: npm run compile:server
+      - run:
+          name: Type-check backend workspaces
+          command: |
+            for project in $(node -p 'require("./tsconfig.build.json").references.map(ref => ref.path).join(" ")'); do
+              node node_modules/typescript/bin/tsc --noEmit --project "$project"
+            done
+      - run:
+          name: Prepare Angular declarations for type-aware lint
+          command: |
+            cd angular
+            npm ci --ignore-scripts --strict-peer-deps --no-audit
+            node_modules/.bin/ng build @researchdatabox/portal-ng-common --configuration production
+            node_modules/.bin/ng build @researchdatabox/portal-ng-form-custom --configuration production
       - run:
           name: Run lint
-          command: npm run lint
+          # Keep errors visible within CircleCI's log limit.
+          command: npm run lint -- --quiet
       - run:
-          name: Check npm publish versions and Agenda peers
+          name: Test backend workspace lock and clean build
+          command: timeout 300s node --test test/tooling/local-lockfile-contract.test.cjs test/tooling/workspace-build.test.cjs test/tooling/http-controller-runner.test.cjs
+      - run:
+          name: Test npm publish version handling
           command: bash support/build/npm-publish-backend-packages.test.sh
       - run:
           name: Test Docker tag handling
+          command: bash support/build/docker-build-vars.test.sh
+      - run:
+          name: Verify release image audits block publication
+          command: bash support/build/docker-publish-closure.test.sh
+      - run:
+          name: Test Docker workspace archive verification
+          command: node --test support/build/docker-test-handoff.test.cjs support/build/required-suites.test.cjs
+      - run:
+          name: Test Angular bundle stats accounting
+          command: node --test support/build/angular-bundle-stats.test.cjs
+      - run:
+          name: Verify dependency compatibility with the compiled workspaces and Bruno
           command: |
-            bash support/build/docker-build-vars.test.sh
-            node --test support/build/*.test.cjs
+            npm --prefix test/bruno ci --ignore-scripts --no-audit
+            node --test --test-timeout=30000 test/dependencies/{ingress,outbound,patterns,tooling,bruno}.test.cjs
       - save_cache:
           key: v1-npm-cache-{{ arch }}-{{ .Branch }}-{{ checksum "package-lock.json" }}
           paths:
             - ~/.npm
       - setup_remote_docker
       - run:
-          name: Build test image via Dockerfile
+          name: Build test and runtime images together
+          no_output_timeout: 30m
+          command: docker buildx bake --file support/build/docker-bake.hcl --progress plain
+      - run:
+          name: Audit every built server tarball for Express closure
+          command: |
+            timeout 600s docker run --rm --network none --entrypoint node redbox-portal:test \
+              support/tooling/fastify-retirement/express-closure.cjs --pack
+      - run:
+          name: Audit the actual production runtime filesystem for Express closure
           no_output_timeout: 30m
           command: |
-            bash support/build/docker-build-ci.sh
-      - when:
-          condition: << parameters.stage_tested_image >>
-          steps:
-            - run:
-                name: Stage the runtime base and verify the tested layer prefix
-                command: bash support/build/docker-staging.sh stage-tested runtime amd64
+            timeout 1200s node support/tooling/fastify-retirement/runtime-image-audit.cjs redbox-portal:runtime --negative-control
       - run:
-          name: Save test-only workspace image
+          name: Verify the documentation bundle in the built test image
           command: |
-            mkdir -p /tmp/ci-staging-status
-            bash support/build/docker-test-handoff.sh publish
+            docker run --rm -i --network none --entrypoint bash redbox-portal:test -ec '
+              cat > /tmp/documentation-bundle.test.cjs
+              node --experimental-vm-modules --test --test-timeout=30000 /tmp/documentation-bundle.test.cjs
+            ' < test/dependencies/documentation-bundle.test.cjs
+      - run:
+          name: Verify PDF hook unit tests in the built test image
+          command: |
+            docker run --rm --entrypoint bash redbox-portal:test -lc \
+              'cd /opt/redbox-portal/packages/sails-hook-redbox-pdfgen && npm run test:unit'
+      - run:
+          name: Save Docker image
+          command: |
+            bash support/build/docker-test-handoff.sh publish test
+            bash support/build/docker-test-handoff.sh publish runtime
       - persist_to_workspace:
           root: /tmp
           paths:
-            - docker-images
-      - store_artifacts:
-          path: /tmp/ci-staging-status
-          destination: ci-staging-status
-      - store_artifacts:
-          path: /tmp/ci-build-context
-          destination: ci-build-context
-  verify-image-equivalence:
-    machine:
-      image: ubuntu-2404:current
-    resource_class: large
-    steps:
-      - checkout
-      - run:
-          name: Compare old and new runtime and test filesystems
-          no_output_timeout: 30m
-          command: bash support/build/compare-ci-images.sh
-      - store_artifacts:
-          path: /tmp/image-equivalence
-          destination: image-equivalence
+            - docker-images/redbox-portal-test.tar
+            - docker-images/redbox-portal-test.tar.sha256
+            - docker-images/redbox-portal-runtime.tar
+            - docker-images/redbox-portal-runtime.tar.sha256
   generate-api-docs:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     resource_class: large
     steps:
       - checkout
@@ -90,20 +120,22 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            sudo npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
+            npm --prefix angular ci --ignore-scripts --strict-peer-deps
       - run:
           name: Build redbox-core assets
           command: |
-            npm run compile:raido
-            npm run compile:rva
-            npm run compile:sails-ng-common
-            npm run compile:agenda-sqs
             npm run compile:core
       - run:
           name: Typecheck public runtime configuration fixtures
           command: npm run test:config-types
       - run:
           name: Validate API route contracts
+          # Route validation compiles the entire redbox-core test project.
+          environment:
+            NODE_OPTIONS: --max-old-space-size=4096
           command: npm run validate:api-routes
       - run:
           name: Generate API docs artifacts
@@ -111,6 +143,8 @@ jobs:
       - run:
           name: Test and audit generated contract documentation
           command: |
+            npm run docs:generate
+            npm run docs:check
             npm run docs:test
             npm run docs:audit
       - store_artifacts:
@@ -119,13 +153,16 @@ jobs:
       - store_artifacts:
           path: .tmp/documentation-health
           destination: documentation-health
+      - run:
+          name: Enforce first-party Express retirement
+          command: timeout 300s npm run test:express-closure
       - save_cache:
           key: v1-npm-cache-{{ arch }}-{{ .Branch }}-{{ checksum "package-lock.json" }}
           paths:
             - ~/.npm
   refresh-dependabot-package-locks:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     steps:
       - add_ssh_keys:
           fingerprints:
@@ -134,25 +171,18 @@ jobs:
       - run:
           name: Refresh package locks
           command: |
+            sudo npm install --global npm@11.20.0 --ignore-scripts --no-audit
             git fetch origin "$CIRCLE_BRANCH"
             git checkout -B "$CIRCLE_BRANCH" "origin/$CIRCLE_BRANCH"
 
-            ./support/development/refreshRootPackageLock.sh \
-              . \
-              packages/agenda-sqs-backend \
-              packages/redbox-core \
-              packages/redbox-mcp \
-              packages/redbox-dev-tools \
-              packages/sails-hook-redbox-pdfgen \
-              packages/sails-ng-common \
-              packages/sails-hook-redbox-storage-mongo
+            ./support/development/refreshRootPackageLock.sh
       - run:
           name: Commit refreshed package locks
           command: |
             git config user.name 'ci-build'
             git config user.email 'ci-build@redboxresearchdata.com.au'
 
-            git add package-lock.json packages/*/package-lock.json
+            git add package-lock.json
 
             if git diff --cached --quiet; then
               echo 'Package locks are already up to date.'
@@ -163,7 +193,7 @@ jobs:
             git push origin "HEAD:${CIRCLE_BRANCH}"
   build-runtime-pdfgen:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     resource_class: large
     steps:
       - checkout
@@ -179,12 +209,12 @@ jobs:
       - run:
           name: Save Docker image
           command: |
-            mkdir -p /tmp/docker-images
-            docker save -o /tmp/docker-images/redbox-portal-runtime-pdfgen-test.tar redbox-portal:runtime-pdfgen-test
+            bash support/build/docker-test-handoff.sh publish runtime-pdfgen-test
       - persist_to_workspace:
           root: /tmp
           paths:
             - docker-images/redbox-portal-runtime-pdfgen-test.tar
+            - docker-images/redbox-portal-runtime-pdfgen-test.tar.sha256
   test-bruno-general:
     machine:
       image: ubuntu-2404:current
@@ -193,8 +223,8 @@ jobs:
       RBPORTAL_IMAGE: redbox-portal:test
     steps:
       - checkout
-      - run: &usePatchedNode
-          name: Use patched Node.js from .nvmrc
+      - run: &selectPatchedNode
+          name: Select patched Node.js from .nvmrc
           command: |
             # Keep download options scoped to nvm and avoid a source build on network failure.
             (
@@ -205,20 +235,12 @@ jobs:
               nvm install -b
             )
             nvm use
-            printf 'export PATH=%q:$PATH\n' "$(dirname "$(command -v node)")" >> "$BASH_ENV"
-      - run: &testRegistryMirror
-          name: Use Docker Hub cache for test dependencies
-          command: |
-            # Preserve machine defaults and any existing mirrors. Digest-pinned
-            # images retain the same identity; cache misses fall back to Hub.
-            sudo python3 -c 'import json, pathlib; p = pathlib.Path("/etc/docker/daemon.json"); c = json.loads(p.read_text()) if p.exists() else {}; c["registry-mirrors"] = ["https://mirror.gcr.io"] + [m for m in c.get("registry-mirrors", []) if m != "https://mirror.gcr.io"]; p.parent.mkdir(parents=True, exist_ok=True); p.write_text(json.dumps(c))'
-            sudo systemctl restart docker
-            docker info --format 'Registry mirrors: {{json .RegistryConfig.Mirrors}}'
+            printf 'export PATH="%s:$PATH"\n' "$(dirname "$(command -v node)")" >> "$BASH_ENV"
       - attach_workspace:
           at: /tmp
       - run:
-          name: Load and verify tested workspace image
-          command: bash support/build/docker-test-handoff.sh receive
+          name: Load Docker image
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -229,7 +251,9 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run: &installCodecov # https://docs.codecov.com/docs/codecov-uploader#integrity-checking-the-codecov-cli
           name: Install codecov
           command: |
@@ -298,13 +322,13 @@ jobs:
       RBPORTAL_IMAGE: redbox-portal:test
     steps:
       - checkout
-      - run: *usePatchedNode
-      - run: *testRegistryMirror
+      - run:
+          <<: *selectPatchedNode
       - attach_workspace:
           at: /tmp
       - run:
-          name: Load and verify tested workspace image
-          command: bash support/build/docker-test-handoff.sh receive
+          name: Load Docker image
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -315,7 +339,9 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           <<: *installCodecov
       - run:
@@ -356,13 +382,13 @@ jobs:
       RBPORTAL_IMAGE: redbox-portal:test
     steps:
       - checkout
-      - run: *usePatchedNode
-      - run: *testRegistryMirror
+      - run:
+          <<: *selectPatchedNode
       - attach_workspace:
           at: /tmp
       - run:
-          name: Load and verify tested workspace image
-          command: bash support/build/docker-test-handoff.sh receive
+          name: Load Docker image
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -373,7 +399,9 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           <<: *installCodecov
       - run:
@@ -414,13 +442,13 @@ jobs:
       RBPORTAL_IMAGE: redbox-portal:test
     steps:
       - checkout
-      - run: *usePatchedNode
-      - run: *testRegistryMirror
+      - run:
+          <<: *selectPatchedNode
       - attach_workspace:
           at: /tmp
       - run:
-          name: Load and verify tested workspace image
-          command: bash support/build/docker-test-handoff.sh receive
+          name: Load Docker image
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -431,17 +459,9 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
-      - run:
-          name: Compile server dependencies for browser PDF tests
           command: |
-            npm run compile:raido
-            npm run compile:rva
-            npm run compile:sails-ng-common
-            npm run compile:agenda-sqs
-            npm run compile:core
-            npm run compile:dev-tools
-            npm run compile:pdfgen-hook
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           <<: *installCodecov
       - run:
@@ -467,7 +487,7 @@ jobs:
               echo "timezone=Australia/Brisbane"
             } > .tmp/playwright/run-metadata.txt
       - run:
-          name: Run complete Playwright regression suite
+          name: Run complete Playwright regression suite on default Fastify
           no_output_timeout: 30m
           command: timeout 1800s npm run test:playwright:ci
       - run:
@@ -504,13 +524,13 @@ jobs:
       RBPORTAL_IMAGE: redbox-portal:test
     steps:
       - checkout
-      - run: *usePatchedNode
-      - run: *testRegistryMirror
+      - run:
+          <<: *selectPatchedNode
       - attach_workspace:
           at: /tmp
       - run:
-          name: Load and verify tested workspace image
-          command: bash support/build/docker-test-handoff.sh receive
+          name: Load Docker image
+          command: bash support/build/docker-test-handoff.sh receive test
       - run:
           name: Point compose at tested image
           command: echo 'export RBPORTAL_IMAGE=redbox-portal:test' >> "$BASH_ENV"
@@ -521,11 +541,15 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           <<: *installCodecov
-      # CI compose uses compiled packages from the tested image. Host package
-      # outputs are not mounted; compiling them here cannot affect these tests.
+      - run:
+          name: Install required ReDBox dependencies
+          command: |
+            npm run compile:server
       - run:
           name: Setup test directories
           command: |
@@ -533,22 +557,9 @@ jobs:
             sudo mkdir -p .tmp/attachments/staging
             sudo chmod -R 777 .
       - run:
-          name: Run Mocha tests
+          name: Run Mocha tests on default Fastify
           no_output_timeout: 30m
           command: timeout 1800s npm run test:mocha:ci
-      - run:
-          name: Test reporting authorization, Mongo aggregates and MCP
-          command: npm run test:reporting
-      - run:
-          name: Upload reporting code coverage
-          command: |
-            sudo chmod -R a+rwX ./coverage/reporting
-            node support/unit-testing/codecov/prepare-report.cjs "./coverage/reporting/lcov.info"
-            /tmp/.codecov-cli/codecov --verbose upload-process --fail-on-error --disable-search \
-             --network-root-folder "$(git rev-parse --show-toplevel)" \
-             --token "${CODECOV_TOKEN}" --name "reporting-${CIRCLE_BUILD_NUM}-${CIRCLE_TAG:-$CIRCLE_BRANCH}" \
-             --flag "backend-reporting" --file "./coverage/reporting/lcov.info" --branch "${CIRCLE_TAG:-$CIRCLE_BRANCH}"
-          when: always
       - run:
           name: Upload Mocha code coverage
           command: |
@@ -573,13 +584,13 @@ jobs:
       image: ubuntu-2404:current
     resource_class: large
     environment:
-      # Bound registry stalls below CircleCI's 10-minute inactivity limit, including
-      # npm's two retries, and log completed requests to diagnose slow installs.
-      npm_config_fetch_timeout: "60000"
+      # Keep registry timeouts below CircleCI's inactivity limit.
+      npm_config_fetch_timeout: '60000'
       npm_config_loglevel: http
     steps:
       - checkout
-      - run: *usePatchedNode
+      - run:
+          <<: *selectPatchedNode
       - restore_cache:
           keys:
             - v1-npm-cache-{{ arch }}-{{ .Branch }}-{{ checksum "package-lock.json" }}
@@ -587,7 +598,9 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           name: Compile shared Angular packages
           command: >-
@@ -619,7 +632,10 @@ jobs:
     resource_class: large
     steps:
       - checkout
-      - run: *usePatchedNode
+      - run:
+          <<: *selectPatchedNode
+      - attach_workspace:
+          at: /tmp
       - run:
           <<: *installCodecov
       - run:
@@ -627,9 +643,8 @@ jobs:
           command: |
             nvm install
             nvm use
-            npm install --no-save --ignore-scripts
-            cd ./packages/sails-ng-common
-            npm ci --include=dev
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           name: Run Mocha tests
           no_output_timeout: 30m
@@ -638,7 +653,7 @@ jobs:
             npm run test:compile
             npm run test:prepare
             npx nyc --no-clean --report-dir ./coverage/sails-ng-common --reporter=lcov --exclude-after-remap=false \
-              npx mocha --config test/unit/.mocharc.js --exit dist/test/unit/**/*.test.js
+              npx mocha --config test/unit/.mocharc.cjs --exit dist/test/unit/**/*.test.js
             npm run test:browser
       - run:
           name: Upload Mocha code coverage
@@ -658,39 +673,51 @@ jobs:
       image: ubuntu-2404:current
     resource_class: large
     environment:
-      FIGSHARE_SUITE: core
+      REDBOX_CORE_TEST_GROUP: core
       FIGSHARE_TEST_MONGO_URI: mongodb://127.0.0.1:27028
-      SIEM_TEST_MONGO_URL: mongodb://127.0.0.1:27028
-      NAMED_QUERY_TEST_MONGO_URL: mongodb://127.0.0.1:27028
+      REDBOX_REPORTING_MONGO_URL: mongodb://127.0.0.1:27028
       HARVEST_MONGO_TEST_URL: mongodb://127.0.0.1:27028
+      NAMED_QUERY_TEST_MONGO_URL: mongodb://127.0.0.1:27028
+      SIEM_TEST_MONGO_URL: mongodb://127.0.0.1:27028
+      HTTP_PILOT_TEST_MONGO_URL: mongodb://127.0.0.1:27028/sr_p4_http
+      HTTP_READ_SOLR_PORT: '28983'
     steps:
       - checkout
-      - run: *usePatchedNode
-      - run: *testRegistryMirror
-      - run: &startTestMongo
-          name: Start MongoDB for integration tests
+      - run:
+          <<: *selectPatchedNode
+      - attach_workspace:
+          at: /tmp
+      - run: &startCoreMongo
+          name: Start MongoDB for core integration tests
           command: |
-            docker run -d --name redbox-test-mongo --ulimit nofile=64000:64000 -p 127.0.0.1:27028:27017 mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
+            # The core suite creates many disposable databases; WiredTiger aborts
+            # with "Too many open files" under a 1024 descriptor limit.
+            docker run -d --name figshare-test-mongo --ulimit nofile=64000:64000 -p 127.0.0.1:27028:27017 \
+              mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8 \
+              --setParameter enableTestCommands=1
             for attempt in $(seq 1 30); do
-              if docker exec redbox-test-mongo mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'; then
+              if docker exec figshare-test-mongo mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'; then
                 exit 0
               fi
-              [ "$(docker inspect -f '{{.State.Running}}' redbox-test-mongo)" = true ] || break
               sleep 2
             done
-            docker logs redbox-test-mongo
             exit 1
+      - run: &startCoreSolr
+          name: Start Solr for the production Fastify contract suites
+          command: |
+            docker run -d --name core-test-solr -p 127.0.0.1:28983:8983 -e SOLR_HEAP=512m \
+              solr@sha256:b866a82ef3a0a16ed25005731dd0c5d87541b70783a14a2392ecfa12810541cb solr-precreate redbox
+            timeout 90s bash -c 'until curl -fsS http://127.0.0.1:28983/solr/redbox/admin/ping; do sleep 1; done'
       - run:
           <<: *installCodecov
-      - run: &figshareDependencies
+      - run: &installCoreTestDependencies
           name: Install required ReDBox dependencies
           command: |
-            npm install --no-save --ignore-scripts && npm run compile:sails-ng-common && npm run compile:raido && npm run compile:rva && npm run compile:agenda-sqs
-      - run: &figshareCoreInstall
-          name: Install packages
-          command: |
-            cd ./packages/redbox-core
-            npm install --no-save --include=dev
+            nvm install
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
+            npm run check:prisma
+            npm run compile:server
       - run:
           name: Type-check Effect integrations and tests
           command: nvm install && npm --prefix packages/redbox-core run typecheck:effect
@@ -708,22 +735,76 @@ jobs:
               sudo apt-get update -qq
               sudo apt-get install -y openjdk-21-jre-headless
             fi
+            nvm use
             cd support/figshare/models
-            npm ci --ignore-scripts
+            npm ci --ignore-scripts --no-audit
             npm test
       - save_cache:
           key: *figshareVerifierCache
           paths:
             - ~/.cache/figshare-model
       - run:
+          name: Verify MCP against the MongoDB reporting provider
+          command: |
+            nvm use
+            REDBOX_REQUIRED_SUITES=mcp npm --workspace packages/redbox-mcp test -- --require ../../support/build/required-suites.cjs
+      - run: &runCoreMocha
           name: Run Mocha tests with coverage
-          no_output_timeout: 30m
+          no_output_timeout: 45m
           command: |
             cd ./packages/redbox-core
-            mkdir -p support/junit
-            nvm install && npx nyc --no-clean --report-dir ./coverage/redbox-core --reporter=lcov --exclude-after-remap=false \
-              npx mocha --config .mocharc.js --require ../../support/figshare/required-suites.cjs --fail-zero --exit test/**/*.test.ts
+            mkdir -p support/junit .tmp
+            export FM043_AUTHORIZATION_REPORT="$PWD/.tmp/authorization-passes.json"
+            nvm install && npm run test:compile
+            required=()
+            if [[ "$REDBOX_CORE_TEST_GROUP" == core ]]; then
+              export REDBOX_REQUIRED_SUITES=core
+              required=(--require ../../support/build/required-suites.cjs)
+            fi
+            timeout 5400s npx c8 --all --src dist-test/redbox-core/src --include 'dist-test/redbox-core/src/**/*.js' \
+              --report-dir ./coverage/redbox-core --reporter=lcov --merge-async --exclude-after-remap=false \
+              --temp-directory ./coverage/.v8-redbox-core \
+              npx mocha --config .mocharc.ci.cjs --reporter ../../support/tooling/fastify-retirement/authorization-reporter.cjs \
+                "${required[@]}" --exit
       - run:
+          name: Show test MongoDB state on failure
+          when: on_fail
+          command: |
+            docker ps -a --filter name=figshare-test-mongo
+            docker logs --tail 200 figshare-test-mongo 2>&1 | grep -E '"s":"(F|E|W)"' | tail -40 || true
+      - run: &saveCoreAuthorization
+          name: Hand the core authorization report to the coverage audit
+          command: |
+            # check-authorization-coverage combines this report with the witness jobs' reports.
+            mkdir -p /tmp/authorization-reports
+            cp packages/redbox-core/.tmp/authorization-passes.json "/tmp/authorization-reports/$REDBOX_CORE_TEST_GROUP.json"
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - authorization-reports/core.json
+      - when:
+          condition: << pipeline.parameters.authorization_guard_mutation >>
+          steps:
+            - run:
+                name: Run the authorization guard mutation gate
+                no_output_timeout: 20m
+                command: |
+                  nvm use
+                  mkdir -p artifacts/authorization-mutation
+                  FM043_DISPOSABLE_TEST_SERVICES=1 timeout --kill-after=30s 18000s \
+                    node support/tooling/fastify-retirement/authorization-mutation.cjs \
+                      --output artifacts/authorization-mutation/results.json
+            - store_artifacts:
+                path: artifacts/authorization-mutation
+      - run:
+          name: Verify Prisma persistence on isolated MongoDB
+          no_output_timeout: 10m
+          command: nvm install && npm --prefix packages/redbox-core run test:persistence
+      - run:
+          name: Verify background jobs and reporting on isolated PostgreSQL
+          no_output_timeout: 10m
+          command: nvm use && bash packages/redbox-core/test/persistence/postgresql-jobs.sh
+      - run: &uploadCoreCoverage
           name: Upload redbox-core code coverage
           command: |
             cd ./packages/redbox-core
@@ -736,35 +817,204 @@ jobs:
           when: always
       - store_test_results:
           path: packages/redbox-core/support/junit
-  explore-figshare:
+  # The full controller gate needs its own one-hour budget. Distribute the
+  # runner's batches across workers, each with fresh MongoDB and Solr services.
+  test-redbox-core-http-controllers:
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    parallelism: 4
+    environment:
+      HTTP_PILOT_TEST_MONGO_URL: mongodb://127.0.0.1:27028/sr_p4_http
+      HTTP_READ_SOLR_PORT: '28983'
+      FM012_TEST_MONGO_URL: mongodb://127.0.0.1:27028/fm012_close
+      FM014_TEST_MONGO_URL: mongodb://127.0.0.1:27028/fm014_sessions
+      HTTP_CONTROLLER_JUNIT_DIR: support/junit
+    steps:
+      - checkout
+      - when:
+          condition: << pipeline.parameters.full_http_controller_gate >>
+          steps:
+            - run: *selectPatchedNode
+            - run: *startCoreMongo
+            - run: *startCoreSolr
+            - run: *installCoreTestDependencies
+            - run:
+                name: Run the full HTTP controller gate
+                # xUnit writes to a file and can be quiet for an entire batch.
+                no_output_timeout: 50m
+                command: |
+                  nvm use
+                  timeout --kill-after=30s 300s npm --prefix test/bruno ci --ignore-scripts --no-audit
+                  cd packages/redbox-core
+                  npm run test:compile
+                  env -u SIEM_TEST_MONGO_URL -u FIGSHARE_TEST_MONGO_URI NODE_OPTIONS=--max-old-space-size=2048 \
+                    timeout --kill-after=30s 3000s node scripts/test-http-controllers.cjs \
+                      --file dist-test/redbox-core/test/http/fastify/authenticationDifferential.test.js \
+                      --file dist-test/redbox-core/test/http/fastify/G2Mongo.test.js \
+                      --file dist-test/redbox-core/test/http/fastify/rawBoundaryReconciliation.test.js
+            - store_test_results:
+                path: packages/redbox-core/support/junit
+  # Run compiler scans and route matrices separately so the core job has time
+  # for its MongoDB and PostgreSQL checks before the one-hour job deadline.
+  test-redbox-core-http-contracts:
     machine:
       image: ubuntu-2404:current
     resource_class: large
     environment:
-      FIGSHARE_SUITE: core
-      FIGSHARE_TEST_MONGO_URI: mongodb://127.0.0.1:27028
-      FIGSHARE_FC_RUNS: "1000"
-      FIGSHARE_FC_SEQUENCES: "100"
+      REDBOX_CORE_TEST_GROUP: http-contracts
     steps:
       - checkout
-      - run: *usePatchedNode
-      - run: *testRegistryMirror
-      - run: *startTestMongo
-      - run: *figshareDependencies
-      - run: *figshareCoreInstall
+      - run: *selectPatchedNode
+      - run: *installCodecov
+      - run: *installCoreTestDependencies
+      - run: *runCoreMocha
+      - run: *saveCoreAuthorization
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - authorization-reports/http-contracts.json
+      - run: *uploadCoreCoverage
+      - store_test_results:
+          path: packages/redbox-core/support/junit
+  explore-figshare:
+    docker:
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
+    steps:
+      - checkout
       - run:
           name: Explore Figshare schedules with a rotating seed
           command: |
+            cd support/figshare/models
+            npm ci --ignore-scripts --no-audit
+            seed=$(date -u +%Y%m%d)
+            echo "Figshare schedule seed $seed"
+            for model in Cleanup Handover Preview Publish Recovery; do
+              ./node_modules/.bin/quint run "$model.qnt" --backend=typescript --seed="$seed" --invariant=safe --max-samples=1000 --verbosity=1
+            done
+  test-redbox-core-authorization-witnesses:
+    # Real-service authorization witnesses that the core Mocha config always skips.
+    # They run in parallel with test-redbox-core; check-authorization-coverage
+    # verifies that the groups below cover every witness the core run misses.
+    parameters:
+      group:
+        type: string
+    machine:
+      image: ubuntu-2404:current
+    resource_class: large
+    environment:
+      HTTP_PILOT_TEST_MONGO_URL: mongodb://127.0.0.1:27028/sr_p4_http
+      HTTP_READ_SOLR_PORT: '28983'
+      # Leave SIEM_TEST_MONGO_URL unset: the read differential's SIEM golden
+      # contract needs the suite's own database.
+    steps:
+      - checkout
+      - run:
+          <<: *selectPatchedNode
+      - run: *installCodecov
+      - run:
+          name: Start MongoDB and Solr for the witness suites
+          command: |
+            docker run -d --name witness-test-mongo --ulimit nofile=64000:64000 -p 127.0.0.1:27028:27017 mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+            docker run -d --name witness-test-solr -p 127.0.0.1:28983:8983 -e SOLR_HEAP=512m \
+              solr@sha256:b866a82ef3a0a16ed25005731dd0c5d87541b70783a14a2392ecfa12810541cb solr-precreate redbox
+            timeout 90s bash -c 'until docker exec witness-test-mongo mongosh --quiet --eval "quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)"; do sleep 2; done'
+            timeout 90s bash -c 'until curl -fsS http://127.0.0.1:28983/solr/redbox/admin/ping; do sleep 1; done'
+      - run:
+          name: Install and build ReDBox packages
+          command: |
+            nvm install
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
+            npm run compile:server
+      - run:
+          name: Run authorization witness suites (<< parameters.group >>)
+          no_output_timeout: 30m
+          command: |
+            nvm use
+            case "<< parameters.group >>" in
+              # Each witness file must belong to exactly one group.
+              assets-identity)
+                files=(AssetDifferentialMongo IdentityAdministrationDifferentialMongo ReferenceDifferentialMongo CompanionRetirementPolicyMongo
+                       AdminUsersRolesMongo AdminDeletedRecordsAjax AdminPolicyCoverageMongo) ;;
+              integrations-datastreams)
+                files=(IntegrationDifferentialMongo DatastreamDifferentialMongo UploadDifferentialMongo BrowserDifferentialMongo ProgressDifferentialMongo
+                       FigshareAdminMongo SavedGridMongo QueryPolicyCoverageMongo) ;;
+              mutations-reads)
+                files=(MutationDifferentialMongo MetadataDifferentialMongo ReadDifferentialMongo rawSocketMongo
+                       NamedQueryEditorMongo FormSaveMetadataMongo RecordPolicyCoverageMongo) ;;
+              *) echo "Unknown witness group << parameters.group >>" >&2; exit 1 ;;
+            esac
+            mkdir -p /tmp/authorization-reports packages/redbox-core/support/junit
             cd packages/redbox-core
-            mkdir -p support/junit
-            export FIGSHARE_FC_SEED=$(date -u +%Y%m%d)
-            echo "FIGSHARE_FC_SEED=$FIGSHARE_FC_SEED"
-            npm test -- --grep '[Ff]igshare' --require ../../support/figshare/required-suites.cjs --fail-zero --exit
+            npm run test:compile
+            # Collect V8 data from each isolated process, then merge once per group.
+            mkdir -p coverage/.v8-witnesses
+            for name in "${files[@]}"; do
+              # Each suite starts with an empty disposable Solr index; the search
+              # contract asserts the exact records in its own fixture.
+              curl -fsS --max-time 15 -H 'Content-Type: application/json' \
+                --data '{"delete":{"query":"*:*"}}' 'http://127.0.0.1:28983/solr/redbox/update?commit=true'
+              NODE_V8_COVERAGE="$PWD/coverage/.v8-witnesses" \
+              FM043_AUTHORIZATION_REPORT="/tmp/authorization-reports/$name.json" \
+                timeout 2700s node --enable-source-maps ../../node_modules/mocha/bin/mocha.js \
+                  --no-config --fail-zero --require chai --require dist-test/redbox-core/test/setup.js \
+                  --reporter ../../support/tooling/fastify-retirement/authorization-reporter.cjs \
+                  --reporter-option "output=support/junit/authorization-$name.xml" --exit --timeout 120000 \
+                  "dist-test/redbox-core/test/http/fastify/$name.test.js"
+            done
+            npx c8 report --src dist-test/redbox-core/src --include 'dist-test/redbox-core/src/**/*.js' \
+              --report-dir ./coverage/redbox-core --reporter=lcovonly --merge-async --exclude-after-remap=false \
+              --temp-directory ./coverage/.v8-witnesses
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            # This job only writes its own group, including AdminDeletedRecordsAjax.
+            - authorization-reports/*.json
+      - run:
+          <<: *uploadCoreCoverage
+          # The group only produces LCOV after every witness suite completes.
+          when: on_success
       - store_test_results:
           path: packages/redbox-core/support/junit
+  check-authorization-coverage:
+    docker:
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
+    resource_class: medium
+    steps:
+      - checkout
+      - attach_workspace:
+          at: /tmp
+      - run: &installAuditTypeScript
+          name: Install the audit's TypeScript dependency
+          command: |
+            version="$(node -p "require('./package.json').devDependencies.typescript")"
+            npm install --prefix /tmp/audit-deps --no-audit --no-fund --ignore-scripts "typescript@$version"
+            echo 'export NODE_PATH=/tmp/audit-deps/node_modules' >> "$BASH_ENV"
+      - run:
+          name: Check production HTTP authorization decision coverage
+          command: |
+            audit=support/tooling/fastify-retirement/authorization-coverage.cjs
+            # Both core reports must be present before looking for supplemental witnesses.
+            missing_files="$(timeout 300s node "$audit" --missing-test-files \
+              --mocha-report=/tmp/authorization-reports/core.json \
+              --mocha-report=/tmp/authorization-reports/http-contracts.json)"
+            missing=0
+            while read -r file; do
+              [[ -z "$file" ]] && continue
+              name="$(basename "$file" .test.ts)"
+              if [[ ! -f "/tmp/authorization-reports/$name.json" ]]; then
+                echo "No witness group ran $file; add it to test-redbox-core-authorization-witnesses." >&2
+                missing=1
+              fi
+            done < <(printf '%s\n' "$missing_files")
+            (( missing == 0 ))
+            reports=()
+            for report in /tmp/authorization-reports/*.json; do reports+=("--mocha-report=$report"); done
+            timeout 300s node "$audit" "${reports[@]}"
   test-agenda-sqs-backend:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     resource_class: medium
     steps:
       - checkout
@@ -776,8 +1026,7 @@ jobs:
       - run:
           name: Install agenda SQS backend dependencies
           command: |
-            cd ./packages/agenda-sqs-backend
-            npm ci --include=dev --ignore-scripts --strict-peer-deps
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           <<: *installCodecov
       - run:
@@ -802,7 +1051,7 @@ jobs:
             - ~/.npm
   test-rva-registry:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     resource_class: medium
     steps:
       - checkout
@@ -816,8 +1065,7 @@ jobs:
       - run:
           name: Install RVA registry dependencies
           command: |
-            cd ./packages/rva-registry
-            npm ci --include=dev --ignore-scripts --strict-peer-deps
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           name: Run deterministic RVA registry client tests with coverage
           command: |
@@ -844,25 +1092,21 @@ jobs:
     resource_class: medium
     steps:
       - checkout
-      - run: *usePatchedNode
+      - run:
+          <<: *selectPatchedNode
       - run:
           <<: *installCodecov
       - run:
           name: Install root dependencies
           command: |
             nvm install
-            npm install --no-save --ignore-scripts
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           name: Compile shared packages
           command: |
             nvm install
-            npm run compile:raido && npm run compile:rva && npm run compile:sails-ng-common && npm run compile:agenda-sqs && npm run compile:core
-      - run:
-          name: Install redbox-dev-tools dependencies
-          command: |
-            nvm install
-            cd ./packages/redbox-dev-tools
-            npm ci --include=dev
+            npm run compile:core
       - run:
           name: Run hook-kit CLI tests with coverage
           no_output_timeout: 30m
@@ -872,7 +1116,10 @@ jobs:
             mkdir -p coverage/redbox-dev-tools
             mkdir -p support/junit
             status=0
-            TS_NODE_PROJECT=test/tsconfig.json ../../node_modules/.bin/nyc --no-clean --report-dir ./coverage/redbox-dev-tools --reporter=lcov --exclude-after-remap=false \
+            ../../node_modules/.bin/c8 --all --src dist-test/src --src dist \
+              --include 'dist-test/src/**/*.js' --include 'dist/**/*.js' \
+              --report-dir ./coverage/redbox-dev-tools --reporter=lcov --merge-async --exclude-after-remap=false \
+              --temp-directory ./coverage/.v8-redbox-dev-tools \
               npm test || status=$?
             if [ "$status" -ne 0 ]; then
               echo "redbox-dev-tools tests failed with status $status"
@@ -896,17 +1143,26 @@ jobs:
       - store_test_results:
           path: packages/redbox-dev-tools/support/junit
   test-storage-mongo:
-    # MongoDB 9.0.4 refuses to start on some Docker executor kernels (SERVER-121912).
+    # Machine executor: MongoDB 9.0.4 refuses to start on the remote Docker host kernel (SERVER-121912).
     machine:
       image: ubuntu-2404:current
     resource_class: medium
     environment:
-      MONGO_TEST_URL: mongodb://127.0.0.1:27028
+      MONGO_TEST_URL: mongodb://127.0.0.1:27017
     steps:
       - checkout
-      - run: *usePatchedNode
-      - run: *testRegistryMirror
-      - run: *startTestMongo
+      - run:
+          name: Start MongoDB for storage tests
+          command: |
+            docker run -d --name storage-test-mongo --ulimit nofile=64000:64000 -p 127.0.0.1:27017:27017 mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
+            for attempt in $(seq 1 30); do
+              if docker exec storage-test-mongo mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'; then
+                exit 0
+              fi
+              sleep 2
+            done
+            docker logs --tail 200 storage-test-mongo
+            exit 1
       - restore_cache:
           keys:
             - v1-npm-cache-{{ arch }}-{{ .Branch }}-{{ checksum "package-lock.json" }}
@@ -914,30 +1170,27 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            nvm install
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           <<: *installCodecov
       - run:
-          name: Install storage-mongo package dependencies
-          command: |
-            cd ./packages/sails-hook-redbox-storage-mongo
-            npm ci --include=dev --ignore-scripts --strict-peer-deps
-      - run:
           name: Compile storage-mongo test dependencies
           command: |
-            npm run compile:raido
-            npm run compile:rva
-            npm run compile:sails-ng-common
-            npm run compile:agenda-sqs
+            nvm install
             npm run compile:core
       - run:
           name: Run storage-mongo package tests with coverage
           command: |
+            nvm install
             cd ./packages/sails-hook-redbox-storage-mongo
-            FIGSHARE_SUITE=storage npm run test:coverage -- --require ../../support/figshare/required-suites.cjs --fail-zero
+            REDBOX_REQUIRED_SUITES=storage npm run test:coverage -- --require ../../support/build/required-suites.cjs
       - run:
           name: Upload storage-mongo code coverage
           command: |
+            nvm install
             cd ./packages/sails-hook-redbox-storage-mongo
             node ../../support/unit-testing/codecov/prepare-report.cjs \
               "./coverage/storage-mongo/lcov.info" "packages/sails-hook-redbox-storage-mongo"
@@ -952,7 +1205,7 @@ jobs:
             - ~/.npm
   lint-redbox-core:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     resource_class: medium
     steps:
       - checkout
@@ -964,8 +1217,9 @@ jobs:
       - run:
           name: Install redbox-core dependencies
           command: |
+            sudo npm install --global npm@11.20.0 --ignore-scripts --no-audit
             cd ./packages/redbox-core
-            npm ci --include=dev
+            npm ci --include=dev --ignore-scripts --strict-peer-deps
       - run:
           name: Run lint for redbox-core
           command: |
@@ -1041,7 +1295,7 @@ jobs:
         type: string
         default: 'latest'
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     resource_class: medium
     steps:
       - checkout
@@ -1052,7 +1306,9 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            sudo npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
       - run:
           name: Get npm OIDC token
           command: |
@@ -1067,207 +1323,178 @@ jobs:
             NPM_PUBLISH_VERSION="<< parameters.release_version >>" \
             NPM_DIST_TAG="<< parameters.dist_tag >>" \
             bash support/build/npm-publish-backend-packages.sh
-  # Build the remaining variants in parallel with the tested amd64 image.
-  stage-image-amd64:
-    parameters:
-      variant:
-        type: enum
-        enum: [pdfgen]
-    docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
-    resource_class: large
-    environment:
-      STAGING_RUN_ID: << pipeline.id >>
-    steps:
-      - checkout
-      - setup_remote_docker
-      - run:
-          name: Build and push workflow-specific amd64 staging image
-          no_output_timeout: 30m
-          command: bash support/build/docker-staging.sh build << parameters.variant >> amd64
-      - store_artifacts:
-          path: /tmp/ci-staging-status
-          destination: ci-staging-status
-      - store_artifacts:
-          path: /tmp/ci-build-context
-          destination: ci-build-context
-  stage-image-arm64:
-    parameters:
-      variant:
-        type: enum
-        enum: [runtime, pdfgen]
-    machine:
-      image: ubuntu-2404:current
-    resource_class: arm.medium
-    environment:
-      STAGING_RUN_ID: << pipeline.id >>
-    steps:
-      - checkout
-      - run:
-          name: Build and push workflow-specific arm64 staging image
-          no_output_timeout: 30m
-          command: bash support/build/docker-staging.sh build << parameters.variant >> arm64
-      - store_artifacts:
-          path: /tmp/ci-staging-status
-          destination: ci-staging-status
-      - store_artifacts:
-          path: /tmp/ci-build-context
-          destination: ci-build-context
-  promote-staging-image:
-    parameters:
-      variant:
-        type: enum
-        enum: [runtime, pdfgen]
-      arch:
-        type: enum
-        enum: [amd64, arm64]
-    docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
-    environment:
-      STAGING_RUN_ID: << pipeline.id >>
-    steps:
-      - checkout
-      - run: &installRegistryBuildx
-          name: Install registry-only Buildx client (no Docker daemon needed)
-          command: |
-            mkdir -p ~/.docker/cli-plugins
-            curl --fail --location --silent --show-error --retry 3 \
-              https://github.com/docker/buildx/releases/download/v0.23.0/buildx-v0.23.0.linux-amd64 \
-              --output ~/.docker/cli-plugins/docker-buildx
-            echo '55838fdd095084e158e06a63635a07fe8a8bc6cb4db507f203394dc1ffa7fb8b  '"$HOME/.docker/cli-plugins/docker-buildx" | sha256sum -c -
-            chmod +x ~/.docker/cli-plugins/docker-buildx
-      - run:
-          name: Promote staging image (dry run outside release branches)
-          command: bash support/build/docker-staging.sh promote << parameters.variant >> << parameters.arch >>
-  publish-staging-manifest:
-    parameters:
-      variant:
-        type: enum
-        enum: [runtime, pdfgen]
-    docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
-    environment:
-      STAGING_RUN_ID: << pipeline.id >>
-    steps:
-      - checkout
-      - run: *installRegistryBuildx
-      - run:
-          name: Publish manifest from this pipeline's staging images (dry run outside release branches)
-          command: bash support/build/docker-staging.sh manifest << parameters.variant >>
   deploy:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     steps:
       - checkout
       - setup_remote_docker
       - attach_workspace:
           at: /tmp
       - run:
+          <<: *installAuditTypeScript
+      - run:
           name: Publish amd64 runtime image
           command: |
-            docker load -i /tmp/docker-images/redbox-portal-test.tar
+            bash support/build/docker-test-handoff.sh receive runtime
             echo "${DOCKER_PASS}" | docker login --username "${DOCKER_USER}" --password-stdin
             source support/build/docker-build-vars.sh
             docker tag redbox-portal:runtime "${REPO}:${DEPLOY_TAG}-amd64"
-            docker push "${REPO}:${DEPLOY_TAG}-amd64"
+            bash support/build/docker-audit-runtime.sh "${REPO}:${DEPLOY_TAG}-amd64"
+            bash support/build/docker-push-digest.sh "${REPO}:${DEPLOY_TAG}-amd64" /tmp/release-digests/runtime-amd64
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - release-digests/runtime-amd64
   publish-runtime-amd64:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     resource_class: large
     steps:
       - checkout
       - setup_remote_docker
       - run:
+          <<: *installAuditTypeScript
+      - run:
           name: Publish amd64 runtime image
           no_output_timeout: 30m
           command: chmod +x support/build/docker-publish-amd64-variant.sh && support/build/docker-publish-amd64-variant.sh runtime ""
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - release-digests/runtime-amd64
   publish-runtime-arm64:
     machine:
       image: ubuntu-2404:current
     resource_class: arm.medium
     steps:
       - checkout
-      - run: *usePatchedNode
+      - run:
+          <<: *selectPatchedNode
+      - run:
+          <<: *installAuditTypeScript
       - run:
           name: Publish arm64 runtime image
           no_output_timeout: 30m
           command: chmod +x support/build/docker-publish-arm64-variant.sh && support/build/docker-publish-arm64-variant.sh runtime ""
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - release-digests/runtime-arm64
   publish-runtime-pdfgen-amd64:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     resource_class: large
     steps:
       - checkout
       - setup_remote_docker
       - run:
+          <<: *installAuditTypeScript
+      - run:
           name: Publish amd64 runtime pdfgen image
           no_output_timeout: 30m
           command: chmod +x support/build/docker-publish-amd64-variant.sh && support/build/docker-publish-amd64-variant.sh runtime_pdfgen "-pdfgen"
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - release-digests/runtime-pdfgen-amd64
   publish-runtime-pdfgen-arm64:
     machine:
       image: ubuntu-2404:current
     resource_class: arm.medium
     steps:
       - checkout
-      - run: *usePatchedNode
+      - run:
+          <<: *selectPatchedNode
+      - run:
+          <<: *installAuditTypeScript
       - run:
           name: Publish arm64 runtime pdfgen image
           no_output_timeout: 30m
           command: chmod +x support/build/docker-publish-arm64-variant.sh && support/build/docker-publish-arm64-variant.sh runtime_pdfgen "-pdfgen"
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - release-digests/runtime-pdfgen-arm64
   deploy-runtime-pdfgen:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     steps:
       - checkout
       - setup_remote_docker
       - attach_workspace:
           at: /tmp
       - run:
+          <<: *installAuditTypeScript
+      - run:
           name: Load and push pdfgen image
           command: |
-            docker load -i /tmp/docker-images/redbox-portal-runtime-pdfgen-test.tar
+            bash support/build/docker-test-handoff.sh receive runtime-pdfgen-test
             echo "${DOCKER_PASS}" | docker login --username "${DOCKER_USER}" --password-stdin
             source support/build/docker-build-vars.sh
 
             docker tag redbox-portal:runtime-pdfgen-test "${REPO}:${DEPLOY_TAG}-pdfgen-amd64"
-            docker push "${REPO}:${DEPLOY_TAG}-pdfgen-amd64"
+            bash support/build/docker-audit-runtime.sh "${REPO}:${DEPLOY_TAG}-pdfgen-amd64"
+            bash support/build/docker-push-digest.sh "${REPO}:${DEPLOY_TAG}-pdfgen-amd64" /tmp/release-digests/runtime-pdfgen-amd64
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - release-digests/runtime-pdfgen-amd64
   deploy-arm64:
     machine:
       image: ubuntu-2404:current
     resource_class: arm.medium
     steps:
       - checkout
-      - run: *usePatchedNode
+      - run:
+          <<: *selectPatchedNode
+      - run:
+          <<: *installAuditTypeScript
       - run:
           name: Build and push arm64 runtime image
           no_output_timeout: 30m
           command: chmod +x support/build/docker-publish-arm64-variant.sh && support/build/docker-publish-arm64-variant.sh runtime ""
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - release-digests/runtime-arm64
   deploy-runtime-pdfgen-arm64:
     machine:
       image: ubuntu-2404:current
     resource_class: arm.medium
     steps:
       - checkout
-      - run: *usePatchedNode
+      - run:
+          <<: *selectPatchedNode
+      - run:
+          <<: *installAuditTypeScript
       - run:
           name: Build and push arm64 pdfgen image
           no_output_timeout: 30m
           command: chmod +x support/build/docker-publish-arm64-variant.sh && support/build/docker-publish-arm64-variant.sh runtime_pdfgen "-pdfgen"
+      - persist_to_workspace:
+          root: /tmp
+          paths:
+            - release-digests/runtime-pdfgen-arm64
   publish-manifest:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     steps:
       - checkout
       - setup_remote_docker
+      - attach_workspace:
+          at: /tmp
       - run:
           name: Create and push multi-arch manifest
           command: chmod +x support/build/docker-publish-manifest.sh && support/build/docker-publish-manifest.sh
   publish-runtime-pdfgen-manifest:
     docker:
-      - image: 'cimg/node:24.22.1@sha256:af46387c805de6dc3bc101a66de590daf4d01d5565ea66a99cf438fba323a055'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     steps:
       - checkout
       - setup_remote_docker
+      - attach_workspace:
+          at: /tmp
       - run:
           name: Create and push multi-arch pdfgen manifest
           command: chmod +x support/build/docker-publish-manifest.sh && support/build/docker-publish-manifest.sh "-pdfgen"
@@ -1279,7 +1506,8 @@ jobs:
           fingerprints:
             - '50:0c:a1:7f:b6:64:84:42:01:61:0f:76:3f:e4:78:ff'
       - checkout
-      - run: *usePatchedNode
+      - run:
+          <<: *selectPatchedNode
       - restore_cache:
           keys:
             - v1-npm-cache-{{ arch }}-{{ .Branch }}-{{ checksum "package-lock.json" }}
@@ -1287,21 +1515,21 @@ jobs:
             - v1-npm-cache-
       - run:
           name: Install npm dependencies
-          command: npm ci --ignore-scripts --strict-peer-deps
+          command: |
+            npm install --global npm@11.20.0 --ignore-scripts --no-audit
+            npm ci --ignore-scripts --strict-peer-deps
+            npm --prefix angular ci --ignore-scripts --strict-peer-deps
       - run:
           name: Build redbox-core assets
           command: |
-            npm run compile:raido
-            npm run compile:rva
-            npm run compile:sails-ng-common
-            npm run compile:agenda-sqs
             npm run compile:core
       - run:
           name: Generate extension, form, and REST references
           command: |
             npm run doc:api -- --branding=default --portal=rdmp
-            npm run docs:test
             npm run docs:generate
+            DOCS_API_BRANDING=default DOCS_API_PORTAL=rdmp npm run docs:check
+            DOCS_API_BRANDING=default DOCS_API_PORTAL=rdmp npm run docs:test
       - run:
           name: Deploy generated references to gh-pages
           command: |
@@ -1317,7 +1545,7 @@ jobs:
             - ~/.npm
   publish-wiki:
     docker:
-      - image: 'cimg/node:24.22.1'
+      - image: 'cimg/node:26.12.1@sha256:8b451a3ecf9eb810f23612be560c17731d2766f0ad104fff9f5ae7d26d3f061a'
     steps:
       - add_ssh_keys:
           fingerprints:
@@ -1347,9 +1575,12 @@ orbs:
   docker: circleci/docker@3.0.1
 version: 2.1
 parameters:
-  verify_image_equivalence:
+  authorization_guard_mutation:
     type: boolean
     default: false
+  full_http_controller_gate:
+    type: boolean
+    default: true
   npm_publish_mode:
     type: enum
     enum:
@@ -1376,43 +1607,28 @@ workflows:
   weekly_figshare:
     triggers:
       - schedule:
-          cron: "17 16 * * 6"
+          cron: '17 16 * * 6'
           filters:
             branches:
               only: develop
     jobs:
       - explore-figshare
-  image_equivalence:
-    when: << pipeline.parameters.verify_image_equivalence >>
-    jobs:
-      - verify-image-equivalence
   build_test_gendocs_and_deploy:
     when:
       and:
         - equal: [none, << pipeline.parameters.npm_publish_mode >>]
         - equal: [none, << pipeline.parameters.docker_publish_mode >>]
     jobs:
-      - stage-image-arm64:
-          name: stage-runtime-arm64
-          variant: runtime
-          filters: &stagingBranchFilters
-            branches:
-              only: /^(master|develop|support\/.*|chore\/ci-build-speed)$/
-      - stage-image-amd64:
-          name: stage-pdfgen-amd64
-          variant: pdfgen
-          filters: *stagingBranchFilters
-      - stage-image-arm64:
-          name: stage-pdfgen-arm64
-          variant: pdfgen
-          filters: *stagingBranchFilters
       - build:
-          stage_tested_image: true
-          filters: &normalBranchFilters
+          filters:
             branches:
               ignore: /^dependabot.*/
       - generate-api-docs:
-          filters: *normalBranchFilters
+          requires:
+            - build
+          filters:
+            branches:
+              ignore: /^dependabot.*/
       - publish-wiki:
           requires:
             - deploy
@@ -1431,6 +1647,12 @@ workflows:
               only: master
             tags:
               ignore: /.*/
+      - build-runtime-pdfgen:
+          requires:
+            - build
+          filters:
+            branches:
+              only: /^(master|develop|support\/.*)$/
       - test-bruno-general:
           requires:
             - build
@@ -1463,131 +1685,144 @@ workflows:
                 - admin-vocabulary
                 - admin-ai-models
                 - admin-ai-profiles
+                - admin-figshare-sync
                 - admin-figshare-vocabulary
-                - dashboard-config-editor
-                - named-query-editor
                 - data-grids
+                - email-templates
+                - mcp-connect
+                - dashboard-config-editor
+                - form-config-editor
+                - named-query-editor
                 - manage-roles
                 - form
                 - app-config
                 - siem-admin
                 - deleted-records
                 - harvest-runs
-                - mcp-connect
                 - branding
-                - email-templates
                 - translation
                 - record-search
-          filters: *normalBranchFilters
+          requires:
+            - build
       - test-sails-ng-common:
-          filters: *normalBranchFilters
+          requires:
+            - build
       # - lint-redbox-core:
       #     requires:
       #       - build
       - test-redbox-core:
-          filters: *normalBranchFilters
-      - test-agenda-sqs-backend:
-          filters: *normalBranchFilters
-      - test-rva-registry:
-          filters: *normalBranchFilters
-      - test-redbox-dev-tools-cli:
-          filters: *normalBranchFilters
-      - test-storage-mongo:
-          filters: *normalBranchFilters
-      - promote-staging-image:
-          name: deploy-arm64
-          variant: runtime
-          arch: arm64
-          requires:
-            - stage-runtime-arm64
-            - generate-api-docs
-            - test-bruno-general
-            - test-bruno-oidc
-            - test-bruno-s3
-            - test-playwright
-            - test-mocha
-            - test-angular
-            - test-sails-ng-common
-            - test-redbox-core
-            - test-agenda-sqs-backend
-            - test-rva-registry
-            - test-redbox-dev-tools-cli
-            - test-storage-mongo
-          filters: *stagingBranchFilters
-      - promote-staging-image:
-          name: deploy
-          variant: runtime
-          arch: amd64
           requires:
             - build
-            - generate-api-docs
-            - test-bruno-general
-            - test-bruno-oidc
-            - test-bruno-s3
-            - test-playwright
-            - test-mocha
-            - test-angular
-            - test-sails-ng-common
-            - test-redbox-core
-            - test-agenda-sqs-backend
-            - test-rva-registry
-            - test-redbox-dev-tools-cli
-            - test-storage-mongo
-          filters: *stagingBranchFilters
-      - promote-staging-image:
-          name: deploy-runtime-pdfgen
-          variant: pdfgen
-          arch: amd64
+      - test-redbox-core-http-contracts:
           requires:
-            - stage-pdfgen-amd64
-            - generate-api-docs
-            - test-bruno-general
-            - test-bruno-oidc
-            - test-bruno-s3
-            - test-playwright
-            - test-mocha
-            - test-angular
-            - test-sails-ng-common
-            - test-redbox-core
-            - test-agenda-sqs-backend
-            - test-rva-registry
-            - test-redbox-dev-tools-cli
-            - test-storage-mongo
-          filters: *stagingBranchFilters
-      - promote-staging-image:
-          name: deploy-runtime-pdfgen-arm64
-          variant: pdfgen
-          arch: arm64
+            - build
+      - test-redbox-core-http-controllers:
           requires:
-            - stage-pdfgen-arm64
-            - generate-api-docs
+            - build
+      - test-redbox-core-authorization-witnesses:
+          matrix:
+            parameters:
+              group: [assets-identity, integrations-datastreams, mutations-reads]
+          requires:
+            - build
+      - check-authorization-coverage:
+          requires:
+            - test-redbox-core
+            - test-redbox-core-http-contracts
+            - test-redbox-core-http-controllers
+            - test-redbox-core-authorization-witnesses
+      - test-agenda-sqs-backend:
+          requires:
+            - build
+      - test-rva-registry:
+          requires:
+            - build
+      - test-redbox-dev-tools-cli:
+          requires:
+            - build
+      - test-storage-mongo:
+          requires:
+            - build
+      - deploy-arm64:
+          requires:
             - test-bruno-general
             - test-bruno-oidc
             - test-bruno-s3
-            - test-playwright
             - test-mocha
             - test-angular
             - test-sails-ng-common
             - test-redbox-core
+            - check-authorization-coverage
             - test-agenda-sqs-backend
-            - test-rva-registry
             - test-redbox-dev-tools-cli
             - test-storage-mongo
-          filters: *stagingBranchFilters
-      - publish-staging-manifest:
-          name: publish-manifest
-          variant: runtime
+          filters:
+            branches:
+              only: /^(master|develop|support\/.*)$/
+      - publish-manifest:
           requires:
             - deploy
             - deploy-arm64
-          filters: *stagingBranchFilters
-      - publish-staging-manifest:
-          name: publish-runtime-pdfgen-manifest
-          variant: pdfgen
+          filters:
+            branches:
+              only: /^(master|develop|support\/.*)$/
+      - deploy:
+          requires:
+            - test-bruno-general
+            - test-bruno-oidc
+            - test-bruno-s3
+            - test-mocha
+            - test-angular
+            - test-sails-ng-common
+            - test-redbox-core
+            - check-authorization-coverage
+            - test-agenda-sqs-backend
+            - test-redbox-dev-tools-cli
+            - test-storage-mongo
+          filters:
+            branches:
+              only: /^(master|develop|support\/.*)$/
+      - deploy-runtime-pdfgen:
+          requires:
+            - build-runtime-pdfgen
+            - test-bruno-general
+            - test-bruno-oidc
+            - test-bruno-s3
+            - test-mocha
+            - test-angular
+            - test-sails-ng-common
+            - test-redbox-core
+            - check-authorization-coverage
+            - test-agenda-sqs-backend
+            - test-redbox-dev-tools-cli
+            - test-storage-mongo
+          filters:
+            branches:
+              only: /^(master|develop|support\/.*)$/
+      - deploy-runtime-pdfgen-arm64:
+          requires:
+            - build-runtime-pdfgen
+            - test-bruno-general
+            - test-bruno-oidc
+            - test-bruno-s3
+            - test-mocha
+            - test-angular
+            - test-sails-ng-common
+            - test-redbox-core
+            - check-authorization-coverage
+            - test-agenda-sqs-backend
+            - test-redbox-dev-tools-cli
+            - test-storage-mongo
+          filters:
+            branches:
+              only: /^(master|develop|support\/.*)$/
+      - publish-runtime-pdfgen-manifest:
           requires:
             - deploy-runtime-pdfgen
             - deploy-runtime-pdfgen-arm64
-          filters: *stagingBranchFilters
+          filters:
+            branches:
+              only: /^(master|develop|support\/.*)$/
   build_test_dependabot:
     when:
       and:
@@ -1595,7 +1830,7 @@ workflows:
         - equal: [none, << pipeline.parameters.docker_publish_mode >>]
     jobs:
       - refresh-dependabot-package-locks:
-          filters: &dependabotFilters
+          filters:
             branches:
               only: /^dependabot.*/
             tags:
@@ -1610,8 +1845,12 @@ workflows:
               ignore: /.*/
       - generate-api-docs:
           requires:
-            - refresh-dependabot-package-locks
-          filters: *dependabotFilters
+            - build
+          filters:
+            branches:
+              only: /^dependabot.*/
+            tags:
+              ignore: /.*/
       - test-bruno-general:
           requires:
             - build
@@ -1644,53 +1883,63 @@ workflows:
                 - admin-vocabulary
                 - admin-ai-models
                 - admin-ai-profiles
+                - admin-figshare-sync
                 - admin-figshare-vocabulary
-                - dashboard-config-editor
-                - named-query-editor
                 - data-grids
+                - email-templates
+                - mcp-connect
+                - dashboard-config-editor
+                - form-config-editor
+                - named-query-editor
                 - manage-roles
                 - form
                 - app-config
                 - siem-admin
                 - deleted-records
                 - harvest-runs
-                - mcp-connect
                 - branding
-                - email-templates
                 - translation
                 - record-search
           requires:
-            - refresh-dependabot-package-locks
-          filters: *dependabotFilters
+            - build
       - test-sails-ng-common:
           requires:
-            - refresh-dependabot-package-locks
-          filters: *dependabotFilters
+            - build
       - test-redbox-core:
           requires:
-            - refresh-dependabot-package-locks
-          filters: *dependabotFilters
+            - build
+      - test-redbox-core-http-contracts:
+          requires:
+            - build
+      - test-redbox-core-http-controllers:
+          requires:
+            - build
+      - test-redbox-core-authorization-witnesses:
+          matrix:
+            parameters:
+              group: [assets-identity, integrations-datastreams, mutations-reads]
+          requires:
+            - build
+      - check-authorization-coverage:
+          requires:
+            - test-redbox-core
+            - test-redbox-core-http-contracts
+            - test-redbox-core-http-controllers
+            - test-redbox-core-authorization-witnesses
       - test-agenda-sqs-backend:
           requires:
-            - refresh-dependabot-package-locks
-          filters: *dependabotFilters
+            - build
       - test-rva-registry:
           requires:
-            - refresh-dependabot-package-locks
-          filters: *dependabotFilters
+            - build
       - test-redbox-dev-tools-cli:
           requires:
-            - refresh-dependabot-package-locks
-          filters: *dependabotFilters
+            - build
       - test-storage-mongo:
           requires:
-            - refresh-dependabot-package-locks
-          filters: *dependabotFilters
+            - build
       - deploy-arm64:
           requires:
-            - generate-api-docs
-            - test-rva-registry
-            - test-playwright
             - test-bruno-general
             - test-bruno-oidc
             - test-bruno-s3
@@ -1698,6 +1947,7 @@ workflows:
             - test-angular
             - test-sails-ng-common
             - test-redbox-core
+            - check-authorization-coverage
             - test-agenda-sqs-backend
             - test-redbox-dev-tools-cli
             - test-storage-mongo
@@ -1706,9 +1956,6 @@ workflows:
               ignore: /^dependabot.*/
       - deploy:
           requires:
-            - generate-api-docs
-            - test-rva-registry
-            - test-playwright
             - test-bruno-general
             - test-bruno-oidc
             - test-bruno-s3
@@ -1716,6 +1963,7 @@ workflows:
             - test-angular
             - test-sails-ng-common
             - test-redbox-core
+            - check-authorization-coverage
             - test-agenda-sqs-backend
             - test-redbox-dev-tools-cli
             - test-storage-mongo
@@ -1735,6 +1983,8 @@ workflows:
             branches:
               ignore: /.*/
       - generate-api-docs:
+          requires:
+            - build
           filters:
             tags:
               only: /^v.*/
@@ -1772,14 +2022,6 @@ workflows:
               only: /^v.*/
             branches:
               ignore: /.*/
-      - test-playwright:
-          requires:
-            - build
-          filters:
-            tags:
-              only: /^v.*/
-            branches:
-              ignore: /.*/
       - test-mocha:
           requires:
             - build
@@ -1805,57 +2047,111 @@ workflows:
                 - admin-vocabulary
                 - admin-ai-models
                 - admin-ai-profiles
+                - admin-figshare-sync
                 - admin-figshare-vocabulary
-                - dashboard-config-editor
-                - named-query-editor
                 - data-grids
+                - email-templates
+                - mcp-connect
+                - dashboard-config-editor
+                - form-config-editor
+                - named-query-editor
                 - manage-roles
                 - form
                 - app-config
                 - siem-admin
                 - deleted-records
                 - harvest-runs
-                - mcp-connect
                 - branding
-                - email-templates
                 - translation
                 - record-search
+          requires:
+            - build
           filters:
             tags:
               only: /^v.*/
             branches:
               ignore: /.*/
       - test-sails-ng-common:
+          requires:
+            - build
           filters:
             tags:
               only: /^v.*/
             branches:
               ignore: /.*/
       - test-redbox-core:
+          requires:
+            - build
+          filters:
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
+      - test-redbox-core-http-contracts:
+          requires:
+            - build
+          filters:
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
+      - test-redbox-core-http-controllers:
+          requires:
+            - build
+          filters:
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
+      - test-redbox-core-authorization-witnesses:
+          matrix:
+            parameters:
+              group: [assets-identity, integrations-datastreams, mutations-reads]
+          requires:
+            - build
+          filters:
+            tags:
+              only: /^v.*/
+            branches:
+              ignore: /.*/
+      - check-authorization-coverage:
+          requires:
+            - test-redbox-core
+            - test-redbox-core-http-contracts
+            - test-redbox-core-http-controllers
+            - test-redbox-core-authorization-witnesses
           filters:
             tags:
               only: /^v.*/
             branches:
               ignore: /.*/
       - test-agenda-sqs-backend:
+          requires:
+            - build
           filters:
             tags:
               only: /^v.*/
             branches:
               ignore: /.*/
       - test-rva-registry:
+          requires:
+            - build
           filters:
             tags:
               only: /^v.*/
             branches:
               ignore: /.*/
       - test-redbox-dev-tools-cli:
+          requires:
+            - build
           filters:
             tags:
               only: /^v.*/
             branches:
               ignore: /.*/
       - test-storage-mongo:
+          requires:
+            - build
           filters:
             tags:
               only: /^v.*/
@@ -1863,10 +2159,6 @@ workflows:
               ignore: /.*/
       - deploy-arm64:
           requires:
-            - test-playwright
-            - generate-api-docs
-            - test-rva-registry
-            - test-redbox-dev-tools-cli
             - test-bruno-general
             - test-bruno-oidc
             - test-bruno-s3
@@ -1874,6 +2166,7 @@ workflows:
             - test-angular
             - test-sails-ng-common
             - test-redbox-core
+            - check-authorization-coverage
             - test-agenda-sqs-backend
             - test-storage-mongo
           filters:
@@ -1883,10 +2176,6 @@ workflows:
               ignore: /.*/
       - deploy:
           requires:
-            - test-playwright
-            - generate-api-docs
-            - test-rva-registry
-            - test-redbox-dev-tools-cli
             - test-bruno-general
             - test-bruno-oidc
             - test-bruno-s3
@@ -1894,6 +2183,7 @@ workflows:
             - test-angular
             - test-sails-ng-common
             - test-redbox-core
+            - check-authorization-coverage
             - test-agenda-sqs-backend
             - test-storage-mongo
           filters:
@@ -1912,10 +2202,6 @@ workflows:
               ignore: /.*/
       - deploy-runtime-pdfgen:
           requires:
-            - test-playwright
-            - generate-api-docs
-            - test-rva-registry
-            - test-redbox-dev-tools-cli
             - build-runtime-pdfgen
             - test-bruno-general
             - test-bruno-oidc
@@ -1924,6 +2210,7 @@ workflows:
             - test-angular
             - test-sails-ng-common
             - test-redbox-core
+            - check-authorization-coverage
             - test-agenda-sqs-backend
             - test-storage-mongo
           filters:
@@ -1933,10 +2220,6 @@ workflows:
               ignore: /.*/
       - deploy-runtime-pdfgen-arm64:
           requires:
-            - test-playwright
-            - generate-api-docs
-            - test-rva-registry
-            - test-redbox-dev-tools-cli
             - build-runtime-pdfgen
             - test-bruno-general
             - test-bruno-oidc
@@ -1945,6 +2228,7 @@ workflows:
             - test-angular
             - test-sails-ng-common
             - test-redbox-core
+            - check-authorization-coverage
             - test-agenda-sqs-backend
             - test-storage-mongo
           filters:
@@ -1975,6 +2259,7 @@ workflows:
             - test-angular
             - test-sails-ng-common
             - test-redbox-core
+            - check-authorization-coverage
             - test-agenda-sqs-backend
             - test-rva-registry
             - test-redbox-dev-tools-cli
@@ -1999,6 +2284,7 @@ workflows:
             - test-angular
             - test-sails-ng-common
             - test-redbox-core
+            - check-authorization-coverage
             - test-agenda-sqs-backend
             - test-rva-registry
             - test-redbox-dev-tools-cli

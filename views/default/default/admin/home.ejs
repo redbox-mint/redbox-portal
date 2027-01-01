@@ -23,7 +23,7 @@
         <span class="rb-admin-tile-icon"><i class="<%= presentation.icon %>" aria-hidden="true"></i></span>
         <div>
           <h2 id="admin-tile-<%= index %>"><%= section.title %></h2>
-          <% if (presentation.description) { %><p><%= TranslationService.t(presentation.description) %></p><% } %>
+          <% if (presentation.description) { %><p><%= page.t(presentation.description) %></p><% } %>
         </div>
       </div>
       <ul>
@@ -35,7 +35,7 @@
   <% }); %>
 </div>
 <% if ((homeSidebar.footerLinks || []).length) { %>
-  <nav class="rb-admin-page-actions mt-3" aria-label="<%= TranslationService.t('admin-page-actions-label') %>">
+  <nav class="rb-admin-page-actions mt-3" aria-label="<%= page.t('admin-page-actions-label') %>">
     <% homeSidebar.footerLinks.forEach(function(item) { %>
       <a class="btn btn-outline-secondary" href="<%= item.href %>" <% if (item.external) { %>target="<%= item.target || '_blank' %>" rel="noopener noreferrer"<% } %>><%= item.label %></a>
     <% }); %>

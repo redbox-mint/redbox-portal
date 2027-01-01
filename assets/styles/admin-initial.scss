@@ -50,4 +50,5 @@ $utilities: (
 @import "system-message";
 
 // Keep the server-rendered header stable before Angular's local CSS arrives.
-.rb-admin admin-ai-models { display: block; min-width: 0; min-height: 900px; }
+.rb-admin admin-ai-models,
+.rb-admin admin-ai-profiles { display: block; min-width: 0; min-height: 900px; }

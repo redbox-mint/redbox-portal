@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { GraphQLError } from 'graphql';
-import sinon from 'sinon';
+import * as sinon from 'sinon';
 import {
   MongoRecordCollectionProvider,
   compileCollectionPipeline,
   type CollectionMongoSource,
-} from '../../../src/record-graphql/mongo';
-import { GRID_LIMITS, type GridStorageRequest } from '../../../src/record-graphql/grid-types';
-import { gridCaller, gridContracts } from '../../fixtures/record-grid.fixtures';
+} from '../../../src/record-graphql/mongo.js';
+import { GRID_LIMITS, type GridStorageRequest } from '../../../src/record-graphql/grid-types.js';
+import { gridCaller, gridContracts } from '../../fixtures/record-grid.fixtures.js';
 
 const request = (): GridStorageRequest => ({
   caller: gridCaller,
@@ -55,6 +55,11 @@ describe('Bounded Mongo collection capability', () => {
         compileCollectionPipeline({ ...input, query: { ...input.query, filters: [{ field, exists: true }] } })
       );
     assert.throws(() => compileCollectionPipeline({ ...input, after: { keys: [3] } }), code('INVALID_CURSOR'));
+    const invalid = { field: 'record:oid', EQ: { text: 'a' } };
+    assert.throws(
+      () => compileCollectionPipeline({ ...input, query: { ...input.query, filters: [invalid] } }),
+      code('UNSUPPORTED_FILTER')
+    );
     assert.throws(
       () => compileCollectionPipeline({ ...input, caller: { ...gridCaller, portal: 'foreign' } }),
       code('INVALID_SCOPE')

@@ -6,7 +6,7 @@ import {
   RecordSaveResponse,
   RECORD_CONTRACT_FORMAT_V1,
   RECORD_SCHEMA_PROBLEM_CODES,
-} from '../../src';
+} from '../../src/index.js';
 import type {
   ContractNode,
   NormalizedRecordSchemaOperation,
@@ -23,8 +23,8 @@ import type {
   RecordSchemaSaveReferenceInput,
   RecordSchemaUpdateGrantReferenceInput,
   ResolveRecordSchemaResult,
-} from '../../src';
-import type { RecordSchemaRetentionReportRequest } from '../../src/services/RecordSchemaService';
+} from '../../src/index.js';
+import type { RecordSchemaRetentionReportRequest } from '../../src/services/RecordSchemaService.js';
 
 const commonReference = {
   referenceKey: 'reference-key-1',
@@ -89,7 +89,7 @@ function assertInvalidReferenceShapesDoNotTypeCheck(): void {
     oid: 'record-1',
   };
   // @ts-expect-error Create grants cannot carry a record OID.
-  const invalidCreateGrant: RecordSchemaReferenceInput = createGrantWithOid;
+  const _invalidCreateGrant: RecordSchemaReferenceInput = createGrantWithOid;
 
   const updateGrantWithoutOid = {
     ...commonReference,
@@ -97,7 +97,7 @@ function assertInvalidReferenceShapesDoNotTypeCheck(): void {
     schemaKind: 'update' as const,
   };
   // @ts-expect-error Update grants require the authoritative record OID.
-  const invalidUpdateGrant: RecordSchemaReferenceInput = updateGrantWithoutOid;
+  const _invalidUpdateGrant: RecordSchemaReferenceInput = updateGrantWithoutOid;
 
   const saveWithoutOid = {
     ...commonReference,
@@ -105,7 +105,7 @@ function assertInvalidReferenceShapesDoNotTypeCheck(): void {
     schemaKind: 'update' as const,
   };
   // @ts-expect-error Save references require the saved record OID.
-  const invalidSave: RecordSchemaReferenceInput = saveWithoutOid;
+  const _invalidSave: RecordSchemaReferenceInput = saveWithoutOid;
 
   const pinWithoutPurpose = {
     ...commonReference,
@@ -114,7 +114,7 @@ function assertInvalidReferenceShapesDoNotTypeCheck(): void {
     owner: 'integration-tests',
   };
   // @ts-expect-error Pins require both an owner and a purpose.
-  const invalidPin: RecordSchemaReferenceInput = pinWithoutPurpose;
+  const _invalidPin: RecordSchemaReferenceInput = pinWithoutPurpose;
 
   const grantWithPinOwner = {
     ...commonReference,
@@ -123,16 +123,14 @@ function assertInvalidReferenceShapesDoNotTypeCheck(): void {
     owner: 'not-allowed',
   };
   // @ts-expect-error Grant references cannot carry pin-only fields.
-  const invalidGrant: RecordSchemaReferenceInput = grantWithPinOwner;
-
-  void [invalidCreateGrant, invalidUpdateGrant, invalidSave, invalidPin, invalidGrant];
+  const _invalidGrant: RecordSchemaReferenceInput = grantWithPinOwner;
 }
 
-function assertRecordSaveSchemaContextTypesRemainStructural(): void {
-  const forgedContext: RecordSaveContext = {
+function _assertRecordSaveSchemaContextTypesRemainStructural(): void {
+  const _forgedContext: RecordSaveContext = {
     requestId: '11111111-1111-4111-8111-111111111111',
   };
-  const forgedOperation: NormalizedRecordSchemaOperation = 'publish';
+  const _forgedOperation: NormalizedRecordSchemaOperation = 'publish';
 
   // @ts-expect-error The normalized schema operation is derived by the factory.
   createRecordSaveContext({ schemaOperation: 'publish' });
@@ -149,52 +147,47 @@ function assertRecordSaveSchemaContextTypesRemainStructural(): void {
   });
 
   const context = createRecordSaveContext({ validationOperation: ' publish ' });
-  const operation: NormalizedRecordSchemaOperation | undefined = context.schemaOperation;
+  const _operation: NormalizedRecordSchemaOperation | undefined = context.schemaOperation;
   const rawSchemaOutcome = {
     digest: 'a'.repeat(64),
     immutableUrl: `/default/default/api/records/schemas/${'a'.repeat(64)}`,
     completeness: 'complete' as const,
     enforcement: 'enforce' as const,
   };
-  const forgedSchemaOutcome: RecordSaveSchemaOutcomeMetadata = rawSchemaOutcome;
+  const _forgedSchemaOutcome: RecordSaveSchemaOutcomeMetadata = rawSchemaOutcome;
   const schemaOutcome: RecordSaveSchemaOutcomeMetadata = createRecordSaveSchemaOutcomeMetadata(rawSchemaOutcome);
   const response = new RecordSaveResponse();
   // @ts-expect-error Save response schema outcome is exposed read-only.
   response.schemaOutcome = schemaOutcome;
-  void [forgedContext, forgedOperation, operation, forgedSchemaOutcome];
 }
 
-function assertInvalidRetentionReportShapesDoNotTypeCheck(): void {
+function _assertInvalidRetentionReportShapesDoNotTypeCheck(): void {
   const now = new Date('2026-08-24T00:00:00.000Z');
-  const targeted: RecordSchemaRetentionReportRequest = {
+  const _targeted: RecordSchemaRetentionReportRequest = {
     mode: 'targeted',
     now,
     digests: ['a'.repeat(64)],
   };
-  const paginated: RecordSchemaRetentionReportRequest = { mode: 'paginated', now, limit: 10 };
+  const _paginated: RecordSchemaRetentionReportRequest = { mode: 'paginated', now, limit: 10 };
 
   // @ts-expect-error Targeted requests cannot carry pagination fields.
-  const targetedWithLimit: RecordSchemaRetentionReportRequest = {
+  const _targetedWithLimit: RecordSchemaRetentionReportRequest = {
     mode: 'targeted',
     now,
     digests: ['a'.repeat(64)],
     limit: 10,
   };
   // @ts-expect-error Paginated requests cannot carry a targeted digest set.
-  const paginatedWithDigests: RecordSchemaRetentionReportRequest = {
+  const _paginatedWithDigests: RecordSchemaRetentionReportRequest = {
     mode: 'paginated',
     now,
     digests: ['a'.repeat(64)],
   };
   // @ts-expect-error Retention requests require an explicit mode discriminator.
-  const requestWithoutMode: RecordSchemaRetentionReportRequest = { now };
-
-  void [targeted, paginated, targetedWithLimit, paginatedWithDigests, requestWithoutMode];
+  const _requestWithoutMode: RecordSchemaRetentionReportRequest = { now };
 }
 
 describe('record-schema core contracts', function () {
-  void assertRecordSaveSchemaContextTypesRemainStructural;
-  void assertInvalidRetentionReportShapesDoNotTypeCheck;
   it('models every dialect-neutral IR node through an exhaustive visitor', function () {
     const scalar: ContractNode = { kind: 'scalar', nullable: false, scalarType: 'string' };
     const object: ContractNode = {

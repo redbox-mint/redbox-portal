@@ -35,9 +35,10 @@ export async function collectLocalAssetUrls(page: Page): Promise<string[]> {
       .filter((value): value is string => typeof value === 'string' && value.length > 0);
 
     // ES module imports do not create script elements. Include the scripts actually loaded.
-    const loadedScripts = performance.getEntriesByType('resource')
-      .map((entry) => entry.name)
-      .filter((url) => new URL(url, location.href).pathname.endsWith('.js'));
+    const loadedScripts = performance
+      .getEntriesByType('resource')
+      .map(entry => entry.name)
+      .filter(url => new URL(url, location.href).pathname.endsWith('.js'));
 
     return [...new Set([...linkedAssets, ...configuredAssets, ...loadedScripts])];
   });

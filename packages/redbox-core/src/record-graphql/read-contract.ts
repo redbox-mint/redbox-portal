@@ -1,12 +1,12 @@
-import { readPresentationHints } from '../record-catalogue/catalogue';
+import { readPresentationHints } from '../record-catalogue/catalogue.js';
 
-export { configuredReadContracts } from '../record-catalogue/candidates';
-export type { ReadContractCandidate } from '../record-catalogue/types';
+export { configuredReadContracts } from '../record-catalogue/candidates.js';
+export type { ReadContractCandidate } from '../record-catalogue/types.js';
 
 /** Only unanimous hints from the selected variants may choose a default identity/column. */
 export function applyReadPresentationHints(
-  catalogue: import('./grid-types').GridCatalogue,
-  contracts: readonly import('../record-contract').RecordContract[]
+  catalogue: import('./grid-types.js').GridCatalogue,
+  contracts: readonly import('../record-contract/index.js').RecordContract[]
 ): void {
   const variants = contracts.filter(
     contract =>

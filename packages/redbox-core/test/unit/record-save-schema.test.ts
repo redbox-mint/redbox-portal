@@ -6,8 +6,8 @@ import {
   recordConcurrencyMetadataSchema,
   recordSaveIssueSchema,
   storageServiceResponseSchema,
-} from '../../src/api-routes/schemas/responses';
-import { formatRecordEntityTag } from '../../src/RecordEntityTag';
+} from '../../src/api-routes/schemas/responses.js';
+import { formatRecordEntityTag } from '../../src/RecordEntityTag.js';
 
 describe('record-save issue response schema', function () {
   let expect: Chai.ExpectStatic;
@@ -230,6 +230,8 @@ describe('record-save issue response schema', function () {
         submittedCandidate: { secret: 'must-not-enter-the-envelope' },
       }).success
     ).to.equal(false);
+    expect(recordConcurrencyMetadataSchema.safeParse({ revision: 1, savedRevision: 0 }).success).to.equal(true);
+    expect(recordConcurrencyMetadataSchema.safeParse({ savedRevision: -1 }).success).to.equal(false);
     expect(recordConcurrencyMetadataSchema.safeParse({ revision: -1 }).success).to.equal(false);
     expect(recordConcurrencyMetadataSchema.safeParse({ resolution: 'server-trust-me' }).success).to.equal(false);
   });

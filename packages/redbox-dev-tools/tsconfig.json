@@ -9,8 +9,12 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "declaration": true,
-    "types": ["node", "mocha", "chai", "sinon"]
+    "inlineSourceMap": true,
+    "inlineSources": true,
+    "types": ["node", "mocha", "chai", "sinon"],
+    "composite": true
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "test"]
+  "exclude": ["node_modules", "dist", "test"],
+  "references": [{ "path": "../redbox-core" }, { "path": "../sails-ng-common/tsconfig.prod.json" }]
 }

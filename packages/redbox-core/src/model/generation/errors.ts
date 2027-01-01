@@ -61,7 +61,7 @@ export class GenerationError extends Error {
     public readonly code: GenerationErrorCode,
     message: string,
     public readonly retryable = false,
-    public readonly correlationId?: string,
+    public readonly correlationId?: string
   ) {
     super(message);
     this.name = 'GenerationError';

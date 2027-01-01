@@ -13,7 +13,7 @@ function normalize(value: unknown): unknown {
           result[key] = normalize(child);
         }
         return result;
-      }, {});
+      }, Object.create(null));
   }
   return value;
 }

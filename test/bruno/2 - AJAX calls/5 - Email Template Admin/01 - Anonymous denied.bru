@@ -18,5 +18,5 @@ headers {
 }
 
 tests {
-  test("Anonymous access is denied", () => { expect(res.getStatus()).to.equal(403); expect(res.getBody().error.code).to.equal("FORBIDDEN"); });
+  test("Anonymous access is denied", () => { expect(res.getStatus()).to.equal(401); expect(res.getBody().message).to.equal("Authentication required"); });
 }

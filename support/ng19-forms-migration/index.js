@@ -7,18 +7,16 @@ const { parseTabFields } = require('./parseTabFields');
 const { parseFields } = require('./parseTabFields');
 
 function processDataRecord(form) {
-
   let hasTabOrAccordion = false;
-  if(!_.isUndefined(form.fields) && _.isArray(form.fields)) {
+  if (!_.isUndefined(form.fields) && _.isArray(form.fields)) {
     hasTabOrAccordion = form.fields.some(f => f.class === 'TabOrAccordionContainer');
   }
 
   if (hasTabOrAccordion) {
-
     // First level pass through in root/top level
     const topComponentDefinitions = [];
-    for(let f of form.fields) {
-      if(f.class === 'TabOrAccordionContainer') {
+    for (let f of form.fields) {
+      if (f.class === 'TabOrAccordionContainer') {
         //skip
       } else {
         let parsed = parseFields([f]);
@@ -39,17 +37,14 @@ function processDataRecord(form) {
 
     const componentDefinitions = topComponentDefinitions.concat(tabStructure.componentDefinitions);
     return componentDefinitions;
-
-  } else if(!_.isUndefined(form?.definition?.fields) && _.isArray(form?.definition?.fields)) {
+  } else if (!_.isUndefined(form?.definition?.fields) && _.isArray(form?.definition?.fields)) {
     // No TabOrAccordionContainer — go straight to parsing fields
     return parseTabFields(form?.definition?.fields);
-
-  } else if(_.isArray(form)) {
+  } else if (_.isArray(form)) {
     let first = form[0];
-    if(!_.isUndefined(first?.definition?.fields) && _.isArray(first?.definition?.fields)) {
+    if (!_.isUndefined(first?.definition?.fields) && _.isArray(first?.definition?.fields)) {
       // No TabOrAccordionContainer — go straight to parsing fields
       return parseFields(first?.definition?.fields);
-
     } else {
       return {};
     }
@@ -62,10 +57,10 @@ function processModulesFromDir(dirPath) {
   const files = fs.readdirSync(dirPath).filter(file => file.endsWith('.js'));
 
   files.forEach(file => {
-    const fullPath = path.join(__dirname, dirPath + '/' +file);
+    const fullPath = path.join(__dirname, dirPath + '/' + file);
     const formConfig = require(fullPath);
-    const formName = _.get(formConfig,'name','modularFormConfigFile');
-    const fileName = file.replace('.js','.ts');
+    const formName = _.get(formConfig, 'name', 'modularFormConfigFile');
+    const fileName = file.replace('.js', '.ts');
 
     //Run the processing
     const componentDefinitions = processDataRecord(formConfig);
@@ -80,8 +75,7 @@ function processModulesFromDir(dirPath) {
 
     module.exports = formConfig;
     `;
-    fs.writeFileSync(`${config.settings.outputFilesFolderPath}/parsed-${fileName}`, tsContent, "utf8");
-
+    fs.writeFileSync(`${config.settings.outputFilesFolderPath}/parsed-${fileName}`, tsContent, 'utf8');
   });
 }
 

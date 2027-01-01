@@ -1,0 +1,120 @@
+<form novalidate (submit)="$event.preventDefault(); check()">
+  @if (review; as proposed) {
+    <h3 class="fc-special-review" tabindex="-1" [id]="controlId + '-review'">Review {{ pdf ? 'PDF history' : 'file' }} changes</h3>
+    <ul>
+      @for (item of proposed.summary; track $index) { <li>{{ item }}</li> }
+    </ul>
+    @for (warning of proposed.warnings; track warning) { <p class="fc-special-feedback">{{ warning }}</p> }
+    <div class="fc-special-actions">
+      <button type="button" (click)="back()">Back</button>
+      <button type="button" (click)="closed.emit()">Cancel</button>
+      <button type="button" class="fc-primary" (click)="apply()" [disabled]="stale || editor.workbenchDisabled">Apply changes</button>
+    </div>
+  } @else {
+    @if (pdf) {
+      <div class="fc-special-grid">
+        <label>Generated PDF family
+          <select [id]="controlId + '-source'" [ngModelOptions]="{ standalone: true }" [ngModel]="family" (ngModelChange)="family = $event; issue = ''" [disabled]="working || stale">
+            @for (item of families; track item[0]) { <option [value]="item[0]">{{ item[1] }}</option> }
+          </select>
+        </label>
+        <label>Recent PDFs to show
+          <input type="number" min="1" step="1" [value]="recent" placeholder="Default: 5" [disabled]="working || stale"
+            (input)="recent = $any($event.target).value; issue = ''">
+        </label>
+      </div>
+      <label>Version values come from
+        <select [id]="controlId + '-version'" [ngModelOptions]="{ standalone: true }" [ngModel]="versionSource" (ngModelChange)="chooseVersionSource($event)"
+          [disabled]="working || stale" [attr.aria-describedby]="versionHelp ? controlId + '-version-source' : null">
+          <option value="">None</option>
+          @if (versionSource && !hasVersionSource) {
+            <option [value]="versionSource" disabled>{{ unavailableVersionLabel }} (unavailable for versions)</option>
+          }
+          @for (source of versionSources; track source[0]) {
+            <option [value]="source[0]">{{ versionOptionLabel(source[0], source[1]) }}</option>
+          }
+        </select>
+      </label>
+      <label class="fc-special-option">
+        <input type="checkbox" [checked]="version" (change)="version = $any($event.target).checked; issue = ''"
+          [disabled]="(!hasVersionSource && !version) || working || stale"
+          [attr.aria-describedby]="versionHelp ? controlId + '-version-source' : null">
+        Show a version column
+      </label>
+      @if (versionHelp; as help) { <p class="fc-muted" [id]="controlId + '-version-source'">{{ help }}</p> }
+      @if (versionSettingsLabel; as label) {
+        <button type="button" (click)="showVersionSettings()" [disabled]="working || stale">Show settings for {{ label }}</button>
+      }
+    } @else {
+      <fieldset [id]="controlId + '-source'" tabindex="-1" [disabled]="working || stale">
+        <legend>Allowed file types</legend>
+        <div class="fc-special-options">
+          <label class="fc-special-option">
+            <input type="checkbox" [checked]="any" (change)="toggleAny($any($event.target).checked)">Any type
+          </label>
+          @for (type of types; track type[0]) {
+            <label class="fc-special-option">
+              <input type="checkbox" [checked]="checked(type[1])" (change)="toggleType(type[0], type[1], $any($event.target).checked)">{{ type[0] }}
+            </label>
+          }
+        </div>
+        @if (!any && !allowed.length) { <p class="fc-muted">Select a file type or choose Any type.</p> }
+        @if (customTypes.length) {
+          <p class="fc-muted">Also accepted: {{ customTypes.join(', ') }}. Any type replaces the entire list.</p>
+        }
+      </fieldset>
+      <div class="fc-special-grid">
+        <label>Maximum size per file (MiB)
+          <input type="number" min="0" step="any" [value]="size" placeholder="Use default" [disabled]="working || stale"
+            (input)="size = $any($event.target).value; issue = ''">
+        </label>
+        <label>Maximum number of files
+          <input type="number" min="1" step="1" [value]="count" placeholder="Use default" [disabled]="working || stale"
+            (input)="count = $any($event.target).value; issue = ''">
+        </label>
+      </div>
+      <label>When uploading can start
+        <select [ngModelOptions]="{ standalone: true }" [ngModel]="preSave ? 'before' : 'after'" (ngModelChange)="preSave = $event === 'before'; issue = ''" [disabled]="working || stale">
+          <option value="after">After the first save</option>
+          <option value="before">Before or after saving</option>
+        </select>
+      </label>
+      <fieldset [disabled]="working || stale">
+        <legend>Where users can choose files</legend>
+        <p class="fc-muted">This device is always available.</p>
+        <div class="fc-special-options">
+          @for (source of sources; track source[0]) {
+            <label class="fc-special-option">
+              <input type="checkbox" [checked]="enabled.includes(source[0])" [disabled]="!hasCompanion && !enabled.includes(source[0])"
+                (change)="toggleSource(source[0], $any($event.target).checked)">{{ source[1] }}
+            </label>
+          }
+        </div>
+        @if (!hasCompanion) { <p class="fc-muted">Cloud upload sources need a configured Companion server.</p> }
+      </fieldset>
+      <label>Message in the upload picker
+        <textarea rows="2" [value]="note" (input)="note = $any($event.target).value; issue = ''" [disabled]="working || stale"></textarea>
+      </label>
+      @if (attachmentName) {
+        <label class="fc-special-option">
+          <input type="checkbox" [checked]="listed" (change)="listed = $any($event.target).checked; issue = ''"
+            [disabled]="working || stale">
+          Attach uploads to this record
+        </label>
+      } @else {
+        <p>Record attachments need an upload field with a top-level stored answer.</p>
+      }
+    }
+    <details>
+      <summary>Try in Preview</summary>
+      <p>Preview shows placeholders for uploads and PDF downloads. Use them to check placement and access by mode. Test picker limits, uploads and authorised downloads on an isolated record.</p>
+      <button type="button" (click)="preview()" [disabled]="working">Open Preview</button>
+    </details>
+    <div class="fc-special-actions">
+      <button type="button" (click)="closed.emit()">Cancel</button>
+      <button type="submit" class="fc-primary" [disabled]="working || stale || editor.workbenchDisabled">Review changes</button>
+    </div>
+  }
+  @if (working) { <p role="status">Checking the proposed settings…</p> }
+  <p class="fc-inline-error fc-special-feedback" role="alert" tabindex="-1" [id]="controlId + '-issue'">{{ issue || (stale ? 'The draft changed. Reopen the editor for the current settings.' : '') }}</p>
+</form>

@@ -21,6 +21,9 @@ export function loadMarkdownParser(): Promise<void> {
 }
 
 export function getMarkdownParser(): MarkdownParser | undefined {
-  if (!parser) void loadMarkdownParser().catch(() => { /* Synchronous helper compatibility. */ });
+  if (!parser)
+    void loadMarkdownParser().catch(() => {
+      /* Synchronous helper compatibility. */
+    });
   return parser;
 }

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import axios from 'axios';
-import { vocab } from '../../src/config/vocab.config';
-import { Services } from '../../src/services/FormVocabularyService';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { vocab } from '../../src/config/vocab.config.js';
+import { Services } from '../../src/vocabulary/FormVocabulary.js';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { stub } from 'sinon';
 
 // Opt in with VOCAB_SOLR_TEST_URL pointing to a fresh disposable Solr 10 core,
 // e.g. http://127.0.0.1:18986/solr/vocab_literal from `solr-precreate vocab_literal`.
@@ -20,6 +21,7 @@ liveDescribe('FormVocabularyService real Solr literal autocomplete', function ()
   this.timeout(15000);
   let coreUrl: string;
   let service: Services.FormVocabulary;
+  let config: typeof vocab;
 
   before(async function () {
     const endpoint = new URL(process.env.VOCAB_SOLR_TEST_URL!);
@@ -80,12 +82,14 @@ liveDescribe('FormVocabularyService real Solr literal autocomplete', function ()
   });
 
   beforeEach(function () {
-    setupServiceTestGlobals(createMockSails({ config: { vocab: structuredClone(vocab) } }));
-    service = new Services.FormVocabulary();
-  });
-
-  afterEach(function () {
-    cleanupServiceTestGlobals();
+    config = structuredClone(vocab);
+    service = new Services.FormVocabulary({
+      config,
+      log: nothingLogger,
+      queries: { getNamedQueryConfig: stub(), performNamedQueryFromConfig: stub() },
+      search: { searchAdvanced: stub() },
+      resolveLookup: () => undefined,
+    });
   });
 
   async function search(
@@ -100,7 +104,7 @@ liveDescribe('FormVocabularyService real Solr literal autocomplete', function ()
       .replace('rows=7', 'rows=100')
       .replace('basic_name', field);
     endpoint.options = { debugQuery: true, df: '_text_', fl: 'id', ...(operator ? { 'q.op': operator } : {}) };
-    sails.config.vocab.external[provider] = endpoint;
+    config.external[provider] = endpoint;
     return (await service.findInExternalService(provider, { options: { query: input } })) as SolrResult;
   }
 

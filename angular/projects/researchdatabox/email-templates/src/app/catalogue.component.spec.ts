@@ -54,7 +54,9 @@ describe('CatalogueComponent', () => {
   });
 
   it('offers Customise for untouched defaults and Edit otherwise', () => {
-    expect(row('publicationStaged').querySelector('[data-template-action="open"]')!.textContent).toContain('email-templates-action-customise');
+    expect(row('publicationStaged').querySelector('[data-template-action="open"]')!.textContent).toContain(
+      'email-templates-action-customise'
+    );
     expect(row('publicationReview').querySelector('td:last-child button')!.textContent).toContain(
       'email-templates-action-edit'
     );
@@ -176,5 +178,4 @@ describe('CatalogueComponent', () => {
     expect(rows().length).toBe(4);
     expect(document.activeElement).toBe(fixture.nativeElement.querySelector('#et-catalogue-filter'));
   });
-
 });

@@ -1,6 +1,11 @@
 module.exports = function (config) {
   const isCI = process.env.CI === 'true';
 
+  // The schema tests import the server's TypeScript sources. Its ESM imports use
+  // the emitted .js names even when the server has not been built yet.
+  const resolve = config.buildWebpack.compiler.options.resolve;
+  resolve.extensionAlias = { ...resolve.extensionAlias, '.js': ['.js', '.ts'] };
+
   config.set({
     basePath: './',
     frameworks: ['jasmine', '@angular-devkit/build-angular'],
@@ -10,7 +15,7 @@ module.exports = function (config) {
       require('karma-jasmine-html-reporter'),
       require('karma-junit-reporter'),
       require('karma-coverage'),
-      require('@angular-devkit/build-angular/plugins/karma')
+      require('@angular-devkit/build-angular/plugins/karma'),
     ],
     client: {
       // Set CI mode for reduced logging verbosity
@@ -21,22 +26,18 @@ module.exports = function (config) {
         // for example, you can disable the random execution with `random: false`
         // or set a specific seed with `seed: 4321`
       },
-      clearContext: false // leave Jasmine Spec Runner output visible in browser
+      clearContext: false, // leave Jasmine Spec Runner output visible in browser
     },
     jasmineHtmlReporter: {
-      suppressAll: true // removes the duplicated traces
+      suppressAll: true, // removes the duplicated traces
     },
     coverageReporter: {
       dir: require('path').join(__dirname, './coverage/'),
       subdir: '.',
-      reporters: [
-        { type: 'html' },
-        { type: 'text-summary' },
-        { type: 'json' }
-      ]
+      reporters: [{ type: 'html' }, { type: 'text-summary' }, { type: 'json' }],
     },
     junitReporter: {
-      outputDir: require('path').join(__dirname, '../../../../.tmp/junit/frontend-app-config')
+      outputDir: require('path').join(__dirname, '../../../../.tmp/junit/frontend-app-config'),
     },
     reporters: ['progress', 'kjhtml', 'junit'],
     port: 9876,
@@ -50,11 +51,18 @@ module.exports = function (config) {
     customLaunchers: {
       ChromeHeadlessNoSandbox: {
         base: 'ChromeHeadless',
-        flags: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding']
-      }
+        flags: [
+          '--no-sandbox',
+          '--disable-gpu',
+          '--disable-dev-shm-usage',
+          '--disable-background-timer-throttling',
+          '--disable-backgrounding-occluded-windows',
+          '--disable-renderer-backgrounding',
+        ],
+      },
     },
     browsers: isCI ? ['ChromeHeadlessNoSandbox'] : ['Chrome'],
     singleRun: isCI,
-    restartOnFileChange: !isCI
+    restartOnFileChange: !isCI,
   });
 };

@@ -1,15 +1,16 @@
 # sails-ng-common
-Common models shared between Sails API endpoints and client-side Angular code
+Common models shared between ReDBox server domains and client-side Angular code. The package name is historical.
 
 ## Installation
 `npm install @researchdatabox/sails-ng-common`
 
 ## Node and browser builds
 
-`npm run compile` emits the original CommonJS API to `dist/src` and native ESM
-to `dist/esm`. Node `require` and Node ESM imports keep using the CommonJS API,
-including `handlebarsInstance().compile`, `handlebarsCompile`, and
-`handlebarsPrecompile`. Historical `dist/src/...` imports remain supported.
+`npm run compile` emits native Node ESM to `dist/node`, the CommonJS fallback
+to `dist/src`, and browser ESM to `dist/esm`. On Node 26 the package's default
+import and `require()` return the same API object. Named imports include
+`handlebarsInstance`, `handlebarsCompile`, and `handlebarsPrecompile`.
+Historical `dist/src/...` package imports remain supported.
 
 Browser bundlers resolve the ESM entry through the `browser` export condition
 (with `module` and `browser` fields for older bundlers). The public named exports
@@ -33,10 +34,10 @@ Focused subpaths are available for `handlebars-runtime`, `runtime`,
 shared API with a compiler-free Handlebars instance and no compile/precompile
 exports. Prefer the focused subpaths for new consumers that only need one contract or helper.
 
-The ESM build uses the same pinned Lodash functions through `lodash-es`.
-The build finalizer rewrites only TypeScript-parsed module specifiers and adds
-explicit relative `.js` extensions; configuration/template strings are unchanged.
-CommonJS imports still use Lodash. The Angular workspace's `luxon` and
+The browser build uses `lodash-es` and native ESM Luxon. The finalizer updates
+imports for the browser and fills in any inferred extensionless declaration
+specifiers. The Node builds use the CommonJS Lodash and Luxon instances so
+server callers can share configured methods and settings. The Angular workspace's `luxon` and
 `lodash-es` paths select workspace declarations and one browser implementation
 even when the shared package has its own `node_modules`. Its `browser` custom
 condition also selects the matching browser declarations for TypeScript.
@@ -61,10 +62,12 @@ rendering owners must prepare their templates before publishing helper HTML:
 ```ts
 import { loadMarkdownParser } from '@researchdatabox/sails-ng-common/handlebars-runtime';
 
-if (outputFormat === 'markdown' && content) {
-  await loadMarkdownParser();
+export async function prepareMarkdown(outputFormat: string, content: string) {
+  if (outputFormat === 'markdown' && content) {
+    await loadMarkdownParser();
+  }
+  // Execute the precompiled template using the existing runtime and sanitize output.
 }
-// Execute the precompiled template using the existing runtime and sanitize output.
 ```
 
 The portal's `HandlebarsTemplateService.prepareTemplates(configuredTemplates)`
@@ -106,12 +109,12 @@ From this package, run `npm ci --ignore-scripts`, `npm run compile`, and
 `npm run test:full`. Tests cover CommonJS behavior, browser ESM resolution,
 runtime execution without dynamic code generation, custom helper/partial
 registration, focused exports, and Markdown demand/loading/failure behavior.
-`test:compile` emits both output trees (including the Node parser), so CI paths that only compile tests also
+`test:compile` emits all three output trees, including the Node parser, so CI paths that only compile tests also
 produce usable browser artifacts. The CircleCI package job runs the browser
 checks after Mocha.
 The browser build check inspects retained output bytes rather than every parsed
 input, so an unused compatibility compiler import does not produce a false
-failure. `npm pack --dry-run` verifies both output trees are included.
+failure. `npm pack --dry-run` verifies the three output trees are included.
 
 Production measurements against `57c12dcee` used Angular 22.2.0, esbuild 0.28.2,
 the existing production configuration, and unchanged application/library sources.

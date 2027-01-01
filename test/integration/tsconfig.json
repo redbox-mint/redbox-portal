@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "outDir": "../../.tmp/integration-tests",
+    "tsBuildInfoFile": "../../.tmp/integration-tests/tsconfig.tsbuildinfo",
+    "resolveJsonModule": true,
+    "incremental": true,
+    "noEmitOnError": true,
+    "inlineSources": true
+  },
+  "include": ["**/*.ts", "../helpers/*.ts"],
+  "exclude": ["../../node_modules", "../../angular"]
+}

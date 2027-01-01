@@ -1,16 +1,18 @@
+import { createRequire } from 'node:module';
 import path from 'path';
 
-export function getResolutionPaths(): string[] {
+const require = createRequire(import.meta.url);
+
+export function getResolutionPaths(project = process.cwd()): string[] {
   const paths: string[] = [];
 
   try {
     const redboxCorePackageJson = require.resolve('@researchdatabox/redbox-core/package.json');
     paths.push(path.dirname(redboxCorePackageJson));
-  } catch (_error) {
-  }
+  } catch (_error) {}
 
-  paths.push(__dirname);
-  paths.push(process.cwd());
+  paths.push(import.meta.dirname);
+  paths.push(project);
 
   return paths;
 }

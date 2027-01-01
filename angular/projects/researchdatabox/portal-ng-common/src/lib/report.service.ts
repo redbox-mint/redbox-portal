@@ -17,7 +17,6 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-
 import { Injectable, Inject } from '@angular/core';
 import { APP_BASE_HREF } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
@@ -31,13 +30,13 @@ import { ReportDto, ReportResultDto } from '@researchdatabox/sails-ng-common';
 
 /**
  * Report Service
- * 
+ *
  * Author: <a href='https://github.com/shilob' target='_blank'>Shilo B</a>
  */
 @Injectable({ providedIn: 'root' })
 export class ReportService extends HttpClientService {
   constructor(
-    @Inject(HttpClient) protected override http: HttpClient, 
+    @Inject(HttpClient) protected override http: HttpClient,
     @Inject(APP_BASE_HREF) public override rootContext: string,
     @Inject(UtilityService) protected override utilService: UtilityService,
     @Inject(ConfigService) protected override configService: ConfigService,
@@ -47,11 +46,11 @@ export class ReportService extends HttpClientService {
   }
 
   /**
-   * Method to retrieve the report configuration. 
-   * 
+   * Method to retrieve the report configuration.
+   *
    * Note: this is currently using the `/admin` endpoint
-   * 
-   * @param name 
+   *
+   * @param name
    */
   public async getReportConfig(name: string): Promise<any> {
     if (_isEmpty(name)) {
@@ -60,22 +59,22 @@ export class ReportService extends HttpClientService {
     }
     const req = this.http.get(`${this.brandingAndPortalUrl}/admin/getReport?name=${name}`, this.reqOptsJsonBodyOnly);
     req.pipe(
-      map((data:any) => {
-        return data as ReportDto
+      map((data: any) => {
+        return data as ReportDto;
       })
     );
     return firstValueFrom(req);
   }
   /**
    * Retrieves the ReportsResult page
-   * 
+   *
    */
-  public async getReportResult(name: string, pageNum:number, params:any, rows:number = 10): Promise<any> {
+  public async getReportResult(name: string, pageNum: number, params: any, rows: number = 10): Promise<any> {
     if (_isEmpty(name)) {
       this.loggerService.error(`getReportResult() -> Parameter 'name' is empty!`);
       throw new Error('Report name is empty!');
     }
-    const start = (pageNum-1) * rows;
+    const start = (pageNum - 1) * rows;
     const query = new URLSearchParams({ name, start: String(start), rows: String(rows) });
     for (const key in params) {
       query.set(key, params[key]);
@@ -83,20 +82,41 @@ export class ReportService extends HttpClientService {
     const url = `${this.brandingAndPortalUrl}/admin/getReportResults?${query}`;
     const req = this.http.get(url, this.reqOptsJsonBodyOnly);
     req.pipe(
-      map((data:any) => {
-        return data as ReportResultDto
+      map((data: any) => {
+        return data as ReportResultDto;
       })
     );
     return await firstValueFrom(req);
   }
 
-  public getReportCursorPage(name: string, params: Record<string,string>, rows = 25, cursor?: string): Promise<ReportResultDto> {
-    const query = new URLSearchParams({...params,name,start:'0',rows:String(rows),...(cursor ? {cursor} : {})});
-    return firstValueFrom(this.http.get<ReportResultDto>(`${this.brandingAndPortalUrl}/admin/getReportResults?${query}`,{ context:this.httpContext, observe:'body' as const }));
+  public getReportCursorPage(
+    name: string,
+    params: Record<string, string>,
+    rows = 25,
+    cursor?: string
+  ): Promise<ReportResultDto> {
+    const query = new URLSearchParams({
+      ...params,
+      name,
+      start: '0',
+      rows: String(rows),
+      ...(cursor ? { cursor } : {}),
+    });
+    return firstValueFrom(
+      this.http.get<ReportResultDto>(`${this.brandingAndPortalUrl}/admin/getReportResults?${query}`, {
+        context: this.httpContext,
+        observe: 'body' as const,
+      })
+    );
   }
-  public downloadCSV(name: string, params: Record<string,string>): Promise<Blob> {
-    const query = new URLSearchParams({...params,name});
-    return firstValueFrom(this.http.get(`${this.brandingAndPortalUrl}/admin/downloadReportCSV?${query}`,{context:this.httpContext,responseType:'blob'}));
+  public downloadCSV(name: string, params: Record<string, string>): Promise<Blob> {
+    const query = new URLSearchParams({ ...params, name });
+    return firstValueFrom(
+      this.http.get(`${this.brandingAndPortalUrl}/admin/downloadReportCSV?${query}`, {
+        context: this.httpContext,
+        responseType: 'blob',
+      })
+    );
   }
 
   // TODO:

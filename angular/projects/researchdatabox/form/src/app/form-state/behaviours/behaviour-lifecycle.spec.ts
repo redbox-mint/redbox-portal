@@ -198,51 +198,52 @@ describe('explicit form lifecycle behaviours', () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
-  for (const conditionKind of ['jsonata', 'jsonata_query'] as const) for (const nativeFirst of [true, false]) {
-    it(`executes a ready initializer once with concurrent notifications (${conditionKind}, native first: ${nativeFirst})`, async () => {
-      const logger = jasmine.createSpyObj('logger', ['debug', 'warn', 'error']);
-      TestBed.configureTestingModule({
-        providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }],
+  for (const conditionKind of ['jsonata', 'jsonata_query'] as const)
+    for (const nativeFirst of [true, false]) {
+      it(`executes a ready initializer once with concurrent notifications (${conditionKind}, native first: ${nativeFirst})`, async () => {
+        const logger = jasmine.createSpyObj('logger', ['debug', 'warn', 'error']);
+        TestBed.configureTestingModule({
+          providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }],
+        });
+        const bus = TestBed.inject(FormComponentEventBus);
+        let release!: () => void;
+        const pending = new Promise<void>(resolve => (release = resolve));
+        const evaluate = jasmine.createSpy('evaluate').and.callFake(async (key: any) => {
+          if (key.at(-1) === 'template') await pending;
+          return true;
+        });
+        const form: any = {
+          broadcastFormStatus: () => {},
+          form: { value: {} },
+          requestParams: () => ({}),
+          getRecordCompiledItems: async () => ({ evaluate }),
+          getQuerySource: () => ({ jsonPointerSource: {}, querySource: [], queryOrigSource: [] }),
+        };
+        const handler = new BehaviourHandler(
+          {
+            name: 'once',
+            condition: 'true',
+            conditionKind,
+            runOnFormReady: true,
+            actions: [{ type: 'runTemplate', config: { template: 'true', hasTemplate: true } }],
+          } as any,
+          0,
+          { eventBus: bus, formComponent: form, logger, recordService: {} as any }
+        );
+        handler.activate();
+        const initial = Array.from({ length: 87 }, (_, i) => field(`/main/field-${i}`, 'form.definition.ready'));
+        for (const event of nativeFirst ? [ready, ...initial] : [...initial, ready]) bus.publish(event);
+        await settle();
+        release();
+        await settle();
+        bus.publish(ready);
+        bus.publish(field('/main/source', '*'));
+        await settle();
+        expect(evaluate.calls.allArgs().filter(([key]) => key.at(-1) === 'template').length).toBe(1);
+        expect(logger.error).not.toHaveBeenCalled();
+        handler.destroy();
       });
-      const bus = TestBed.inject(FormComponentEventBus);
-      let release!: () => void;
-      const pending = new Promise<void>(resolve => (release = resolve));
-      const evaluate = jasmine.createSpy('evaluate').and.callFake(async (key: any) => {
-        if (key.at(-1) === 'template') await pending;
-        return true;
-      });
-      const form: any = {
-        broadcastFormStatus: () => {},
-        form: { value: {} },
-        requestParams: () => ({}),
-        getRecordCompiledItems: async () => ({ evaluate }),
-        getQuerySource: () => ({ jsonPointerSource: {}, querySource: [], queryOrigSource: [] }),
-      };
-      const handler = new BehaviourHandler(
-        {
-          name: 'once',
-          condition: 'true',
-          conditionKind,
-          runOnFormReady: true,
-          actions: [{ type: 'runTemplate', config: { template: 'true', hasTemplate: true } }],
-        } as any,
-        0,
-        { eventBus: bus, formComponent: form, logger, recordService: {} as any }
-      );
-      handler.activate();
-      const initial = Array.from({ length: 87 }, (_, i) => field(`/main/field-${i}`, 'form.definition.ready'));
-      for (const event of nativeFirst ? [ready, ...initial] : [...initial, ready]) bus.publish(event);
-      await settle();
-      release();
-      await settle();
-      bus.publish(ready);
-      bus.publish(field('/main/source', '*'));
-      await settle();
-      expect(evaluate.calls.allArgs().filter(([key]) => key.at(-1) === 'template').length).toBe(1);
-      expect(logger.error).not.toHaveBeenCalled();
-      handler.destroy();
-    });
-  }
+    }
 
   it('keeps the originating-field predicate at one pipeline across 87 initial notifications', async () => {
     const logger = jasmine.createSpyObj('logger', ['debug', 'warn', 'error']);
@@ -302,32 +303,48 @@ describe('explicit form lifecycle behaviours', () => {
   for (const conditionKind of ['jsonpointer', 'jsonata', 'jsonata_query'] as const) {
     it(`keeps debounced native readiness through real field fan-out and later status events (${conditionKind})`, fakeAsync(() => {
       const logger = jasmine.createSpyObj('logger', ['debug', 'warn', 'error']);
-      TestBed.configureTestingModule({ providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }] });
+      TestBed.configureTestingModule({
+        providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }],
+      });
       const bus = TestBed.inject(FormComponentEventBus);
       const action = jasmine.createSpy('action');
       const form: any = {
-        eventScopeId: 'owner', form: { value: {} }, requestParams: () => ({}),
+        eventScopeId: 'owner',
+        form: { value: {} },
+        requestParams: () => ({}),
         getQuerySource: () => ({ jsonPointerSource: {}, querySource: [], queryOrigSource: [] }),
-        getRecordCompiledItems: async () => ({ evaluate: async (key: any, ctx: any) => {
-          if (key.at(-1) === 'condition') return ctx.event.type === ready.type;
-          action(ctx.event.type);
-          return true;
-        } }),
+        getRecordCompiledItems: async () => ({
+          evaluate: async (key: any, ctx: any) => {
+            if (key.at(-1) === 'condition') return ctx.event.type === ready.type;
+            action(ctx.event.type);
+            return true;
+          },
+        }),
       };
       // Field producers subscribe before the manager, and re-enter the bus synchronously.
       const producers = Array.from({ length: 87 }, (_, i) => {
         const producer = TestBed.runInInjectionContext(() => new FormComponentValueChangeEventProducer(bus));
-        producer.bind({ definition: {
-          model: { formControl: new FormControl('initial') },
-          lineagePaths: { angularComponentsJsonPointer: `/main/field-${i}` },
-        } as any });
+        producer.bind({
+          definition: {
+            model: { formControl: new FormControl('initial') },
+            lineagePaths: { angularComponentsJsonPointer: `/main/field-${i}` },
+          } as any,
+        });
         return producer;
       });
-      const handler = new BehaviourHandler({
-        name: 'debounced-ready', conditionKind, runOnFormReady: true, debounceMs: 10,
-        condition: conditionKind === 'jsonpointer' ? '::form.definition.ready' : 'event.type = "form.definition.ready"',
-        actions: [{ type: 'runTemplate', config: { hasTemplate: true } }],
-      } as any, 0, { eventBus: bus, formComponent: form, logger, recordService: {} as any });
+      const handler = new BehaviourHandler(
+        {
+          name: 'debounced-ready',
+          conditionKind,
+          runOnFormReady: true,
+          debounceMs: 10,
+          condition:
+            conditionKind === 'jsonpointer' ? '::form.definition.ready' : 'event.type = "form.definition.ready"',
+          actions: [{ type: 'runTemplate', config: { hasTemplate: true } }],
+        } as any,
+        0,
+        { eventBus: bus, formComponent: form, logger, recordService: {} as any }
+      );
       handler.activate();
       bus.publish(ready);
       bus.publish({ type: 'form.status.changed', status: 'VALID' } as any);
@@ -343,18 +360,28 @@ describe('explicit form lifecycle behaviours', () => {
 
   it('ignores another form save before debounce and executes each owned save', fakeAsync(() => {
     const logger = jasmine.createSpyObj('logger', ['debug', 'warn', 'error']);
-    TestBed.configureTestingModule({ providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }] });
+    TestBed.configureTestingModule({
+      providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }],
+    });
     const bus = TestBed.inject(FormComponentEventBus);
     const action = jasmine.createSpy('action');
     const form: any = {
-      eventScopeId: 'owner', form: { value: {} }, requestParams: () => ({}),
+      eventScopeId: 'owner',
+      form: { value: {} },
+      requestParams: () => ({}),
       getQuerySource: () => ({ jsonPointerSource: {}, querySource: [], queryOrigSource: [] }),
       getRecordCompiledItems: async () => ({ evaluate: async (_key: any, ctx: any) => action(ctx.event.formScopeId) }),
     };
-    const handler = new BehaviourHandler({
-      name: 'saved', condition: '::form.save.success', debounceMs: 10,
-      actions: [{ type: 'runTemplate', config: { hasTemplate: true } }],
-    } as any, 0, { eventBus: bus, formComponent: form, logger, recordService: {} as any });
+    const handler = new BehaviourHandler(
+      {
+        name: 'saved',
+        condition: '::form.save.success',
+        debounceMs: 10,
+        actions: [{ type: 'runTemplate', config: { hasTemplate: true } }],
+      } as any,
+      0,
+      { eventBus: bus, formComponent: form, logger, recordService: {} as any }
+    );
     handler.activate();
     bus.publish({ ...saved, formScopeId: 'other' });
     tick(10);
@@ -369,34 +396,48 @@ describe('explicit form lifecycle behaviours', () => {
     handler.destroy();
   }));
 
-
   for (const fails of [false, true]) {
     it(`reserves native initialization before an asynchronous lookup (fails: ${fails})`, async () => {
       const logger = jasmine.createSpyObj('logger', ['debug', 'warn', 'error']);
-      TestBed.configureTestingModule({ providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }] });
+      TestBed.configureTestingModule({
+        providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }],
+      });
       const bus = TestBed.inject(FormComponentEventBus);
       let resolve!: (value: unknown) => void;
       let reject!: (error: Error) => void;
-      const lookup = new Promise((res, rej) => { resolve = res; reject = rej; });
+      const lookup = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
       const recordService = jasmine.createSpyObj('recordService', ['getRecordMeta']);
       recordService.getRecordMeta.and.returnValue(lookup);
       const actions: string[] = [];
       const form: any = {
-        form: { value: {} }, requestParams: () => ({ rdmpOid: 'source-oid' }),
+        form: { value: {} },
+        requestParams: () => ({ rdmpOid: 'source-oid' }),
         getQuerySource: () => ({ jsonPointerSource: {}, querySource: [], queryOrigSource: [] }),
-        getRecordCompiledItems: async () => ({ evaluate: async (key: any, ctx: any) => {
-          if (key[2] === 'condition') return true;
-          if (key[2] === 'processors') return ctx.requestParams.rdmpOid;
-          actions.push(key[2]);
-          return true;
-        } }),
+        getRecordCompiledItems: async () => ({
+          evaluate: async (key: any, ctx: any) => {
+            if (key[2] === 'condition') return true;
+            if (key[2] === 'processors') return ctx.requestParams.rdmpOid;
+            actions.push(key[2]);
+            return true;
+          },
+        }),
       };
-      const handler = new BehaviourHandler({
-        name: 'lookup-once', conditionKind: 'jsonata_query', condition: 'true', runOnFormReady: true,
-        processors: [{ type: 'jsonataTransform', config: { hasTemplate: true } }, { type: 'fetchMetadata' }],
-        actions: [{ type: 'runTemplate', config: { hasTemplate: true } }],
-        onError: [{ type: 'runTemplate', config: { hasTemplate: true } }],
-      } as any, 0, { eventBus: bus, formComponent: form, logger, recordService });
+      const handler = new BehaviourHandler(
+        {
+          name: 'lookup-once',
+          conditionKind: 'jsonata_query',
+          condition: 'true',
+          runOnFormReady: true,
+          processors: [{ type: 'jsonataTransform', config: { hasTemplate: true } }, { type: 'fetchMetadata' }],
+          actions: [{ type: 'runTemplate', config: { hasTemplate: true } }],
+          onError: [{ type: 'runTemplate', config: { hasTemplate: true } }],
+        } as any,
+        0,
+        { eventBus: bus, formComponent: form, logger, recordService }
+      );
       handler.activate();
       bus.publish(ready);
       for (let i = 0; i < 87; i++) bus.publish(field(`/main/field-${i}`, 'form.definition.ready'));
@@ -417,25 +458,39 @@ describe('explicit form lifecycle behaviours', () => {
 
   it('starts a fresh initializer on rebind and cancels an old awaited action', async () => {
     const logger = jasmine.createSpyObj('logger', ['debug', 'warn', 'error']);
-    TestBed.configureTestingModule({ providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }] });
+    TestBed.configureTestingModule({
+      providers: [FormComponentEventBus, { provide: LoggerService, useValue: logger }],
+    });
     const bus = TestBed.inject(FormComponentEventBus);
     const manager = new FormBehaviourManager(bus, logger, {} as any);
     let release!: (value: string) => void;
-    const pending = new Promise<string>(resolve => release = resolve);
+    const pending = new Promise<string>(resolve => (release = resolve));
     const oldControl = new FormControl('old');
     const newControl = new FormControl('new');
-    const form = (control: FormControl, value: Promise<string>) => ({
-      form: { value: {} }, requestParams: () => ({}), broadcastFormStatus: () => {},
-      formDefMap: { formConfig: { behaviours: [{
-        name: 'on-load', condition: '::form.definition.ready', runOnFormReady: true,
-        actions: [{ type: 'setValue', config: { fieldPath: '/target', hasValueTemplate: true } }],
-      }] } },
-      getQuerySource: () => ({
-        jsonPointerSource: { target: { metadata: { formFieldEntry: { model: { formControl: control } } } } },
-        querySource: [], queryOrigSource: [],
-      }),
-      getRecordCompiledItems: async () => ({ evaluate: async () => value }),
-    } as any);
+    const form = (control: FormControl, value: Promise<string>) =>
+      ({
+        form: { value: {} },
+        requestParams: () => ({}),
+        broadcastFormStatus: () => {},
+        formDefMap: {
+          formConfig: {
+            behaviours: [
+              {
+                name: 'on-load',
+                condition: '::form.definition.ready',
+                runOnFormReady: true,
+                actions: [{ type: 'setValue', config: { fieldPath: '/target', hasValueTemplate: true } }],
+              },
+            ],
+          },
+        },
+        getQuerySource: () => ({
+          jsonPointerSource: { target: { metadata: { formFieldEntry: { model: { formControl: control } } } } },
+          querySource: [],
+          queryOrigSource: [],
+        }),
+        getRecordCompiledItems: async () => ({ evaluate: async () => value }),
+      }) as any;
     manager.bind(form(oldControl, pending));
     bus.publish(ready);
     await settle();
@@ -449,5 +504,4 @@ describe('explicit form lifecycle behaviours', () => {
     expect(logger.error).not.toHaveBeenCalled();
     manager.destroy();
   });
-
 });

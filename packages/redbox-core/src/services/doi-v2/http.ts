@@ -1,8 +1,8 @@
-import { doiConnectionOptions } from './connection';
-import axios, { AxiosError } from 'axios';
+import axios = require('axios');
+import type { AxiosError } from 'axios' with { 'resolution-mode': 'require' };
 import * as Context from 'effect/Context';
 import * as Layer from 'effect/Layer';
-import type { DoiPublishing, DoiHttpResult, DoiRunContext } from './types';
+import type { DoiPublishing, DoiHttpResult, DoiRunContext } from './types.js';
 
 export class DoiHttpError extends Error {
   statusCode?: number;
@@ -47,8 +47,12 @@ async function requestWithRetry(
       const response = await axios({
         method,
         url: `${config.connection.baseUrl.replace(/\/+$/, '')}${path}`,
-        ...doiConnectionOptions(config.connection),
-        data: payload
+        timeout: config.connection.timeoutMs,
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${config.connection.username}:${config.connection.password}`).toString('base64')}`,
+          'Content-Type': 'application/vnd.api+json',
+        },
+        data: payload,
       });
       return { statusCode: response.status, data: response.data as Record<string, unknown> };
     } catch (error) {
@@ -60,10 +64,12 @@ async function requestWithRetry(
         throw new DoiHttpError(`DOI HTTP request failed for ${method} ${path}`, {
           statusCode,
           responseBody: axiosError.response?.data,
-          cause: error
+          cause: error,
         });
       }
-      await new Promise(resolve => setTimeout(resolve, getRetryDelay(retryConfig.baseDelayMs, retryConfig.maxDelayMs, attempt)));
+      await new Promise(resolve =>
+        setTimeout(resolve, getRetryDelay(retryConfig.baseDelayMs, retryConfig.maxDelayMs, attempt))
+      );
     }
   }
   throw new DoiHttpError(`DOI HTTP request failed for ${method} ${path}`);
@@ -84,10 +90,10 @@ export function makeLiveClient(config: DoiPublishing, runContext: DoiRunContext)
       return requestWithRetry(config, runContext, 'put', `/dois/${encodeURIComponent(doi)}`, {
         data: {
           type: 'dois',
-          attributes: { event }
-        }
+          attributes: { event },
+        },
       });
-    }
+    },
   };
 }
 

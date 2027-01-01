@@ -12,51 +12,56 @@
  * Do not edit the class manually.
  */
 
-
-import type { Configuration } from './configuration';
+import type { Configuration } from './configuration.js';
 // Some imports not used depending on template conditions
 // @ts-ignore
-import type { AxiosPromise, AxiosInstance, RawAxiosRequestConfig } from 'axios';
-import globalAxios from 'axios';
+import type { AxiosPromise, AxiosInstance, RawAxiosRequestConfig } from 'axios' with { 'resolution-mode': 'require' };
+import globalAxios = require('axios');
 
-export const BASE_PATH = "https://vocabs.ardc.edu.au/registry".replace(/\/+$/, "");
+export const BASE_PATH = 'https://vocabs.ardc.edu.au/registry'.replace(/\/+$/, '');
 
 export const COLLECTION_FORMATS = {
-    csv: ",",
-    ssv: " ",
-    tsv: "\t",
-    pipes: "|",
+  csv: ',',
+  ssv: ' ',
+  tsv: '\t',
+  pipes: '|',
 };
 
 export interface RequestArgs {
-    url: string;
-    options: RawAxiosRequestConfig;
+  url: string;
+  options: RawAxiosRequestConfig;
 }
 
 export class BaseAPI {
-    protected configuration: Configuration | undefined;
+  protected configuration: Configuration | undefined;
 
-    constructor(configuration?: Configuration, protected basePath: string = BASE_PATH, protected axios: AxiosInstance = globalAxios) {
-        if (configuration) {
-            this.configuration = configuration;
-            this.basePath = configuration.basePath ?? basePath;
-        }
+  constructor(
+    configuration?: Configuration,
+    protected basePath: string = BASE_PATH,
+    protected axios: AxiosInstance = globalAxios
+  ) {
+    if (configuration) {
+      this.configuration = configuration;
+      this.basePath = configuration.basePath ?? basePath;
     }
-};
+  }
+}
 
 export class RequiredError extends Error {
-    constructor(public field: string, msg?: string) {
-        super(msg);
-        this.name = "RequiredError"
-    }
+  constructor(
+    public field: string,
+    msg?: string
+  ) {
+    super(msg);
+    this.name = 'RequiredError';
+  }
 }
 
 interface ServerMap {
-    [key: string]: {
-        url: string,
-        description: string,
-    }[];
+  [key: string]: {
+    url: string;
+    description: string;
+  }[];
 }
 
-export const operationServerMap: ServerMap = {
-}
+export const operationServerMap: ServerMap = {};

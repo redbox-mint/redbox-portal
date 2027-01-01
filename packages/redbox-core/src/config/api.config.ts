@@ -4,9 +4,11 @@
  */
 
 export interface ReDBoxAPIConfig {
-    max_requests: number;
+  /** Additional public browser settings merged into apiClientConfig. */
+  additionalClientConfig?: Record<string, unknown>;
+  max_requests: number;
 }
 
 export const api: ReDBoxAPIConfig = {
-    max_requests: 20
+  max_requests: 20,
 };

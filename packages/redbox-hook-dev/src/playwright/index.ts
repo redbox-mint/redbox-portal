@@ -5,15 +5,15 @@ export {
   playwrightScenarioIds,
   getPlaywrightScenario,
   createPlaywrightScenarios,
-} from './catalogue';
-export { namesForScenario, buildScenarioForm, buildScenarioRegistration } from './builders';
-export { getPlaywrightRegistration, getPlaywrightForms, playwrightScenariosEnabled } from './registration';
-export type { PlaywrightScenario, ScenarioNames, ScenarioRegistration } from './types';
-export { initialisationForm } from './scenarios/initialisation';
-export { expressionForm } from './scenarios/expressions';
-export { behaviourForm } from './scenarios/behaviours';
-export { validationForm } from './scenarios/validation';
-export { structureForm } from './scenarios/structure';
-export { primitiveForm } from './scenarios/primitives';
-export { integrationComponentForm } from './scenarios/components';
-export { lifecycleForm, lifecycleRecordType } from './scenarios/lifecycle';
+} from './catalogue.js';
+export { namesForScenario, buildScenarioForm, buildScenarioRegistration } from './builders.js';
+export { getPlaywrightRegistration, getPlaywrightForms, playwrightScenariosEnabled } from './registration.js';
+export type { PlaywrightScenario, ScenarioNames, ScenarioRegistration } from './types.js';
+export { initialisationForm } from './scenarios/initialisation.js';
+export { expressionForm } from './scenarios/expressions.js';
+export { behaviourForm } from './scenarios/behaviours.js';
+export { validationForm } from './scenarios/validation.js';
+export { structureForm } from './scenarios/structure.js';
+export { primitiveForm } from './scenarios/primitives.js';
+export { integrationComponentForm } from './scenarios/components.js';
+export { lifecycleForm, lifecycleRecordType } from './scenarios/lifecycle.js';

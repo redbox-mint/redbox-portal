@@ -8,7 +8,7 @@ import { RedboxPortalCoreModule } from './portal-ng-common.module';
 
 @Component({
   template: '{{ loadError }}',
-  standalone: false
+  standalone: false,
 })
 class BootstrapRecoveryComponent extends BaseComponent {
   constructor() {
@@ -22,7 +22,7 @@ describe('Portal module bootstrap recovery', () => {
   it('creates the root after bootstrap HTTP failure so it can show and retry the error', async () => {
     TestBed.configureTestingModule({
       declarations: [BootstrapRecoveryComponent],
-      imports: [RedboxPortalCoreModule, HttpClientTestingModule]
+      imports: [RedboxPortalCoreModule, HttpClientTestingModule],
     });
     const initializers = TestBed.inject(ApplicationInitStatus);
     await initializers.donePromise;
@@ -41,11 +41,14 @@ describe('Portal module bootstrap recovery', () => {
     const retry = component.retryLoad();
     http.expectOne(config.csrfTokenUrl).flush({ _csrf: 'refreshed' });
     http.expectOne(config.configUrl).flush({
-      baseUrl: '', branding: 'default', portal: 'rdmp',
+      baseUrl: '',
+      branding: 'default',
+      portal: 'rdmp',
       i18NextOpts: {
-        lng: 'en', fallbackLng: 'en',
-        resources: { en: { translation: { ready: 'Ready' } } }
-      }
+        lng: 'en',
+        fallbackLng: 'en',
+        resources: { en: { translation: { ready: 'Ready' } } },
+      },
     });
     await retry;
     await component.waitForInit();

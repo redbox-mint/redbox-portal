@@ -2,35 +2,35 @@ import {
   SimpleInputFieldComponentDefinitionOutline,
   SimpleInputFieldModelDefinitionOutline,
   SimpleInputFormComponentDefinitionOutline,
-} from '../component/simple-input.outline';
+} from '../component/simple-input.outline.js';
 import {
   ContentFieldComponentDefinitionOutline,
   ContentFormComponentDefinitionOutline,
-} from '../component/content.outline';
+} from '../component/content.outline.js';
 import {
   RepeatableElementFieldLayoutDefinitionOutline,
   RepeatableFieldComponentDefinitionOutline,
   RepeatableFieldModelDefinitionOutline,
   RepeatableFormComponentDefinitionOutline,
-} from '../component/repeatable.outline';
+} from '../component/repeatable.outline.js';
 import {
   ValidationSummaryFieldComponentDefinitionOutline,
   ValidationSummaryFormComponentDefinitionOutline,
-} from '../component/validation-summary.outline';
+} from '../component/validation-summary.outline.js';
 import {
   SuggestedValidationSummaryFieldComponentDefinitionOutline,
   SuggestedValidationSummaryFormComponentDefinitionOutline,
-} from '../component/suggested-validation-summary.outline';
+} from '../component/suggested-validation-summary.outline.js';
 import {
   GroupFieldComponentDefinitionOutline,
   GroupFieldModelDefinitionOutline,
   GroupFormComponentDefinitionOutline,
-} from '../component/group.outline';
+} from '../component/group.outline.js';
 import {
   TabFieldComponentDefinitionOutline,
   TabFieldLayoutDefinitionOutline,
   TabFormComponentDefinitionOutline,
-} from '../component/tab.outline';
+} from '../component/tab.outline.js';
 import {
   AccordionFieldComponentDefinitionOutline,
   AccordionFieldLayoutDefinitionOutline,
@@ -38,136 +38,139 @@ import {
   AccordionPanelFieldComponentDefinitionOutline,
   AccordionPanelFieldLayoutDefinitionOutline,
   AccordionPanelFormComponentDefinitionOutline,
-} from '../component/accordion.outline';
+} from '../component/accordion.outline.js';
 import {
   TabContentFieldComponentDefinitionOutline,
   TabContentFieldLayoutDefinitionOutline,
   TabContentFormComponentDefinitionOutline,
-} from '../component/tab-content.outline';
+} from '../component/tab-content.outline.js';
 import {
   SaveButtonFieldComponentDefinitionOutline,
   SaveButtonFormComponentDefinitionOutline,
-} from '../component/save-button.outline';
+} from '../component/save-button.outline.js';
 import {
   SaveStatusFieldComponentDefinitionOutline,
   SaveStatusFormComponentDefinitionOutline,
-} from '../component/save-status.outline';
+} from '../component/save-status.outline.js';
 import {
   IntegrationStatusFieldComponentDefinitionOutline,
   IntegrationStatusFormComponentDefinitionOutline,
-} from '../component/integration-status.outline';
+} from '../component/integration-status.outline.js';
 import {
   WorkspaceFieldComponentDefinitionOutline,
   WorkspaceFormComponentDefinitionOutline,
-} from '../component/workspace.outline';
+} from '../component/workspace.outline.js';
 import {
   CancelButtonFieldComponentDefinitionOutline,
   CancelButtonFormComponentDefinitionOutline,
-} from '../component/cancel-button.outline';
+} from '../component/cancel-button.outline.js';
 import {
   DeleteButtonFieldComponentDefinitionOutline,
   DeleteButtonFormComponentDefinitionOutline,
-} from '../component/delete-button.outline';
+} from '../component/delete-button.outline.js';
 import {
   TabNavButtonFieldComponentDefinitionOutline,
   TabNavButtonFormComponentDefinitionOutline,
-} from '../component/tab-nav-button.outline';
+} from '../component/tab-nav-button.outline.js';
 import {
   TextAreaFieldComponentDefinitionOutline,
   TextAreaFieldModelDefinitionOutline,
   TextAreaFormComponentDefinitionOutline,
-} from '../component/text-area.outline';
-import { DefaultFieldLayoutDefinitionOutline } from '../component/default-layout.outline';
-import { ActionRowFieldLayoutDefinitionOutline } from '../component/action-row-layout.outline';
-import { InlineFieldLayoutDefinitionOutline } from '../component/inline-layout.outline';
+} from '../component/text-area.outline.js';
+import { DefaultFieldLayoutDefinitionOutline } from '../component/default-layout.outline.js';
+import { ActionRowFieldLayoutDefinitionOutline } from '../component/action-row-layout.outline.js';
+import { InlineFieldLayoutDefinitionOutline } from '../component/inline-layout.outline.js';
 import {
   CheckboxInputFieldComponentDefinitionOutline,
   CheckboxInputFieldModelDefinitionOutline,
   CheckboxInputFormComponentDefinitionOutline,
-} from '../component/checkbox-input.outline';
+} from '../component/checkbox-input.outline.js';
 import {
   CheckboxWithDetailsFieldComponentDefinitionOutline,
   CheckboxWithDetailsFieldModelDefinitionOutline,
   CheckboxWithDetailsFormComponentDefinitionOutline,
-} from '../component/checkbox-with-details.outline';
+} from '../component/checkbox-with-details.outline.js';
 import {
   DropdownInputFieldComponentDefinitionOutline,
   DropdownInputFieldModelDefinitionOutline,
   DropdownInputFormComponentDefinitionOutline,
-} from '../component/dropdown-input.outline';
+} from '../component/dropdown-input.outline.js';
 import {
   RadioInputFieldComponentDefinitionOutline,
   RadioInputFieldModelDefinitionOutline,
   RadioInputFormComponentDefinitionOutline,
-} from '../component/radio-input.outline';
+} from '../component/radio-input.outline.js';
 import {
   DateInputFieldComponentDefinitionOutline,
   DateInputFieldModelDefinitionOutline,
   DateInputFormComponentDefinitionOutline,
-} from '../component/date-input.outline';
+} from '../component/date-input.outline.js';
 import {
   ReusableFieldComponentDefinitionOutline,
   ReusableFormComponentDefinitionOutline,
-} from '../component/reusable.outline';
+} from '../component/reusable.outline.js';
 import {
   QuestionTreeFieldComponentDefinitionOutline,
   QuestionTreeFieldModelDefinitionOutline,
   QuestionTreeFormComponentDefinitionOutline,
-} from '../component/question-tree.outline';
+} from '../component/question-tree.outline.js';
 import {
   CheckboxTreeFieldComponentDefinitionOutline,
   CheckboxTreeFieldModelDefinitionOutline,
   CheckboxTreeFormComponentDefinitionOutline,
-} from '../component/checkbox-tree.outline';
+} from '../component/checkbox-tree.outline.js';
 import {
   RecordSelectorFieldComponentDefinitionOutline,
   RecordSelectorFieldModelDefinitionOutline,
   RecordSelectorFormComponentDefinitionOutline,
-} from '../component/record-selector.outline';
+} from '../component/record-selector.outline.js';
 import {
   TypeaheadInputFieldComponentDefinitionOutline,
   TypeaheadInputFieldModelDefinitionOutline,
   TypeaheadInputFormComponentDefinitionOutline,
-} from '../component/typeahead-input.outline';
+} from '../component/typeahead-input.outline.js';
 import {
   RichTextEditorFieldComponentDefinitionOutline,
   RichTextEditorFieldModelDefinitionOutline,
   RichTextEditorFormComponentDefinitionOutline,
-} from '../component/rich-text-editor.outline';
+} from '../component/rich-text-editor.outline.js';
 import {
   MapFieldComponentDefinitionOutline,
   MapFieldModelDefinitionOutline,
   MapFormComponentDefinitionOutline,
-} from '../component/map.outline';
+} from '../component/map.outline.js';
 import {
   FileUploadFieldComponentDefinitionOutline,
   FileUploadFieldModelDefinitionOutline,
   FileUploadFormComponentDefinitionOutline,
-} from '../component/file-upload.outline';
+} from '../component/file-upload.outline.js';
 import {
   PDFListFieldComponentDefinitionOutline,
   PDFListFieldModelDefinitionOutline,
   PDFListFormComponentDefinitionOutline,
-} from '../component/pdf-list.outline';
+} from '../component/pdf-list.outline.js';
 import {
   RecordMetadataRetrieverFieldComponentDefinitionOutline,
   RecordMetadataRetrieverFormComponentDefinitionOutline,
-} from '../component/record-metadata-retriever.outline';
+} from '../component/record-metadata-retriever.outline.js';
 import {
   DataLocationFieldComponentDefinitionOutline,
   DataLocationFieldModelDefinitionOutline,
   DataLocationFormComponentDefinitionOutline,
-} from '../component/data-location.outline';
+} from '../component/data-location.outline.js';
 import {
   PublishDataLocationSelectorFieldComponentDefinitionOutline,
   PublishDataLocationSelectorFieldModelDefinitionOutline,
   PublishDataLocationSelectorFormComponentDefinitionOutline,
-} from '../component/publish-data-location-selector.outline';
+} from '../component/publish-data-location-selector.outline.js';
 import {
   PublishDataLocationRefreshFieldComponentDefinitionOutline,
   PublishDataLocationRefreshFormComponentDefinitionOutline,
-} from '../component/publish-data-location-refresh.outline';
-import { RelatedObjectDataFieldComponentDefinitionOutline, RelatedObjectDataFormComponentDefinitionOutline } from '../component/related-object-data.outline';
+} from '../component/publish-data-location-refresh.outline.js';
+import {
+  RelatedObjectDataFieldComponentDefinitionOutline,
+  RelatedObjectDataFormComponentDefinitionOutline,
+} from '../component/related-object-data.outline.js';
 
 /**
  * Interface for classes that can be visited by a visitor.
@@ -335,11 +338,15 @@ export interface FormConfigVisitorOutline {
 
   visitCheckboxInputFormComponentDefinition(item: CheckboxInputFormComponentDefinitionOutline): Promise<void>;
 
-  visitCheckboxWithDetailsFieldComponentDefinition(item: CheckboxWithDetailsFieldComponentDefinitionOutline): Promise<void>;
+  visitCheckboxWithDetailsFieldComponentDefinition(
+    item: CheckboxWithDetailsFieldComponentDefinitionOutline
+  ): Promise<void>;
 
   visitCheckboxWithDetailsFieldModelDefinition(item: CheckboxWithDetailsFieldModelDefinitionOutline): Promise<void>;
 
-  visitCheckboxWithDetailsFormComponentDefinition(item: CheckboxWithDetailsFormComponentDefinitionOutline): Promise<void>;
+  visitCheckboxWithDetailsFormComponentDefinition(
+    item: CheckboxWithDetailsFormComponentDefinitionOutline
+  ): Promise<void>;
 
   /* Dropdown Input */
 

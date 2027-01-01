@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 
-import { buildOpenApiDocument } from '../../src/api-routes';
+import { buildOpenApiDocument } from '../../src/api-routes/index.js';
 import {
   getImmutableRecordSchemaRoute,
   recordSchemaApiRoutes,
   resolveCreateRecordSchemaRoute,
   resolveUpdateRecordSchemaRoute,
-} from '../../src/api-routes/groups/record-schemas';
+} from '../../src/api-routes/groups/record-schemas.js';
 import {
   recordSchemaCanonicalLink,
   recordSchemaCreateResolverUrl,
@@ -19,7 +19,7 @@ import {
   RECORD_SCHEMA_RESPONSE_MEDIA_TYPE,
   RECORD_SCHEMA_RESPONSE_VARY,
   RECORD_SCHEMA_UPDATE_RESOLVER_ROUTE_TEMPLATE,
-} from '../../src/api-routes/record-schema-response';
+} from '../../src/api-routes/record-schema-response.js';
 
 type OpenApiResponseHeader = { schema?: { pattern?: string } };
 

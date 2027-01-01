@@ -1,34 +1,38 @@
 import { expect, chromium, type Cookie } from '@playwright/test';
+import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+const pdfRequire = createRequire(path.resolve('packages/sails-hook-redbox-pdfgen/package.json'));
+const { Effect, Cause } = pdfRequire('effect');
+import { relatedPlanPdf } from '../../packages/redbox-hook-dev/src/config/related-record-examples';
 /** Real PDFService + Puppeteer + actual portal/Angular page. Only storage and timing are test doubles. */
 export async function relatedPdfProof(options: {
   outputDir: string;
   baseURL: string;
+  token: string;
   oid: string;
   cookies: Cookie[];
   wait: boolean;
   requiredError?: boolean;
   changeSource: () => Promise<unknown>;
 }) {
-  // Load compiled server helpers only when the PDF proof runs inside the test image.
-  const pdfRequire = createRequire(path.resolve('packages/sails-hook-redbox-pdfgen/package.json'));
-  const { Effect, Cause } = pdfRequire('effect');
-  const {
-    installPdfgenTestGlobals,
-    clearPdfgenTestGlobals,
-  } = require('../../packages/sails-hook-redbox-pdfgen/test/support/globals');
-  const { relatedPlanPdf } = require('../../packages/redbox-hook-dev/src/config/related-record-examples');
-
   const name = options.requiredError ? 'pdf-required-error' : options.wait ? 'pdf-ready' : 'pdf-without-wait';
-  const globals = globalThis as any;
-  installPdfgenTestGlobals({ appUrl: options.baseURL });
   const { Services } = pdfRequire('./dist/api/services/PDFService.js');
-  const service = new Services.PDF() as any;
-  service.DatastreamService = globals.sails.services.standarddatastreamservice;
-  const put = globals.StorageManagerService.stagingDisk().put;
+  const sinon = pdfRequire('sinon');
+  const put = sinon.stub().resolves();
+  const service = new Services.PDF({
+    config: { appUrl: options.baseURL },
+    log: { verbose: sinon.stub(), debug: sinon.stub(), info: sinon.stub(), warn: sinon.stub(), error: sinon.stub() },
+    datastreams: { addDatastream: sinon.stub().resolves({}) },
+    brandById: () => ({ name: 'default' }),
+    optionsForBrand: () => ({}),
+    stagingDisk: () => ({ put, delete: sinon.stub().resolves() }),
+    runAcceptedWork: (operation: () => Promise<unknown>) => operation(),
+  });
+  await service.initialize();
+  await service.activate();
   let preprint:
     | {
         text: string;
@@ -186,7 +190,7 @@ export async function relatedPdfProof(options: {
         {},
         {
           ...relatedPlanPdf,
-          token: 'rr20-isolated-pdf-token',
+          token: options.token,
           // Selector readiness isolates the extra related-data wait from network-idle waiting.
           readinessStrategy: 'selector',
           waitForSelector: 'redbox-form',
@@ -198,6 +202,7 @@ export async function relatedPdfProof(options: {
       ),
       { signal: abort.signal }
     );
+    assert(generation instanceof Promise, 'Expected PDF generation to return a promise before waiting for readiness.');
     await Promise.race([
       ready,
       generation.then((exit: any) => {
@@ -226,7 +231,7 @@ export async function relatedPdfProof(options: {
     if (options.requiredError) {
       expect(exit._tag).toBe('Failure');
       const failure = Cause.failureOption(exit.cause);
-      expect(failure.value._tag).toBe('BrowserError');
+      expect(failure.value?._tag, 'Expected the PDF readiness failure to be a BrowserError').toBe('BrowserError');
       // Puppeteer can report a thrown polling predicate as a readiness timeout.
       // The actual error marker plus no print/storage proves the required-source failure path.
       expect(requiredState).toBe('error');
@@ -267,7 +272,6 @@ export async function relatedPdfProof(options: {
     }
     abort.abort();
     await generation;
-    await service.shutdownPDFRetries();
-    clearPdfgenTestGlobals();
+    await service.close();
   }
 }

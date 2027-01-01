@@ -15,7 +15,7 @@ describe('applyExpressionTarget', () => {
   let ctx: ApplyExpressionTargetContext;
   let host: ExpressionTargetHost & {
     model: { formControl: FormControl; setDisabled: jasmine.Spy };
-    component: { setProperty: jasmine.Spy };
+    component: { setProperty: jasmine.Spy; setRuntimeReadonly: jasmine.Spy };
     layout: { setProperty: jasmine.Spy };
   };
 
@@ -34,7 +34,10 @@ describe('applyExpressionTarget', () => {
         formControl: new FormControl<unknown>('initial'),
         setDisabled: jasmine.createSpy('setDisabled'),
       },
-      component: { setProperty: jasmine.createSpy('componentSetProperty') },
+      component: {
+        setProperty: jasmine.createSpy('componentSetProperty'),
+        setRuntimeReadonly: jasmine.createSpy('setRuntimeReadonly'),
+      },
       layout: { setProperty: jasmine.createSpy('layoutSetProperty') },
     } as any;
   });
@@ -50,8 +53,12 @@ describe('applyExpressionTarget', () => {
   it('prevents a superseded asynchronous custom setter from overwriting a newer value', async () => {
     let current = true;
     let release!: () => void;
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    const control = host.model.formControl as FormControl & { setCustomValue?: (value: unknown, options?: any) => Promise<void> };
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const control = host.model.formControl as FormControl & {
+      setCustomValue?: (value: unknown, options?: any) => Promise<void>;
+    };
     control.setCustomValue = async (value, options) => {
       await gate;
       control.setValue(value, options);
@@ -88,8 +95,11 @@ describe('applyExpressionTarget', () => {
 
   it('does not restart asynchronous validation to notify dependants', async () => {
     let completeValidation!: (errors: null) => void;
-    const validate = jasmine.createSpy('async validator').and.callFake(() =>
-      new Promise<null>(resolve => { completeValidation = resolve; })
+    const validate = jasmine.createSpy('async validator').and.callFake(
+      () =>
+        new Promise<null>(resolve => {
+          completeValidation = resolve;
+        })
     );
     const parent = new FormGroup({ field: host.model.formControl });
     const statuses: string[] = [];
@@ -171,6 +181,16 @@ describe('applyExpressionTarget', () => {
     expect(host.layout.setProperty).toHaveBeenCalledWith('visible', false);
   });
 
+  it('field.readonly changes the editing lock without disabling the stored answer', async () => {
+    await applyExpressionTarget('field.readonly', true, host, ctx);
+    await applyExpressionTarget('field.readonly', 'false', host, ctx);
+
+    expect(host.component.setRuntimeReadonly.calls.allArgs()).toEqual([[true], [false]]);
+    expect(host.model.setDisabled).not.toHaveBeenCalled();
+    expect(host.model.formControl.enabled).toBeTrue();
+    expect(host.model.formControl.value).toBe('initial');
+  });
+
   it('field.disabled sets component, layout, and model disabled and broadcasts status', async () => {
     host.model.setDisabled.and.callFake(() => host.model.formControl.disable({ emitEvent: false, onlySelf: true }));
     await applyExpressionTarget('field.disabled', true, host, ctx);
@@ -182,12 +202,7 @@ describe('applyExpressionTarget', () => {
   });
 
   it('publishes a validation-groups change request for valid values', async () => {
-    await applyExpressionTarget(
-      'form.enabledValidationGroups',
-      { groups: { include: ['minimal'] } },
-      host,
-      ctx
-    );
+    await applyExpressionTarget('form.enabledValidationGroups', { groups: { include: ['minimal'] } }, host, ctx);
 
     expect(eventBus.publish).toHaveBeenCalledWith(
       jasmine.objectContaining({

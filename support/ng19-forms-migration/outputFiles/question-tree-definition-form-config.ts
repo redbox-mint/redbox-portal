@@ -1,99 +1,95 @@
-import {QuestionTreeFieldComponentConfigFrame} from "@researchdatabox/sails-ng-common";
+import { QuestionTreeFieldComponentConfigFrame } from '@researchdatabox/sails-ng-common';
 const questionTreeConfig: QuestionTreeFieldComponentConfigFrame = {
-  "availableOutcomes": [
+  availableOutcomes: [
     {
-      "value": "No classification required",
-      "label": "No classification required"
+      value: 'No classification required',
+      label: 'No classification required',
     },
     {
-      "value": "Public",
-      "label": "Public"
-    }
+      value: 'Public',
+      label: 'Public',
+    },
   ],
-  "availableMeta": {
-    "metadataTag": {
-      "NONE-NO-CLASSIFICATION": "NONE-NO-CLASSIFICATION"
-    }
+  availableMeta: {
+    metadataTag: {
+      'NONE-NO-CLASSIFICATION': 'NONE-NO-CLASSIFICATION',
+    },
   },
-  "questions": [
+  questions: [
     {
-      "id": "is-data-sensitive",
-      "answersMin": 1,
-      "answersMax": 1,
-      "answers": [
+      id: 'is-data-sensitive',
+      answersMin: 1,
+      answersMax: 1,
+      answers: [
         {
-          "value": "yes",
-          "label": "Yes"
+          value: 'yes',
+          label: 'Yes',
         },
         {
-          "value": "no",
-          "label": "No",
-          "outcome": "No classification required",
-          "meta": {
-            "metadataTag": "NONE-NO-CLASSIFICATION"
-          }
-        }
+          value: 'no',
+          label: 'No',
+          outcome: 'No classification required',
+          meta: {
+            metadataTag: 'NONE-NO-CLASSIFICATION',
+          },
+        },
       ],
-      "rules": {
-        "op": "or",
-        "args": []
-      }
+      rules: {
+        op: 'or',
+        args: [],
+      },
     },
     {
-      "id": "published-or-public-data",
-      "answersMin": 1,
-      "answersMax": 2,
-      "answers": [
+      id: 'published-or-public-data',
+      answersMin: 1,
+      answersMax: 2,
+      answers: [
         {
-          "value": "yes",
-          "label": "Yes"
+          value: 'yes',
+          label: 'Yes',
         },
         {
-          "value": "no",
-          "label": "No"
-        }
+          value: 'no',
+          label: 'No',
+        },
       ],
-      "rules": {
-        "op": "or",
-        "args": [
+      rules: {
+        op: 'or',
+        args: [
           {
-            "op": "in",
-            "q": "is-data-sensitive",
-            "a": [
-              "yes"
-            ]
-          }
-        ]
-      }
+            op: 'in',
+            q: 'is-data-sensitive',
+            a: ['yes'],
+          },
+        ],
+      },
     },
     {
-      "id": "data-from-or-about-individuals",
-      "answersMin": 1,
-      "answersMax": 1,
-      "answers": [
+      id: 'data-from-or-about-individuals',
+      answersMin: 1,
+      answersMax: 1,
+      answers: [
         {
-          "value": "yes",
-          "label": "Yes"
+          value: 'yes',
+          label: 'Yes',
         },
         {
-          "value": "no",
-          "label": "No"
-        }
+          value: 'no',
+          label: 'No',
+        },
       ],
-      "rules": {
-        "op": "or",
-        "args": [
+      rules: {
+        op: 'or',
+        args: [
           {
-            "op": "in",
-            "q": "published-or-public-data",
-            "a": [
-              "yes"
-            ]
-          }
-        ]
-      }
-    }
+            op: 'in',
+            q: 'published-or-public-data',
+            a: ['yes'],
+          },
+        ],
+      },
+    },
   ],
-  "componentDefinitions": []
+  componentDefinitions: [],
 };
 export default questionTreeConfig;

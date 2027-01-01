@@ -5,8 +5,8 @@ import {
   TabNavButtonFieldComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { TabComponent } from './tab.component';
-import {FormService} from "../form.service";
-import {FormComponent} from "../form.component";
+import { FormService } from '../form.service';
+import { FormComponent } from '../form.component';
 
 @Component({
   selector: 'redbox-form-tab-nav-button',
@@ -112,7 +112,7 @@ export class TabNavButtonComponent extends FormFieldBaseComponent<undefined> imp
           const nativeElement = this.tabComponent?.formFieldCompMapEntry?.componentRef?.location.nativeElement;
           if (nativeElement) {
             nativeElement.scrollIntoView({
-              behavior: 'smooth',
+              behavior: this.formService.isDraftPreview ? 'instant' : 'smooth',
               block: 'start',
             });
           }

@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { APP_BASE_HREF } from '@angular/common';
+import { typeaheadSelectedObject } from '@researchdatabox/sails-ng-common';
 import { HttpContext, HttpErrorResponse, withXhr } from '@angular/common/http';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -137,6 +138,69 @@ describe('TypeaheadDataService', () => {
     expect(result[0].label).toBe('Australia');
     expect(result[0].value).toBe('Australia');
     expect(result[0].sourceType).toBe('external');
+  });
+
+  for (const [provider, labelPath, valuePath, row, label, value] of [
+    [
+      'ror',
+      'display_name',
+      'display_name',
+      { display_name: 'Example University' },
+      'Example University',
+      'Example University',
+    ],
+    ['funding', 'title', 'title', { title: 'Open Research Grant' }, 'Open Research Grant', 'Open Research Grant'],
+    [
+      'party',
+      'metadata.fullName',
+      'metadata.orcid',
+      { metadata: { fullName: 'Avery Lee', orcid: '0000-0002-1825-0097' } },
+      'Avery Lee',
+      '0000-0002-1825-0097',
+    ],
+    ['rdmp', 'title', 'oid', { title: 'Example plan', oid: 'plan-1' }, 'Example plan', 'plan-1'],
+  ] as const) {
+    it('uses the configured label and stored field for ' + provider, async () => {
+      const pending = service.searchNamedQuery(provider, label, 0, 25, labelPath, valuePath);
+      await Promise.resolve();
+      httpTesting
+        .expectOne(request => request.url.endsWith('/query/vocab/' + provider))
+        .flush({ data: { records: [row] } });
+      const [option] = await pending;
+      expect(option).toEqual({ label, value, sourceType: 'namedQuery', raw: row });
+    });
+  }
+
+  it('reads the GeoNames Places result list and preserves the raw result', async () => {
+    const pending = service.searchExternal('geonames', 'adel', 'response.docs', 'utf8_name', 'utf8_name');
+    await Promise.resolve();
+    const row = { utf8_name: 'Adelaide', id: '2078025' };
+    httpTesting
+      .expectOne(request => request.url.endsWith('/external/vocab/geonames'))
+      .flush({ data: { response: { docs: [row] } } });
+    expect(await pending).toEqual([{ label: 'Adelaide', value: 'Adelaide', sourceType: 'external', raw: row }]);
+  });
+
+  it('projects the DataCite citation, DOI and first title into the configured answer object', async () => {
+    const pending = service.searchService('dataciteDois', 'ocean');
+    await Promise.resolve();
+    httpTesting
+      .expectOne(request => request.url.endsWith('/service/vocab/dataciteDois'))
+      .flush({
+        data: [
+          {
+            label: 'Ocean data (10.1234/example)',
+            value: '10.1234/example',
+            raw: {
+              attributes: { titles: [{ title: 'Ocean data' }], publisher: 'Open Research', publicationYear: 2026 },
+            },
+          },
+        ],
+      });
+    const [option] = await pending;
+    expect(
+      typeaheadSelectedObject(option, { citation: 'label', doi: 'value', title: 'attributes.titles[0].title' })
+    ).toEqual({ citation: 'Ocean data (10.1234/example)', doi: '10.1234/example', title: 'Ocean data' });
   });
 
   describe('in-flight request dedup', () => {

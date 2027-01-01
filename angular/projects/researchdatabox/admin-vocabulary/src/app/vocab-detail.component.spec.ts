@@ -18,7 +18,7 @@ describe('VocabDetailComponent', () => {
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       declarations: [VocabDetailComponent, I18NextPipeStub],
-      imports: [CommonModule, FormsModule]
+      imports: [CommonModule, FormsModule],
     }).compileComponents();
 
     fixture = TestBed.createComponent(VocabDetailComponent);
@@ -46,7 +46,7 @@ describe('VocabDetailComponent', () => {
       { id: 'a', label: 'A', value: 'A', parent: undefined },
       { id: 'b', label: 'B', value: 'B', parent: 'a' },
       { id: 'c', label: 'C', value: 'C', parent: 'b' },
-      { id: 'd', label: 'D', value: 'D', parent: undefined }
+      { id: 'd', label: 'D', value: 'D', parent: undefined },
     ];
 
     const optionsForB = component.getParentOptions(component.draft.entries[1]);
@@ -58,7 +58,7 @@ describe('VocabDetailComponent', () => {
     component.draft.type = 'tree';
     component.draft.entries = [
       { id: 'a', label: 'Root', value: 'root' },
-      { id: 'b', label: 'Child', value: 'child' }
+      { id: 'b', label: 'Child', value: 'child' },
     ];
     component.openParentEditor(component.draft.entries[1]);
     fixture.detectChanges();
@@ -99,9 +99,7 @@ describe('VocabDetailComponent', () => {
   });
 
   it('opens and cancels the entry removal modal without removing the entry', () => {
-    component.draft.entries = [
-      { id: 'a', label: 'A', value: 'A' }
-    ];
+    component.draft.entries = [{ id: 'a', label: 'A', value: 'A' }];
 
     component.requestRemoveEntry(0);
 
@@ -115,9 +113,7 @@ describe('VocabDetailComponent', () => {
   });
 
   it('returns focus to the remove trigger when the entry removal modal is cancelled', fakeAsync(() => {
-    component.draft.entries = [
-      { id: 'a', label: 'A', value: 'A' }
-    ];
+    component.draft.entries = [{ id: 'a', label: 'A', value: 'A' }];
 
     const trigger = document.createElement('button');
     document.body.appendChild(trigger);
@@ -135,9 +131,7 @@ describe('VocabDetailComponent', () => {
   }));
 
   it('returns focus to the remove trigger when the entry removal is confirmed', fakeAsync(() => {
-    component.draft.entries = [
-      { id: 'a', label: 'A', value: 'A' }
-    ];
+    component.draft.entries = [{ id: 'a', label: 'A', value: 'A' }];
 
     const trigger = document.createElement('button');
     document.body.appendChild(trigger);
@@ -155,9 +149,7 @@ describe('VocabDetailComponent', () => {
   }));
 
   it('closes the entry removal modal when Escape is pressed', () => {
-    component.draft.entries = [
-      { id: 'a', label: 'A', value: 'A' }
-    ];
+    component.draft.entries = [{ id: 'a', label: 'A', value: 'A' }];
 
     fixture.detectChanges();
     component.requestRemoveEntry(0);
@@ -171,9 +163,7 @@ describe('VocabDetailComponent', () => {
   });
 
   it('removes the pending entry when removal is confirmed', () => {
-    component.draft.entries = [
-      { id: 'a', label: 'A', value: 'A' }
-    ];
+    component.draft.entries = [{ id: 'a', label: 'A', value: 'A' }];
 
     component.requestRemoveEntry(0);
     component.confirmRemoveEntry();
@@ -186,7 +176,7 @@ describe('VocabDetailComponent', () => {
     component.draft.type = 'tree';
     component.draft.entries = [
       { id: 'a', label: 'A', value: 'A' },
-      { id: 'b', label: 'B', value: 'B' }
+      { id: 'b', label: 'B', value: 'B' },
     ];
 
     component.openParentEditor(component.draft.entries[0]);
@@ -202,7 +192,7 @@ describe('VocabDetailComponent', () => {
     component.draft.entries = [
       { id: 'a', label: 'Root', value: '1', parent: undefined, order: 0 },
       { id: 'b', label: 'Child', value: '2', parent: 'a', order: 1 },
-      { id: 'c', label: 'Sibling root', value: '3', parent: undefined, order: 2 }
+      { id: 'c', label: 'Sibling root', value: '3', parent: undefined, order: 2 },
     ];
 
     component.toggleTreePreview();
@@ -218,7 +208,7 @@ describe('VocabDetailComponent', () => {
     component.draft.type = 'tree';
     component.draft.entries = [
       { id: 'a', label: 'Root', value: '1', parent: undefined, order: 0 },
-      { id: 'b', label: 'Child', value: '2', parent: 'a', order: 1 }
+      { id: 'b', label: 'Child', value: '2', parent: 'a', order: 1 },
     ];
 
     component.toggleTreePreview();
@@ -235,7 +225,10 @@ describe('VocabDetailComponent', () => {
   });
   it('disables read-only fields and hides entry mutations', () => {
     component.readOnly = true;
-    component.draft.entries = [{ id: 'a', label: 'One', value: 'one' }, { id: 'b', label: 'Two', value: 'two' }];
+    component.draft.entries = [
+      { id: 'a', label: 'One', value: 'one' },
+      { id: 'b', label: 'Two', value: 'two' },
+    ];
     const original = JSON.stringify(component.draft);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('#vocab-name').matches(':disabled')).toBeTrue();
@@ -248,5 +241,4 @@ describe('VocabDetailComponent', () => {
     expect(JSON.stringify(component.draft)).toBe(original);
     expect(component.isRemoveEntryModalOpen).toBeFalse();
   });
-
 });

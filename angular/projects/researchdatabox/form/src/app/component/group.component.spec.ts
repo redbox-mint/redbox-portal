@@ -1,10 +1,9 @@
-
 import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { SimpleInputComponent } from './simple-input.component';
-import { GroupFieldComponent } from "./group.component";
-import { createFormAndWaitForReady, createTestbedModule } from "../helpers.spec";
-import { TestBed } from "@angular/core/testing";
-import { FormComponentEventBus, FormComponentEventType } from "../form-state";
+import { GroupFieldComponent } from './group.component';
+import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec';
+import { TestBed } from '@angular/core/testing';
+import { FormComponentEventBus, FormComponentEventType } from '../form-state';
 import { TabContentComponent } from './tab.component';
 import { TypeaheadModule } from 'ngx-bootstrap/typeahead';
 import { TypeaheadInputComponent } from './typeahead-input.component';
@@ -12,21 +11,20 @@ import type { TypeaheadMatch } from 'ngx-bootstrap/typeahead';
 import { TabComponent } from './tab.component';
 import { RepeatableComponent, RepeatableElementLayoutComponent } from './repeatable.component';
 
-
 describe('GroupFieldComponent', () => {
   beforeEach(async () => {
     await createTestbedModule({
       declarations: {
-        "SimpleInputComponent": SimpleInputComponent,
-        "GroupFieldComponent": GroupFieldComponent,
-        "TabContentComponent": TabContentComponent,
-        "TabComponent": TabComponent,
-        "TypeaheadInputComponent": TypeaheadInputComponent,
-        "RepeatableComponent": RepeatableComponent,
-        "RepeatableElementLayoutComponent": RepeatableElementLayoutComponent,
+        SimpleInputComponent: SimpleInputComponent,
+        GroupFieldComponent: GroupFieldComponent,
+        TabContentComponent: TabContentComponent,
+        TabComponent: TabComponent,
+        TypeaheadInputComponent: TypeaheadInputComponent,
+        RepeatableComponent: RepeatableComponent,
+        RepeatableElementLayoutComponent: RepeatableElementLayoutComponent,
       },
       imports: {
-        "TypeaheadModule": TypeaheadModule,
+        TypeaheadModule: TypeaheadModule,
       },
     });
   });
@@ -44,7 +42,7 @@ describe('GroupFieldComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           // first group component
@@ -56,13 +54,13 @@ describe('GroupFieldComponent', () => {
               helpText: 'GroupField help',
               labelRequiredStr: '*',
               cssClassesMap: {},
-            }
+            },
           },
           model: {
             class: 'GroupModel',
             config: {
               value: {},
-            }
+            },
           },
           component: {
             class: 'GroupComponent',
@@ -77,29 +75,29 @@ describe('GroupFieldComponent', () => {
                       helpText: 'This is a help text',
                       labelRequiredStr: '*',
                       cssClassesMap: {},
-                    }
+                    },
                   },
                   model: {
                     class: 'SimpleInputModel',
                     config: {
                       value: 'hello world 3!',
-                    }
+                    },
                   },
                   component: {
-                    class: 'SimpleInputComponent'
-                  }
+                    class: 'SimpleInputComponent',
+                  },
                 },
                 {
                   name: 'text_4',
                   model: {
                     class: 'SimpleInputModel',
                     config: {
-                      value: 'hello world 4!'
-                    }
+                      value: 'hello world 4!',
+                    },
                   },
                   component: {
-                    class: 'SimpleInputComponent'
-                  }
+                    class: 'SimpleInputComponent',
+                  },
                 },
                 {
                   // second group component, nested in first group component
@@ -111,13 +109,13 @@ describe('GroupFieldComponent', () => {
                       helpText: 'GroupField 2 help',
                       labelRequiredStr: '*',
                       cssClassesMap: {},
-                    }
+                    },
                   },
                   model: {
                     class: 'GroupModel',
                     config: {
                       value: {},
-                    }
+                    },
                   },
                   component: {
                     class: 'GroupComponent',
@@ -132,27 +130,27 @@ describe('GroupFieldComponent', () => {
                               helpText: 'This is a help text',
                               labelRequiredStr: '*',
                               cssClassesMap: {},
-                            }
+                            },
                           },
                           model: {
                             class: 'SimpleInputModel',
                             config: {
                               value: 'hello world 5!',
-                            }
+                            },
                           },
                           component: {
-                            class: 'SimpleInputComponent'
-                          }
-                        }
-                      ]
-                    }
-                  }
-                }
-              ]
-            }
-          }
-        }
-      ]
+                            class: 'SimpleInputComponent',
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
     };
 
     // act
@@ -171,12 +169,23 @@ describe('GroupFieldComponent', () => {
     const group2 = group.formFieldCompMapEntries[2].component;
     expect(group2?.formFieldCompMapEntries?.length).toBe(1);
     expect(group2?.formFieldCompMapEntries[0]?.lineagePaths).toEqual({
-      angularComponents: ["group_1_component", "group_2_component", "text_5"],
-      angularComponentsJsonPointer: "/group_1_component/group_2_component/text_5",
-      layout: ["group_1_component-layout", "group_2_component-layout", "text_5-layout"],
-      layoutJsonPointer: "/group_1_component-layout/group_2_component-layout/text_5-layout",
-      dataModel: ["group_1_component", "group_2_component", "text_5"],
-      formConfig: ["componentDefinitions", 0, "component", "config", "componentDefinitions", 2, "component", "config", "componentDefinitions", 0],
+      angularComponents: ['group_1_component', 'group_2_component', 'text_5'],
+      angularComponentsJsonPointer: '/group_1_component/group_2_component/text_5',
+      layout: ['group_1_component-layout', 'group_2_component-layout', 'text_5-layout'],
+      layoutJsonPointer: '/group_1_component-layout/group_2_component-layout/text_5-layout',
+      dataModel: ['group_1_component', 'group_2_component', 'text_5'],
+      formConfig: [
+        'componentDefinitions',
+        0,
+        'component',
+        'config',
+        'componentDefinitions',
+        2,
+        'component',
+        'config',
+        'componentDefinitions',
+        0,
+      ],
     });
   });
 
@@ -192,7 +201,7 @@ describe('GroupFieldComponent', () => {
             config: {
               disabled: true,
               value: {},
-            }
+            },
           },
           component: {
             class: 'GroupComponent',
@@ -203,18 +212,18 @@ describe('GroupFieldComponent', () => {
                   model: {
                     class: 'SimpleInputModel',
                     config: {
-                      value: 'child value'
-                    }
+                      value: 'child value',
+                    },
                   },
                   component: {
-                    class: 'SimpleInputComponent'
-                  }
-                }
-              ]
-            }
-          }
-        }
-      ]
+                    class: 'SimpleInputComponent',
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
     };
 
     // act
@@ -236,7 +245,7 @@ describe('GroupFieldComponent', () => {
             class: 'GroupModel',
             config: {
               value: {},
-            }
+            },
           },
           component: {
             class: 'GroupComponent',
@@ -249,17 +258,17 @@ describe('GroupFieldComponent', () => {
                     config: {
                       value: 'child value',
                       disabled: true,
-                    }
+                    },
                   },
                   component: {
-                    class: 'SimpleInputComponent'
-                  }
-                }
-              ]
-            }
-          }
-        }
-      ]
+                    class: 'SimpleInputComponent',
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
     };
 
     const { fixture } = await createFormAndWaitForReady(formConfig);
@@ -278,16 +287,16 @@ describe('GroupFieldComponent', () => {
             class: 'GroupModel',
             config: {
               value: {},
-            }
+            },
           },
           component: {
             class: 'GroupComponent',
             config: {
-              componentDefinitions: []
-            }
-          }
-        }
-      ]
+              componentDefinitions: [],
+            },
+          },
+        },
+      ],
     };
 
     const { fixture } = await createFormAndWaitForReady(formConfig);
@@ -385,11 +394,17 @@ describe('GroupFieldComponent', () => {
     expect([childChanges, groupChanges, rootChanges]).toEqual([1, 1, 1]);
     const editEvents = allValueEvents.slice(eventCountBeforeEdit);
     expect(editEvents.filter(event => event.sourceId === '*').map(event => event.fieldId)).toEqual([
-      jasmine.stringMatching(/\/name$/), jasmine.stringMatching(/\/contributor$/),
+      jasmine.stringMatching(/\/name$/),
+      jasmine.stringMatching(/\/contributor$/),
     ]);
     expect(editEvents.filter(event => event.sourceId !== '*')).toHaveSize(2);
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect([childChanges, groupChanges, rootChanges, allValueEvents.length]).toEqual([1, 1, 1, eventCountBeforeEdit + 4]);
+    expect([childChanges, groupChanges, rootChanges, allValueEvents.length]).toEqual([
+      1,
+      1,
+      1,
+      eventCountBeforeEdit + 4,
+    ]);
 
     const emailInput = fixture.nativeElement.querySelectorAll('input[type="text"]')[1] as HTMLInputElement;
     emailInput.value = '';
@@ -430,7 +445,9 @@ describe('GroupFieldComponent', () => {
                             class: 'TypeaheadInputComponent',
                             config: {
                               sourceType: 'static',
-                              staticOptions: [{ label: 'Ada Lovelace', value: 'Ada Lovelace', raw: { email: 'ada@example.org' } }],
+                              staticOptions: [
+                                { label: 'Ada Lovelace', value: 'Ada Lovelace', raw: { email: 'ada@example.org' } },
+                              ],
                             },
                           },
                         },
@@ -454,9 +471,8 @@ describe('GroupFieldComponent', () => {
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
-    const typeahead = fixture.debugElement.query(
-      node => node.componentInstance instanceof TypeaheadInputComponent
-    ).componentInstance as TypeaheadInputComponent;
+    const typeahead = fixture.debugElement.query(node => node.componentInstance instanceof TypeaheadInputComponent)
+      .componentInstance as TypeaheadInputComponent;
     const groupControl = formComponent.form!.get('contributor')!;
     let groupChanges = 0;
     let rootChanges = 0;
@@ -504,39 +520,63 @@ describe('GroupFieldComponent', () => {
   it('settles reciprocal field expressions inside a reusable group', async () => {
     const formConfig: FormConfigFrame = {
       name: 'group-reciprocal-expressions',
-      componentDefinitions: [{
-        name: 'contributor',
-        model: { class: 'GroupModel', config: { value: { name: '', email: '' } } },
-        component: { class: 'GroupComponent', config: { componentDefinitions: [{
-          name: 'reusable_fields',
-          component: { class: 'TabContentComponent', config: { componentDefinitions: [
-            {
-              name: 'name',
-              model: { class: 'SimpleInputModel', config: {} },
-              component: { class: 'SimpleInputComponent' },
-              expressions: [{ name: 'copy-email-to-name', config: {
-                conditionKind: 'jsonpointer',
-                condition: '/contributor/reusable_fields/email::field.value.changed',
-                target: 'model.value',
-                template: '',
-                runOnFormReady: false,
-              } }],
+      componentDefinitions: [
+        {
+          name: 'contributor',
+          model: { class: 'GroupModel', config: { value: { name: '', email: '' } } },
+          component: {
+            class: 'GroupComponent',
+            config: {
+              componentDefinitions: [
+                {
+                  name: 'reusable_fields',
+                  component: {
+                    class: 'TabContentComponent',
+                    config: {
+                      componentDefinitions: [
+                        {
+                          name: 'name',
+                          model: { class: 'SimpleInputModel', config: {} },
+                          component: { class: 'SimpleInputComponent' },
+                          expressions: [
+                            {
+                              name: 'copy-email-to-name',
+                              config: {
+                                conditionKind: 'jsonpointer',
+                                condition: '/contributor/reusable_fields/email::field.value.changed',
+                                target: 'model.value',
+                                template: '',
+                                runOnFormReady: false,
+                              },
+                            },
+                          ],
+                        },
+                        {
+                          name: 'email',
+                          model: { class: 'SimpleInputModel', config: {} },
+                          component: { class: 'SimpleInputComponent' },
+                          expressions: [
+                            {
+                              name: 'copy-name-to-email',
+                              config: {
+                                conditionKind: 'jsonpointer',
+                                condition: '/contributor/reusable_fields/name::field.value.changed',
+                                target: 'model.value',
+                                template: '',
+                                runOnFormReady: false,
+                              },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
             },
-            {
-              name: 'email',
-              model: { class: 'SimpleInputModel', config: {} },
-              component: { class: 'SimpleInputComponent' },
-              expressions: [{ name: 'copy-name-to-email', config: {
-                conditionKind: 'jsonpointer',
-                condition: '/contributor/reusable_fields/name::field.value.changed',
-                target: 'model.value',
-                template: '',
-                runOnFormReady: false,
-              } }],
-            },
-          ] } },
-        }] } },
-      }],
+          },
+        },
+      ],
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
@@ -544,7 +584,9 @@ describe('GroupFieldComponent', () => {
     const events: string[] = [];
     const busSub = TestBed.inject(FormComponentEventBus)
       .select$(FormComponentEventType.FIELD_VALUE_CHANGED)
-      .subscribe(event => { if (event.sourceId === '*') events.push(event.fieldId); });
+      .subscribe(event => {
+        if (event.sourceId === '*') events.push(event.fieldId);
+      });
     let groupChanges = 0;
     const groupSub = group.valueChanges.subscribe(() => groupChanges++);
 
@@ -556,11 +598,7 @@ describe('GroupFieldComponent', () => {
 
     expect(group.value).toEqual({ name: 'Ada', email: 'Ada' });
     expect(groupChanges).toBe(1);
-    expect(events).toEqual([
-      '/contributor/reusable_fields/name',
-      '/contributor',
-      '/contributor/reusable_fields/email',
-    ]);
+    expect(events).toEqual(['/contributor/reusable_fields/name', '/contributor', '/contributor/reusable_fields/email']);
     const settledEvents = events.length;
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(events.length).toBe(settledEvents);
@@ -573,24 +611,43 @@ describe('GroupFieldComponent', () => {
     const savedMembers = ['Ada', 'Grace', 'Katherine'];
     const formConfig: FormConfigFrame = {
       name: 'group-nested-repeatable-hydration',
-      componentDefinitions: [{
-        name: 'contributor',
-        model: { class: 'GroupModel', config: { value: { members: savedMembers } } },
-        component: { class: 'GroupComponent', config: { componentDefinitions: [{
-          name: 'reusable_fields',
-          component: { class: 'TabContentComponent', config: { componentDefinitions: [{
-            name: 'members',
-            model: { class: 'RepeatableModel', config: { value: ['Initial row'] } },
-            component: { class: 'RepeatableComponent', config: {
-              elementTemplate: {
-                name: '',
-                model: { class: 'SimpleInputModel', config: {} },
-                component: { class: 'SimpleInputComponent' },
-              },
-            } },
-          }] } },
-        }] } },
-      }],
+      componentDefinitions: [
+        {
+          name: 'contributor',
+          model: { class: 'GroupModel', config: { value: { members: savedMembers } } },
+          component: {
+            class: 'GroupComponent',
+            config: {
+              componentDefinitions: [
+                {
+                  name: 'reusable_fields',
+                  component: {
+                    class: 'TabContentComponent',
+                    config: {
+                      componentDefinitions: [
+                        {
+                          name: 'members',
+                          model: { class: 'RepeatableModel', config: { value: ['Initial row'] } },
+                          component: {
+                            class: 'RepeatableComponent',
+                            config: {
+                              elementTemplate: {
+                                name: '',
+                                model: { class: 'SimpleInputModel', config: {} },
+                                component: { class: 'SimpleInputComponent' },
+                              },
+                            },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
     };
     const events: Array<{ sourceId?: string }> = [];
     const subscription = TestBed.inject(FormComponentEventBus)
@@ -601,8 +658,11 @@ describe('GroupFieldComponent', () => {
 
     expect(formComponent.form?.value).toEqual({ contributor: { members: savedMembers } });
     expect(formComponent.getDebugFormValue()).toEqual({ contributor: { members: savedMembers } });
-    expect(Array.from(fixture.nativeElement.querySelectorAll('input[type="text"]') as NodeListOf<HTMLInputElement>)
-      .map(input => input.value)).toEqual(savedMembers);
+    expect(
+      Array.from(fixture.nativeElement.querySelectorAll('input[type="text"]') as NodeListOf<HTMLInputElement>).map(
+        input => input.value
+      )
+    ).toEqual(savedMembers);
     expect(formComponent.form?.pristine).toBeTrue();
     expect(events.every(event => event.sourceId === FormComponentEventType.FORM_DEFINITION_READY)).toBeTrue();
     subscription.unsubscribe();
@@ -628,7 +688,10 @@ describe('GroupFieldComponent', () => {
                       componentDefinitions: [
                         {
                           name: 'contributor',
-                          model: { class: 'GroupModel', config: { value: { name: 'Original', email: 'original@example.org' } } },
+                          model: {
+                            class: 'GroupModel',
+                            config: { value: { name: 'Original', email: 'original@example.org' } },
+                          },
                           component: {
                             class: 'GroupComponent',
                             config: {

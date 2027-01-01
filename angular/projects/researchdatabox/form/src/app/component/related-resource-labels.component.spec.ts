@@ -20,46 +20,78 @@ function resourceRows(name: string) {
 
 function supplements(): FormConfigFrame {
   // Exact SCU row layout and native control/model classes after server pruning.
-  return { name: 'publication-supplements', componentDefinitions: resourceNames.map<AvailableFormComponentDefinitionFrames>(name => ({
-    name,
-    component: { class: 'RepeatableComponent', config: {
-      addButtonShow: true, allowZeroRows: false, hideWhenZeroRows: false,
-      elementTemplate: {
-        name: '',
-        component: { class: 'GroupComponent', config: {
-          hostCssClasses: 'rb-form-related-link-inline',
-          componentDefinitions: [{
-            name: 'related_title',
-            component: { class: 'SimpleInputComponent', config: { label: 'Name', type: 'text', placeholder: '' } },
-            model: { class: 'SimpleInputModel' },
-            layout: { class: 'InlineLayout', config: { label: 'Name' } },
-          }, {
-            name: 'related_url',
-            component: { class: 'SimpleInputComponent', config: { label: 'URL', type: 'text', placeholder: '' } },
-            model: { class: 'SimpleInputModel' },
-            layout: { class: 'InlineLayout', config: { label: 'URL' } },
-          }, {
-            name: 'related_notes',
-            component: { class: 'TextAreaComponent', config: { label: 'Notes', rows: 1, cols: 20, placeholder: '' } },
-            model: { class: 'TextAreaModel' },
-            layout: { class: 'InlineLayout', config: { label: 'Notes' } },
-          }],
-        } },
-        model: { class: 'GroupModel' },
-        layout: { class: 'RepeatableElementLayout', config: {
-          hostCssClasses: 'rb-form-action-row-layout',
-          containerCssClass: 'rb-form-action-row rb-form-action-row--legacy-inline',
-          alignment: 'start', wrap: true, slotCssClass: 'rb-form-action-slot', compact: true,
-        } },
+  return {
+    name: 'publication-supplements',
+    componentDefinitions: resourceNames.map<AvailableFormComponentDefinitionFrames>(name => ({
+      name,
+      component: {
+        class: 'RepeatableComponent',
+        config: {
+          addButtonShow: true,
+          allowZeroRows: false,
+          hideWhenZeroRows: false,
+          elementTemplate: {
+            name: '',
+            component: {
+              class: 'GroupComponent',
+              config: {
+                hostCssClasses: 'rb-form-related-link-inline',
+                componentDefinitions: [
+                  {
+                    name: 'related_title',
+                    component: {
+                      class: 'SimpleInputComponent',
+                      config: { label: 'Name', type: 'text', placeholder: '' },
+                    },
+                    model: { class: 'SimpleInputModel' },
+                    layout: { class: 'InlineLayout', config: { label: 'Name' } },
+                  },
+                  {
+                    name: 'related_url',
+                    component: {
+                      class: 'SimpleInputComponent',
+                      config: { label: 'URL', type: 'text', placeholder: '' },
+                    },
+                    model: { class: 'SimpleInputModel' },
+                    layout: { class: 'InlineLayout', config: { label: 'URL' } },
+                  },
+                  {
+                    name: 'related_notes',
+                    component: {
+                      class: 'TextAreaComponent',
+                      config: { label: 'Notes', rows: 1, cols: 20, placeholder: '' },
+                    },
+                    model: { class: 'TextAreaModel' },
+                    layout: { class: 'InlineLayout', config: { label: 'Notes' } },
+                  },
+                ],
+              },
+            },
+            model: { class: 'GroupModel' },
+            layout: {
+              class: 'RepeatableElementLayout',
+              config: {
+                hostCssClasses: 'rb-form-action-row-layout',
+                containerCssClass: 'rb-form-action-row rb-form-action-row--legacy-inline',
+                alignment: 'start',
+                wrap: true,
+                slotCssClass: 'rb-form-action-slot',
+                compact: true,
+              },
+            },
+          },
+        },
       },
-    } },
-    model: { class: 'RepeatableModel', config: { value: resourceRows(name) } },
-    layout: { class: 'DefaultLayout', config: { label: name } },
-  })) };
+      model: { class: 'RepeatableModel', config: { value: resourceRows(name) } },
+      layout: { class: 'DefaultLayout', config: { label: name } },
+    })),
+  };
 }
 
 function rowControls(root: HTMLElement): NativeInput[] {
-  return Array.from(root.querySelectorAll<NativeInput>('redbox-form-repeatable input[type="text"], redbox-form-repeatable textarea'));
+  return Array.from(
+    root.querySelectorAll<NativeInput>('redbox-form-repeatable input[type="text"], redbox-form-repeatable textarea')
+  );
 }
 
 function assertNativeLabels(controls: NativeInput[]) {
@@ -81,16 +113,24 @@ function assertNativeLabels(controls: NativeInput[]) {
 }
 
 const editProps = {
-  oid: 'publication-labels', recordType: 'dataPublication', editMode: true,
-  formName: 'dataPublication-1.0-draft', downloadAndCreateOnInit: false,
+  oid: 'publication-labels',
+  recordType: 'dataPublication',
+  editMode: true,
+  formName: 'dataPublication-1.0-draft',
+  downloadAndCreateOnInit: false,
 };
 
 describe('LIVEFORM-195 native labels on repeated related resources', () => {
   beforeEach(async () => {
-    await createTestbedModule({ declarations: {
-      SimpleInputComponent, TextAreaComponent, GroupFieldComponent,
-      RepeatableComponent, RepeatableElementLayoutComponent,
-    } });
+    await createTestbedModule({
+      declarations: {
+        SimpleInputComponent,
+        TextAreaComponent,
+        GroupFieldComponent,
+        RepeatableComponent,
+        RepeatableElementLayoutComponent,
+      },
+    });
   });
 
   it('names and focuses all 24 controls, including all eight Notes textareas', async () => {
@@ -107,10 +147,14 @@ describe('LIVEFORM-195 native labels on repeated related resources', () => {
     expect(formComponent.form?.pristine).toBeTrue();
     expect(before).toEqual(Object.fromEntries(resourceNames.map(name => [name, resourceRows(name)])));
     // The repeatable's group label must not target a descendant's input.
-    expect(Array.from(root.querySelectorAll<HTMLLabelElement>('label.rb-form-field-label'))
-      .every(label => !label.hasAttribute('for'))).toBeTrue();
+    expect(
+      Array.from(root.querySelectorAll<HTMLLabelElement>('label.rb-form-field-label')).every(
+        label => !label.hasAttribute('for')
+      )
+    ).toBeTrue();
   });
 
+  // Keep all four groups in one form. The 16 stability waits can exceed five seconds under coverage.
   it('keeps associations, row order and values after editing, removing the first row and adding a replacement', async () => {
     const { fixture, formComponent } = await createFormAndWaitForReady(supplements(), editProps);
     const root = fixture.nativeElement as HTMLElement;
@@ -145,7 +189,7 @@ describe('LIVEFORM-195 native labels on repeated related resources', () => {
       assertNativeLabels(controls);
     }
     assertNativeLabels(rowControls(root));
-  });
+  }, 15_000);
 
   it('gives simultaneous instances of the same form distinct IDs and local label targets', async () => {
     const first = await createFormAndWaitForReady(supplements(), editProps);
@@ -159,15 +203,26 @@ describe('LIVEFORM-195 native labels on repeated related resources', () => {
   });
 
   it('also labels a default-layout textarea while leaving hidden inputs without a label target', async () => {
-    const { fixture } = await createFormAndWaitForReady({ name: 'default-notes-label', componentDefinitions: [{
-      name: 'notes', component: { class: 'TextAreaComponent' },
-      model: { class: 'TextAreaModel', config: { value: 'Existing notes' } },
-      layout: { class: 'DefaultLayout', config: { label: 'Notes' } },
-    }, {
-      name: 'hidden', component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
-      model: { class: 'SimpleInputModel' },
-      layout: { class: 'InlineLayout', config: { label: 'Hidden' } },
-    }] }, editProps);
+    const { fixture } = await createFormAndWaitForReady(
+      {
+        name: 'default-notes-label',
+        componentDefinitions: [
+          {
+            name: 'notes',
+            component: { class: 'TextAreaComponent' },
+            model: { class: 'TextAreaModel', config: { value: 'Existing notes' } },
+            layout: { class: 'DefaultLayout', config: { label: 'Notes' } },
+          },
+          {
+            name: 'hidden',
+            component: { class: 'SimpleInputComponent', config: { type: 'hidden' } },
+            model: { class: 'SimpleInputModel' },
+            layout: { class: 'InlineLayout', config: { label: 'Hidden' } },
+          },
+        ],
+      },
+      editProps
+    );
     const root = fixture.nativeElement as HTMLElement;
     const textarea = root.querySelector('textarea')!;
     const label = root.querySelector<HTMLLabelElement>('label.rb-form-field-label')!;

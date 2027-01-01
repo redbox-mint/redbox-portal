@@ -1,5 +1,6 @@
 # ReDBox Portal
 
+
 [![Build Status](https://circleci.com/gh/redbox-mint/redbox-portal.svg?style=svg)](https://circleci.com/gh/redbox-mint/redbox-portal)
 [![codecov](https://codecov.io/gh/redbox-mint/redbox-portal/branch/master/graph/badge.svg)](https://codecov.io/gh/redbox-mint/redbox-portal)
 
@@ -21,7 +22,7 @@ The [Queensland Cyber Infrastructure Foundation](http://www.qcif.edu.au) (QCIF) 
 
 ### Prerequisites
 
-- Node.js (v24.x recommended)
+- Node.js `26.12.1` and npm `11.20.0` (`nvm install && nvm use` at the repository root)
 - Docker & Docker Compose
 
 ### Development using Docker
@@ -33,36 +34,33 @@ The [Queensland Cyber Infrastructure Foundation](http://www.qcif.edu.au) (QCIF) 
     ```
 2.  **Start Dev Environment**:
     ```bash
+    export REDBOX_SESSION_SECRET="$(openssl rand -hex 32)"
     npm run dev:run
     ```
     This spins up the application and dependencies (MongoDB, etc.) using Docker Compose.
 
-Set `STARTUP_TIMING=true` in the app process environment to log elapsed time from
-process start through module loading, shim generation, and completion of the Sails
-lift. Use `STARTUP_TIMING=true npm run dev:run` for the Docker development stack,
-or `STARTUP_TIMING=true node app.js` with the usual database configuration.
-`SHIM_VERBOSE=true` adds loader details.
+Keep the session secret in your private development environment across restarts.
+The host runs `app.mjs`; check `/healthz` for liveness and `/readyz` for
+completed initialization. Use `npm run debug` with explicit deployment
+configuration for Node inspector diagnostics. See the
+[development workflow](support/development/README.md) for image mode, logs,
+configuration and existing-volume index preparation.
 
 ### Running Tests
 
 - **Backend Mocha Tests**: `npm run test:mocha`
-- **Bruno API Tests**: `npm run test:bruno`
+- **Bruno API Tests** — Run `npm run test:bruno:general`, `npm run test:bruno:oidc` and `npm run test:bruno:s3` separately so each suite gets its own portal configuration.
 - **Angular Tests**: `npm run test:angular`
 
 For detailed testing instructions, see [support/wiki/ReDBox-Automated-Tests.md](support/wiki/ReDBox-Automated-Tests.md).
 
 ## Response compression
 
-Production defaults to `http.compression.enabled: false` and expects nginx (or
-another reverse proxy) to compress responses. Development, including the Docker
-development environment, defaults to app compression enabled.
-
-For a production deployment without a compressing proxy, set
-`http: { compression: { enabled: true } }` in `config/env/production.js`, or set
-`sails_http__compression__enabled=true`. Set the same option to `false` to disable
-app compression in development. Both boolean config values and the environment
-strings `true` / `false` are supported. Streaming responses and attachments keep
-their existing compression exclusions.
+Fastify leaves response compression off by default in every environment. If
+your reverse proxy does not compress responses, set
+`REDBOX_HTTP_COMPRESSION_ENABLED=true` and restart the portal. See the
+[configuration guide](support/wiki/Configuration-Guide.md#response-compression)
+for eligible responses and migration from Sails.
 
 ## Support
 
@@ -91,3 +89,16 @@ Delivery is at-least-once: a receiver may accept an event before its acknowledge
 Email addresses, IP address fields and user-agent fields are excluded by default; their privacy flags explicitly enable capture. Credential fields are always redacted, and custom denylisted paths add exclusions. The serialized event has a UTF8 byte limit (minimum 1024 bytes, default 65536); oversized content receives an explicit truncation marker while canonical event metadata is preserved. If canonical identity metadata alone exceeds the limit, capture skips the event and logs a bounded error. Changing privacy settings affects future capture and subsequent forwarding, but cannot restore information already excluded at capture.
 
 Tokens, passwords and custom credential headers are masked in configuration responses. Only `Accept`, `Content-Type` and `User-Agent` headers are treated as public. Masks preserve credentials for the same destination ID and target; when changing an endpoint or adapter, replace or explicitly clear masked credentials. HTTP response diagnostics retain status and bounded safe collector information without storing raw response bodies. Configuration saves validate destinations, headers and numeric limits before persistence. Delivery always runs in the background; legacy `nonBlocking:false` normalizes to true, and unsupported `formatOptions` are discarded.
+
+Fastify listens only after initialization and preparation. Before that, both
+`/healthz` and `/readyz` refuse connections. The image allows 180 seconds of
+startup grace, then five readiness failures at 30-second intervals (5-second
+probe timeout). Use `/healthz` for liveness and `/readyz` for traffic readiness;
+a deployment with separate probes must give startup its own budget. Stop grace
+must exceed `server.stopDeadlineMs` (default 30 seconds); PM2 and the deployment
+example allow 45 seconds. After full stop, start a fresh process for Companion.
+
+`npm start` and the production image run `node app.mjs` to start Fastify.
+Revision 5 passed local qualification. The maintenance-window rehearsal and
+institutional production acceptance remain pending.
+[Installation and probes](support/wiki/Installation-Guide.md) · [G7 evidence](support/specs/fastify-migration/evidence/FM-048.md)

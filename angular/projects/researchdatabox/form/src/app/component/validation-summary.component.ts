@@ -120,6 +120,15 @@ import { FormService } from '../form.service';
       .validation-summary-item + .validation-summary-item {
         margin-top: 0.5rem;
       }
+      .validation-summary-item a {
+        color: #174c8c;
+        text-decoration: underline;
+      }
+      @media (forced-colors: active) {
+        .validation-summary-item a {
+          color: LinkText;
+        }
+      }
       .validation-summary-errors {
         margin-top: 0.25rem;
         margin-left: 2rem;
@@ -149,14 +158,6 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
   private validationRefreshDeferredHandle: ReturnType<typeof setTimeout> | undefined;
   private formChangesBound = false;
   private readonly validationControlSubscriptions = new Map<AbstractControl, Subscription>();
-  private readonly focusableSelector = [
-    'input:not([type="hidden"]):not([disabled])',
-    'select:not([disabled])',
-    'textarea:not([disabled])',
-    'button:not([disabled])',
-    'a[href]:not([disabled])',
-    '[tabindex]:not([tabindex="-1"])',
-  ].join(',');
 
   constructor() {
     super();
@@ -369,7 +370,10 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
     await new Promise(resolve => setTimeout(resolve, 0));
     const linkedElement = elementId ? this.doc.getElementById(elementId) : null;
     if (linkedElement instanceof HTMLElement) {
-      linkedElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      linkedElement.scrollIntoView({
+        behavior: this.formService.isDraftPreview ? 'instant' : 'smooth',
+        block: 'center',
+      });
       linkedElement.focus({ preventScroll: true });
     }
   }
@@ -523,15 +527,13 @@ export class ValidationSummaryFieldComponent extends FormFieldBaseComponent<stri
 
   private get includeTabLabel(): boolean {
     const config = this.formFieldCompMapEntry?.compConfigJson?.component?.config as
-      | { includeTabLabel?: boolean }
-      | undefined;
+      { includeTabLabel?: boolean } | undefined;
     return config?.includeTabLabel === true;
   }
 
   public get showWhenValid(): boolean {
     const config = this.formFieldCompMapEntry?.compConfigJson?.component?.config as
-      | { showWhenValid?: boolean }
-      | undefined;
+      { showWhenValid?: boolean } | undefined;
     return config?.showWhenValid === true;
   }
 

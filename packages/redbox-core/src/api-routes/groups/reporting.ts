@@ -1,7 +1,7 @@
-import { z } from '../zod-openapi';
-import { apiRoute } from '../route-factory';
-import { reportingQuerySchema, reportingIdSchema } from '../../reporting/query';
-import { responseField } from '../schemas/common';
+import { z } from '../zod-openapi.js';
+import { apiRoute } from '../route-factory.js';
+import { reportingQuerySchema, reportingIdSchema } from '../../reporting/query.js';
+import { responseField } from '../schemas/common.js';
 const reportingValue = z.union([
   z.string(),
   z.number(),

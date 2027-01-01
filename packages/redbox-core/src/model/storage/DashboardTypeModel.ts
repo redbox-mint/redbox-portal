@@ -1,12 +1,12 @@
-import { BrandingModel } from "./BrandingModel"; 
-import type { DashboardTableConfig } from '../../config/workflow.config';
+import type { BrandingModel } from './BrandingModel.js';
+import type { DashboardTableConfig } from '../../config/workflow.config.js';
 export interface DashboardTypeModel {
-    key: string;
-    name: string;
-    branding: BrandingModel;
-    description?: string;
-    formatRules: Record<string, unknown>;
-    tableConfig: DashboardTableConfig;
-    searchable: boolean;
-    system: boolean;
-  }
+  key: string;
+  name: string;
+  branding: BrandingModel;
+  description?: string;
+  formatRules: Record<string, unknown>;
+  tableConfig: DashboardTableConfig;
+  searchable: boolean;
+  system: boolean;
+}

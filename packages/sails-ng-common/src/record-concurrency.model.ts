@@ -3,12 +3,12 @@
  * Runtime policy enforcement remains a backend responsibility.
  */
 
-import { isPlainRecord } from './internal/plain-record';
+import { isPlainRecord } from './internal/plain-record.js';
 import {
   isRecordSaveRequestId,
   RECORD_SAVE_PUBLIC_IDENTIFIER_PATTERN,
   RECORD_SAVE_REQUEST_ID_MAX_LENGTH,
-} from './record-save.model';
+} from './record-save.model.js';
 
 export const RECORD_CONCURRENT_MODIFICATION_MODES = ['last-write-wins', 'observe', 'strict'] as const;
 

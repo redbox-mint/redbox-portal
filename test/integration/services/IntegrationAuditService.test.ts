@@ -1,3 +1,5 @@
+const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
+import { fixtureRemove, fixtureCreate, fixtureRows } from '../../helpers/persistenceFixtures';
 describe('The IntegrationAuditService', function () {
   const createdOids: string[] = [];
   let integrationAuditService;
@@ -18,7 +20,7 @@ describe('The IntegrationAuditService', function () {
   }
 
   before(function () {
-    integrationAuditService = sails.services.integrationauditservice;
+    integrationAuditService = fixture.services.IntegrationAuditService;
     if (typeof integrationAuditService.getStorageService === 'function') {
       integrationAuditService.getStorageService(integrationAuditService);
     }
@@ -30,7 +32,7 @@ describe('The IntegrationAuditService', function () {
     }
 
     const oidsToDelete = createdOids.splice(0, createdOids.length);
-    await IntegrationAudit.destroy({
+    await fixtureRemove('IntegrationAudit', {
       or: oidsToDelete.map(redboxOid => ({ redboxOid })),
     });
   });
@@ -39,7 +41,7 @@ describe('The IntegrationAuditService', function () {
     const oid = `integration-audit-service-${Date.now()}-1`;
     createdOids.push(oid);
 
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -50,7 +52,7 @@ describe('The IntegrationAuditService', function () {
       spanId: `span-${Date.now()}-1`,
       startedAt: '2025-01-01T00:00:00.000Z',
     });
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -68,7 +70,7 @@ describe('The IntegrationAuditService', function () {
       responseSummary: { safe: true },
     });
 
-    const directAudits = await IntegrationAudit.find({ redboxOid: oid });
+    const directAudits = await fixtureRows('IntegrationAudit', { redboxOid: oid });
     expect(directAudits).to.have.length(2);
 
     const audits = await waitForAuditCount(oid, 2);
@@ -89,7 +91,7 @@ describe('The IntegrationAuditService', function () {
     const oid = `integration-audit-service-${Date.now()}-2`;
     createdOids.push(oid);
 
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -100,7 +102,7 @@ describe('The IntegrationAuditService', function () {
       spanId: `span-${Date.now()}-3`,
       startedAt: '2025-01-01T00:00:00.000Z',
     });
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -114,7 +116,7 @@ describe('The IntegrationAuditService', function () {
       completedAt: '2025-01-01T00:00:02.000Z',
       durationMs: 1000,
     });
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -125,7 +127,7 @@ describe('The IntegrationAuditService', function () {
       spanId: `span-${Date.now()}-5`,
       startedAt: '2025-01-01T00:00:03.000Z',
     });
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -141,7 +143,7 @@ describe('The IntegrationAuditService', function () {
       durationMs: 1000,
     });
 
-    const directAudits = await IntegrationAudit.find({ redboxOid: oid });
+    const directAudits = await fixtureRows('IntegrationAudit', { redboxOid: oid });
     expect(directAudits).to.have.length(4);
 
     const allAudits = await waitForAuditCount(oid, 4);
@@ -184,7 +186,7 @@ describe('The IntegrationAuditService', function () {
     const traceFailed = `trace-${Date.now()}-8`;
     const traceStarted = `trace-${Date.now()}-9`;
 
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -197,7 +199,7 @@ describe('The IntegrationAuditService', function () {
       completedAt: '2025-01-01T00:00:01.000Z',
       durationMs: 1000,
     });
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -211,7 +213,7 @@ describe('The IntegrationAuditService', function () {
       completedAt: '2025-01-01T00:00:05.000Z',
       durationMs: 1000,
     });
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -224,7 +226,7 @@ describe('The IntegrationAuditService', function () {
       completedAt: '2025-01-01T00:00:03.500Z',
       durationMs: 500,
     });
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -254,7 +256,7 @@ describe('The IntegrationAuditService', function () {
     const oid = `integration-audit-service-${Date.now()}-4`;
     createdOids.push(oid);
 
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'doi',
@@ -282,7 +284,7 @@ describe('The IntegrationAuditService', function () {
     const traceDoi2 = `trace-${Date.now()}-doi2`;
     const traceFigshare = `trace-${Date.now()}-fig`;
 
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'doi',
@@ -296,7 +298,7 @@ describe('The IntegrationAuditService', function () {
       durationMs: 1000,
       responseSummary: { doi: '10.1234/5678' },
     });
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'doi',
@@ -307,7 +309,7 @@ describe('The IntegrationAuditService', function () {
       spanId: `span-${Date.now()}-doi2`,
       startedAt: '2025-01-01T00:00:02.000Z',
     });
-    await IntegrationAudit.create({
+    await fixtureCreate('IntegrationAudit', {
       redboxOid: oid,
       brandId: 'default',
       integrationName: 'figshare',
@@ -357,20 +359,24 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-out-pub`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'doi',
-        integrationAction: 'publishDoi', triggeredBy: 'test', status: 'success',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'doi',
+        integrationAction: 'publishDoi',
+        triggeredBy: 'test',
+        status: 'success',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
-        completedAt: '2025-01-01T00:00:01.000Z', durationMs: 1000,
+        completedAt: '2025-01-01T00:00:01.000Z',
+        durationMs: 1000,
         requestSummary: { event: 'publish' },
         responseSummary: { doi: '10.1234/published' },
       });
 
       await waitForAuditCount(oid, 1);
-      const result = await integrationAuditService.getStatusSummaryWithOutcomes(
-        { oid }, { workflowStage: 'queued' }
-      );
+      const result = await integrationAuditService.getStatusSummaryWithOutcomes({ oid }, { workflowStage: 'queued' });
 
       expect(result).to.have.length(1);
       const item = result[0];
@@ -387,20 +393,24 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-out-draft`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'doi',
-        integrationAction: 'publishDoi', triggeredBy: 'test', status: 'success',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'doi',
+        integrationAction: 'publishDoi',
+        triggeredBy: 'test',
+        status: 'success',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
-        completedAt: '2025-01-01T00:00:01.000Z', durationMs: 1000,
+        completedAt: '2025-01-01T00:00:01.000Z',
+        durationMs: 1000,
         requestSummary: { event: 'draft' },
         responseSummary: { doi: '10.1234/draft-doi' },
       });
 
       await waitForAuditCount(oid, 1);
-      const result = await integrationAuditService.getStatusSummaryWithOutcomes(
-        { oid }, {}
-      );
+      const result = await integrationAuditService.getStatusSummaryWithOutcomes({ oid }, {});
 
       expect(result).to.have.length(1);
       const item = result[0];
@@ -414,12 +424,18 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-out-noevent`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'doi',
-        integrationAction: 'publishDoi', triggeredBy: 'test', status: 'success',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'doi',
+        integrationAction: 'publishDoi',
+        triggeredBy: 'test',
+        status: 'success',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
-        completedAt: '2025-01-01T00:00:01.000Z', durationMs: 1000,
+        completedAt: '2025-01-01T00:00:01.000Z',
+        durationMs: 1000,
         responseSummary: { doi: '10.1234/stage-doi' },
       });
 
@@ -427,14 +443,16 @@ describe('The IntegrationAuditService', function () {
 
       // Record context with published stage -> published
       const resultPub = await integrationAuditService.getStatusSummaryWithOutcomes(
-        { oid }, { citationDoi: '10.1234/stage-doi', workflowStage: 'published' }
+        { oid },
+        { citationDoi: '10.1234/stage-doi', workflowStage: 'published' }
       );
       expect(resultPub[0].outcome!.state).to.equal('published');
       expect(resultPub[0].outcome!.severity).to.equal('success');
 
       // Record context with draft stage -> draft-assigned
       const resultDraft = await integrationAuditService.getStatusSummaryWithOutcomes(
-        { oid }, { citationDoi: '10.1234/stage-doi', workflowStage: 'draft' }
+        { oid },
+        { citationDoi: '10.1234/stage-doi', workflowStage: 'draft' }
       );
       expect(resultDraft[0].outcome!.state).to.equal('draft-assigned');
       expect(resultDraft[0].outcome!.severity).to.equal('pending');
@@ -445,19 +463,23 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-out-figpub`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'figshare',
-        integrationAction: 'syncRecordWithFigshare', triggeredBy: 'test', status: 'success',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'figshare',
+        integrationAction: 'syncRecordWithFigshare',
+        triggeredBy: 'test',
+        status: 'success',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
-        completedAt: '2025-01-01T00:00:01.000Z', durationMs: 1000,
+        completedAt: '2025-01-01T00:00:01.000Z',
+        durationMs: 1000,
         responseSummary: { articleId: '12345', publishResult: { id: 'abc', status: 'published' } },
       });
 
       await waitForAuditCount(oid, 1);
-      const result = await integrationAuditService.getStatusSummaryWithOutcomes(
-        { oid }, {}
-      );
+      const result = await integrationAuditService.getStatusSummaryWithOutcomes({ oid }, {});
 
       expect(result).to.have.length(1);
       const item = result[0];
@@ -472,19 +494,23 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-out-figdep`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'figshare',
-        integrationAction: 'publishAfterUploadFilesJob', triggeredBy: 'test', status: 'success',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'figshare',
+        integrationAction: 'publishAfterUploadFilesJob',
+        triggeredBy: 'test',
+        status: 'success',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
-        completedAt: '2025-01-01T00:00:01.000Z', durationMs: 1000,
+        completedAt: '2025-01-01T00:00:01.000Z',
+        durationMs: 1000,
         responseSummary: { articleId: '67890' },
       });
 
       await waitForAuditCount(oid, 1);
-      const result = await integrationAuditService.getStatusSummaryWithOutcomes(
-        { oid }, {}
-      );
+      const result = await integrationAuditService.getStatusSummaryWithOutcomes({ oid }, {});
 
       expect(result).to.have.length(1);
       expect(result[0].outcome!.state).to.equal('deposited');
@@ -523,10 +549,15 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-doistart`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'doi',
-        integrationAction: 'publishDoi', triggeredBy: 'test', status: 'started',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'doi',
+        integrationAction: 'publishDoi',
+        triggeredBy: 'test',
+        status: 'started',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
       });
 
@@ -543,10 +574,15 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-doiupdstart`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'doi',
-        integrationAction: 'updateDoi', triggeredBy: 'test', status: 'started',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'doi',
+        integrationAction: 'updateDoi',
+        triggeredBy: 'test',
+        status: 'started',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
       });
 
@@ -564,12 +600,18 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-doifail`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'doi',
-        integrationAction: 'publishDoi', triggeredBy: 'test', status: 'failed',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'doi',
+        integrationAction: 'publishDoi',
+        triggeredBy: 'test',
+        status: 'failed',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
-        completedAt: '2025-01-01T00:00:01.000Z', durationMs: 1000,
+        completedAt: '2025-01-01T00:00:01.000Z',
+        durationMs: 1000,
         message: 'something went wrong',
       });
 
@@ -587,10 +629,15 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-figstart`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'figshare',
-        integrationAction: 'syncRecordWithFigshare', triggeredBy: 'test', status: 'started',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'figshare',
+        integrationAction: 'syncRecordWithFigshare',
+        triggeredBy: 'test',
+        status: 'started',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
       });
 
@@ -607,12 +654,18 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-figfail`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'figshare',
-        integrationAction: 'syncRecordWithFigshare', triggeredBy: 'test', status: 'failed',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'figshare',
+        integrationAction: 'syncRecordWithFigshare',
+        triggeredBy: 'test',
+        status: 'failed',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
-        completedAt: '2025-01-01T00:00:01.000Z', durationMs: 1000,
+        completedAt: '2025-01-01T00:00:01.000Z',
+        durationMs: 1000,
         message: 'deposit rejected',
       });
 
@@ -630,20 +683,24 @@ describe('The IntegrationAuditService', function () {
       createdOids.push(oid);
       const traceId = `trace-${Date.now()}-safe`;
 
-      await IntegrationAudit.create({
-        redboxOid: oid, brandId: 'default', integrationName: 'doi',
-        integrationAction: 'publishDoi', triggeredBy: 'test', status: 'success',
-        traceId, spanId: `span-${Date.now()}`,
+      await fixtureCreate('IntegrationAudit', {
+        redboxOid: oid,
+        brandId: 'default',
+        integrationName: 'doi',
+        integrationAction: 'publishDoi',
+        triggeredBy: 'test',
+        status: 'success',
+        traceId,
+        spanId: `span-${Date.now()}`,
         startedAt: '2025-01-01T00:00:00.000Z',
-        completedAt: '2025-01-01T00:00:01.000Z', durationMs: 1000,
+        completedAt: '2025-01-01T00:00:01.000Z',
+        durationMs: 1000,
         requestSummary: { event: 'publish', requestBody: 'secret', profile: 'admin' },
         responseSummary: { doi: '10.1234/safe' },
       });
 
       await waitForAuditCount(oid, 1);
-      const result = await integrationAuditService.getStatusSummaryWithOutcomes(
-        { oid }, {}
-      );
+      const result = await integrationAuditService.getStatusSummaryWithOutcomes({ oid }, {});
 
       expect(result).to.have.length(1);
       const item = result[0];
@@ -653,7 +710,9 @@ describe('The IntegrationAuditService', function () {
       expect(item).to.not.have.property('httpStatusCode');
       // Allowed keys only
       const krKeys = Object.keys(item.keyResult ?? {});
-      expect(krKeys.every(k => ['doi', 'articleId', 'event', 'figsharePublished', 'figsharePublishStatus'].includes(k))).to.equal(true);
+      expect(
+        krKeys.every(k => ['doi', 'articleId', 'event', 'figsharePublished', 'figsharePublishStatus'].includes(k))
+      ).to.equal(true);
     });
   });
 });

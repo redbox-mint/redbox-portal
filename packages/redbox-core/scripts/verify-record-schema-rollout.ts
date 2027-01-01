@@ -1,20 +1,23 @@
+import { createRequire } from 'node:module';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
 import type { FormConfigFrame, ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
 
-import { recordSchema, type RecordSchemaLimitsConfig } from '../src/config/recordSchema.config';
-import { recordValidation } from '../src/config/recordValidation.config';
-import { reusableFormDefinitions } from '../src/config/reusableFormDefinitions.config';
-import { createCoreRecordContractContributors } from '../src/record-contract/core-contributors';
+import { recordSchema, type RecordSchemaLimitsConfig } from '../src/config/recordSchema.config.js';
+import { recordValidation } from '../src/config/recordValidation.config.js';
+import { reusableFormDefinitions } from '../src/config/reusableFormDefinitions.config.js';
+import { createCoreRecordContractContributors } from '../src/record-contract/core-contributors.js';
 import {
   RecordContractContributorRegistry,
   type RecordContractContributorRegistration,
-} from '../src/record-contract/contributor-registry';
-import { RecordContractCompiler } from '../src/record-contract/record-contract-compiler';
-import { renderRecordJsonSchema } from '../src/record-contract/json-schema-renderer';
-import { compileRecordJsonSchemaArtifact } from '../src/record-contract/record-json-schema-artifact';
-import type { ContractNode, RecordContractDiagnostic, RecordContractSchemaKind } from '../src/record-contract/types';
+} from '../src/record-contract/contributor-registry.js';
+import { RecordContractCompiler } from '../src/record-contract/record-contract-compiler.js';
+import { renderRecordJsonSchema } from '../src/record-contract/json-schema-renderer.js';
+import { compileRecordJsonSchemaArtifact } from '../src/record-contract/record-json-schema-artifact.js';
+import type { ContractNode, RecordContractDiagnostic, RecordContractSchemaKind } from '../src/record-contract/types.js';
+
+const require = createRequire(import.meta.url);
 
 const DevHookFormConfigExports = (
   require('../../redbox-hook-dev/src/form-config') as {
@@ -22,7 +25,10 @@ const DevHookFormConfigExports = (
   }
 ).FormConfigExports;
 
-const APPROVED_REPORT_PATH = path.resolve(__dirname, '../test/snapshots/record-schema-shadow-rollout.json');
+const APPROVED_REPORT_PATH = path.resolve(
+  import.meta.dirname,
+  '../../../test/snapshots/record-schema-shadow-rollout.json'
+);
 const MAX_REPORT_BYTES = 64 * 1024;
 const MAX_FORMS = 20;
 const MAX_FINDINGS = 200;
@@ -502,6 +508,6 @@ async function main(): Promise<void> {
   }
 }
 
-if (require.main === module) {
+if (import.meta.main) {
   void main();
 }

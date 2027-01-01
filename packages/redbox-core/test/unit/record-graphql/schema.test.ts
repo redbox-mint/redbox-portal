@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { Worker } from 'node:worker_threads';
 import { GraphQLObjectType, GraphQLSchema, printSchema, graphql, buildSchema } from 'graphql';
-import { createRecordYoga, QUERY_LIMITS } from '../../../src/record-graphql/schema';
-import { fromTree, renderMetadata, hash, type WorkBudget } from '../../../src/record-graphql/renderer';
-import { recordContractPointer, type ContractNode, type RecordContract } from '../../../src/record-contract';
+import { createRecordYoga, QUERY_LIMITS } from '../../../src/record-graphql/schema.js';
+import { fromTree, renderMetadata, hash, type WorkBudget } from '../../../src/record-graphql/renderer.js';
+import { recordContractPointer, type ContractNode, type RecordContract } from '../../../src/record-contract/index.js';
 
 function contract(root: RecordContract['root']): RecordContract {
   return {
@@ -82,11 +82,13 @@ describe('GraphQL renderer and query bounds', () => {
   it('retains nullable list siblings and indexed historical errors', async () => {
     const list = (items: ContractNode): ContractNode => ({ kind: 'array', nullable: true, items });
     const { type } = renderMetadata(
-      fromTree(object({
-        tags: list(scalar),
-        rows: list(object({ title: scalar, details: object({}) })),
-        matrix: list(list(scalar)),
-      })),
+      fromTree(
+        object({
+          tags: list(scalar),
+          rows: list(object({ title: scalar, details: object({}) })),
+          matrix: list(list(scalar)),
+        })
+      ),
       'HistoricalLists'
     );
     const schema = new GraphQLSchema({
@@ -116,15 +118,17 @@ describe('GraphQL renderer and query bounds', () => {
         matrix: [['yes', null], null, ['last']],
       },
     });
+    const byPath = (left: readonly (string | number)[] | undefined, right: readonly (string | number)[] | undefined) =>
+      JSON.stringify(left ?? []).localeCompare(JSON.stringify(right ?? []));
     assert.deepEqual(
-      result.errors?.map(error => error.path).sort(),
+      result.errors?.map(error => error.path).toSorted(byPath),
       [
         ['metadata', 'tags', 1],
         ['metadata', 'rows', 0, 'details'],
         ['metadata', 'rows', 1],
         ['metadata', 'matrix', 0, 1],
         ['metadata', 'matrix', 1],
-      ].sort()
+      ].toSorted(byPath)
     );
     assert.ok(result.errors?.every(error => error.extensions.code === 'HISTORICAL_VALUE_TYPE'));
     assert.ok(result.errors?.every(error => error.message === 'Stored value does not match the current field type.'));
@@ -132,16 +136,18 @@ describe('GraphQL renderer and query bounds', () => {
   it('projects nested array items through the matching object alternative', async () => {
     const list = (items: ContractNode): ContractNode => ({ kind: 'array', nullable: false, items });
     const { type } = renderMetadata(
-      fromTree(object({
-        matrix: {
-          kind: 'union',
-          nullable: false,
-          alternatives: [
-            list(list(object({ key: scalar, label: scalar }))),
-            list(list(object({ key: { kind: 'scalar', nullable: false, scalarType: 'number' }, other: scalar }))),
-          ],
-        },
-      })),
+      fromTree(
+        object({
+          matrix: {
+            kind: 'union',
+            nullable: false,
+            alternatives: [
+              list(list(object({ key: scalar, label: scalar }))),
+              list(list(object({ key: { kind: 'scalar', nullable: false, scalarType: 'number' }, other: scalar }))),
+            ],
+          },
+        })
+      ),
       'NestedArrayAlternatives'
     );
     const schema = new GraphQLSchema({
@@ -170,8 +176,8 @@ describe('GraphQL renderer and query bounds', () => {
       `query { ...F0 } ${Array.from({ length: 24 }, (_, i) => `fragment F${i} on Query { ...F${i === 23 ? (cycle ? 0 : 'missing') : i + 1} ...F${i === 23 ? (cycle ? 0 : 'missing') : i + 1} }`).join(' ')}`;
     const worker = new Worker(
       `
-      const { workerData, parentPort } = require('node:worker_threads');
-      const { createRecordYoga } = require(workerData.schemaPath);
+      import { workerData, parentPort } from 'node:worker_threads';
+      const { createRecordYoga } = await import(workerData.schemaPath);
       let reads = 0;
       const { yoga } = createRecordYoga([], { getRecord: async () => { reads++; throw new Error('Unexpected read'); }, hasViewAccess: () => true });
       (async () => {
@@ -185,9 +191,8 @@ describe('GraphQL renderer and query bounds', () => {
     `,
       {
         eval: true,
-        execArgv: ['--no-experimental-strip-types', '-r', require.resolve('ts-node/register/transpile-only')],
         workerData: {
-          schemaPath: require.resolve('../../../src/record-graphql/schema'),
+          schemaPath: new URL('../../../src/record-graphql/schema.js', import.meta.url).href,
           queries: [graph(true), graph(false)],
         },
       }

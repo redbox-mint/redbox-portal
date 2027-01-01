@@ -1,5 +1,5 @@
 let expect: Chai.ExpectStatic;
-import { brandingConfigurationDefaults } from '../../src/config/brandingConfigurationDefaults.config';
+import { brandingConfigurationDefaults } from '../../src/config/brandingConfigurationDefaults.config.js';
 
 describe('brandingConfigurationDefaults', function () {
   before(async function () {

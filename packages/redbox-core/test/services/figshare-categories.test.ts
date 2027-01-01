@@ -15,8 +15,8 @@ import {
   type ExistingMirrorCategory,
   type LocalEntryCandidate,
   type NormalizedFigshareCategory,
-} from '../../src/services/figshare-v2/categories';
-import { CatalogueInvalidError, SnapshotTooLargeError } from '../../src/services/figshare-v2/vocabulary-errors';
+} from '../../src/services/figshare-v2/categories.js';
+import { CatalogueInvalidError, SnapshotTooLargeError } from '../../src/services/figshare-v2/vocabulary-errors.js';
 
 let expect: Chai.ExpectStatic;
 

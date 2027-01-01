@@ -8,7 +8,7 @@
  * - Footer links
  * - Live preview
  */
-import { Component, OnInit, ChangeDetectorRef, ViewChild, ElementRef, HostListener, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, ChangeDetectorRef, ChangeDetectionStrategy } from '@angular/core';
 
 import { FormGroup } from '@angular/forms';
 import { FieldType, FieldTypeConfig } from '@ngx-formly/core';
@@ -20,7 +20,7 @@ import { AdminSidebarItem, AdminSidebarSection, AdminSidebarHeader } from './adm
   templateUrl: './admin-sidebar-editor.type.html',
   styleUrls: ['./admin-sidebar-editor.type.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> implements OnInit {
   readonly previewInitiallyOpen = typeof window !== 'undefined' && window.matchMedia('(min-width: 1200px)').matches;
@@ -51,10 +51,13 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
     context: 'section',
     sectionIndex: -1,
     itemIndex: -1,
-    item: {}
+    item: {},
   };
 
-  constructor(private cdr: ChangeDetectorRef, private translationService: TranslationService) {
+  constructor(
+    private cdr: ChangeDetectorRef,
+    private translationService: TranslationService
+  ) {
     super();
   }
 
@@ -135,7 +138,9 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
 
   // ============ Section Management ============
 
-  toggleSection(index: number): void { this.selectParent(index); }
+  toggleSection(index: number): void {
+    this.selectParent(index);
+  }
 
   isSectionExpanded(index: number): boolean {
     return this.expandedSections.has(index);
@@ -146,7 +151,7 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
       id: `new-section-${Date.now()}`,
       titleKey: 'new-section-title',
       defaultExpanded: true,
-      items: []
+      items: [],
     };
     const sections = [...this.sections, newSection];
     this.updateSections(sections);
@@ -163,7 +168,9 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
       if (i < index) newExpanded.add(i);
       else if (i > index) newExpanded.add(i - 1);
     });
-    this.expandedSections = newExpanded.size ? newExpanded : new Set(sections.length ? [Math.min(index, sections.length - 1)] : []);
+    this.expandedSections = newExpanded.size
+      ? newExpanded
+      : new Set(sections.length ? [Math.min(index, sections.length - 1)] : []);
   }
 
   duplicateSection(index: number): void {
@@ -171,7 +178,7 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
     section.id = `${section.id}-copy-${Date.now()}`;
     section.items = section.items.map((item: AdminSidebarItem) => ({
       ...item,
-      id: item.id ? `${item.id}-copy` : undefined
+      id: item.id ? `${item.id}-copy` : undefined,
     }));
     const sections = [...this.sections];
     sections.splice(index + 1, 0, section);
@@ -240,14 +247,15 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
       context: 'section',
       sectionIndex,
       itemIndex: isEdit ? itemIndex : -1,
-      item: isEdit && section.items
-        ? { ...section.items[itemIndex] }
-        : {
-            id: `${section?.id || 'section'}-item-${Date.now()}`,
-            labelKey: '',
-            href: '',
-            requiresAuth: true
-          }
+      item:
+        isEdit && section.items
+          ? { ...section.items[itemIndex] }
+          : {
+              id: `${section?.id || 'section'}-item-${Date.now()}`,
+              labelKey: '',
+              href: '',
+              requiresAuth: true,
+            },
     };
     this.cdr.detectChanges();
   }
@@ -334,7 +342,7 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
       id: `footer-link-${Date.now()}`,
       labelKey: 'new-footer-link',
       href: '/',
-      requiresAuth: true
+      requiresAuth: true,
     };
     const links = [...this.footerLinks, newLink];
     this.updateFooterLinks(links);
@@ -378,7 +386,6 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
   }
 
   openFooterLinkEditor(itemIndex: number = -1): void {
-
     // Validate edit request
     const isEditRequest = itemIndex >= 0;
     const isValidIndex = isEditRequest && itemIndex < this.footerLinks.length;
@@ -396,8 +403,8 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
             id: `footer-link-${Date.now()}`,
             labelKey: '',
             href: '',
-            requiresAuth: true
-          }
+            requiresAuth: true,
+          },
     };
     this.cdr.detectChanges();
   }
@@ -414,15 +421,11 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
 
   getVisibleSections(): AdminSidebarSection[] {
     // Filter sections based on visibility criteria for preview
-    return this.sections.filter(section =>
-      !section.hideWhenAuth
-    );
+    return this.sections.filter(section => !section.hideWhenAuth);
   }
 
   getVisibleItems(section: AdminSidebarSection): AdminSidebarItem[] {
-    return (section.items || []).filter(item =>
-      !item.hideWhenAuth
-    );
+    return (section.items || []).filter(item => !item.hideWhenAuth);
   }
 
   trackByIndex(index: number): number {
@@ -433,7 +436,9 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
     return (item as any).id || index.toString();
   }
 
-  selectParent(index: number): void { this.expandedSections = new Set([index]); }
+  selectParent(index: number): void {
+    this.expandedSections = new Set([index]);
+  }
 
   jumpTo(index: number): void {
     this.selectParent(index);
@@ -445,7 +450,10 @@ export class AdminSidebarEditorTypeComponent extends FieldType<FieldTypeConfig> 
     if (action === 'up' || action === 'down') this.moveSection(index, action);
     else if (action === 'duplicate') this.duplicateSection(index);
     else if (action === 'remove') this.removeSection(index);
-    else if (action === 'add') { this.selectParent(index); this.openItemEditor(index); }
+    else if (action === 'add') {
+      this.selectParent(index);
+      this.openItemEditor(index);
+    }
   }
 
   childAction(parentIndex: number, childIndex: number, action: string): void {

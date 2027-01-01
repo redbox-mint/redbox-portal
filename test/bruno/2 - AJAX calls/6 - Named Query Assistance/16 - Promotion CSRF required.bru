@@ -40,8 +40,8 @@ script:pre-request {
 }
 
 tests {
-  test("Rejects preparation without CSRF even when global CSRF is disabled", () => {
+  test("Rejects preparation without the session CSRF token", () => {
     expect(res.getStatus()).to.equal(403);
-    expect(res.getBody().error.code).to.equal("CSRF_MISMATCH");
+    expect(res.getBody().errors[0].detail).to.equal("Invalid CSRF token");
   });
 }

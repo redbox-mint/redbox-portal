@@ -22,7 +22,7 @@ import {
 } from 'graphql';
 import { object, parseQueryVariables } from './record-grid.protocol';
 import { GridRequestError } from './data-grid-source';
-import { GridRow, type GridScope, RawDefinition, validCellValue } from './data-grid.model';
+import { GridRow, type GridScope, validCellValue } from './data-grid.model';
 
 export function editorSchema(sdl: string): GraphQLSchema {
   return buildSchema(sdl);

@@ -1,8 +1,8 @@
-import type { ContractNode, RecordContract } from '../../src/record-contract';
-import type { GridCatalogue, GridEnvironment, GridStorageRequest } from '../../src/record-graphql/grid-types';
-import { createRecordYoga } from '../../src/record-graphql/schema';
-import type { RecordModel } from '../../src/model/storage/RecordModel';
-import type { ReadCaller } from '../../src/record-graphql/read-record';
+import type { ContractNode, RecordContract } from '../../src/record-contract/index.js';
+import type { GridCatalogue, GridEnvironment, GridStorageRequest } from '../../src/record-graphql/grid-types.js';
+import { createRecordYoga } from '../../src/record-graphql/schema.js';
+import type { RecordModel } from '../../src/model/storage/RecordModel.js';
+import type { ReadCaller } from '../../src/record-graphql/read-record.js';
 
 const scalar = (type: 'string' | 'number' | 'boolean', label?: string): ContractNode => ({
   kind: 'scalar',

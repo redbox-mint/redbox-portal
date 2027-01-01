@@ -1,8 +1,8 @@
 import { strict as assert } from 'node:assert';
 import * as Effect from 'effect/Effect';
 import * as References from 'effect/References';
-import { makeOniLoggerLayer } from '../../../src/services/oni-v2/runtime';
-import { makeLoggerLayer } from '../../../src/services/raid-v2/logger';
+import { makeOniLoggerLayer } from '../../../src/integrations/oni/runtime.js';
+import { makeLoggerLayer } from '../../../src/services/raid-v2/logger.js';
 
 describe('integration Effect logging', function () {
   const levels = ['debug', 'debug', 'info', 'warn', 'error', 'error'];

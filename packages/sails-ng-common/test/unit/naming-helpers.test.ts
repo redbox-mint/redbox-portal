@@ -1,9 +1,12 @@
 import {
   buildLineagePaths,
   getJSONPointerByArrayPaths,
-  getObjectWithJsonPointer, isMatchingLineagePaths, isPrefixLineagePaths,
-  LineagePaths, LineagePathsOptional
-} from '../../src';
+  getObjectWithJsonPointer,
+  isMatchingLineagePaths,
+  isPrefixLineagePaths,
+  LineagePaths,
+  LineagePathsOptional,
+} from '../../src/index.js';
 
 let expect: Chai.ExpectStatic;
 
@@ -81,15 +84,12 @@ describe('Naming Helpers: buildLineagePaths', () => {
   });
 
   it('escapes special characters in angularComponents for angularComponentsJsonPointer per RFC 6901', () => {
-    const result = buildLineagePaths(
-      undefined as unknown as LineagePaths,
-      {
-        formConfig: [],
-        dataModel: [],
-        angularComponents: ['a/b', 'x~y'],
-        layout: ['a/b-layout', 'x~y-layout'],
-      }
-    );
+    const result = buildLineagePaths(undefined as unknown as LineagePaths, {
+      formConfig: [],
+      dataModel: [],
+      angularComponents: ['a/b', 'x~y'],
+      layout: ['a/b-layout', 'x~y-layout'],
+    });
     // '/' -> '~1', '~' -> '~0'
     expect(result.angularComponentsJsonPointer).to.equal('/a~1b/x~0y');
     expect(result.layout).to.deep.equal(['a/b-layout', 'x~y-layout']);
@@ -157,50 +157,52 @@ describe('Naming Helpers: getObjectWithJsonPointer', () => {
 
 describe('Naming Helpers: matching lineage paths', () => {
   const isMatchingLineagePathsCases: {
-    title: string, args: { a: LineagePathsOptional, b: LineagePathsOptional }, expected: boolean
+    title: string;
+    args: { a: LineagePathsOptional; b: LineagePathsOptional };
+    expected: boolean;
   }[] = [
     {
-      title: "exact match",
+      title: 'exact match',
       args: {
-        a: {dataModel: ["one", "two"], angularComponents: []},
-        b: {dataModel: ["one", "two"], angularComponents: []},
+        a: { dataModel: ['one', 'two'], angularComponents: [] },
+        b: { dataModel: ['one', 'two'], angularComponents: [] },
       },
       expected: true,
     },
     {
-      title: "no match",
+      title: 'no match',
       args: {
-        a: {dataModel: ["two"]},
-        b: {dataModel: ["one"]},
+        a: { dataModel: ['two'] },
+        b: { dataModel: ['one'] },
       },
       expected: false,
     },
     {
-      title: "a has extra",
+      title: 'a has extra',
       args: {
-        a: {dataModel: ["one", "two"], angularComponents: []},
-        b: {dataModel: ["one"], formConfig: ["componentDefinitions", 0]},
+        a: { dataModel: ['one', 'two'], angularComponents: [] },
+        b: { dataModel: ['one'], formConfig: ['componentDefinitions', 0] },
       },
       expected: false,
     },
     {
-      title: "matches with extra props",
+      title: 'matches with extra props',
       args: {
-        a: {dataModel: ["one"], angularComponents: []},
-        b: {dataModel: ["one"], formConfig: ["componentDefinitions", 0]},
+        a: { dataModel: ['one'], angularComponents: [] },
+        b: { dataModel: ['one'], formConfig: ['componentDefinitions', 0] },
       },
       expected: true,
     },
     {
-      title: "b has extra",
+      title: 'b has extra',
       args: {
-        a: {dataModel: ["one"]},
-        b: {dataModel: ["one", "two"]},
+        a: { dataModel: ['one'] },
+        b: { dataModel: ['one', 'two'] },
       },
       expected: false,
     },
   ];
-  isMatchingLineagePathsCases.forEach(({title, args, expected}) => {
+  isMatchingLineagePathsCases.forEach(({ title, args, expected }) => {
     it(`${title} returns ${expected} given args ${JSON.stringify(args)}`, () => {
       expect(isMatchingLineagePaths(args.a, args.b)).to.eql(expected);
     });
@@ -208,55 +210,57 @@ describe('Naming Helpers: matching lineage paths', () => {
 });
 describe('Naming Helpers: prefix lineage paths', () => {
   const isMatchingLineagePathsCases: {
-    title: string, args: {base: LineagePathsOptional, check: LineagePathsOptional}, expected:boolean
+    title: string;
+    args: { base: LineagePathsOptional; check: LineagePathsOptional };
+    expected: boolean;
   }[] = [
     {
-      title: "exact match",
-      args: {base: {dataModel: ["one", "two"]}, check: {dataModel: ["one", "two"]}},
+      title: 'exact match',
+      args: { base: { dataModel: ['one', 'two'] }, check: { dataModel: ['one', 'two'] } },
       expected: true,
     },
     {
-      title: "no match",
+      title: 'no match',
       args: {
-        base: {dataModel: ["two"]},
-        check: {dataModel: ["one"]},
+        base: { dataModel: ['two'] },
+        check: { dataModel: ['one'] },
       },
       expected: false,
     },
     {
-      title: "base has extra",
+      title: 'base has extra',
       args: {
-        base: {dataModel: ["one", "two"]},
-        check: {dataModel: ["one"]},
+        base: { dataModel: ['one', 'two'] },
+        check: { dataModel: ['one'] },
       },
       expected: false,
     },
     {
-      title: "matches with extra props",
+      title: 'matches with extra props',
       args: {
-        base: {dataModel: ["one", "two"], formConfig: ["componentDefinitions", 0]},
-        check: {dataModel: ["one", "two", "three"], angularComponents: []},
+        base: { dataModel: ['one', 'two'], formConfig: ['componentDefinitions', 0] },
+        check: { dataModel: ['one', 'two', 'three'], angularComponents: [] },
       },
       expected: true,
     },
     {
-      title: "check has extra",
+      title: 'check has extra',
       args: {
-        base: {dataModel: ["one"]},
-        check: {dataModel: ["one", "two"]},
+        base: { dataModel: ['one'] },
+        check: { dataModel: ['one', 'two'] },
       },
       expected: true,
     },
     {
-      title: "extra prop",
+      title: 'extra prop',
       args: {
-        base: {dataModel: ["one"], angularComponents: []},
-        check: {dataModel: ["one", "two"]},
+        base: { dataModel: ['one'], angularComponents: [] },
+        check: { dataModel: ['one', 'two'] },
       },
       expected: true,
     },
   ];
-  isMatchingLineagePathsCases.forEach(({title, args, expected}) => {
+  isMatchingLineagePathsCases.forEach(({ title, args, expected }) => {
     it(`${title} returns ${expected} given args ${JSON.stringify(args)}`, () => {
       expect(isPrefixLineagePaths(args.base, args.check)).to.eql(expected);
     });

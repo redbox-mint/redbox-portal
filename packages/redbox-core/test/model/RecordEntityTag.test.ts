@@ -1,6 +1,6 @@
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
-import { formatRecordEntityTag, parseRecordEntityTag, type RecordEntityTag } from '../../src';
+import { formatRecordEntityTag, parseRecordEntityTag, type RecordEntityTag } from '../../src/index.js';
 import {
   isRecordEntityTag,
   RECORD_ENTITY_TAG_MAX_LENGTH,

@@ -4,7 +4,6 @@ export interface HarvestHistoryRetentionConfig {
   failedDays: number;
   batchSize: number;
 }
-
 export interface HarvestRunsConfig {
   retention: HarvestHistoryRetentionConfig;
   maxRecordsPerChunk: number;

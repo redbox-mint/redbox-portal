@@ -1,38 +1,36 @@
-import {FormConfigFrame, ReusableFormDefinitions} from "@researchdatabox/sails-ng-common";
+import { FormConfigFrame, ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
 
 /**
  * A general form config with examples of most of the component types and nested components.
  */
 export const formConfigExample1: FormConfigFrame = {
-  name: "default-1.0-draft",
-  type: "rdmp",
+  name: 'default-1.0-draft',
+  type: 'rdmp',
   debugValue: true,
   domElementType: 'form',
   defaultComponentConfig: {
     defaultComponentCssClasses: 'row',
   },
-  editCssClasses: "redbox-form form",
+  editCssClasses: 'redbox-form form',
   // Validators that operate on multiple fields.
-  validators: [
-    {class: 'different-values', config: {controlNames: ['text_1_event', 'text_2']}},
-  ],
+  validators: [{ class: 'different-values', config: { controlNames: ['text_1_event', 'text_2'] } }],
   // Groups of validators that can be enabled and disabled together.
   validationGroups: {
     all: {
-      description: "Validate all fields with validators.",
-      initialMembership: "all"
+      description: 'Validate all fields with validators.',
+      initialMembership: 'all',
     },
     none: {
-      description: "Validate none of the fields.",
-      initialMembership: "none",
+      description: 'Validate none of the fields.',
+      initialMembership: 'none',
     },
     minimumCreate: {
-      description: "Fields that must be valid to create a new record.",
-      initialMembership: "none",
+      description: 'Fields that must be valid to create a new record.',
+      initialMembership: 'none',
     },
     transitionDraftToSubmitted: {
-      description: "Fields that must be valid to transition from draft to submitted.",
-      initialMembership: "all",
+      description: 'Fields that must be valid to transition from draft to submitted.',
+      initialMembership: 'all',
     },
   },
   componentDefinitions: [
@@ -46,7 +44,7 @@ export const formConfigExample1: FormConfigFrame = {
           buttonSectionCssClass: 'nav flex-column nav-pills me-5',
           tabPaneCssClass: 'tab-pane fade',
           tabPaneActiveCssClass: 'active show',
-        }
+        },
       },
       component: {
         class: 'TabComponent',
@@ -59,7 +57,7 @@ export const formConfigExample1: FormConfigFrame = {
                 class: 'TabContentLayout',
                 config: {
                   buttonLabel: 'Tab 1',
-                }
+                },
               },
               component: {
                 class: 'TabContentComponent',
@@ -72,9 +70,9 @@ export const formConfigExample1: FormConfigFrame = {
                         class: 'ContentComponent',
                         config: {
                           content: 'My first text block component!!!',
-                          template: '<h3>{{content}}</h3>'
-                        }
-                      }
+                          template: '<h3>{{content}}</h3>',
+                        },
+                      },
                     },
                     {
                       name: 'textarea_1',
@@ -83,22 +81,22 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'Textarea some label',
                           helpText: 'Textarea some help text',
-                        }
+                        },
                       },
                       model: {
                         class: 'TextAreaModel',
                         config: {
                           defaultValue: 'Textarea hello world!!!',
-                        }
+                        },
                       },
                       component: {
                         class: 'TextAreaComponent',
                         config: {
                           rows: 7,
                           cols: 80,
-                          tooltip: 'Textarea tooltip'
-                        }
-                      }
+                          tooltip: 'Textarea tooltip',
+                        },
+                      },
                     },
                     {
                       name: 'dropdown_1',
@@ -107,25 +105,25 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'Dropdown some label',
                           helpText: 'Dropdown some help text',
-                        }
+                        },
                       },
                       model: {
                         class: 'DropdownInputModel',
                         config: {
                           defaultValue: 'Dropdown hello world!!!',
-                        }
+                        },
                       },
                       component: {
                         class: 'DropdownInputComponent',
                         config: {
                           options: [
-                            {label: 'Option 1', value: 'option1'},
-                            {label: 'Option 2', value: 'option2'},
-                            {label: 'Option 3', value: 'option3'},
+                            { label: 'Option 1', value: 'option1' },
+                            { label: 'Option 2', value: 'option2' },
+                            { label: 'Option 3', value: 'option3' },
                           ],
-                          tooltip: 'Dropdown tooltip'
-                        }
-                      }
+                          tooltip: 'Dropdown tooltip',
+                        },
+                      },
                     },
                     {
                       name: 'checkbox_1',
@@ -134,26 +132,26 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'Checkbox some label (single value)',
                           helpText: 'Checkbox some help text - single selection mode',
-                        }
+                        },
                       },
                       model: {
                         class: 'CheckboxInputModel',
                         config: {
                           defaultValue: 'option1',
-                        }
+                        },
                       },
                       component: {
                         class: 'CheckboxInputComponent',
                         config: {
                           options: [
-                            {label: 'Option 1', value: 'option1'},
-                            {label: 'Option 2', value: 'option2'},
-                            {label: 'Option 3', value: 'option3'},
+                            { label: 'Option 1', value: 'option1' },
+                            { label: 'Option 2', value: 'option2' },
+                            { label: 'Option 3', value: 'option3' },
                           ],
                           tooltip: 'Checkbox tooltip',
-                          multipleValues: false
-                        }
-                      }
+                          multipleValues: false,
+                        },
+                      },
                     },
                     {
                       name: 'checkbox_multiple',
@@ -162,27 +160,27 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'Checkbox multiple values',
                           helpText: 'Checkbox with multiple selection enabled',
-                        }
+                        },
                       },
                       model: {
                         class: 'CheckboxInputModel',
                         config: {
                           defaultValue: ['option1', 'option3'],
-                        }
+                        },
                       },
                       component: {
                         class: 'CheckboxInputComponent',
                         config: {
                           options: [
-                            {label: 'Multi Option 1', value: 'option1'},
-                            {label: 'Multi Option 2', value: 'option2'},
-                            {label: 'Multi Option 3', value: 'option3'},
-                            {label: 'Multi Option 4', value: 'option4'},
+                            { label: 'Multi Option 1', value: 'option1' },
+                            { label: 'Multi Option 2', value: 'option2' },
+                            { label: 'Multi Option 3', value: 'option3' },
+                            { label: 'Multi Option 4', value: 'option4' },
                           ],
                           tooltip: 'Multiple selection checkbox tooltip',
-                          multipleValues: true
-                        }
-                      }
+                          multipleValues: true,
+                        },
+                      },
                     },
                     {
                       name: 'radio_1',
@@ -191,25 +189,25 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'Radio some label (single value)',
                           helpText: 'Radio some help text - single selection mode',
-                        }
+                        },
                       },
                       model: {
                         class: 'RadioInputModel',
                         config: {
                           defaultValue: 'option1',
-                        }
+                        },
                       },
                       component: {
                         class: 'RadioInputComponent',
                         config: {
                           options: [
-                            {label: 'Option 1', value: 'option1'},
-                            {label: 'Option 2', value: 'option2'},
-                            {label: 'Option 3', value: 'option3'},
+                            { label: 'Option 1', value: 'option1' },
+                            { label: 'Option 2', value: 'option2' },
+                            { label: 'Option 3', value: 'option3' },
                           ],
-                          tooltip: 'Checkbox tooltip'
-                        }
-                      }
+                          tooltip: 'Checkbox tooltip',
+                        },
+                      },
                     },
                     {
                       name: 'date_1',
@@ -218,15 +216,15 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'Date some label',
                           helpText: 'Date some help text',
-                        }
+                        },
                       },
                       model: {
                         class: 'DateInputModel',
-                        config: {}
+                        config: {},
                       },
                       component: {
-                        class: 'DateInputComponent'
-                      }
+                        class: 'DateInputComponent',
+                      },
                     },
                     {
                       name: 'date_2',
@@ -235,18 +233,18 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'Date some label',
                           helpText: 'Date some help text',
-                        }
+                        },
                       },
                       model: {
                         class: 'DateInputModel',
-                        config: {}
+                        config: {},
                       },
                       component: {
                         class: 'DateInputComponent',
                         config: {
-                          enableTimePicker: true
-                        }
-                      }
+                          enableTimePicker: true,
+                        },
+                      },
                     },
                     {
                       name: 'text_1_event',
@@ -254,14 +252,12 @@ export const formConfigExample1: FormConfigFrame = {
                         class: 'SimpleInputModel',
                         config: {
                           defaultValue: 'hello world!',
-                          validators: [
-                            {class: 'required'},
-                          ]
-                        }
+                          validators: [{ class: 'required' }],
+                        },
                       },
                       component: {
-                        class: 'SimpleInputComponent'
-                      }
+                        class: 'SimpleInputComponent',
+                      },
                     },
                     {
                       name: 'text_2',
@@ -270,7 +266,7 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'TextField with default wrapper defined',
                           helpText: 'This is a help text',
-                        }
+                        },
                       },
                       model: {
                         class: 'SimpleInputModel',
@@ -279,12 +275,12 @@ export const formConfigExample1: FormConfigFrame = {
                           validators: [
                             // {class: 'pattern', config: {pattern: "^prefix.*$", description: "must start with prefix"}},
                             // {class: 'minLength', message: "@validator-error-custom-text_2", config: {minLength: 3}},
-                          ]
-                        }
+                          ],
+                        },
                       },
                       component: {
-                        class: 'SimpleInputComponent'
-                      }
+                        class: 'SimpleInputComponent',
+                      },
                     },
                     {
                       name: 'text_7',
@@ -293,7 +289,7 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'TextField with default wrapper defined',
                           helpText: 'This is a help text',
-                        }
+                        },
                       },
                       model: {
                         class: 'SimpleInputModel',
@@ -303,20 +299,20 @@ export const formConfigExample1: FormConfigFrame = {
                             {
                               class: 'pattern',
                               config: {
-                                pattern: "^prefix.*$",
-                                description: "must start with prefix"
-                              }
+                                pattern: '^prefix.*$',
+                                description: 'must start with prefix',
+                              },
                             },
                             {
                               class: 'minLength',
-                              message: "@validator-error-custom-text_7",
-                              config: {minLength: 3}
+                              message: '@validator-error-custom-text_7',
+                              config: { minLength: 3 },
                             },
-                          ]
-                        }
+                          ],
+                        },
                       },
                       component: {
-                        class: 'SimpleInputComponent'
+                        class: 'SimpleInputComponent',
                       },
                       expressions: [
                         {
@@ -336,18 +332,16 @@ export const formConfigExample1: FormConfigFrame = {
                         class: 'SimpleInputModel',
                         config: {
                           defaultValue: 'hello world! component event',
-                          validators: [
-                            {class: 'required'},
-                          ]
-                        }
+                          validators: [{ class: 'required' }],
+                        },
                       },
                       component: {
                         class: 'SimpleInputComponent',
                         config: {
                           tooltip: 'text_2_event tooltip',
-                          type: 'text'
-                        }
-                      }
+                          type: 'text',
+                        },
+                      },
                     },
                     {
                       name: 'text_2_component_event',
@@ -356,21 +350,21 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'TextField with default wrapper defined',
                           helpText: 'This is a help text',
-                          tooltip: 'text_2_component_event layout tooltip'
-                        }
+                          tooltip: 'text_2_component_event layout tooltip',
+                        },
                       },
                       model: {
                         class: 'SimpleInputModel',
                         config: {
-                          defaultValue: 'hello world 2! component expression'
-                        }
+                          defaultValue: 'hello world 2! component expression',
+                        },
                       },
                       component: {
                         class: 'SimpleInputComponent',
                         config: {
                           tooltip: 'text_2_component_event component tooltip 22222',
-                          type: 'text'
-                        }
+                          type: 'text',
+                        },
                       },
                       expressions: [
                         {
@@ -382,7 +376,7 @@ export const formConfigExample1: FormConfigFrame = {
                             target: `component.visible`,
                           },
                         },
-                      ]
+                      ],
                     },
                     {
                       name: 'text_3_event',
@@ -390,14 +384,12 @@ export const formConfigExample1: FormConfigFrame = {
                         class: 'SimpleInputModel',
                         config: {
                           defaultValue: 'hello world! layout event',
-                          validators: [
-                            {class: 'required'},
-                          ]
-                        }
+                          validators: [{ class: 'required' }],
+                        },
                       },
                       component: {
-                        class: 'SimpleInputComponent'
-                      }
+                        class: 'SimpleInputComponent',
+                      },
                     },
                     {
                       name: 'text_3_layout_event',
@@ -406,16 +398,16 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'TextField with default wrapper defined',
                           helpText: 'This is a help text',
-                        }
+                        },
                       },
                       model: {
                         class: 'SimpleInputModel',
                         config: {
-                          defaultValue: 'hello world 2! layout expression'
-                        }
+                          defaultValue: 'hello world 2! layout expression',
+                        },
                       },
                       component: {
-                        class: 'SimpleInputComponent'
+                        class: 'SimpleInputComponent',
                       },
                       expressions: [
                         {
@@ -427,11 +419,11 @@ export const formConfigExample1: FormConfigFrame = {
                             target: `layout.visible`,
                           },
                         },
-                      ]
+                      ],
                     },
-                  ]
-                }
-              }
+                  ],
+                },
+              },
             },
             {
               name: 'tab_2',
@@ -439,12 +431,11 @@ export const formConfigExample1: FormConfigFrame = {
                 class: 'TabContentLayout',
                 config: {
                   buttonLabel: 'Tab 2',
-                }
+                },
               },
               component: {
                 class: 'TabContentComponent',
                 config: {
-
                   componentDefinitions: [
                     {
                       // first group component
@@ -454,13 +445,13 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'Group label',
                           helpText: 'Group help',
-                        }
+                        },
                       },
                       model: {
                         class: 'GroupModel',
                         config: {
                           defaultValue: {},
-                        }
+                        },
                       },
                       component: {
                         class: 'GroupComponent',
@@ -473,29 +464,29 @@ export const formConfigExample1: FormConfigFrame = {
                                 config: {
                                   label: 'TextField with default wrapper defined',
                                   helpText: 'This is a help text',
-                                }
+                                },
                               },
                               model: {
                                 class: 'SimpleInputModel',
                                 config: {
                                   defaultValue: 'hello world 3!',
-                                }
+                                },
                               },
                               component: {
-                                class: 'SimpleInputComponent'
-                              }
+                                class: 'SimpleInputComponent',
+                              },
                             },
                             {
                               name: 'text_4',
                               model: {
                                 class: 'SimpleInputModel',
                                 config: {
-                                  defaultValue: 'hello world 4!'
-                                }
+                                  defaultValue: 'hello world 4!',
+                                },
                               },
                               component: {
-                                class: 'SimpleInputComponent'
-                              }
+                                class: 'SimpleInputComponent',
+                              },
                             },
                             {
                               // second group component, nested in first group component
@@ -505,13 +496,13 @@ export const formConfigExample1: FormConfigFrame = {
                                 config: {
                                   label: 'Group2 label',
                                   helpText: 'Group 2 help',
-                                }
+                                },
                               },
                               model: {
                                 class: 'GroupModel',
                                 config: {
                                   defaultValue: {},
-                                }
+                                },
                               },
                               component: {
                                 class: 'GroupComponent',
@@ -524,34 +515,34 @@ export const formConfigExample1: FormConfigFrame = {
                                         config: {
                                           label: 'TextField with default wrapper defined',
                                           helpText: 'This is a help text',
-                                        }
+                                        },
                                       },
                                       model: {
                                         class: 'SimpleInputModel',
                                         config: {
                                           defaultValue: 'hello world 5!',
                                           validators: [
-                                            {class: 'required'},
+                                            { class: 'required' },
                                             {
                                               class: 'pattern',
                                               config: {
-                                                pattern: "^prefix.*$",
-                                                description: "must start with prefix"
-                                              }
+                                                pattern: '^prefix.*$',
+                                                description: 'must start with prefix',
+                                              },
                                             },
-                                          ]
-                                        }
+                                          ],
+                                        },
                                       },
                                       component: {
-                                        class: 'SimpleInputComponent'
-                                      }
-                                    }
-                                  ]
-                                }
-                              }
-                            }
-                          ]
-                        }
+                                        class: 'SimpleInputComponent',
+                                      },
+                                    },
+                                  ],
+                                },
+                              },
+                            },
+                          ],
+                        },
                       },
                       expressions: [
                         {
@@ -563,21 +554,21 @@ export const formConfigExample1: FormConfigFrame = {
                             target: `layout.visible`,
                           },
                         },
-                      ]
+                      ],
                     },
                     {
                       name: 'repeatable_textfield_1',
                       model: {
                         class: 'RepeatableModel',
                         config: {
-                          defaultValue: ['hello world from repeatable, default!']
-                        }
+                          defaultValue: ['hello world from repeatable, default!'],
+                        },
                       },
                       component: {
                         class: 'RepeatableComponent',
                         config: {
                           elementTemplate: {
-                            name: "",
+                            name: '',
                             model: {
                               class: 'SimpleInputModel',
                               config: {
@@ -586,30 +577,30 @@ export const formConfigExample1: FormConfigFrame = {
                                   {
                                     class: 'pattern',
                                     config: {
-                                      pattern: "^prefix.*$",
-                                      description: "must start with prefix"
-                                    }
+                                      pattern: '^prefix.*$',
+                                      description: 'must start with prefix',
+                                    },
                                   },
                                   {
                                     class: 'minLength',
-                                    message: "@validator-error-custom-example_repeatable",
-                                    config: {minLength: 3}
+                                    message: '@validator-error-custom-example_repeatable',
+                                    config: { minLength: 3 },
                                   },
-                                ]
-                              }
+                                ],
+                              },
                             },
                             component: {
                               class: 'SimpleInputComponent',
                               config: {
                                 wrapperCssClasses: 'col',
-                                type: 'text'
-                              }
+                                type: 'text',
+                              },
                             },
                             layout: {
                               class: 'RepeatableElementLayout',
                               config: {
-                                hostCssClasses: 'row align-items-start'
-                              }
+                                hostCssClasses: 'row align-items-start',
+                              },
                             },
                           },
                         },
@@ -619,7 +610,7 @@ export const formConfigExample1: FormConfigFrame = {
                         config: {
                           label: 'Repeatable TextField with default wrapper defined',
                           helpText: 'Repeatable component help text',
-                        }
+                        },
                       },
                       expressions: [
                         {
@@ -631,70 +622,73 @@ export const formConfigExample1: FormConfigFrame = {
                             target: `layout.visible`,
                           },
                         },
-                      ]
+                      ],
                     },
                     {
-                      name: "questiontree_1",
+                      name: 'questiontree_1',
                       component: {
-                        class: "QuestionTreeComponent",
+                        class: 'QuestionTreeComponent',
                         config: {
                           availableOutcomes: [
-                            {value: "value1", label: "@outcomes-value1"},
-                            {value: "value2", label: "@outcomes-value2"},
+                            { value: 'value1', label: '@outcomes-value1' },
+                            { value: 'value2', label: '@outcomes-value2' },
                           ],
                           availableMeta: {
                             prop2: {
-                              value1: "@outcomes-prop2-value1",
-                              value2: "@outcomes-prop2-value2",
+                              value1: '@outcomes-prop2-value1',
+                              value2: '@outcomes-prop2-value2',
                             },
                           },
                           questions: [
                             {
-                              id: "question_1",
+                              id: 'question_1',
                               answersMin: 1,
                               answersMax: 1,
-                              answers: [{value: "yes"}, {value: "no"}],
-                              rules: {op: "true"},
+                              answers: [{ value: 'yes' }, { value: 'no' }],
+                              rules: { op: 'true' },
                             },
                             {
-                              id: "question_2",
+                              id: 'question_2',
                               answersMin: 1,
                               answersMax: 2,
-                              answers: [{value: "yes"}, {value: "no", meta: {prop2: "value1"}, outcome: "value1"}],
-                              rules: {op: "in", q: "question_1", a: ["no"]}
-                            }
+                              answers: [
+                                { value: 'yes' },
+                                { value: 'no', meta: { prop2: 'value1' }, outcome: 'value1' },
+                              ],
+                              rules: { op: 'in', q: 'question_1', a: ['no'] },
+                            },
                           ],
                           componentDefinitions: [],
-                        }
+                        },
                       },
-                    }
-                  ]
-                }
-              }
-            }
-          ]
-        }
-      }
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      },
     },
     {
       name: 'repeatable_group_1',
       model: {
         class: 'RepeatableModel',
         config: {
-          defaultValue: [{text_3: "hello world from repeating groups"}]
-        }
+          defaultValue: [{ text_3: 'hello world from repeating groups' }],
+        },
       },
       component: {
         class: 'RepeatableComponent',
         config: {
           elementTemplate: {
-            name: "",
+            name: '',
             // first group component
             model: {
               class: 'GroupModel',
               config: {
-                newEntryValue: {text_3: 'hello world 3!'},
-              }
+                newEntryValue: { text_3: 'hello world 3!' },
+              },
             },
             component: {
               class: 'GroupComponent',
@@ -709,30 +703,29 @@ export const formConfigExample1: FormConfigFrame = {
                         validators: [
                           {
                             class: 'minLength',
-                            message: "@validator-error-custom-text_3",
-                            config: {minLength: 3}
-                          }
-                        ]
-                      }
+                            message: '@validator-error-custom-text_3',
+                            config: { minLength: 3 },
+                          },
+                        ],
+                      },
                     },
                     component: {
                       class: 'SimpleInputComponent',
                       config: {
-                        type: 'text'
-                      }
-                    }
+                        type: 'text',
+                      },
+                    },
                   },
-
-                ]
-              }
+                ],
+              },
             },
             layout: {
               class: 'RepeatableElementLayout',
               config: {
-                hostCssClasses: 'row align-items-start'
-              }
+                hostCssClasses: 'row align-items-start',
+              },
             },
-          }
+          },
         },
       },
       layout: {
@@ -740,7 +733,7 @@ export const formConfigExample1: FormConfigFrame = {
         config: {
           label: 'Repeatable TextField not inside the tab with default wrapper defined',
           helpText: 'Repeatable component help text',
-        }
+        },
       },
     },
     {
@@ -749,92 +742,92 @@ export const formConfigExample1: FormConfigFrame = {
         class: 'SaveButtonComponent',
         config: {
           label: 'Save',
-        }
-      }
+        },
+      },
     },
     {
       name: 'validation_summary_1',
-      component: {class: "ValidationSummaryComponent"}
+      component: { class: 'ValidationSummaryComponent' },
     },
-  ]
+  ],
 };
 
 export const reusableFormDefinitionsExample2: ReusableFormDefinitions = {
   /**
    * The standard people fields for e.g. ci, data manager, supervisor, contributor.
    */
-  "standard-contributor-field": [
+  'standard-contributor-field': [
     {
-      name: "name",
-      component: {class: "SimpleInputComponent", config: {type: "text"}}
+      name: 'name',
+      component: { class: 'SimpleInputComponent', config: { type: 'text' } },
     },
     {
-      name: "email",
-      component: {class: "SimpleInputComponent", config: {type: "text"}}
+      name: 'email',
+      component: { class: 'SimpleInputComponent', config: { type: 'text' } },
     },
     {
-      name: "orcid",
+      name: 'orcid',
       component: {
-        class: "GroupComponent",
+        class: 'GroupComponent',
         config: {
           componentDefinitions: [
             {
-              name: "example1",
-              component: {class: "SimpleInputComponent", config: {type: "text"}},
-            }
-          ]
-        }
-      }
+              name: 'example1',
+              component: { class: 'SimpleInputComponent', config: { type: 'text' } },
+            },
+          ],
+        },
+      },
     },
   ],
   /**
    * Reusable form definition used by tests.
    * TODO: change out this in tests for another definition that is used.
    */
-  "standard-people-fields": [
+  'standard-people-fields': [
     {
       // this element in the array is replaced by the 3 items in the "standard-contributor-field" array
-      overrides: {reusableFormName: "standard-contributor-field"},
+      overrides: { reusableFormName: 'standard-contributor-field' },
       // Name does not matter, this array element will be replaced
-      name: "",
+      name: '',
       component: {
-        class: "ReusableComponent",
+        class: 'ReusableComponent',
         config: {
           componentDefinitions: [
             {
               // for the item in the array that matches the match name, change the name to replace
               // merge all other properties, preferring the definitions here
-              overrides: {replaceName: "contributor_ci_name"},
-              name: "name",
-              component: {class: "SimpleInputComponent", config: {type: "tel"}},
+              overrides: { replaceName: 'contributor_ci_name' },
+              name: 'name',
+              component: { class: 'SimpleInputComponent', config: { type: 'tel' } },
             },
             {
               // refer to the item without changing it
               // this is useful for referring to an item that has nested components that will be changed
-              name: "orcid",
+              name: 'orcid',
               component: {
-                class: "GroupComponent",
+                class: 'GroupComponent',
                 config: {
                   componentDefinitions: [
                     {
-                      overrides: {replaceName: "orcid_nested_example1"},
-                      name: "example1",
-                      component: {class: "ContentComponent", config: {}},
-                    }
-                  ]
-                }
-              }
-            }
+                      overrides: { replaceName: 'orcid_nested_example1' },
+                      name: 'example1',
+                      component: { class: 'ContentComponent', config: {} },
+                    },
+                  ],
+                },
+              },
+            },
             // the 'email' item in the reusable definition array is copied with no changes
-          ]
-        }
+          ],
+        },
       },
     },
     {
       // this element is used as-is
-      name: "contributor_data_manager",
-      component: {class: "SimpleInputComponent", config: {type: "text"}}
-    }
+      name: 'contributor_data_manager',
+      component: { class: 'SimpleInputComponent', config: { type: 'text' } },
+    },
   ],
 };
 
@@ -842,46 +835,44 @@ export const reusableFormDefinitionsExample2: ReusableFormDefinitions = {
  * Form config example that uses reusable form config.
  */
 export const formConfigExample2: FormConfigFrame = {
-  name: "default-1.0-draft",
-  type: "rdmp",
+  name: 'default-1.0-draft',
+  type: 'rdmp',
   debugValue: true,
   domElementType: 'form',
   defaultComponentConfig: {
     defaultComponentCssClasses: 'row',
   },
-  editCssClasses: "redbox-form form",
+  editCssClasses: 'redbox-form form',
   // Validators that operate on multiple fields.
-  validators: [
-    {class: 'different-values', config: {controlNames: ['text_1_event', 'text_2']}},
-  ],
+  validators: [{ class: 'different-values', config: { controlNames: ['text_1_event', 'text_2'] } }],
   componentDefinitions: [
     {
-      overrides: {reusableFormName: "standard-people-fields"},
-      name: "",
+      overrides: { reusableFormName: 'standard-people-fields' },
+      name: '',
       component: {
-        class: "ReusableComponent",
+        class: 'ReusableComponent',
         config: {
           componentDefinitions: [
             {
               // change only the name of the component
               // note that the 'name' used here must be the name after previous reusable form config process is done, not the original name
               overrides: {
-                replaceName: "contributor_data_manager2",
-                formModeClasses: {"view": {component: "SimpleInputComponent"}}
+                replaceName: 'contributor_data_manager2',
+                formModeClasses: { view: { component: 'SimpleInputComponent' } },
               },
-              name: "contributor_data_manager",
-              component: {class: "SimpleInputComponent", config: {}}
+              name: 'contributor_data_manager',
+              component: { class: 'SimpleInputComponent', config: {} },
             },
             {
               // change only the name of the component injected into the reusable form config (nested reusable form config!)
-              overrides: {replaceName: "contributor_data_manager_email"},
-              name: "email",
-              component: {class: "SimpleInputComponent", config: {}}
-            }
+              overrides: { replaceName: 'contributor_data_manager_email' },
+              name: 'email',
+              component: { class: 'SimpleInputComponent', config: {} },
+            },
             // other two elements 'contributor_ci_name' and 'contributor_ci_orcid' included unchanged
-          ]
-        }
-      }
-    }
-  ]
-}
+          ],
+        },
+      },
+    },
+  ],
+};

@@ -1,5 +1,5 @@
-import { apiRoute } from '../route-factory';
-import { apiActionResponseSchema, apiErrorResponseSchema, notificationBody, responseField } from '../schemas/common';
+import { apiRoute } from '../route-factory.js';
+import { apiActionResponseSchema, apiErrorResponseSchema, notificationBody, responseField } from '../schemas/common.js';
 
 const badRequestResponse = responseField(apiErrorResponseSchema, 'Bad request');
 const internalServerErrorResponse = responseField(apiErrorResponseSchema, 'Internal server error');

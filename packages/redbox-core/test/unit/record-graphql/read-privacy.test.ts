@@ -9,17 +9,17 @@ import {
   type ContractNode,
   type ContractObjectNode,
   type RecordContractComponentContributor,
-} from '../../../src/record-contract';
-import { recordSchema } from '../../../src/config/recordSchema.config';
-import { createRecordYoga } from '../../../src/record-graphql/schema';
-import { metadataTypeName } from '../../../src/record-graphql/renderer';
+} from '../../../src/record-contract/index.js';
+import { recordSchema } from '../../../src/config/recordSchema.config.js';
+import { createRecordYoga } from '../../../src/record-graphql/schema.js';
+import { metadataTypeName } from '../../../src/record-graphql/renderer.js';
 import {
   gridCaller,
   gridContracts,
   gridEnvironment,
   gridRecord,
   type GridTestResponse,
-} from '../../fixtures/record-grid.fixtures';
+} from '../../fixtures/record-grid.fixtures.js';
 
 const scalar = (writeOnly = false): ContractNode => ({
   kind: 'scalar',

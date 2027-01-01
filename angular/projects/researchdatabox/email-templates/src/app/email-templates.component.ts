@@ -20,25 +20,37 @@ const TEMPLATE_HASH = /^#\/templates\/(.+)$/;
   template: `
     @if (ready) {
       <div class="et-app">
-        <nav class="rb-admin-crumbs" [attr.aria-label]="'email-templates-breadcrumb-label' | i18next"><ol>
-          <li><a [href]="adminUrl">{{ 'menu-admin' | i18next }}</a></li>
-          <li>{{ 'admin-nav-site' | i18next }}</li>
-          @if (templateId) {
-            <li><button type="button" class="et-crumb" (click)="openCatalogue()">{{ 'email-templates-heading' | i18next }}</button></li>
-            <li><span aria-current="page" class="rb-admin-code-wrap">{{ templateId }}</span></li>
-          } @else {
-            <li><span aria-current="page">{{ 'email-templates-heading' | i18next }}</span></li>
-          }
-        </ol></nav>
+        <nav class="rb-admin-crumbs" [attr.aria-label]="'email-templates-breadcrumb-label' | i18next">
+          <ol>
+            <li>
+              <a [href]="adminUrl">{{ 'menu-admin' | i18next }}</a>
+            </li>
+            <li>{{ 'admin-nav-site' | i18next }}</li>
+            @if (templateId) {
+              <li>
+                <button type="button" class="et-crumb" (click)="openCatalogue()">
+                  {{ 'email-templates-heading' | i18next }}
+                </button>
+              </li>
+              <li>
+                <span aria-current="page" class="rb-admin-code-wrap">{{ templateId }}</span>
+              </li>
+            } @else {
+              <li>
+                <span aria-current="page">{{ 'email-templates-heading' | i18next }}</span>
+              </li>
+            }
+          </ol>
+        </nav>
         @if (templateId) {
           @for (id of [templateId]; track id) {
-          <email-templates-editor
-            [templateId]="id"
-            [brandName]="brandName"
-            [initialRecord]="previewRecord"
-            (recordChange)="previewRecord = $event"
-            (back)="openCatalogue()"
-          ></email-templates-editor>
+            <email-templates-editor
+              [templateId]="id"
+              [brandName]="brandName"
+              [initialRecord]="previewRecord"
+              (recordChange)="previewRecord = $event"
+              (back)="openCatalogue()"
+            ></email-templates-editor>
           }
         } @else {
           <email-templates-catalogue
@@ -51,9 +63,20 @@ const TEMPLATE_HASH = /^#\/templates\/(.+)$/;
   `,
   styles: [
     `
-      :host { display: block; min-width: 0; }
-      .et-crumb { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; }
-      .et-crumb:hover { text-decoration: underline; }
+      :host {
+        display: block;
+        min-width: 0;
+      }
+      .et-crumb {
+        border: 0;
+        padding: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+      }
+      .et-crumb:hover {
+        text-decoration: underline;
+      }
     `,
   ],
 })
@@ -105,11 +128,16 @@ export class EmailTemplatesComponent extends BaseComponent {
   private async navigate(templateId: string | null): Promise<boolean> {
     const seq = ++this.navigationSeq;
     if (templateId === this.templateId) return true;
-    const allowed = !this.editor || await this.editor.prepareToLeave();
+    const allowed = !this.editor || (await this.editor.prepareToLeave());
     if (seq !== this.navigationSeq) return false;
     if (!allowed) {
-      history.replaceState(null, '', window.location.pathname + window.location.search +
-        (this.templateId ? `#/templates/${encodeURIComponent(this.templateId)}` : ''));
+      history.replaceState(
+        null,
+        '',
+        window.location.pathname +
+          window.location.search +
+          (this.templateId ? `#/templates/${encodeURIComponent(this.templateId)}` : '')
+      );
       return false;
     }
     if (!templateId && this.templateId)

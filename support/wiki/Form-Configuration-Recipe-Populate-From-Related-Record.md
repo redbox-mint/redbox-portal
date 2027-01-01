@@ -2,157 +2,150 @@
 
 > Part of the [Form Configuration Recipes](Form-Configuration-Recipes.md) index.
 
-## Fresh display without stored copies
+Choose the form behaviour according to what should happen after the source changes.
 
-The recipe below documents the existing **copy/populate** pattern. For a fresh,
-non-persisted display, use the opt-in `RelatedObjectDataComponent` relation mode
-and `relatedDisplay` declarations instead. These mechanisms have different
-persistence semantics; adding an expression alone does not make a field transient.
-See [Configuring Related Records](Configuring-Related-Records.md) for trusted
-relation projections, results, HTTP routes, limits and the migration checklist.
+* To show the latest permitted values, store the reference and [display current values](#display-current-values-without-copying-them).
+* To create a local copy that the user can edit and save, follow the [copy and populate recipe](#problem).
 
-The runnable source is `packages/redbox-hook-dev/src/form-config/related-plan-1.0-draft.ts`
-with `related-activity-1.0-draft.ts` and `src/config/related-record-examples.ts`.
-The plan stores local `title`/`notes`, a scalar `primaryActivity` OID and ordered
-`activities: [{ oid }]`. Activity dates are ISO calendar strings from `dateOnly`
-inputs. Its `primaryActivity` and `activities` relations project `/title`,
-`/startDate`, `/endDate`. This excerpt is from its hidden source/scalar target:
+## Display current values without copying them
 
-```typescript
-{
-  name: 'primarySource',
-  layout: { class: 'DefaultLayout', config: { visible: false } },
-  component: {
-    class: 'RelatedObjectDataComponent',
-    config: { relationId: 'primaryActivity', required: false },
+[Configure a resolvable relation](Configuring-Related-Records.md#resolve-current-metadata-from-a-related-record)
+on the record type. Store its OID in an editable reference field. Add a source
+component that reads the permitted projection and a display target that reacts
+to its events. An expression alone does not protect a displayed value from
+being saved.
+
+The development hook's [related plan](../../packages/redbox-hook-dev/src/form-config/related-plan-1.0-draft.ts)
+stores local `title` and `notes`, one `primaryActivity` OID and an ordered
+`activities: [{ oid }]` list. Each [activity](../../packages/redbox-hook-dev/src/form-config/related-activity-1.0-draft.ts)
+has a title and two calendar dates. The [relations](../../packages/redbox-hook-dev/src/config/recordtype.ts)
+project `/title`, `/startDate` and `/endDate`.
+
+### Connect a source and target
+
+Place both entries in `componentDefinitions`. The source has no model. Its
+layout hides it without excluding it from the form. Put `relatedDisplay` on
+the target definition alongside `model` and `component`.
+
+```ts
+const componentDefinitions = [
+  {
+    name: 'primarySource',
+    layout: { class: 'DefaultLayout', config: { visible: false } },
+    component: {
+      class: 'RelatedObjectDataComponent',
+      config: { relationId: 'primaryActivity', required: false },
+    },
   },
-},
-{
-  name: 'activityTitle',
-  relatedDisplay: { relationId: 'primaryActivity' },
-  model: { class: 'SimpleInputModel' },
-  component: { class: 'SimpleInputComponent' },
-  expressions: [
-    {
-      name: 'populate',
-      config: {
-        conditionKind: 'jsonpointer',
-        condition: '/primarySource::field.value.changed',
-        runOnFormReady: false,
-        template: 'event.value.loading ? "" : ($exists(event.value.records[0].metadata.title) ? event.value.records[0].metadata.title : "")',
-        target: 'model.value',
+  {
+    name: 'activityTitle',
+    relatedDisplay: { relationId: 'primaryActivity' },
+    model: { class: 'SimpleInputModel' },
+    component: { class: 'SimpleInputComponent' },
+    expressions: [
+      {
+        name: 'populate',
+        config: {
+          conditionKind: 'jsonpointer',
+          condition: '/primarySource::field.value.changed',
+          runOnFormReady: false,
+          template: 'event.value.loading ? "" : ($exists(event.value.records[0].metadata.title) ? event.value.records[0].metadata.title : "")',
+          target: 'model.value',
+        },
       },
-    },
-    {
-      name: 'protect',
-      config: {
-        conditionKind: 'jsonpointer',
-        condition: '/primarySource::field.value.changed',
-        runOnFormReady: false,
-        template: 'event.value.status != "empty" or event.value.loading = true',
-        target: 'field.disabled',
+      {
+        name: 'protect',
+        config: {
+          conditionKind: 'jsonpointer',
+          condition: '/primarySource::field.value.changed',
+          runOnFormReady: false,
+          template: 'event.value.status != "empty" or event.value.loading = true',
+          target: 'field.disabled',
+        },
       },
-    },
-  ],
-},
+    ],
+  },
+];
 ```
 
-The complete example wraps `activityTitle` in edit/view and Admin/Librarians
-presentation variants, all with the same metadata path and `relatedDisplay` rule.
-The Admin variant wins for accounts with both roles. It also populates a whole
-`activityDates` group and whole `activitySummaries` repeatable, while the visible
-`activityInformation` source renders:
+Keep the source available to every role and mode that can see a target. The
+example gives Admin and Librarians different edit and view controls for
+`activityTitle`. Both use the same metadata path and display rule. Admin takes
+precedence when a person has both roles.
+
+The same pattern fills the whole `activityDates` group and the
+`activitySummaries` repeatable. Use a scalar, a group leaf, a whole group or
+a complete repeatable as a target. Wildcards for individual rows are unsupported.
+A visible source can render the list directly.
 
 ```handlebars
 <h3>Current activities</h3>
 {{#each relatedObjects}}
-<p>{{fields.title}}: {{fields.startDate}} – {{fields.endDate}}</p>
-{{else}}<p>No accessible activities selected.</p>{{/each}}
+  <p>{{fields.title}}: {{fields.startDate}} – {{fields.endDate}}</p>
+{{else}}
+  <p>No accessible activities selected.</p>
+{{/each}}
 ```
 
-A relation-mode carrier needs no model and is non-persisting. A layout-hidden
-source still initializes and emits; do not constrain it out when hidden consumers
-need it. The template receives `relatedObjects` adapters with `oid`, `fields` and
-an optional title, plus `relatedMetadata` (the current entry).
-`accessDeniedOids`/`failedOids` are empty in relation mode; do not expect hidden
-identities. Legacy `dataPath`/`oidProperty`/`relatedFields` configurations remain
-supported without `relationId`.
+Each `relatedObjects` entry has an `oid`, projected `fields` and an optional
+title. `relatedMetadata` contains the current result. The legacy
+`accessDeniedOids` and `failedOids` lists are empty in relation mode.
+Configurations using `dataPath`, `oidProperty` and `relatedFields` without
+`relationId` keep their existing behaviour.
 
-### Events, refresh and readiness
+### Refresh and printing
 
-The existing `field.value.changed` event carries the **entry**, not raw source
-metadata: `{ status, records, issues }`, with browser-only `loading: true` while
-fetching. Its field/source ID is the source component's lineage pointer. Loading,
-unlink and failure publish clearing results so expressions must clear old output.
-Initial results are accepted only for the matching reference fingerprint;
-reference changes start a new generation and older replies cannot overwrite it.
-The component observes references without requiring a root save. Publish the
-existing `field.dependency.trigger` event targeting the source component to force
-a same-ID refresh; its public `refreshRelatedData(true)` also forces a reread.
-Normal unchanged-reference events are deduplicated. No new expression priority or
-parallel event framework is introduced.
+The source publishes `field.value.changed` at its component pointer.
+`event.value` contains `status`, `records` and `issues`. During a browser
+fetch it also has `loading: true`. Clear old titles, groups and lists while
+loading, on unlink and when the source becomes unavailable. Otherwise the
+user may continue to see a value from the previous reference.
 
-`data-rb-related-state` on `redbox-form` is `pending`, `ready` or `error`. The
-form-scoped tracker covers fetches, rendering and registered asynchronous
-expression/custom-setter work, not only network completion. Destroyed/superseded
-work releases its tokens. Once pending work settles, required empty/non-resolved
-sources cause `error`; optional failures settle to `ready` and still require a
-configured empty/error presentation. A ready form does not guarantee optional
-source success. PDF waiting is opt-in; see
-[service examples](Services-Architecture.md#related-record-consumers).
+The component observes unsaved reference changes and ignores late responses
+from earlier selections. A matching initial result avoids a second fetch.
+To force a refresh for the same OID, send `field.dependency.trigger` to the
+source or call its `refreshRelatedData(true)` method.
 
-### Transient writes and view mode
+The `redbox-form` element exposes `data-rb-related-state`. It stays `pending`
+during the fetch, rendering and registered asynchronous expressions and
+setters. When these settle, an empty or unresolved required source produces
+`error`. Optional sources can fail while the form reaches `ready`, so supply
+an empty or unavailable presentation. Set `waitForRelatedData: true` on the
+individual PDF operation. See the [service examples](Services-Architecture.md#related-record-consumers)
+and the [development hook](../../packages/redbox-hook-dev/src/config/related-record-examples.ts).
 
-`relatedDisplay: { relationId }` is a **form component definition** property,
-not component `config`. It protects one metadata path: a scalar, group leaf,
-whole group or complete repeatable. Wildcard per-row targets are unsupported.
-Canonical form/reusable declarations are compiled before caller-specific pruning;
-role variants may differ visually but must agree on persistence and overlapping
-paths. Invalid contracts fail closed. Server-derived `relatedRecords` bootstrap
-descriptors (`displayTargets`, `relations`, `sources`) are not write-request input.
+### Saving, unlinking and view mode
 
-While its merged candidate reference is active, the browser omits the target from
-submission and conflict comparisons but keeps raw values for expressions. Server
-normalization preserves the stored target value **or absence** under merge and
-replace; equal stored echoes are discarded and changed transient submissions are
-rejected. Reading a source does not refresh a retained canonical copy. On unlink,
-explicit local input is accepted; omitted retained targets are cleared rather than
-revived, for both merge and replace. There is no archive of prior local answers.
-Malformed nonempty references cannot make protected targets writable. Local notes
-and reference changes remain real edits; changed references/contracts retain
-conservative conflict handling. Hooks/internal writes cannot bypass normalization;
-active transient batch writes are rejected before insertion. Server error codes
-include `related-display-field-not-writable`, `related-reference-invalid`,
-`related-display-contract-invalid` and `related-display-batch-not-supported`.
-With API version 2.0 (used by the portal's own forms), rejected writes return HTTP
-400 with the code in the error list; `related-display-contract-invalid` remains a
-server error. API version 1.0 keeps its existing contract of HTTP 500 with a
-generic message for every non-conflict save failure.
-These checks do not require a source fetch merely to save an unrelated local field;
-opted-in validation operations still have to complete their selected validation.
+While the reference is active, expressions can read the displayed value but
+the browser excludes it from writes and conflict comparisons. On merge or
+replacement, the server preserves the previous stored value or its absence.
+An unchanged echo is ignored. A changed display value is rejected. Reading
+the source never updates an old stored copy.
 
-Shared projection helpers are `relatedDisplayActive`,
-`projectRelatedDisplayMetadata`, `relatedDisplayReferencesEqual`, and
-`retainRelatedDisplayValues` from `@researchdatabox/sails-ng-common`. The last is
-for control synchronization only; never persist or compare its display view.
-JSON Schema's `x-redbox-related-display` annotation explains conditional
-non-writable/non-required linked targets and ordinary local validation when
-unlinked; runtime normalization is authoritative.
+On unlink, submit any local answer the user wants to keep. Omitting a target
+clears it, including a previously retained value. Malformed references do
+not make a protected target writable. Local notes and reference changes
+remain ordinary edits. Saving an unrelated local field does not itself
+require a fresh source read.
 
-In view mode the server preserves the opted-in reference/display controls and
-containers needed for population, instead of replacing them with static values.
-It derives `component.config.relatedViewPreserved`, `readonly: true` and
-`disabled: true`, retaining only `model.value` expressions on preserved controls.
-Authored `relatedViewPreserved` markers are stripped: it is an internal derived
-marker, not a way to preserve arbitrary components or bypass role filtering.
-Hidden source components remain active and pruned values respect surviving paths.
+The server checks canonical declarations before role filtering. Do not send
+the generated `relatedRecords` descriptors as write input. A rejected save
+can report `related-display-field-not-writable` or `related-reference-invalid`.
+A conflicting declaration produces `related-display-contract-invalid`.
+Batch writes with active transient targets are rejected with
+`related-display-batch-not-supported`. The JSON Schema annotation
+`x-redbox-related-display` describes the conditional write rule.
 
-Compatibility: readonly repeatables now block user add/remove/reorder actions.
-Edit mode shows a disabled Add button; view mode hides Add/Remove. Programmatic
-population still replaces the displayed rows. This applies to readonly repeatables
-beyond the new example.
+The view keeps the controls and containers needed for population. The server
+derives `relatedViewPreserved`, marks preserved controls read-only and disabled,
+and retains their `model.value` expressions. Do not set this marker in a form
+definition. Users cannot add, remove or reorder read-only repeatable rows,
+but an expression can still replace the displayed list.
 
-## Legacy copy/populate recipe
+For a custom control, the shared library exports `relatedDisplayActive`,
+`projectRelatedDisplayMetadata`, `relatedDisplayReferencesEqual` and
+`retainRelatedDisplayValues`. Use the last helper only to keep controls in
+sync. Never persist its display view or use it for conflict comparisons.
 
 ## Problem
 
@@ -409,6 +402,7 @@ Publication form factors them into a small builder so each field just declares t
 source/target property names. This is worth copying for any form with more than a
 handful of populated fields:
 
+<!-- docs-example:skip partial: Helper signature and field excerpt; implementation and form module context are intentionally omitted. -->
 ```typescript
 // dataPublication-1.0-common.ts
 const buildExpressionsForDataRecordChange = function (opts?: {

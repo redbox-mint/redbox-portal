@@ -11,7 +11,7 @@ post {
 }
 
 headers {
-  Authorization: Bearer {{token}}
+  X-Source: jsclient
   X-ReDBox-Api-Version: 2.0
   Content-Type: application/json
 }
@@ -46,11 +46,8 @@ script:pre-request {
 }
 
 tests {
-  // The token setup stores an empty string only after a successful /csrfToken
-  // response without a token, as returned by the CSRF-disabled CI harness.
-  if (bru.getVar("reportEditorCsrf") === "") {
-    console.warn("Skipping CSRF rejection assertion: the test server has CSRF disabled.");
-  } else {
-    test("Rejects a draft POST without CSRF", () => expect(res.getStatus()).to.equal(403));
-  }
+  test("Rejects a draft POST without CSRF", () => {
+    expect(res.getStatus()).to.equal(403);
+    expect(res.getBody().errors[0].detail).to.equal("Invalid CSRF token");
+  });
 }

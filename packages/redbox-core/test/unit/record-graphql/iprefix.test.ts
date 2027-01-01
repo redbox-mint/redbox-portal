@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { buildCatalogue } from '../../../src/record-graphql/catalogue';
-import { queryPlan } from '../../../src/record-graphql/collection';
-import { gridContracts, gridEnvironment, gridHarness } from '../../fixtures/record-grid.fixtures';
+import { buildCatalogue } from '../../../src/record-graphql/catalogue.js';
+import { queryPlan } from '../../../src/record-graphql/collection.js';
+import { gridContracts, gridEnvironment, gridHarness } from '../../fixtures/record-grid.fixtures.js';
 
 describe('Contract-derived literal prefix capability', () => {
   it('advertises IPREFIX on readable scalar strings without index configuration', () => {

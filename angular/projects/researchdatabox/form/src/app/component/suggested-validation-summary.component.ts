@@ -27,22 +27,35 @@ import { ValidationSummaryFieldComponent } from './validation-summary.component'
               @if (summary.errors.length > 0) {
                 <div class="validation-summary-item">
                   @if (summary.id) {
-                    <a [attr.data-suggested-validation-summary-id]="summary.id"
-                       [attr.data-suggested-validation-summary-message]="summary.message"
-                       [attr.href]="'#' + summary.id"
-                       (click)="onValidationSummaryClick($event, summary)">{{ getValidationSummaryLabel(summary) }}</a>
+                    <a
+                      [attr.data-suggested-validation-summary-id]="summary.id"
+                      [attr.data-suggested-validation-summary-message]="summary.message"
+                      [attr.href]="'#' + summary.id"
+                      (click)="onValidationSummaryClick($event, summary)"
+                      >{{ getValidationSummaryLabel(summary) }}</a
+                    >
                   } @else if (summary.message) {
-                    <span [attr.data-suggested-validation-summary-id]="summary.id"
-                          [attr.data-suggested-validation-summary-message]="summary.message">{{ getValidationSummaryLabel(summary) }}</span>
+                    <span
+                      [attr.data-suggested-validation-summary-id]="summary.id"
+                      [attr.data-suggested-validation-summary-message]="summary.message"
+                      >{{ getValidationSummaryLabel(summary) }}</span
+                    >
                   } @else {
-                    <span [attr.data-suggested-validation-summary-id]="summary.id"
-                          [attr.data-suggested-validation-summary-message]="summary.message">{{ getValidationSummaryLabel(summary) }}</span>
+                    <span
+                      [attr.data-suggested-validation-summary-id]="summary.id"
+                      [attr.data-suggested-validation-summary-message]="summary.message"
+                      >{{ getValidationSummaryLabel(summary) }}</span
+                    >
                   }
                   <ul class="validation-summary-errors mb-0">
                     @for (error of summary.errors; track trackValidationError(error, $index)) {
                       @if (error.message) {
-                        <li [attr.data-suggested-validation-error-class]="error.class"
-                            [attr.data-suggested-validation-error-message]="error.message">{{ error.message | i18next: error.params }}</li>
+                        <li
+                          [attr.data-suggested-validation-error-class]="error.class"
+                          [attr.data-suggested-validation-error-message]="error.message"
+                        >
+                          {{ error.message | i18next: error.params }}
+                        </li>
                       }
                     }
                   </ul>
@@ -54,48 +67,50 @@ import { ValidationSummaryFieldComponent } from './validation-summary.component'
       </div>
     }
   `,
-  styles: [`
-    .suggested-validation-summary {
-      display: flex;
-      gap: 0.75rem;
-      align-items: flex-start;
-      border-color: #f3c46a;
-      border-left: 0.35rem solid #f59e0b;
-      background-color: #fff9eb;
-      color: #1f2933;
-      padding: 1rem 1.25rem;
-    }
-    .suggested-validation-summary__icon {
-      display: inline-block;
-      flex: 0 0 auto;
-      margin-top: 0;
-      color: #b45309;
-      font-size: 18px;
-      line-height: 1.1;
-    }
-    .suggested-validation-summary__content {
-      min-width: 0;
-    }
-    .suggested-validation-summary__header {
-      color: #1f2933;
-      font-size: 14px;
-      font-weight: 700;
-      line-height: 1.4;
-    }
-    .validation-summary-list {
-      margin: 0;
-    }
-    .validation-summary-item + .validation-summary-item {
-      margin-top: 0.5rem;
-    }
-    .validation-summary-errors {
-      margin-top: 0.25rem;
-      margin-left: 2rem;
-      padding-left: 1.25rem;
-    }
-  `],
+  styles: [
+    `
+      .suggested-validation-summary {
+        display: flex;
+        gap: 0.75rem;
+        align-items: flex-start;
+        border-color: #f3c46a;
+        border-left: 0.35rem solid #f59e0b;
+        background-color: #fff9eb;
+        color: #1f2933;
+        padding: 1rem 1.25rem;
+      }
+      .suggested-validation-summary__icon {
+        display: inline-block;
+        flex: 0 0 auto;
+        margin-top: 0;
+        color: #b45309;
+        font-size: 18px;
+        line-height: 1.1;
+      }
+      .suggested-validation-summary__content {
+        min-width: 0;
+      }
+      .suggested-validation-summary__header {
+        color: #1f2933;
+        font-size: 14px;
+        font-weight: 700;
+        line-height: 1.4;
+      }
+      .validation-summary-list {
+        margin: 0;
+      }
+      .validation-summary-item + .validation-summary-item {
+        margin-top: 0.5rem;
+      }
+      .validation-summary-errors {
+        margin-top: 0.25rem;
+        margin-left: 2rem;
+        padding-left: 1.25rem;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class SuggestedValidationSummaryFieldComponent extends ValidationSummaryFieldComponent {
   protected override logName = SuggestedValidationSummaryComponentName;
@@ -110,11 +125,13 @@ export class SuggestedValidationSummaryFieldComponent extends ValidationSummaryF
     // component validation errors
     const mapEntries = this.formComponent.componentDefArr ?? [];
     for (const mapEntry of mapEntries) {
-      summaryErrors.push(...await this.formService.getSuggestedValidatorSummaryErrors(
-        mapEntry,
-        this.enabledValidationGroups,
-        this.formComponent.validationGroups
-      ));
+      summaryErrors.push(
+        ...(await this.formService.getSuggestedValidatorSummaryErrors(
+          mapEntry,
+          this.enabledValidationGroups,
+          this.formComponent.validationGroups
+        ))
+      );
     }
 
     // form validation errors
@@ -123,7 +140,7 @@ export class SuggestedValidationSummaryFieldComponent extends ValidationSummaryF
         this.formComponent.form,
         this.formService.prepareValidatorConfigs(this.formComponent.formValidators),
         this.enabledValidationGroups,
-        this.formComponent.validationGroups,
+        this.formComponent.validationGroups
       );
       this.formComponent?.assignFormValidatorErrorsToComponent(summaryErrors, formErrors);
     }
@@ -140,8 +157,10 @@ export class SuggestedValidationSummaryFieldComponent extends ValidationSummaryF
     const componentDef = this.formFieldCompMapEntry?.compConfigJson?.component;
     if (
       isTypeFieldDefinitionName<SuggestedValidationSummaryFieldComponentDefinitionFrame>(
-        componentDef, SuggestedValidationSummaryComponentName
-      )) {
+        componentDef,
+        SuggestedValidationSummaryComponentName
+      )
+    ) {
       return componentDef.config ?? {};
     }
     return {};

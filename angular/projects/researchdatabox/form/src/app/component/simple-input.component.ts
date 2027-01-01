@@ -1,9 +1,9 @@
 import { Component, Input, ChangeDetectionStrategy } from '@angular/core';
-import {FormFieldBaseComponent, FormFieldCompMapEntry, FormFieldModel} from "@researchdatabox/portal-ng-common";
+import { FormFieldBaseComponent, FormFieldCompMapEntry, FormFieldModel } from '@researchdatabox/portal-ng-common';
 import {
   SimpleInputComponentName,
   SimpleInputFieldComponentConfig,
-  SimpleInputModelName
+  SimpleInputModelName,
 } from '@researchdatabox/sails-ng-common';
 import { isUndefined as _isUndefined, isEmpty as _isEmpty } from 'lodash-es';
 
@@ -17,28 +17,38 @@ export class SimpleInputModel extends FormFieldModel<string> {
  * Other input types have dedicated components.
  */
 @Component({
-    selector: 'redbox-simpleinput',
-    template: `
+  selector: 'redbox-simpleinput',
+  template: `
     @if (isVisible) {
       <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
-      <input [type]="inputType" [formControl]="formControl" [attr.id]="labelableControlId"
-            class="form-control"
-            [class.is-valid]="showValidState"
-            [class.is-invalid]="showInvalidState"
-            [readonly]="isReadonly"
-            [attr.maxlength]="maxLength"
-            [title]="tooltip | i18next"
-            [placeholder]="placeholder | i18next" />
+      <input
+        [type]="inputType"
+        [formControl]="formControl"
+        [attr.id]="labelableControlId"
+        class="form-control"
+        [attr.aria-labelledby]="layoutLabelId"
+        [attr.aria-describedby]="layoutErrorDescription"
+        [attr.aria-label]="layoutLabelId ? null : (accessibleFieldLabel | i18next)"
+        [attr.required]="isRequired ? '' : null"
+        [attr.aria-required]="isRequired ? 'true' : null"
+        [attr.aria-invalid]="!isValid ? 'true' : null"
+        [class.is-valid]="showValidState"
+        [class.is-invalid]="showInvalidState"
+        [readonly]="isReadonly"
+        [attr.maxlength]="maxLength"
+        [title]="tooltip | i18next"
+        [placeholder]="placeholder | i18next"
+      />
       <ng-container *ngTemplateOutlet="getTemplateRef('after')" />
     }
-    `,
-    changeDetection: ChangeDetectionStrategy.OnPush,
-    standalone: false
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  standalone: false,
 })
 export class SimpleInputComponent extends FormFieldBaseComponent<string> {
   protected override logName = SimpleInputComponentName;
-  public tooltip:string = '';
-  public inputType:string = 'text';
+  public tooltip: string = '';
+  public inputType: string = 'text';
   public placeholder: string | undefined = '';
 
   get maxLength(): number | null {
@@ -56,7 +66,7 @@ export class SimpleInputComponent extends FormFieldBaseComponent<string> {
     this.tooltip = this.getStringProperty('tooltip');
     let simpleInputConfig = this.componentDefinition?.config as SimpleInputFieldComponentConfig;
     let defaultConfig = new SimpleInputFieldComponentConfig();
-    const cfg = (_isUndefined(simpleInputConfig) || _isEmpty(simpleInputConfig)) ? defaultConfig : simpleInputConfig;
+    const cfg = _isUndefined(simpleInputConfig) || _isEmpty(simpleInputConfig) ? defaultConfig : simpleInputConfig;
     this.inputType = cfg.type || defaultConfig.type || 'text';
     this.placeholder = cfg.placeholder || defaultConfig.placeholder;
   }
@@ -73,5 +83,4 @@ export class SimpleInputComponent extends FormFieldBaseComponent<string> {
    * The model associated with this component.
    */
   @Input() public override model?: SimpleInputModel;
-
 }

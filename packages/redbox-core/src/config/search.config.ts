@@ -4,9 +4,9 @@
  */
 
 export interface SearchConfig {
-    serviceName: string;
+  serviceName: string;
 }
 
 export const search: SearchConfig = {
-    serviceName: 'solrsearchservice'
+  serviceName: 'solrsearchservice',
 };

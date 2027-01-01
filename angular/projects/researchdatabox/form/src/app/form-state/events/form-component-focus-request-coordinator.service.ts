@@ -21,11 +21,9 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
     this.formComponent = formComponent;
     this.formScopeId = formComponent.eventScopeId;
     this.subscription?.unsubscribe();
-    this.subscription = this.eventBus
-      .select$(FormComponentEventType.FIELD_FOCUS_REQUEST)
-      .subscribe((event) => {
-        void this.consume(event);
-      });
+    this.subscription = this.eventBus.select$(FormComponentEventType.FIELD_FOCUS_REQUEST).subscribe(event => {
+      void this.consume(event);
+    });
   }
 
   public destroy(): void {
@@ -46,8 +44,7 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
     }
 
     const lineagePath = event.lineagePath ?? [];
-    this.revealParents(lineagePath);
-    await this.awaitPaint();
+    await this.revealFieldParents(lineagePath);
 
     const focused = await this.focusWithRetry(event, 3);
     if (!focused) {
@@ -69,9 +66,9 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
     const options = {
       scroll: true,
       scrollOptions: {
-        behavior: 'smooth',
-        block: 'center'
-      } as ScrollIntoViewOptions
+        behavior: this.formComponent?.previewMode ? 'instant' : 'smooth',
+        block: 'center',
+      } as ScrollIntoViewOptions,
     };
 
     if (event.lineagePath && event.lineagePath.length > 0) {
@@ -80,8 +77,7 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
         return true;
       }
       const entryElement =
-        targetEntry?.componentRef?.location?.nativeElement ??
-        targetEntry?.layoutRef?.location?.nativeElement;
+        targetEntry?.componentRef?.location?.nativeElement ?? targetEntry?.layoutRef?.location?.nativeElement;
       if (entryElement instanceof HTMLElement && this.focusElement(entryElement, options.scrollOptions)) {
         return true;
       }
@@ -123,6 +119,11 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
     return focusable instanceof HTMLElement ? focusable : null;
   }
 
+  public async revealFieldParents(angularPath: Array<string | number>): Promise<void> {
+    this.revealParents(angularPath);
+    await this.awaitPaint();
+  }
+
   private revealParents(angularPath: Array<string | number>): void {
     if (!this.formComponent || angularPath.length < 2) {
       return;
@@ -147,7 +148,9 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
   }
 
   private hasSetOpen(component: unknown): component is { setOpen: (open: boolean) => void } {
-    return !!component && typeof component === 'object' && typeof (component as { setOpen?: unknown }).setOpen === 'function';
+    return (
+      !!component && typeof component === 'object' && typeof (component as { setOpen?: unknown }).setOpen === 'function'
+    );
   }
 
   private hasRequestFocus(component: unknown): component is { requestFocus: (options: unknown) => boolean } {
@@ -164,7 +167,10 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
     const findExactLineage = (candidates: FormFieldCompMapEntry[]): FormFieldCompMapEntry | undefined => {
       for (const entry of candidates) {
         const path = entry.lineagePaths?.angularComponents;
-        if (path?.length === angularPath.length && path.every((segment, index) => String(segment) === String(angularPath[index]))) {
+        if (
+          path?.length === angularPath.length &&
+          path.every((segment, index) => String(segment) === String(angularPath[index]))
+        ) {
           return entry;
         }
         const child = findExactLineage(entry.component?.formFieldCompMapEntries ?? []);
@@ -180,7 +186,7 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
 
     for (const segment of angularPath) {
       const segmentName = String(segment);
-      currentEntry = currentEntries.find((entry) => entry.compConfigJson?.name === segmentName);
+      currentEntry = currentEntries.find(entry => entry.compConfigJson?.name === segmentName);
       if (!currentEntry) {
         const index = Number(segment);
         if (Number.isInteger(index) && index >= 0 && index < currentEntries.length) {
@@ -197,7 +203,7 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
   }
 
   private async awaitPaint(): Promise<void> {
-    await new Promise<void>((resolve) => {
+    await new Promise<void>(resolve => {
       if (typeof globalThis.requestAnimationFrame === 'function') {
         globalThis.requestAnimationFrame(() => resolve());
         return;
@@ -207,6 +213,6 @@ export class FormComponentFocusRequestCoordinator implements OnDestroy {
   }
 
   private async awaitMacrotask(): Promise<void> {
-    await new Promise<void>((resolve) => setTimeout(() => resolve(), 0));
+    await new Promise<void>(resolve => setTimeout(() => resolve(), 0));
   }
 }

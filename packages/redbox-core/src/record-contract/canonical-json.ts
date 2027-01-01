@@ -1,5 +1,5 @@
-import type { ContractJsonObject, ContractJsonValue } from './types';
-import { freezeDeep } from './deep-freeze';
+import type { ContractJsonObject, ContractJsonValue } from './types.js';
+import { freezeDeep } from './deep-freeze.js';
 
 export type RedboxCanonicalJsonErrorReason =
   | 'accessor-property'

@@ -5,7 +5,7 @@ import { Component, EventEmitter, Output, ChangeDetectionStrategy } from '@angul
   templateUrl: './rva-import.component.html',
   styleUrls: ['./rva-import.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class RvaImportComponent {
   rvaId = '';

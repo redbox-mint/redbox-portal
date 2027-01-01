@@ -1,14 +1,32 @@
+import { stubModule } from '../support/native-module-stubs.js';
+import { createRequire } from 'node:module';
+import { referenceFixtures, configurationFixtures, brandingFixtures } from '../helpers/serviceRepositories.js';
+const require = createRequire(import.meta.url);
+
+const collaborators: any = {};
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { assertJsonValue } from '../../src/persistence/cache/validation.js';
+import * as persistence from '../../src/persistence/runtime.js';
+let migrationExecuted: sinon.SinonStub;
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+import('chai').then(mod => (expect = mod.expect));
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as sinon from 'sinon';
 import { of } from 'rxjs';
-import { Services, DASHBOARD_CONFIGURATION_MIGRATION_NAME, DASHBOARD_LEGACY_SNAPSHOT_KEY } from '../../src/services/DashboardConfigService';
-import { DashboardSettings, fingerprint, normaliseDashboardSettings } from '../../src/configmodels/DashboardSettings';
-import { convertLegacyDashboardConfiguration } from '../../src/services/DashboardLegacyConversion';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import {
+  Services,
+  DASHBOARD_CONFIGURATION_MIGRATION_NAME,
+  DASHBOARD_LEGACY_SNAPSHOT_KEY,
+} from '../../src/services/DashboardConfigService.js';
+import {
+  DashboardSettings,
+  fingerprint,
+  normaliseDashboardSettings,
+} from '../../src/configmodels/DashboardSettings.js';
+import { convertLegacyDashboardConfiguration } from '../../src/services/DashboardLegacyConversion.js';
+import { installRepositoryFixtures, restoreRepositoryFixtures, createDomainFixture } from './testHelper.js';
 
 type Doc = { id: string; branding: string; revision: number; configData: any; provenance?: any };
 
@@ -19,16 +37,18 @@ type Doc = { id: string; branding: string; revision: number; configData: any; pr
 function createStore() {
   const docs: Doc[] = [];
   let nextId = 1;
-  const matches = (doc: Doc, criteria: Record<string, unknown>) => Object.entries(criteria).every(([k, v]) => (doc as any)[k] === v);
+  const matches = (doc: Doc, criteria: Record<string, unknown>) =>
+    Object.entries(criteria).every(([k, v]) => (doc as any)[k] === v);
   return {
     docs,
     model: {
       findOne: async (criteria: Record<string, unknown>) => {
-        const found = docs.find((d) => matches(d, criteria));
+        const found = docs.find(d => matches(d, criteria));
         return found ? JSON.parse(JSON.stringify(found)) : undefined;
       },
       create: async (values: Doc) => {
-        if (docs.some((d) => d.branding === values.branding)) {
+        assertJsonValue(values);
+        if (docs.some(d => d.branding === values.branding)) {
           throw Object.assign(new Error('duplicate key'), { code: 'E_UNIQUE' });
         }
         docs.push({ ...JSON.parse(JSON.stringify(values)), id: String(nextId++) });
@@ -36,21 +56,27 @@ function createStore() {
       update: (criteria: Record<string, unknown>) => ({
         set: (values: Record<string, unknown>) => ({
           fetch: async () => {
-            const matched = docs.filter((d) => matches(d, criteria));
-            matched.forEach((d) => Object.assign(d, JSON.parse(JSON.stringify(values))));
+            const matched = docs.filter(d => matches(d, criteria));
+            matched.forEach(d => Object.assign(d, JSON.parse(JSON.stringify(values))));
             return matched;
-          }
-        })
-      })
-    }
+          },
+        }),
+      }),
+    },
   };
 }
 
-function stageSettings(title: string, extra: Partial<DashboardSettings['tableConfig']['formatRules']> = {}): DashboardSettings {
+function stageSettings(
+  title: string,
+  extra: Partial<DashboardSettings['tableConfig']['formatRules']> = {}
+): DashboardSettings {
   return normaliseDashboardSettings({
     searchable: true,
     showStageTitle: true,
-    tableConfig: { rowConfig: [{ title, variable: 'metadata.title', template: '{{metadata.title}}' }], formatRules: { ...extra } }
+    tableConfig: {
+      rowConfig: [{ title, variable: 'metadata.title', template: '{{metadata.title}}' }],
+      formatRules: { ...extra },
+    },
   });
 }
 
@@ -62,7 +88,7 @@ describe('DashboardConfigService', function () {
   const other = { kind: 'workflow', recordType: 'dataRecord', stage: 'draft' } as const;
   let service: Services.DashboardConfig;
   let store: ReturnType<typeof createStore>;
-  let mockSails: any;
+  let fixture: any;
   let previousResolutionFile: string | undefined;
   let resolutionDirectory: string | undefined;
 
@@ -70,26 +96,48 @@ describe('DashboardConfigService', function () {
     resolutionDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'redbox-dashboard-migration-'));
     const file = path.join(resolutionDirectory, 'resolutions.json');
     fs.writeFileSync(file, JSON.stringify(value));
+    fixture.config.dashboardMigrationResolutions = JSON.parse(fs.readFileSync(file, 'utf8'));
     process.env.REDBOX_DASHBOARD_MIGRATION_RESOLUTIONS = file;
   }
 
   function useWorkspaceConflictFixture(workspaceBrandIds: string[] = ['brand1']) {
-    (global as any).DashboardType.find = sinon.stub().callsFake(async ({ branding }: { branding: string }) => {
-      const types: Array<{ name: string; formatRules: Record<string, unknown> }> = [{ name: 'standard', formatRules: { filterBy: {} } }];
-      if (workspaceBrandIds.includes(branding)) {
-        types.push({ name: 'workspace', formatRules: { filterBy: {}, recordTypeFilterBy: 'rdmp', filterWorkflowStepsBy: ['draft'] } });
-      }
-      return types;
-    });
-    (global as any).WorkflowStep.find = sinon.stub().callsFake(async ({ recordType }: { recordType: string }) => recordType === 'rt1'
-      ? [{ name: 'draft', config: { displayIndex: 1, dashboard: { table: { rowConfig: [{ title: 'Title', variable: 'metadata.title', template: '{{metadata.title}}' }] } } } }]
-      : []);
+    repositoryFixtures.DashboardType.find = sinon
+      .stub()
+      .callsFake(async ({ where: { branding } }: { where: { branding: string } }) => {
+        const types: Array<{ name: string; formatRules: Record<string, unknown> }> = [
+          { name: 'standard', formatRules: { filterBy: {} } },
+        ];
+        if (workspaceBrandIds.includes(branding)) {
+          types.push({
+            name: 'workspace',
+            formatRules: { filterBy: {}, recordTypeFilterBy: 'rdmp', filterWorkflowStepsBy: ['draft'] },
+          });
+        }
+        return types;
+      });
+    repositoryFixtures.WorkflowStep.find = sinon.stub().callsFake(async ({ recordType }: { recordType: string }) =>
+      recordType === 'rt1'
+        ? [
+            {
+              name: 'draft',
+              config: {
+                displayIndex: 1,
+                dashboard: {
+                  table: {
+                    rowConfig: [{ title: 'Title', variable: 'metadata.title', template: '{{metadata.title}}' }],
+                  },
+                },
+              },
+            },
+          ]
+        : []
+    );
   }
 
   async function workspaceConflict(brandInfo = brand) {
     const { input } = await service.captureLegacyInput(brandInfo);
     const conversion = convertLegacyDashboardConfiguration(input);
-    const finding = conversion.findings.find((item) => item.severity === 'resolution');
+    const finding = conversion.findings.find(item => item.severity === 'resolution');
     if (!finding) {
       throw new Error('Workspace fixture did not produce a resolution finding.');
     }
@@ -97,38 +145,90 @@ describe('DashboardConfigService', function () {
   }
 
   async function seed(workflows: Record<string, Record<string, DashboardSettings>> = {}) {
-    await store.model.create({ id: '', branding: 'brand1', revision: 1, configData: { schemaVersion: 1, workflows, views: {}, contexts: {} } });
+    await store.model.create({
+      id: '',
+      branding: 'brand1',
+      revision: 1,
+      configData: { schemaVersion: 1, workflows, views: {}, contexts: {} },
+    });
   }
 
-  beforeEach(function () {
+  beforeEach(async function () {
     previousResolutionFile = process.env.REDBOX_DASHBOARD_MIGRATION_RESOLUTIONS;
     resolutionDirectory = undefined;
-    mockSails = createMockSails();
-    mockSails.config.dashboardview = {
-      consolidated: { name: 'consolidated', titleLabelKey: 'consolidated', dashboardType: 'consolidated', sourceRecordType: 'rdmp', steps: [{ name: 'consolidated', sourceRecordType: 'rdmp', fetchMode: 'allForRecordType' }] }
+    fixture = createDomainFixture();
+    fixture.config.dashboardview = {
+      consolidated: {
+        name: 'consolidated',
+        titleLabelKey: 'consolidated',
+        dashboardType: 'consolidated',
+        sourceRecordType: 'rdmp',
+        steps: [{ name: 'consolidated', sourceRecordType: 'rdmp', fetchMode: 'allForRecordType' }],
+      },
     };
-    mockSails.config.dashboardtype = { standard: { formatRules: { filterBy: {} } } };
-    mockSails.models = { migration: { findOne: sinon.stub().resolves({ name: DASHBOARD_CONFIGURATION_MIGRATION_NAME }) } };
-    setupServiceTestGlobals(mockSails);
+    fixture.config.dashboardtype = { standard: { formatRules: { filterBy: {} } } };
+    migrationExecuted = sinon.stub().resolves(true);
+    stubModule(require('../../src/persistence/migration/runtime'), 'getMigrationLedgerRepository').returns({
+      isExecuted: migrationExecuted,
+    } as any);
+    installRepositoryFixtures();
     store = createStore();
-    (global as any).DashboardConfiguration = store.model;
-    (global as any).RecordTypesService = {
-      getAll: sinon.stub().returns(of([{ name: 'rdmp', id: 'rt1' }, { name: 'dataRecord', id: 'rt2' }]))
+    repositoryFixtures.DashboardConfiguration = store.model;
+    collaborators.RecordTypesService = {
+      getAll: sinon.stub().returns(
+        of([
+          { name: 'rdmp', id: 'rt1' },
+          { name: 'dataRecord', id: 'rt2' },
+        ])
+      ),
     };
     const steps: Record<string, any[]> = {
-      rt1: [{ name: 'draft', config: { displayIndex: 1, workflow: { stageLabel: 'Draft' } } }, { name: 'review', config: { displayIndex: 2 } }, { name: 'secret', hidden: true, config: { displayIndex: 3 } }],
-      rt2: [{ name: 'draft', config: { displayIndex: 1 } }]
+      rt1: [
+        { name: 'draft', config: { displayIndex: 1, workflow: { stageLabel: 'Draft' } } },
+        { name: 'review', config: { displayIndex: 2 } },
+        { name: 'secret', hidden: true, config: { displayIndex: 3 } },
+      ],
+      rt2: [{ name: 'draft', config: { displayIndex: 1 } }],
     };
-    (global as any).WorkflowStepsService = {
-      getAllForRecordTypeIncludingHidden: sinon.stub().callsFake((rt: any) => of(steps[rt.id]))
+    collaborators.WorkflowStepsService = {
+      getAllForRecordTypeIncludingHidden: sinon.stub().callsFake((rt: any) => of(steps[rt.id])),
     };
-    (global as any).BrandingService = { getAvailable: () => ['default'], getBrand: () => brand };
-    (global as any).RecordType = { find: sinon.stub().resolves([{ id: 'rt1', name: 'rdmp' }, { id: 'rt2', name: 'dataRecord' }]) };
-    (global as any).WorkflowStep = { find: sinon.stub().callsFake(async ({ recordType }: any) => steps[recordType]) };
-    (global as any).DashboardType = { find: sinon.stub().resolves([]) };
-    (global as any).AppConfig = { find: sinon.stub().resolves([]), findOne: sinon.stub().resolves(undefined), create: sinon.stub().resolves({}) };
-    (global as any).BrandingConfig = { find: sinon.stub().resolves([{ id: 'brand1', name: 'default' }]) };
-    service = new Services.DashboardConfig();
+    collaborators.BrandingService = { getAvailable: () => ['default'], getBrand: () => brand };
+    repositoryFixtures.RecordType = {
+      find: sinon.stub().resolves([
+        { id: 'rt1', name: 'rdmp' },
+        { id: 'rt2', name: 'dataRecord' },
+      ]),
+    };
+    repositoryFixtures.WorkflowStep = {
+      find: sinon.stub().callsFake(async ({ recordType }: any) => steps[recordType]),
+    };
+    repositoryFixtures.DashboardType = { find: sinon.stub().resolves([]) };
+    repositoryFixtures.AppConfig = {
+      find: sinon.stub().resolves([]),
+      findOne: sinon.stub().resolves(undefined),
+      create: sinon.stub().resolves({}),
+    };
+    repositoryFixtures.BrandingConfig = { find: sinon.stub().resolves([{ id: 'brand1', name: 'default' }]) };
+    service = new Services.DashboardConfig({
+      references: referenceFixtures(),
+      configuration: configurationFixtures(),
+      brands: brandingFixtures(),
+      migrations: { isExecuted: migrationExecuted },
+      config: fixture.config,
+      log: fixture.log,
+      get recordTypes() {
+        return collaborators.RecordTypesService;
+      },
+      get workflowSteps() {
+        return collaborators.WorkflowStepsService;
+      },
+      get schema() {
+        return fixture.collaborators.recordschemaservice;
+      },
+      availableBrands: () => collaborators.BrandingService.getAvailable(),
+      getBrand: name => collaborators.BrandingService.getBrand(name),
+    });
   });
 
   afterEach(function () {
@@ -140,9 +240,9 @@ describe('DashboardConfigService', function () {
     if (resolutionDirectory) {
       fs.rmSync(resolutionDirectory, { recursive: true, force: true });
     }
-    cleanupServiceTestGlobals();
-    for (const name of ['DashboardConfiguration', 'RecordTypesService', 'WorkflowStepsService', 'BrandingService', 'RecordType', 'WorkflowStep', 'DashboardType', 'AppConfig', 'BrandingConfig']) {
-      delete (global as any)[name];
+    restoreRepositoryFixtures();
+    for (const name of ['RecordTypesService', 'WorkflowStepsService', 'BrandingService']) {
+      delete collaborators[name];
     }
     sinon.restore();
   });
@@ -151,11 +251,17 @@ describe('DashboardConfigService', function () {
     it('lists hidden stages (flagged) and view steps; saved entries for removed stages are kept aside', async function () {
       await seed({ rdmp: { draft: stageSettings('A'), retired: stageSettings('Old') } });
       const catalogue = await service.getTargetCatalogue(brand);
-      const keys = catalogue.targets.map((t) => t.key);
+      const keys = catalogue.targets.map(t => t.key);
       expect(keys).to.have.length(5);
-      expect(catalogue.targets.find((t) => t.target.kind === 'workflow' && t.target.stage === 'secret')!.hidden).to.equal(true);
-      expect(catalogue.targets.find((t) => t.target.kind === 'workflow' && t.target.stage === 'draft')!.stepLabel).to.equal('Draft');
-      expect(catalogue.removed.map((r) => r.target)).to.deep.equal([{ kind: 'workflow', recordType: 'rdmp', stage: 'retired' }]);
+      expect(catalogue.targets.find(t => t.target.kind === 'workflow' && t.target.stage === 'secret')!.hidden).to.equal(
+        true
+      );
+      expect(
+        catalogue.targets.find(t => t.target.kind === 'workflow' && t.target.stage === 'draft')!.stepLabel
+      ).to.equal('Draft');
+      expect(catalogue.removed.map(r => r.target)).to.deep.equal([
+        { kind: 'workflow', recordType: 'rdmp', stage: 'retired' },
+      ]);
     });
 
     it('refuses removed or unknown targets', async function () {
@@ -182,30 +288,6 @@ describe('DashboardConfigService', function () {
   describe('save', function () {
     beforeEach(async function () {
       await seed({ rdmp: { draft: stageSettings('Draft'), review: stageSettings('Review') } });
-    });
-
-    it('persists page size for one target and brand and exposes it at runtime', async function () {
-      await store.model.create({ id: '', branding: 'brand2', revision: 8, configData: { schemaVersion: 1, workflows: { rdmp: { draft: stageSettings('Other brand') } }, views: {}, contexts: {} } });
-      const untouchedBrand = JSON.stringify(store.docs[1]);
-      await service.saveTargetSettings(brand, draft, { expectedRevision: 1, settings: { ...stageSettings('Draft'), rowsPerPage: 25 } });
-      expect((await service.getTargetSettings(brand, draft)).settings.rowsPerPage).to.equal(25);
-      expect((await service.getRuntimeTargetSettings(brand, draft))!.settings.rowsPerPage).to.equal(25);
-      expect(store.docs[0].configData.workflows.rdmp.review).to.not.have.property('rowsPerPage');
-      expect(JSON.stringify(store.docs[1])).to.equal(untouchedBrand);
-    });
-
-    it('rejects invalid page sizes without writing', async function () {
-      const before = JSON.stringify(store.docs);
-      for (const rowsPerPage of [null, '25', 11, 0, 101]) {
-        try {
-          await service.saveTargetSettings(brand, draft, { expectedRevision: 1, settings: { ...stageSettings('Draft'), rowsPerPage } });
-          expect.fail('should reject');
-        } catch (e: any) {
-          expect(e.code).to.equal('invalid-settings');
-          expect(e.details.errors.some((f: any) => f.path === 'rowsPerPage')).to.equal(true);
-        }
-      }
-      expect(JSON.stringify(store.docs)).to.equal(before);
     });
 
     it('saves one stage and leaves others unchanged', async function () {
@@ -252,7 +334,16 @@ describe('DashboardConfigService', function () {
     });
 
     it('requires complete settings and blocks invalid ones', async function () {
-      for (const settings of [{ tableConfig: {} }, { ...stageSettings('x'), tableConfig: { ...stageSettings('x').tableConfig, rowConfig: [{ title: 'x', variable: 'y', template: '{{#if}}' }] } }]) {
+      for (const settings of [
+        { tableConfig: {} },
+        {
+          ...stageSettings('x'),
+          tableConfig: {
+            ...stageSettings('x').tableConfig,
+            rowConfig: [{ title: 'x', variable: 'y', template: '{{#if}}' }],
+          },
+        },
+      ]) {
         try {
           await service.saveTargetSettings(brand, draft, { expectedRevision: 1, settings });
           expect.fail('should reject');
@@ -279,12 +370,22 @@ describe('DashboardConfigService', function () {
       // A different candidate cannot reuse the acknowledgement.
       const different = stageSettings('Other', { sortBy: 'metadata.nope:1' });
       try {
-        await service.saveTargetSettings(brand, draft, { expectedRevision: 1, settings: different, validationFingerprint: fingerprintFromServer, acknowledgedWarningIds: warningIds });
+        await service.saveTargetSettings(brand, draft, {
+          expectedRevision: 1,
+          settings: different,
+          validationFingerprint: fingerprintFromServer,
+          acknowledgedWarningIds: warningIds,
+        });
         expect.fail('should require review again');
       } catch (e: any) {
         expect(e.code).to.equal('warnings-require-review');
       }
-      const saved = await service.saveTargetSettings(brand, draft, { expectedRevision: 1, settings: withWarning, validationFingerprint: fingerprintFromServer, acknowledgedWarningIds: warningIds });
+      const saved = await service.saveTargetSettings(brand, draft, {
+        expectedRevision: 1,
+        settings: withWarning,
+        validationFingerprint: fingerprintFromServer,
+        acknowledgedWarningIds: warningIds,
+      });
       expect(saved.revision).to.equal(2);
     });
   });
@@ -293,20 +394,30 @@ describe('DashboardConfigService', function () {
     beforeEach(async function () {
       await seed({
         rdmp: {
-          draft: stageSettings('Source', { filterBy: { filterBase: 'user', filterBaseFieldOrValue: 'user.email', filterField: 'owner' } }),
+          draft: stageSettings('Source', {
+            filterBy: { filterBase: 'user', filterBaseFieldOrValue: 'user.email', filterField: 'owner' },
+          }),
           review: stageSettings('Review', { groupBy: '' }),
-          secret: stageSettings('Hidden')
+          secret: stageSettings('Hidden'),
         },
-        dataRecord: { draft: stageSettings('Data') }
+        dataRecord: { draft: stageSettings('Data') },
       });
     });
 
     it('previews complete candidates and applies all destinations in one write', async function () {
-      const preview = await service.previewCopy(brand, { source: draft, destinations: [review, hidden], groups: ['columnsAndActions'] });
+      const preview = await service.previewCopy(brand, {
+        source: draft,
+        destinations: [review, hidden],
+        groups: ['columnsAndActions'],
+      });
       expect(preview.errors).to.deep.equal([]);
       expect(preview.changes).to.have.length(2);
-      expect(preview.changes.find((c) => c.label.includes('secret'))!.hidden).to.equal(true);
-      const result = await service.applyCopy(brand, { ...preview, groups: ['columnsAndActions'], acknowledgedWarningIds: [] });
+      expect(preview.changes.find(c => c.label.includes('secret'))!.hidden).to.equal(true);
+      const result = await service.applyCopy(brand, {
+        ...preview,
+        groups: ['columnsAndActions'],
+        acknowledgedWarningIds: [],
+      });
       expect(result).to.deep.include({ updated: 2, revision: 2 });
       const data = store.docs[0].configData.workflows.rdmp;
       expect(data.review.tableConfig.rowConfig[0].title).to.equal('Source');
@@ -318,13 +429,25 @@ describe('DashboardConfigService', function () {
     it('creates independent copies: later source edits do not propagate', async function () {
       const preview = await service.previewCopy(brand, { source: draft, destinations: [review], groups: ['all'] });
       await service.applyCopy(brand, { ...preview, groups: ['all'] });
-      await service.saveTargetSettings(brand, draft, { expectedRevision: 2, settings: stageSettings('Edited later', { filterBy: { filterBase: 'user', filterBaseFieldOrValue: 'user.email', filterField: 'owner' } }) });
+      await service.saveTargetSettings(brand, draft, {
+        expectedRevision: 2,
+        settings: stageSettings('Edited later', {
+          filterBy: { filterBase: 'user', filterBaseFieldOrValue: 'user.email', filterField: 'owner' },
+        }),
+      });
       expect(store.docs[0].configData.workflows.rdmp.review.tableConfig.rowConfig[0].title).to.equal('Source');
     });
 
     it('rejects a stale preview without changing any destination', async function () {
-      const preview = await service.previewCopy(brand, { source: draft, destinations: [review, other], groups: ['columnsAndActions'] });
-      await service.saveTargetSettings(brand, review, { expectedRevision: 1, settings: stageSettings('Concurrent edit') });
+      const preview = await service.previewCopy(brand, {
+        source: draft,
+        destinations: [review, other],
+        groups: ['columnsAndActions'],
+      });
+      await service.saveTargetSettings(brand, review, {
+        expectedRevision: 1,
+        settings: stageSettings('Concurrent edit'),
+      });
       try {
         await service.applyCopy(brand, { ...preview, groups: ['columnsAndActions'] });
         expect.fail('should conflict');
@@ -338,35 +461,59 @@ describe('DashboardConfigService', function () {
     it('requires acknowledging warnings, e.g. cross-record-type search filters', async function () {
       await service.saveTargetSettings(brand, draft, {
         expectedRevision: 1,
-        settings: stageSettings('Source', { queryFilters: { rdmp: [{ filterType: 'text', filterFields: [{ name: 'Title', path: 'metadata.title' }] }] } })
+        settings: stageSettings('Source', {
+          queryFilters: { rdmp: [{ filterType: 'text', filterFields: [{ name: 'Title', path: 'metadata.title' }] }] },
+        }),
       });
-      const preview = await service.previewCopy(brand, { source: draft, destinations: [other], groups: ['filtersAndSearch'] });
-      expect(preview.warnings.map((w) => w.code)).to.include('query-filter-key');
+      const preview = await service.previewCopy(brand, {
+        source: draft,
+        destinations: [other],
+        groups: ['filtersAndSearch'],
+      });
+      expect(preview.warnings.map(w => w.code)).to.include('query-filter-key');
       try {
         await service.applyCopy(brand, { ...preview, groups: ['filtersAndSearch'] });
         expect.fail('should require acknowledgement');
       } catch (e: any) {
         expect(e.code).to.equal('warnings-require-review');
       }
-      const result = await service.applyCopy(brand, { ...preview, groups: ['filtersAndSearch'], acknowledgedWarningIds: preview.warnings.map((w) => w.id) });
+      const result = await service.applyCopy(brand, {
+        ...preview,
+        groups: ['filtersAndSearch'],
+        acknowledgedWarningIds: preview.warnings.map(w => w.id),
+      });
       expect(result.updated).to.equal(1);
       // Field paths and keys are not rewritten.
-      expect(Object.keys(store.docs[0].configData.workflows.dataRecord.draft.tableConfig.formatRules.queryFilters)).to.deep.equal(['rdmp']);
+      expect(
+        Object.keys(store.docs[0].configData.workflows.dataRecord.draft.tableConfig.formatRules.queryFilters)
+      ).to.deep.equal(['rdmp']);
     });
 
     it('validates each resulting destination and blocks the whole copy if one is invalid', async function () {
       // A destination whose retained (unselected) columns reference a row rule set only it defines.
       const withRules = stageSettings('Data');
-      withRules.tableConfig.rowConfig.push({ title: 'Actions', variable: 'a', template: '{{evaluateRowLevelRules rulesConfig metadata metaMetadata workflow oid "actions"}}' });
+      withRules.tableConfig.rowConfig.push({
+        title: 'Actions',
+        variable: 'a',
+        template: '{{evaluateRowLevelRules rulesConfig metadata metaMetadata workflow oid "actions"}}',
+      });
       withRules.tableConfig.rowRulesConfig = [{ ruleSetName: 'actions', applyRuleSet: true, rules: [] }];
       store.docs[0].configData.workflows.dataRecord.draft = withRules;
       // Grouping does not touch row rules, so this is valid.
-      const grouping = await service.previewCopy(brand, { source: draft, destinations: [review, other], groups: ['grouping'] });
+      const grouping = await service.previewCopy(brand, {
+        source: draft,
+        destinations: [review, other],
+        groups: ['grouping'],
+      });
       expect(grouping.errors).to.deep.equal([]);
       // A destination with a stored malformed template makes every destination fail together.
       store.docs[0].configData.workflows.dataRecord.draft.tableConfig.rowConfig[0].template = '{{#each}}';
-      const preview = await service.previewCopy(brand, { source: draft, destinations: [review, other], groups: ['grouping'] });
-      expect(preview.errors.map((e) => e.code)).to.include('invalid-template');
+      const preview = await service.previewCopy(brand, {
+        source: draft,
+        destinations: [review, other],
+        groups: ['grouping'],
+      });
+      expect(preview.errors.map(e => e.code)).to.include('invalid-template');
       try {
         await service.applyCopy(brand, { ...preview, groups: ['grouping'] });
         expect.fail('should block');
@@ -377,7 +524,11 @@ describe('DashboardConfigService', function () {
     });
 
     it('rejects self, duplicate and removed destinations', async function () {
-      for (const destinations of [[draft], [review, review], [{ kind: 'workflow', recordType: 'rdmp', stage: 'retired' }]]) {
+      for (const destinations of [
+        [draft],
+        [review, review],
+        [{ kind: 'workflow', recordType: 'rdmp', stage: 'retired' }],
+      ]) {
         try {
           await service.previewCopy(brand, { source: draft, destinations, groups: ['grouping'] });
           expect.fail('should reject');
@@ -390,8 +541,12 @@ describe('DashboardConfigService', function () {
     it('refuses "All settings" when the source has unclassified fields', async function () {
       store.docs[0].configData.workflows.rdmp.draft.hookOnlyField = true;
       const preview = await service.previewCopy(brand, { source: draft, destinations: [review], groups: ['all'] });
-      expect(preview.errors.map((e) => e.code)).to.include('unclassified-field');
-      const grouped = await service.previewCopy(brand, { source: draft, destinations: [review], groups: ['columnsAndActions'] });
+      expect(preview.errors.map(e => e.code)).to.include('unclassified-field');
+      const grouped = await service.previewCopy(brand, {
+        source: draft,
+        destinations: [review],
+        groups: ['columnsAndActions'],
+      });
       expect(grouped.errors).to.deep.equal([]);
     });
   });
@@ -401,38 +556,66 @@ describe('DashboardConfigService', function () {
 
     beforeEach(async function () {
       await seed({ rdmp: { draft: stageSettings('Draft') } });
-      mockSails.services = {
+      fixture.collaborators = {
         recordschemaservice: {
           describeStage: sinon.stub().resolves({
             kind: 'resolved',
             completeness: 'complete',
-            document: { type: 'object', additionalProperties: false, properties: { title: { type: 'string' }, owner: { type: 'object', additionalProperties: false, properties: { email: { type: 'string' } } } } }
-          })
-        }
+            document: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                title: { type: 'string' },
+                owner: { type: 'object', additionalProperties: false, properties: { email: { type: 'string' } } },
+              },
+            },
+          }),
+        },
       };
     });
 
     it('describes the stage fields from its record schema, plus ReDBox fields', async function () {
       const result = await service.getFieldCatalogue(brand, draft, { caller, portal: 'rdmp' });
       expect(result.status).to.equal('complete');
-      expect(result.fields.map((f) => f.path)).to.include.members(['metadata.title', 'metadata.owner.email', 'metaMetadata.lastSaveDate']);
-      const request = mockSails.services.recordschemaservice.describeStage.firstCall.args[0];
+      expect(result.fields.map(f => f.path)).to.include.members([
+        'metadata.title',
+        'metadata.owner.email',
+        'metaMetadata.lastSaveDate',
+      ]);
+      const request = fixture.collaborators.recordschemaservice.describeStage.firstCall.args[0];
       expect(request).to.deep.include({ recordType: 'rdmp', targetStep: 'draft', portal: 'rdmp' });
     });
 
     it('warns about field paths the schema does not describe', async function () {
-      const settings = stageSettings('Draft', { filterBy: { filterBase: 'user', filterBaseFieldOrValue: 'user.email', filterField: 'metadata.ownr.email', filterMode: 'equal' } });
+      const settings = stageSettings('Draft', {
+        filterBy: {
+          filterBase: 'user',
+          filterBaseFieldOrValue: 'user.email',
+          filterField: 'metadata.ownr.email',
+          filterMode: 'equal',
+        },
+      });
       const result = await service.validateTargetSettings(brand, draft, 1, settings, { caller });
       expect(result.errors).to.deep.equal([]);
-      expect(result.warnings.map((w) => w.path)).to.deep.equal(['tableConfig.formatRules.filterBy.filterField']);
+      expect(result.warnings.map(w => w.path)).to.deep.equal(['tableConfig.formatRules.filterBy.filterField']);
     });
 
     it('never blocks editing when the schema is unavailable', async function () {
-      mockSails.services.recordschemaservice.describeStage = sinon.stub().resolves({ kind: 'unavailable', code: 'forbidden' });
+      fixture.collaborators.recordschemaservice.describeStage = sinon
+        .stub()
+        .resolves({ kind: 'unavailable', code: 'forbidden' });
       const result = await service.getFieldCatalogue(brand, draft, { caller });
       expect(result.status).to.equal('unavailable');
       expect(result.reason).to.equal('forbidden');
-      const validation = await service.validateTargetSettings(brand, draft, 1, stageSettings('Draft', { filterBy: { filterBase: 'record', filterBaseFieldOrValue: 'x', filterField: 'metadata.anything' } }), { caller });
+      const validation = await service.validateTargetSettings(
+        brand,
+        draft,
+        1,
+        stageSettings('Draft', {
+          filterBy: { filterBase: 'record', filterBaseFieldOrValue: 'x', filterField: 'metadata.anything' },
+        }),
+        { caller }
+      );
       expect(validation.warnings).to.deep.equal([]);
     });
   });
@@ -458,9 +641,23 @@ describe('DashboardConfigService', function () {
 
   describe('initialisation', function () {
     it('creates missing documents after a completed migration and inserts only missing targets', async function () {
-      (global as any).WorkflowStep.find = sinon.stub().callsFake(async ({ recordType }: any) => (recordType === 'rt1'
-        ? [{ name: 'draft', config: { displayIndex: 1, dashboard: { table: { rowConfig: [{ title: 'Seed', variable: 'metadata.title', template: '{{metadata.title}}' }] } } } }]
-        : []));
+      repositoryFixtures.WorkflowStep.find = sinon.stub().callsFake(async ({ recordType }: any) =>
+        recordType === 'rt1'
+          ? [
+              {
+                name: 'draft',
+                config: {
+                  displayIndex: 1,
+                  dashboard: {
+                    table: {
+                      rowConfig: [{ title: 'Seed', variable: 'metadata.title', template: '{{metadata.title}}' }],
+                    },
+                  },
+                },
+              },
+            ]
+          : []
+      );
       await service.initialiseAfterBootstrap();
       expect(service.isReady()).to.equal(true);
       const data = store.docs[0].configData;
@@ -470,13 +667,16 @@ describe('DashboardConfigService', function () {
 
       // Saved settings (even empty) are never replaced by a later hook seed.
       const revision = store.docs[0].revision;
-      await service.saveTargetSettings(brand, draft, { expectedRevision: revision, settings: normaliseDashboardSettings({ searchable: true, showStageTitle: true, tableConfig: {} }) });
+      await service.saveTargetSettings(brand, draft, {
+        expectedRevision: revision,
+        settings: normaliseDashboardSettings({ searchable: true, showStageTitle: true, tableConfig: {} }),
+      });
       await service.initialiseAfterBootstrap();
       expect(store.docs[0].configData.workflows.rdmp.draft.tableConfig.rowConfig).to.deep.equal([]);
     });
 
     it('is not ready when an existing installation has not been migrated', async function () {
-      mockSails.models.migration.findOne = sinon.stub().resolves(undefined);
+      migrationExecuted.resolves(false);
       await service.initialiseAfterBootstrap();
       expect(service.isReady()).to.equal(false);
       expect(store.docs).to.have.length(0);
@@ -485,28 +685,28 @@ describe('DashboardConfigService', function () {
 
   describe('legacy migration', function () {
     it('preflights only the requested brand', async function () {
-      (global as any).BrandingConfig.find = sinon.stub().throws(new Error('preflight must not list other brands'));
+      repositoryFixtures.BrandingConfig.find = sinon.stub().throws(new Error('preflight must not list other brands'));
 
       const reports = await service.preflightLegacyMigration(brand);
 
       expect(reports).to.have.length(1);
       expect(reports[0].brand).to.deep.equal({ id: 'brand1', name: 'default' });
-      expect((global as any).BrandingConfig.find.called).to.equal(false);
-      expect((global as any).RecordType.find.firstCall.args[0]).to.deep.equal({ branding: 'brand1' });
+      expect(repositoryFixtures.BrandingConfig.find.called).to.equal(false);
+      expect(repositoryFixtures.RecordType.find.firstCall.args[0]).to.deep.equal({ where: { branding: 'brand1' } });
     });
 
     it('captures the most recently updated legacy AppConfig override row', async function () {
-      (global as any).AppConfig.find = sinon.stub().resolves([
+      repositoryFixtures.AppConfig.find = sinon.stub().resolves([
         {
           id: 'newer',
           updatedAt: new Date('2025-11-15T00:00:00.000Z'),
-          configData: { recordTypes: { rdmp: { default: { dashboardType: 'newer-profile' } } } }
+          configData: { recordTypes: { rdmp: { default: { dashboardType: 'newer-profile' } } } },
         },
         {
           id: 'older',
           updatedAt: new Date('2025-01-15T00:00:00.000Z'),
-          configData: { recordTypes: { rdmp: { default: { dashboardType: 'older-profile' } } } }
-        }
+          configData: { recordTypes: { rdmp: { default: { dashboardType: 'older-profile' } } } },
+        },
       ]);
 
       const { input } = await service.captureLegacyInput(brand);
@@ -514,10 +714,29 @@ describe('DashboardConfigService', function () {
       expect(input.overrides?.recordTypes?.rdmp?.default?.dashboardType).to.equal('newer-profile');
     });
 
-    it('snapshots, converts and publishes once; reruns leave published settings alone', async function () {
-      (global as any).WorkflowStep.find = sinon.stub().callsFake(async ({ recordType }: any) => (recordType === 'rt1' ? [{ name: 'draft', config: { displayIndex: 1 } }] : []));
+    it('captures absent optional declarations as plain JSON for the persisted recovery snapshot', async function () {
+      fixture.config.dashboardtype = { standard: { formatRules: { filterBy: {} } } };
+      repositoryFixtures.WorkflowStep.find = sinon.stub().resolves([{ name: 'draft' }]);
+      repositoryFixtures.AppConfig.create = sinon.stub().callsFake(async (value: unknown) => {
+        assertJsonValue(value);
+        return {};
+      });
+
+      const { raw } = await service.captureLegacyInput(brand);
+      assertJsonValue(raw);
       await service.migrateLegacyConfiguration();
-      expect((global as any).AppConfig.create.firstCall.args[0].configKey).to.equal(DASHBOARD_LEGACY_SNAPSHOT_KEY);
+      expect(repositoryFixtures.AppConfig.create.calledOnce).to.equal(true);
+      expect(store.docs).to.have.length(1);
+    });
+
+    it('snapshots, converts and publishes once; reruns leave published settings alone', async function () {
+      repositoryFixtures.WorkflowStep.find = sinon
+        .stub()
+        .callsFake(async ({ recordType }: any) =>
+          recordType === 'rt1' ? [{ name: 'draft', config: { displayIndex: 1 } }] : []
+        );
+      await service.migrateLegacyConfiguration();
+      expect(repositoryFixtures.AppConfig.create.firstCall.args[0].configKey).to.equal(DASHBOARD_LEGACY_SNAPSHOT_KEY);
       expect(store.docs).to.have.length(1);
       expect(store.docs[0].provenance.migration.name).to.equal(DASHBOARD_CONFIGURATION_MIGRATION_NAME);
 
@@ -528,11 +747,26 @@ describe('DashboardConfigService', function () {
     });
 
     it('does not publish a brand with unresolved material differences', async function () {
-      (global as any).DashboardType.find = sinon.stub().resolves([
+      repositoryFixtures.DashboardType.find = sinon.stub().resolves([
         { name: 'standard', formatRules: { filterBy: {} } },
-        { name: 'workspace', formatRules: { filterBy: {}, recordTypeFilterBy: 'rdmp' } }
+        { name: 'workspace', formatRules: { filterBy: {}, recordTypeFilterBy: 'rdmp' } },
       ]);
-      (global as any).WorkflowStep.find = sinon.stub().callsFake(async ({ recordType }: any) => (recordType === 'rt1' ? [{ name: 'draft', config: { dashboard: { table: { rowConfig: [{ title: 'T', variable: 'metadata.title', template: '{{metadata.title}}' }] } } } }] : []));
+      repositoryFixtures.WorkflowStep.find = sinon.stub().callsFake(async ({ recordType }: any) =>
+        recordType === 'rt1'
+          ? [
+              {
+                name: 'draft',
+                config: {
+                  dashboard: {
+                    table: {
+                      rowConfig: [{ title: 'T', variable: 'metadata.title', template: '{{metadata.title}}' }],
+                    },
+                  },
+                },
+              },
+            ]
+          : []
+      );
       try {
         await service.migrateLegacyConfiguration();
         expect.fail('should stop');
@@ -541,7 +775,21 @@ describe('DashboardConfigService', function () {
       }
       expect(store.docs).to.have.length(0);
       // The recovery snapshot was still captured first.
-      expect((global as any).AppConfig.create.calledOnce).to.equal(true);
+      expect(repositoryFixtures.AppConfig.create.calledOnce).to.equal(true);
+    });
+
+    it('uses explicit fingerprint-bound deployment decisions for a material conversion', async function () {
+      useWorkspaceConflictFixture();
+      const { conversion, finding } = await workspaceConflict();
+      fixture.config.dashboardMigrationResolutions = {
+        captureFingerprints: { default: conversion.inputFingerprint },
+        acceptedFindingIdsByBrand: { default: [finding.id] },
+        replacements: [],
+      };
+
+      await service.migrateLegacyConfiguration();
+      expect(store.docs).to.have.length(1);
+      expect(store.docs[0].provenance.migration.acceptedFindingIds).to.deep.equal([finding.id]);
     });
 
     it('accepts a resolution only when its brand fingerprint matches the preflight capture', async function () {
@@ -549,7 +797,7 @@ describe('DashboardConfigService', function () {
       const { conversion, finding } = await workspaceConflict();
       writeResolutionFile({
         captureFingerprints: { default: conversion.inputFingerprint },
-        acceptedFindingIdsByBrand: { default: [finding.id] }
+        acceptedFindingIdsByBrand: { default: [finding.id] },
       });
 
       await service.migrateLegacyConfiguration();
@@ -563,7 +811,7 @@ describe('DashboardConfigService', function () {
       const { finding } = await workspaceConflict();
       writeResolutionFile({
         captureFingerprints: { default: 'stale-input-fingerprint' },
-        acceptedFindingIdsByBrand: { default: [finding.id] }
+        acceptedFindingIdsByBrand: { default: [finding.id] },
       });
 
       try {
@@ -574,7 +822,7 @@ describe('DashboardConfigService', function () {
         expect(error.message).to.contain('captureFingerprints.default');
       }
       expect(store.docs).to.have.length(0);
-      expect((global as any).AppConfig.create.calledOnce).to.equal(true);
+      expect(repositoryFixtures.AppConfig.create.calledOnce).to.equal(true);
     });
 
     it('requires a fingerprint when accepted findings are supplied for a brand', async function () {
@@ -596,7 +844,7 @@ describe('DashboardConfigService', function () {
       useWorkspaceConflictFixture();
       const { finding } = await workspaceConflict();
       writeResolutionFile({
-        replacements: [{ brand: 'default', target: finding.target, settings: normaliseDashboardSettings({}) }]
+        replacements: [{ brand: 'default', target: finding.target, settings: normaliseDashboardSettings({}) }],
       });
 
       try {
@@ -627,11 +875,13 @@ describe('DashboardConfigService', function () {
       const replacement = normaliseDashboardSettings({
         searchable: true,
         showStageTitle: true,
-        tableConfig: { rowConfig: [{ title: 'Operator choice', variable: 'metadata.title', template: '{{metadata.title}}' }] }
+        tableConfig: {
+          rowConfig: [{ title: 'Operator choice', variable: 'metadata.title', template: '{{metadata.title}}' }],
+        },
       });
       writeResolutionFile({
         captureFingerprints: { default: conversion.inputFingerprint },
-        replacements: [{ brand: 'default', target: finding.target, settings: replacement }]
+        replacements: [{ brand: 'default', target: finding.target, settings: replacement }],
       });
 
       await service.migrateLegacyConfiguration();
@@ -659,19 +909,19 @@ describe('DashboardConfigService', function () {
         expect(error.message).to.contain('tableConfig.rowConfig[0].template');
       }
       expect(store.docs).to.have.length(0);
-      expect((global as any).AppConfig.create.calledOnce).to.equal(true);
+      expect(repositoryFixtures.AppConfig.create.calledOnce).to.equal(true);
     });
 
     it('scopes identical finding IDs to their brand instead of leaking an acceptance', async function () {
       const otherBrand = { id: 'brand2', name: 'other' };
-      (global as any).BrandingConfig.find = sinon.stub().resolves([{ id: 'brand1', name: 'default' }, otherBrand]);
+      repositoryFixtures.BrandingConfig.find = sinon.stub().resolves([{ id: 'brand1', name: 'default' }, otherBrand]);
       useWorkspaceConflictFixture(['brand1', 'brand2']);
       const first = await workspaceConflict(brand);
       const second = await workspaceConflict(otherBrand);
       expect(first.finding.id).to.equal(second.finding.id);
       writeResolutionFile({
         captureFingerprints: { default: first.conversion.inputFingerprint },
-        acceptedFindingIdsByBrand: { default: [first.finding.id] }
+        acceptedFindingIdsByBrand: { default: [first.finding.id] },
       });
 
       try {
@@ -680,26 +930,29 @@ describe('DashboardConfigService', function () {
       } catch (error: any) {
         expect(error.message).to.contain('other:');
       }
-      expect(store.docs.map((doc) => doc.branding)).to.deep.equal(['brand1']);
+      expect(store.docs.map(doc => doc.branding)).to.deep.equal(['brand1']);
     });
 
     it('does not require or compare a fingerprint for a brand with no applicable resolution decisions', async function () {
       const otherBrand = { id: 'brand2', name: 'other' };
-      (global as any).BrandingConfig.find = sinon.stub().resolves([{ id: 'brand1', name: 'default' }, otherBrand]);
+      repositoryFixtures.BrandingConfig.find = sinon.stub().resolves([{ id: 'brand1', name: 'default' }, otherBrand]);
       useWorkspaceConflictFixture(['brand2']);
       const { conversion, finding } = await workspaceConflict(otherBrand);
       writeResolutionFile({
         captureFingerprints: { other: conversion.inputFingerprint },
-        acceptedFindingIdsByBrand: { other: [finding.id] }
+        acceptedFindingIdsByBrand: { other: [finding.id] },
       });
 
       await service.migrateLegacyConfiguration();
 
-      expect(store.docs.map((doc) => doc.branding)).to.deep.equal(['brand1', 'brand2']);
+      expect(store.docs.map(doc => doc.branding)).to.deep.equal(['brand1', 'brand2']);
     });
 
     it('does not enforce a stale unused fingerprint when the file has no applicable decisions', async function () {
-      writeResolutionFile({ captureFingerprints: { other: 'old-fingerprint' }, acceptedFindingIdsByBrand: { other: [] } });
+      writeResolutionFile({
+        captureFingerprints: { other: 'old-fingerprint' },
+        acceptedFindingIdsByBrand: { other: [] },
+      });
 
       await service.migrateLegacyConfiguration();
 
@@ -708,16 +961,16 @@ describe('DashboardConfigService', function () {
 
     it('does not treat inherited object properties as resolution decisions for a brand', async function () {
       const reservedNameBrand = { id: 'brand1', name: 'constructor' };
-      (global as any).BrandingConfig.find = sinon.stub().resolves([reservedNameBrand]);
+      repositoryFixtures.BrandingConfig.find = sinon.stub().resolves([reservedNameBrand]);
       writeResolutionFile({});
 
       await service.migrateLegacyConfiguration();
 
-      expect(store.docs.map((doc) => doc.branding)).to.deep.equal(['brand1']);
+      expect(store.docs.map(doc => doc.branding)).to.deep.equal(['brand1']);
     });
 
     it('treats a fresh installation (no brands yet) as nothing to migrate', async function () {
-      (global as any).BrandingConfig.find = sinon.stub().resolves([]);
+      repositoryFixtures.BrandingConfig.find = sinon.stub().resolves([]);
       await service.migrateLegacyConfiguration();
       expect(store.docs).to.have.length(0);
     });

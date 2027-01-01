@@ -1,4 +1,4 @@
-import type { RecordSchemaProblemCode } from './codes';
+import type { RecordSchemaProblemCode } from './codes.js';
 
 /** The first stable record-contract compiler and annotation format. */
 export const RECORD_CONTRACT_FORMAT_V1 = 'redbox-record-contract/1' as const;

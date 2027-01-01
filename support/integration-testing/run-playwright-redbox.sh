@@ -64,24 +64,10 @@ if [[ "$mode" == "mount" ]]; then (
   # Compilers need more heap than the running portal. Keep its runtime limit.
   export NODE_OPTIONS=--max-old-space-size=4096
   npm ci --include=dev --ignore-scripts --strict-peer-deps --no-audit
-  # Build the mounted graph in dependency order using its committed locks.
-  # Remove generated output so renamed/deleted source files cannot survive.
-  prepare_package() (
-    cd "packages/$1"
-    npm ci --include=dev --ignore-scripts --strict-peer-deps --no-audit
-    rm -rf dist
-    npm run "$2"
-  )
-  prepare_package raido build
-  prepare_package rva-registry build
-  prepare_package agenda-sqs-backend build
-  prepare_package sails-ng-common compile
-  prepare_package redbox-core build
-  prepare_package sails-hook-redbox-storage-mongo build
-  prepare_package redbox-hook-dev build
-  node_modules/.bin/tsc -p tsconfig.json
+  # The server build clears output left in the mount by earlier checkouts.
+  npm run compile:server
   (
-      angular_node_version="$(cat .nvmrc)"
+      angular_node_version="$(cat angular/.nvmrc)"
       if [[ -x "/opt/redbox-build-node/v${angular_node_version}/bin/node" ]]; then
         export PATH="/opt/redbox-build-node/v${angular_node_version}/bin:$PATH"
       elif [[ -s "$HOME/.nvm/nvm.sh" ]]; then
@@ -113,17 +99,19 @@ else
   verify_bundles
 fi
 
-# Redoc is only needed to build the browser bundle. Remove it before Sails
-# boots so moduleloader does not scan its transitive `should` package.
-rm -rf node_modules/redoc
+# Retain the installed dependency graph: v6 extension discovery verifies every
+# declared dependency before acquiring the production application.
 
 export RBPORTAL_COVERAGE_DIR="${RBPORTAL_COVERAGE_DIR:-/tmp/coverage/playwright}"
 export NYC_OUTPUT="${NYC_OUTPUT:-/tmp/nyc_output_playwright}"
 mkdir -p "$RBPORTAL_COVERAGE_DIR" "$NYC_OUTPUT" .tmp/playwright/logs
 chmod 777 "$RBPORTAL_COVERAGE_DIR" "$NYC_OUTPUT" .tmp/playwright/logs || true
 
+# Disposable integration configuration only: prepare indexes explicitly before serving.
+node app.mjs --maintenance=indexes:ensure
+
 exec node_modules/.bin/nyc --no-clean \
   --temp-dir "$NYC_OUTPUT" \
   --report-dir "$RBPORTAL_COVERAGE_DIR" \
   --reporter=lcov --exclude-after-remap=false \
-  node app.integrationtest.js
+  node app.mjs

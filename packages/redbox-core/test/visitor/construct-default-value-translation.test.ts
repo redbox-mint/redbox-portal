@@ -1,145 +1,246 @@
-import { nothingLogger } from '@researchdatabox/sails-ng-common';
+import { nothingLogger, type FormConfigFrame } from '@researchdatabox/sails-ng-common';
+import { of } from 'rxjs';
+import { Forms, type FormsInput } from '../../src/forms/Forms.js';
+import { deliverForm, type FormDeliveryInput, type FormDeliveryRequest } from '../../src/forms/FormDelivery.js';
+import { Services } from '../../src/translations/Translation.js';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor.js';
+import { DataValueFormConfigVisitor } from '../../src/visitor/data-value.visitor.js';
+
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
-import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
-import type { ILogger } from '@researchdatabox/sails-ng-common';
-import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
 
-describe('ConstructFormConfigVisitor default value translation', () => {
-  const logger: ILogger = nothingLogger;
-
-  const translations: Record<string, string> = {
-    '@dataPublication-citation-publisher-default': 'Western Sydney University',
-    '@dataPublication-accessRights-prefLabel-default': 'Copyright Western Sydney University',
-    '@grant-name-default': 'Default grant name',
+describe('Form delivery answer values', () => {
+  const label = '@dmpt-project-title';
+  const publisher = '@dataPublication-citation-publisher-default';
+  const access = '@dataPublication-dc:accessRights-open-val';
+  const missing = '@no-such-default-key';
+  const legacy = '@legacy.rights:default';
+  const invalid = '@literal answer';
+  const translations = {
+    [label]: 'Project name',
+    [publisher]: 'ReDBox Research Data',
+    [access]: 'Open access',
+    [legacy.slice(1)]: 'Legacy translation',
+    [invalid]: 'This key does not match the form translation grammar',
   };
-  // i18next returns the key itself when the key is unknown.
-  const translate = (key: string): string => translations[key] ?? key;
+  const defaults = {
+    start: '2026-02-25T00:00:00+10:30',
+    reference: 'dmpt:funding-body',
+    choice: 'dmpt:grant',
+    publisher,
+    access,
+    missing,
+    legacy,
+    invalid,
+  };
+  const configuration: FormConfigFrame = {
+    name: 'dataset',
+    componentDefinitions: [
+      {
+        name: 'start',
+        component: { class: 'DateInputComponent', config: { label } },
+        model: { class: 'DateInputModel', config: { defaultValue: defaults.start } },
+      },
+      {
+        name: 'reference',
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel', config: { defaultValue: defaults.reference } },
+      },
+      {
+        name: 'choice',
+        component: { class: 'DropdownInputComponent', config: { options: [{ label, value: defaults.choice }] } },
+        model: { class: 'DropdownInputModel', config: { defaultValue: defaults.choice } },
+      },
+      ...Object.entries({ publisher, access, missing, legacy, invalid }).map(
+        ([name, defaultValue]) =>
+          ({
+            name,
+            component: { class: 'SimpleInputComponent' },
+            model: { class: 'SimpleInputModel', config: { defaultValue } },
+          }) as const
+      ),
+    ],
+  };
 
-  function buildForm(): FormConfigFrame {
+  const brand = { id: 'default', name: 'default' } as FormDeliveryRequest['brand'];
+  let translation: Services.Translation;
+
+  before(async () => {
+    const bundle = {
+      id: 'bundle',
+      uid: 'default:en:translation',
+      branding: brand.id,
+      locale: 'en',
+      namespace: 'translation',
+      data: translations,
+    };
+    const writeBundle = async () => {
+      throw new Error('Translation lookup must not write to a bundle');
+    };
+    translation = new Services.Translation({
+      log: nothingLogger,
+      config: { i18n: { next: { init: { supportedLngs: ['en'] } } } },
+      getBrand: () => brand,
+      availableBrands: () => [brand.name],
+      repository: {
+        bundles: {
+          listForBrand: async () => [bundle],
+          findForLocale: async () => bundle,
+          findByUid: async () => null,
+          findById: async () => null,
+          createBundle: writeBundle,
+          reviseBundle: writeBundle,
+          setEnabled: writeBundle,
+          setDisplayName: writeBundle,
+        },
+      },
+    });
+    await translation.bootstrap();
+  });
+
+  after(async () => translation.close());
+
+  function formsFixture() {
+    const form = { name: 'dataset', configuration };
+    const translationCalls: string[] = [];
+    const forms = new Forms({
+      config: {},
+      log: nothingLogger,
+      defaultBrand: () => brand,
+      vocabulary: {},
+      translate: (key: string, brandName: string) => {
+        translationCalls.push(key);
+        return translation.formDefault(key, brandName);
+      },
+    } as unknown as FormsInput);
+    return { forms, form, translationCalls };
+  }
+
+  async function delivery(existing?: Record<string, unknown>) {
+    const { forms, form, translationCalls } = formsFixture();
+    const input = {
+      forms: {
+        buildClientFormConfig: forms.buildClientFormConfig.bind(forms),
+        getFormByStartingWorkflowStep: () => of(form),
+        getForm: async () => form,
+        discoverValidationOperations: async () => [],
+      },
+      recordTypes: { get: () => of({ name: 'dataset' }) },
+      workflowSteps: { getFirst: () => of({ name: 'draft' }) },
+      prehydrate: { build: () => ({}) },
+      loadRecord: async () => ({
+        redboxOid: 'sample',
+        metaMetadata: { brandId: brand.id, type: 'dataset', form: form.name },
+        metadata: existing,
+      }),
+      canEdit: async () => true,
+      fingerprint: async () => 'fingerprint',
+    } as unknown as FormDeliveryInput;
+    const { data } = await deliverForm(input, {
+      brand,
+      edit: true,
+      recordType: 'dataset',
+      oid: existing ? 'sample' : undefined,
+      contextVariables: () => ({}),
+    });
     return {
-      name: 'test',
-      componentDefinitions: [
-        {
-          name: 'publisher',
-          component: { class: 'SimpleInputComponent', config: {} },
-          model: {
-            class: 'SimpleInputModel',
-            config: { defaultValue: '@dataPublication-citation-publisher-default' },
-          },
-        },
-        {
-          name: 'accessRights',
-          component: { class: 'TextAreaComponent', config: { rows: 3, cols: 40 } },
-          model: {
-            class: 'TextAreaModel',
-            config: { defaultValue: '@dataPublication-accessRights-prefLabel-default' },
-          },
-        },
-        {
-          name: 'naturalLanguageDefault',
-          component: { class: 'SimpleInputComponent', config: {} },
-          model: {
-            class: 'SimpleInputModel',
-            config: { defaultValue: 'Some literal default text' },
-          },
-        },
-        {
-          name: 'unknownCodeDefault',
-          component: { class: 'SimpleInputComponent', config: {} },
-          model: {
-            class: 'SimpleInputModel',
-            config: { defaultValue: '@no-such-translation-key' },
-          },
-        },
-        {
-          name: 'objectDefault',
-          component: { class: 'GroupComponent', config: { componentDefinitions: [] } },
-          model: {
-            class: 'GroupModel',
-            config: {
-              defaultValue: {
-                publisher: '@dataPublication-citation-publisher-default',
-                nested: { rights: '@dataPublication-accessRights-prefLabel-default' },
-              },
-            },
-          },
-        },
-      ],
+      data,
+      values: await new DataValueFormConfigVisitor(nothingLogger).start({ form: data }),
+      translationCalls,
     };
   }
 
-  it('resolves translation codes used as model default values', async () => {
-    const constructor = new ConstructFormConfigVisitor(logger as any);
-    const constructed = await constructor.start({ data: buildForm(), formMode: 'edit', translate });
+  const resolved = {
+    ...defaults,
+    publisher: translations[publisher],
+    access: translations[access],
+    legacy: translations[legacy.slice(1)],
+  };
 
-    const valueAt = (index: number) =>
-      (constructed.componentDefinitions?.[index] as { model?: { config?: { value?: unknown } } })?.model?.config?.value;
-
-    expect(valueAt(0)).to.equal('Western Sydney University');
-    expect(valueAt(1)).to.equal('Copyright Western Sydney University');
-    // Natural language defaults must be left exactly as authored.
-    expect(valueAt(2)).to.equal('Some literal default text');
-    // An unknown code resolves to itself rather than becoming empty.
-    expect(valueAt(3)).to.equal('@no-such-translation-key');
-    expect(valueAt(4)).to.deep.equal({
-      publisher: 'Western Sydney University',
-      nested: { rights: 'Copyright Western Sydney University' },
-    });
+  it('resolves only marked defaults and preserves literal date-time, text and choice defaults on new records', async () => {
+    const { data, values, translationCalls } = await delivery();
+    expect(values).to.deep.equal(resolved);
+    expect(translationCalls).to.have.members([publisher, access, missing, legacy]);
+    expect(data.componentDefinitions[0].component.config?.label).to.equal(label);
   });
 
-  it('leaves default values untouched when no translator is supplied', async () => {
-    const constructor = new ConstructFormConfigVisitor(logger as any);
-    const constructed = await constructor.start({ data: buildForm(), formMode: 'edit' });
-
-    const publisher = (constructed.componentDefinitions?.[0] as { model?: { config?: { value?: unknown } } })?.model
-      ?.config?.value;
-    expect(publisher).to.equal('@dataPublication-citation-publisher-default');
+  it('delivers stored record answers exactly as received in Edit', async () => {
+    const existing = {
+      start: '2026-03-04T09:30:00+10:30',
+      reference: 'dmpt:stored-answer',
+      choice: 'dmpt:historical',
+      publisher: label,
+      access,
+    };
+    const { values, translationCalls } = await delivery(existing);
+    expect(values).to.deep.equal(existing);
+    expect(translationCalls).to.deep.equal([]);
   });
 
-  it('does not translate record values, only form config defaults', async () => {
-    const constructor = new ConstructFormConfigVisitor(logger as any);
-    const constructed = await constructor.start({
-      data: buildForm(),
-      formMode: 'edit',
-      // A record holding text that looks like a code must be preserved verbatim.
-      record: { publisher: '@dataPublication-citation-publisher-default' },
-      translate,
-    });
-
-    const publisher = (constructed.componentDefinitions?.[0] as { model?: { config?: { value?: unknown } } })?.model
-      ?.config?.value;
-    expect(publisher).to.equal('@dataPublication-citation-publisher-default');
+  it('seeds a fresh Preview with resolved defaults and preserves retained sample answers', async () => {
+    const { forms } = formsFixture();
+    const buildPreview = (sample?: Record<string, unknown>) =>
+      forms.buildClientFormConfig(
+        configuration,
+        'edit',
+        [],
+        sample,
+        undefined,
+        brand.name,
+        undefined,
+        undefined,
+        false,
+        { preview: true }
+      );
+    const sample = { ...resolved, publisher: label };
+    const getValues = async (form: Awaited<ReturnType<typeof buildPreview>>) =>
+      new DataValueFormConfigVisitor(nothingLogger).start({ form });
+    expect(await getValues(await buildPreview())).to.deep.equal(resolved);
+    expect(await getValues(await buildPreview(sample))).to.deep.equal(sample);
   });
 
-  it('resolves translation codes in a repeatable elementTemplate newEntryValue', async () => {
-    const input: FormConfigFrame = {
-      name: 'test',
+  it('resolves keys nested in object and array defaults, including repeatable new-entry defaults', async () => {
+    const authored = { reference: defaults.reference, nested: [publisher, { access }, missing] };
+    const resolved = {
+      reference: defaults.reference,
+      nested: [translations[publisher], { access: translations[access] }, missing],
+    };
+    const form = {
+      name: 'dataset',
       componentDefinitions: [
         {
-          name: 'grants',
+          name: 'grouped',
+          component: { class: 'GroupComponent', config: { componentDefinitions: [] } },
+          model: { class: 'GroupModel', config: { defaultValue: authored } },
+        },
+        {
+          name: 'entries',
           component: {
             class: 'RepeatableComponent',
             config: {
               elementTemplate: {
                 name: '',
-                component: { class: 'SimpleInputComponent', config: {} },
-                model: { class: 'SimpleInputModel', config: { newEntryValue: '@grant-name-default' } },
+                component: { class: 'GroupComponent', config: { componentDefinitions: [] } },
+                model: { class: 'GroupModel', config: { newEntryValue: authored } },
                 layout: { class: 'RepeatableElementLayout' },
               },
             },
           },
-          model: { class: 'RepeatableModel', config: {} },
+          model: { class: 'RepeatableModel' },
         },
       ],
-    };
-
-    const constructor = new ConstructFormConfigVisitor(logger as any);
-    const constructed = await constructor.start({ data: input, formMode: 'edit', translate });
-
-    const repeatable = constructed.componentDefinitions?.[0] as {
-      component?: { config?: { elementTemplate?: { model?: { config?: { newEntryValue?: unknown } } } } };
-    };
-    expect(repeatable.component?.config?.elementTemplate?.model?.config?.newEntryValue).to.equal('Default grant name');
+    } satisfies FormConfigFrame;
+    const result = await new ConstructFormConfigVisitor(nothingLogger).start({
+      data: form,
+      formMode: 'edit',
+      translate: key => translation.formDefault(key, brand.name),
+    });
+    const [group, repeatable] = result.componentDefinitions;
+    expect(group.model?.config?.value).to.deep.equal(resolved);
+    expect(
+      (repeatable.component.config as { elementTemplate: { model: { config: { newEntryValue: unknown } } } })
+        .elementTemplate.model.config.newEntryValue
+    ).to.deep.equal(resolved);
+    expect(form.componentDefinitions[0].model.config?.defaultValue).to.equal(authored);
   });
 });

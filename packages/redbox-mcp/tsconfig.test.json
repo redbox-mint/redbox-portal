@@ -4,7 +4,7 @@
     "rootDir": ".",
     "outDir": "dist-test",
     "types": ["node", "mocha"],
-    "noEmit": true
+    "declaration": false
   },
   "include": ["src/**/*.ts", "test/**/*.ts", "examples/**/*.ts"],
   "exclude": ["dist", "dist-test"]

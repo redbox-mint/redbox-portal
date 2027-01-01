@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { flattenContextFields } from '../../src/schema-fields';
+import { flattenContextFields } from '../../src/schema-fields.js';
 import {
   queryResultFields,
   reportCsvTemplateFields,
   reportDisplayTemplateFields,
-} from '../../src/query-report-context';
+} from '../../src/query-report-context.js';
 
 describe('report column context adapters', () => {
   const rows = queryResultFields(

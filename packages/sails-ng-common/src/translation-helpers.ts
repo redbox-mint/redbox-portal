@@ -9,7 +9,7 @@
  * @return True if the key is likely natural language and not a translation key.
  */
 export function isLikelyNaturalLanguage(key: string | null | undefined): boolean {
-  const value = String(key ?? "").trim();
+  const value = String(key ?? '').trim();
 
   const containsSpace = value.includes(' ');
   const startsCapitalLetter = value.length > 0 ? value[0].toLowerCase() !== value[0] : false;
@@ -22,7 +22,8 @@ export function isLikelyNaturalLanguage(key: string | null | undefined): boolean
   if (
     !value ||
     value.includes('[object Object]') ||
-    value.includes('{{') || value.includes('}}') ||
+    value.includes('{{') ||
+    value.includes('}}') ||
     (value.startsWith('@') && !containsSpace && !startsCapitalLetter) ||
     (value.includes('_') && !containsSpace && !startsCapitalLetter)
   ) {
@@ -35,11 +36,7 @@ export function isLikelyNaturalLanguage(key: string | null | undefined): boolean
   }
 
   // Likely a translation code if contains any of ':', '{', '}'.
-  if (
-    value.includes(':') ||
-    value.includes('{') ||
-    value.includes('}')
-  ) {
+  if (value.includes(':') || value.includes('{') || value.includes('}')) {
     return false;
   }
 
@@ -57,19 +54,21 @@ export function isLikelyNaturalLanguage(key: string | null | undefined): boolean
  * @param value Guess at the parts of this full name.
  * @return Object with guessed values for full, first, and last names.
  */
-export function guessNameParts(value: string) : {full: string, first: string, last: string} {
-  let full = String(value ?? "").replace(/\s+/g, ' ').trim(),
+export function guessNameParts(value: string): { full: string; first: string; last: string } {
+  let full = String(value ?? '')
+      .replace(/\s+/g, ' ')
+      .trim(),
     first = '',
-    last= '';
+    last = '';
 
   if (!full) {
-    return {full, first, last};
+    return { full, first, last };
   }
 
   // If there are no spaces, assume this is the last name.
-  if (!full.includes(' ')){
+  if (!full.includes(' ')) {
     last = full;
-    return {full, first, last};
+    return { full, first, last };
   }
 
   // If there are spaces, assume the first 'word' is the first name, and the rest is the last name.
@@ -77,5 +76,5 @@ export function guessNameParts(value: string) : {full: string, first: string, la
   full = words.join(' ');
   first = words[0];
   last = words.slice(1).join(' ');
-  return {full, first, last};
+  return { full, first, last };
 }

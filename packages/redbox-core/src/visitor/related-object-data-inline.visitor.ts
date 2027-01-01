@@ -1,26 +1,26 @@
-import { cloneDeep, get as getPath, set as setPath } from 'lodash';
+import { normalizeRelatedReferences } from '../related-records/references.js';
+import type { RecordModel, UserModel } from '../model/index.js';
+import lodash from 'lodash';
 import type { ILogger } from '@researchdatabox/sails-ng-common';
-import { normalizeRelatedReferences } from '../related-records/references';
-import type { RecordModel, UserModel } from '../model';
-import type { RecordsService } from '../RecordsService';
-import type { FormRecordAccessContext } from '../services/FormsService';
+import type { RecordsService } from '../RecordsService.js';
+import type { FormRecordAccessContext } from '../forms/Forms.js';
 import {
-  AccordionFieldComponentDefinitionOutline,
-  AccordionFormComponentDefinitionOutline,
-  AccordionPanelFieldComponentDefinitionOutline,
-  AccordionPanelFormComponentDefinitionOutline,
-  FormConfigOutline,
+  type AccordionFieldComponentDefinitionOutline,
+  type AccordionFormComponentDefinitionOutline,
+  type AccordionPanelFieldComponentDefinitionOutline,
+  type AccordionPanelFormComponentDefinitionOutline,
+  type FormConfigOutline,
   FormConfigVisitor,
-  GroupFieldComponentDefinitionOutline,
-  GroupFormComponentDefinitionOutline,
-  RelatedObjectDataFieldComponentDefinitionOutline,
-  RelatedObjectDataFormComponentDefinitionOutline,
-  RepeatableFieldComponentDefinitionOutline,
-  RepeatableFormComponentDefinitionOutline,
-  TabContentFieldComponentDefinitionOutline,
-  TabContentFormComponentDefinitionOutline,
-  TabFieldComponentDefinitionOutline,
-  TabFormComponentDefinitionOutline,
+  type GroupFieldComponentDefinitionOutline,
+  type GroupFormComponentDefinitionOutline,
+  type RelatedObjectDataFieldComponentDefinitionOutline,
+  type RelatedObjectDataFormComponentDefinitionOutline,
+  type RepeatableFieldComponentDefinitionOutline,
+  type RepeatableFormComponentDefinitionOutline,
+  type TabContentFieldComponentDefinitionOutline,
+  type TabContentFormComponentDefinitionOutline,
+  type TabFieldComponentDefinitionOutline,
+  type TabFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 
 export class RelatedObjectDataInlineFormConfigVisitor extends FormConfigVisitor {
@@ -29,7 +29,8 @@ export class RelatedObjectDataInlineFormConfigVisitor extends FormConfigVisitor 
 
   constructor(
     logger: ILogger,
-    private readonly recordsService: RecordsService
+    private readonly recordsService: Pick<RecordsService, 'getMeta' | 'hasViewAccess'> &
+      Partial<Pick<RecordsService, 'resolveRelatedMetadata'>>
   ) {
     super(logger);
   }
@@ -58,82 +59,92 @@ export class RelatedObjectDataInlineFormConfigVisitor extends FormConfigVisitor 
     if (!this.relationIds.size) return;
     const sources = form.relatedRecords?.sources.filter(source => this.relationIds.has(source.relationId)) ?? [];
     for (const id of this.relationIds) {
-      if (!sources.some(source => source.relationId === id)) throw new Error(`Missing trusted related source descriptor ${id}`);
+      if (!sources.some(source => source.relationId === id))
+        throw new Error(`Missing trusted related source descriptor ${id}`);
     }
     const root = {
       ...context.record,
-      metadata: cloneDeep(metadata),
+      metadata: lodash.cloneDeep(metadata),
       metaMetadata: { ...context.record?.metaMetadata, type: form.type, brandId: String(context.brand.id) },
     } as RecordModel;
+    if (!this.recordsService.resolveRelatedMetadata) throw new Error('Related record resolution is unavailable');
     const result = await this.recordsService.resolveRelatedMetadata(
       root,
       { brand: context.brand, user: context.user as UserModel, audience: 'browser' },
-      { relations: [...this.relationIds].map(relationId => ({
-        relationId,
-        required: sources.some(source => source.relationId === relationId && source.required === true),
-      })) }
+      {
+        relations: [...this.relationIds].map(relationId => ({
+          relationId,
+          required: sources.some(source => source.relationId === relationId && source.required === true),
+        })),
+      }
     );
     for (const source of sources) {
-      source.initialResult = cloneDeep(result[source.relationId]);
+      source.initialResult = lodash.cloneDeep(result[source.relationId]);
       // Stable normalized reference identity, including malformed-reference positions.
-      source.referenceFingerprint = JSON.stringify(normalizeRelatedReferences(
-        getPath(metadata, source.referenceTokens), source.oidTokens
-      ));
+      source.referenceFingerprint = JSON.stringify(
+        normalizeRelatedReferences(lodash.get(metadata, source.referenceTokens), source.oidTokens)
+      );
     }
   }
 
   private metadata: Record<string, unknown> = {};
   private context?: FormRecordAccessContext;
   protected override async notImplemented(): Promise<void> {}
-  async visitFormConfig(item: FormConfigOutline): Promise<void> {
+  override async visitFormConfig(item: FormConfigOutline): Promise<void> {
     for (const def of item.componentDefinitions) await def.accept(this);
   }
-  async visitRelatedObjectDataFormComponentDefinition(
+  override async visitRelatedObjectDataFormComponentDefinition(
     item: RelatedObjectDataFormComponentDefinitionOutline
   ): Promise<void> {
     await item.component?.accept(this);
   }
-  async visitRelatedObjectDataFieldComponentDefinition(
+  override async visitRelatedObjectDataFieldComponentDefinition(
     item: RelatedObjectDataFieldComponentDefinitionOutline
   ): Promise<void> {
     this.pending.push(this.resolveComponent(item));
   }
-  async visitGroupFormComponentDefinition(item: GroupFormComponentDefinitionOutline): Promise<void> {
+  override async visitGroupFormComponentDefinition(item: GroupFormComponentDefinitionOutline): Promise<void> {
     await item.component?.accept(this);
   }
-  async visitGroupFieldComponentDefinition(item: GroupFieldComponentDefinitionOutline): Promise<void> {
+  override async visitGroupFieldComponentDefinition(item: GroupFieldComponentDefinitionOutline): Promise<void> {
     for (const def of item.config?.componentDefinitions ?? []) await def.accept(this);
   }
-  async visitTabFormComponentDefinition(item: TabFormComponentDefinitionOutline): Promise<void> {
+  override async visitTabFormComponentDefinition(item: TabFormComponentDefinitionOutline): Promise<void> {
     await item.component?.accept(this);
   }
-  async visitTabFieldComponentDefinition(item: TabFieldComponentDefinitionOutline): Promise<void> {
+  override async visitTabFieldComponentDefinition(item: TabFieldComponentDefinitionOutline): Promise<void> {
     for (const def of item.config?.tabs ?? []) await def.accept(this);
   }
-  async visitAccordionFormComponentDefinition(item: AccordionFormComponentDefinitionOutline): Promise<void> {
+  override async visitAccordionFormComponentDefinition(item: AccordionFormComponentDefinitionOutline): Promise<void> {
     await item.component?.accept(this);
   }
-  async visitAccordionFieldComponentDefinition(item: AccordionFieldComponentDefinitionOutline): Promise<void> {
+  override async visitAccordionFieldComponentDefinition(item: AccordionFieldComponentDefinitionOutline): Promise<void> {
     for (const def of item.config?.panels ?? []) await def.accept(this);
   }
-  async visitAccordionPanelFormComponentDefinition(item: AccordionPanelFormComponentDefinitionOutline): Promise<void> {
+  override async visitAccordionPanelFormComponentDefinition(
+    item: AccordionPanelFormComponentDefinitionOutline
+  ): Promise<void> {
     await item.component?.accept(this);
   }
-  async visitAccordionPanelFieldComponentDefinition(
+  override async visitAccordionPanelFieldComponentDefinition(
     item: AccordionPanelFieldComponentDefinitionOutline
   ): Promise<void> {
     for (const def of item.config?.componentDefinitions ?? []) await def.accept(this);
   }
-  async visitTabContentFormComponentDefinition(item: TabContentFormComponentDefinitionOutline): Promise<void> {
+  override async visitTabContentFormComponentDefinition(item: TabContentFormComponentDefinitionOutline): Promise<void> {
     await item.component?.accept(this);
   }
-  async visitTabContentFieldComponentDefinition(item: TabContentFieldComponentDefinitionOutline): Promise<void> {
+  override async visitTabContentFieldComponentDefinition(
+    item: TabContentFieldComponentDefinitionOutline
+  ): Promise<void> {
     for (const def of item.config?.componentDefinitions ?? []) await def.accept(this);
   }
-  async visitRepeatableFormComponentDefinition(item: RepeatableFormComponentDefinitionOutline): Promise<void> {
+  override async visitRepeatableFormComponentDefinition(item: RepeatableFormComponentDefinitionOutline): Promise<void> {
     await item.component?.accept(this);
   }
-  async visitRepeatableFieldComponentDefinition(item: RepeatableFieldComponentDefinitionOutline): Promise<void> {
+  override async visitRepeatableFieldComponentDefinition(
+    item: RepeatableFieldComponentDefinitionOutline
+  ): Promise<void> {
     await item.config?.elementTemplate?.accept(this);
   }
 
@@ -153,13 +164,13 @@ export class RelatedObjectDataInlineFormConfigVisitor extends FormConfigVisitor 
     // Trusted legacy adapter: preserve configured Lodash paths, title and OID buckets.
     const dataPath = (config.dataPath ?? '').replace(/^metadata\./, '');
     if (!dataPath) return;
-    const raw = getPath(this.metadata, dataPath);
+    const raw = lodash.get(this.metadata, dataPath);
     const values = Array.isArray(raw) ? raw : [];
     const oidProperty = config.oidProperty ?? 'id';
     const oids = [
       ...new Set(
         values
-          .map(value => (typeof value === 'string' ? value : getPath(value, oidProperty)))
+          .map(value => (typeof value === 'string' ? value : lodash.get(value, oidProperty)))
           .filter((oid): oid is string => typeof oid === 'string' && oid.length > 0)
       ),
     ];
@@ -176,10 +187,10 @@ export class RelatedObjectDataInlineFormConfigVisitor extends FormConfigVisitor 
           const metadata = (record.metadata ?? {}) as Record<string, unknown>;
           const fields: Record<string, unknown> = {};
           for (const field of config.relatedFields ?? []) {
-            const value = getPath(metadata, field);
-            if (value !== undefined) setPath(fields, field, value);
+            const value = lodash.get(metadata, field);
+            if (value !== undefined) lodash.set(fields, field, value);
           }
-          const title = getPath(metadata, 'title');
+          const title = lodash.get(metadata, 'title');
           return {
             status: 'resolved' as const,
             value: { oid, ...(typeof title === 'string' ? { title } : {}), fields },

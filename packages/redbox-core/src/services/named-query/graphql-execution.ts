@@ -1,19 +1,20 @@
+import type { RecordGraphql } from '../../record-graphql/RecordGraphql.js';
 import type { GraphqlNamedQueryResult } from '@researchdatabox/sails-ng-common';
-import type { BrandingModel } from '../../model/storage/BrandingModel';
-import type { ReadCaller } from '../../record-graphql/read-record';
-import { QUERY_LIMITS } from '../../record-graphql/schema';
+import type { BrandingModel } from '../../model/storage/BrandingModel.js';
+import type { ReadCaller } from '../../record-graphql/read-record.js';
+import { QUERY_LIMITS } from '../../record-graphql/schema.js';
 import {
   boundedJsonBytes,
   NamedQueryAssistanceError,
   NamedQueryExecutionBudget,
-} from '../../utilities/NamedQueryPreview';
-import { GraphqlNamedQueryInputError } from './graphql-input';
+} from '../../utilities/NamedQueryPreview.js';
+import { GraphqlNamedQueryInputError } from './graphql-input.js';
 import {
   bindGraphqlNamedQuery,
   graphqlPath,
   inspectGraphqlNamedQuery,
   GraphqlNamedQueryValidationError,
-} from './graphql-validation';
+} from './graphql-validation.js';
 
 export const GRAPHQL_NAMED_QUERY_ROWS = 25;
 export type GraphqlNamedQueryRecord = Record<string, unknown>;
@@ -47,23 +48,8 @@ export function completeGraphqlCaller(caller: ReadCaller | undefined, brand: Bra
   );
 }
 
-/** Build only from policy-populated request state, never query/body/definition fields. */
-export function namedQueryRequestCaller(req: Sails.Req, brand: BrandingModel): ReadCaller | undefined {
-  const user = req.user;
-  if (
-    typeof req.isAuthenticated !== 'function' ||
-    !req.isAuthenticated() ||
-    typeof req.session.portal !== 'string' ||
-    !object(user) ||
-    !Array.isArray(user.roles) ||
-    !user.roles.every(object)
-  )
-    return;
-  const caller = { brand, portal: req.session.portal, user, roles: user.roles };
-  return completeGraphqlCaller(caller, brand) ? caller : undefined;
-}
-
 export async function executeGraphqlNamedQuery(
+  recordGraphql: Pick<RecordGraphql, 'getReadSchema' | 'execute'> | undefined,
   definition: unknown,
   parameters: Record<string, unknown>,
   brand: BrandingModel,
@@ -95,8 +81,9 @@ export async function executeGraphqlNamedQuery(
     if (key === 'rows') first = Math.min(first, value);
   }
   try {
-    const inspected = await budget.wait(inspectGraphqlNamedQuery(definition, caller, String(brand.id)));
-    if (!inspected.prepared) throw new GraphqlNamedQueryValidationError(inspected.validation.diagnostics);
+    const inspected = await budget.wait(inspectGraphqlNamedQuery(definition, caller, String(brand.id), recordGraphql));
+    if (!inspected.prepared || !recordGraphql)
+      throw new GraphqlNamedQueryValidationError(inspected.validation.diagnostics);
     const prepared = inspected.prepared;
     // Bind first so explicit preview input errors remain actionable even for a
     // valid definition that cannot yet power a first-page consumer.
@@ -118,7 +105,7 @@ export async function executeGraphqlNamedQuery(
     const body = { query: config.document, operationName: config.operationName, variables };
     if (boundedJsonBytes(body, QUERY_LIMITS.bytes) > QUERY_LIMITS.bytes)
       throw new GraphqlNamedQueryExecutionError('QUERY_LIMIT', 413);
-    const response = await budget.wait(RecordGraphqlService.execute(caller, body, Date.now() + budget.remaining()));
+    const response = await budget.wait(recordGraphql.execute(caller, body, Date.now() + budget.remaining()));
     budget.remaining();
     // Yoga may return HTTP200 with errors and partial data. None is a success here.
     if (

@@ -9,21 +9,21 @@ import {
   FieldModelDefinitionKindType,
   FormComponentDefinitionFrameKindType,
   FormComponentDefinitionKindType,
-} from '../shared.outline';
+} from '../shared.outline.js';
 import {
   FieldComponentConfigFrame,
   FieldComponentConfigOutline,
   FieldComponentDefinitionFrame,
   FieldComponentDefinitionOutline,
-} from '../field-component.outline';
+} from '../field-component.outline.js';
 import {
   FieldModelConfigFrame,
   FieldModelConfigOutline,
   FieldModelDefinitionFrame,
   FieldModelDefinitionOutline,
-} from '../field-model.outline';
-import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline';
-import { AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline';
+} from '../field-model.outline.js';
+import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline.js';
+import { AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
 
 export const RecordSelectorComponentName = 'RecordSelectorComponent' as const;
 export type RecordSelectorComponentNameType = typeof RecordSelectorComponentName;
@@ -39,8 +39,7 @@ export interface RecordSelectorFieldComponentConfigFrame extends FieldComponentC
 }
 
 export interface RecordSelectorFieldComponentConfigOutline
-  extends RecordSelectorFieldComponentConfigFrame,
-    FieldComponentConfigOutline {}
+  extends RecordSelectorFieldComponentConfigFrame, FieldComponentConfigOutline {}
 
 export interface RecordSelectorFieldComponentDefinitionFrame extends FieldComponentDefinitionFrame {
   class: RecordSelectorComponentNameType;
@@ -48,8 +47,7 @@ export interface RecordSelectorFieldComponentDefinitionFrame extends FieldCompon
 }
 
 export interface RecordSelectorFieldComponentDefinitionOutline
-  extends RecordSelectorFieldComponentDefinitionFrame,
-    FieldComponentDefinitionOutline {
+  extends RecordSelectorFieldComponentDefinitionFrame, FieldComponentDefinitionOutline {
   class: RecordSelectorComponentNameType;
   config?: RecordSelectorFieldComponentConfigOutline;
 }
@@ -67,8 +65,7 @@ export type RecordSelectorModelValueType = RecordSelectorValue | null;
 export interface RecordSelectorFieldModelConfigFrame extends FieldModelConfigFrame<RecordSelectorModelValueType> {}
 
 export interface RecordSelectorFieldModelConfigOutline
-  extends RecordSelectorFieldModelConfigFrame,
-    FieldModelConfigOutline<RecordSelectorModelValueType> {}
+  extends RecordSelectorFieldModelConfigFrame, FieldModelConfigOutline<RecordSelectorModelValueType> {}
 
 export interface RecordSelectorFieldModelDefinitionFrame extends FieldModelDefinitionFrame<RecordSelectorModelValueType> {
   class: RecordSelectorModelNameType;
@@ -76,8 +73,7 @@ export interface RecordSelectorFieldModelDefinitionFrame extends FieldModelDefin
 }
 
 export interface RecordSelectorFieldModelDefinitionOutline
-  extends RecordSelectorFieldModelDefinitionFrame,
-    FieldModelDefinitionOutline<RecordSelectorModelValueType> {
+  extends RecordSelectorFieldModelDefinitionFrame, FieldModelDefinitionOutline<RecordSelectorModelValueType> {
   class: RecordSelectorModelNameType;
   config?: RecordSelectorFieldModelConfigOutline;
 }
@@ -95,8 +91,7 @@ export interface RecordSelectorFormComponentDefinitionFrame extends FormComponen
  * @see https://github.com/redbox-mint/redbox-portal/wiki/Configuring-Record-Forms
  */
 export interface RecordSelectorFormComponentDefinitionOutline
-  extends RecordSelectorFormComponentDefinitionFrame,
-    FormComponentDefinitionOutline {
+  extends RecordSelectorFormComponentDefinitionFrame, FormComponentDefinitionOutline {
   component: RecordSelectorFieldComponentDefinitionOutline;
   model?: RecordSelectorFieldModelDefinitionOutline;
   layout?: AvailableFieldLayoutDefinitionOutlines;

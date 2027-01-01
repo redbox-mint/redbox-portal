@@ -1,4 +1,4 @@
-import { applyReadPresentationHints } from './read-contract';
+import { applyReadPresentationHints } from './read-contract.js';
 import {
   GraphQLError,
   GraphQLBoolean,
@@ -13,13 +13,13 @@ import {
   GraphQLEnumType,
   type GraphQLFieldConfigMap,
 } from 'graphql';
-import type { RecordContract } from '../record-contract';
-import { buildCatalogue, gridError, scopedContracts } from './catalogue';
-import { readCollection } from './collection';
-import type { GridPorts, GridQuery } from './grid-types';
-import { GRID_LIMITS } from './grid-types';
-import type { QueryContext } from './schema';
-import { JsonScalar } from './renderer';
+import type { RecordContract } from '../record-contract/index.js';
+import { buildCatalogue, gridError, scopedContracts } from './catalogue.js';
+import { readCollection } from './collection.js';
+import type { GridPorts, GridQuery } from './grid-types.js';
+import { GRID_LIMITS } from './grid-types.js';
+import type { QueryContext } from './schema.js';
+import { JsonScalar } from './renderer.js';
 
 const stringList = new GraphQLList(new GraphQLNonNull(GraphQLString));
 const ValueInput = new GraphQLInputObjectType({

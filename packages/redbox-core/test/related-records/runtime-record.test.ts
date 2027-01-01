@@ -1,8 +1,8 @@
 import { expect } from 'chai';
 import type { RelatedMetadata } from '@researchdatabox/sails-ng-common';
-import { withoutRuntimeRecordProperties } from '../../src/related-records/runtime-record';
-import { classifyRecordWrite } from '../../src/RecordWriteClassification';
-import { createRelatedRecordsFixtures } from '../fixtures/related-records.fixtures';
+import { withoutRuntimeRecordProperties } from '../../src/related-records/runtime-record.js';
+import { classifyRecordWrite } from '../../src/RecordWriteClassification.js';
+import { createRelatedRecordsFixtures } from '../fixtures/related-records.fixtures.js';
 
 describe('runtime record persistence view', () => {
   it('detaches the record and removes only root enrichment, preserving integration and local data', () => {
@@ -12,16 +12,19 @@ describe('runtime record persistence view', () => {
     };
     const input = {
       ...root,
-      metadata: { ...root.metadata, relatedMetadata: { answer: false } },
+      metadata: { ...root.metadata, relatedMetadata: { answer: false }, savedRevisionHookIntent: 'local' },
+      savedRevisionHookIntent: { token: 'private' },
       integration: { relatedMetadata: 'integration-owned', doi: 'test-doi' },
       relatedMetadata,
     };
     const original = structuredClone(input);
     const snapshot = withoutRuntimeRecordProperties(input);
     expect(snapshot).not.to.have.property('relatedMetadata');
+    expect(snapshot).not.to.have.property('savedRevisionHookIntent');
+    expect(snapshot.metadata.savedRevisionHookIntent).to.equal('local');
     expect(snapshot.metadata.relatedMetadata).to.deep.equal({ answer: false });
     expect(snapshot.integration).to.deep.equal(input.integration);
-    (snapshot.metadata.group as { localAnswer: string }).localAnswer = 'changed snapshot';
+    (Reflect.get(snapshot.metadata, 'group') as { localAnswer: string }).localAnswer = 'changed snapshot';
     expect(input).to.deep.equal(original);
   });
 

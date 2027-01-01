@@ -63,5 +63,4 @@ describe('HistoryPanelComponent', () => {
     expect(menu.open).toBeFalse();
     expect(document.activeElement).toBe(trigger);
   });
-
 });

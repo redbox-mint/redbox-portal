@@ -1,14 +1,7 @@
-import { storedValue } from '../record-catalogue/mongo-value';
-import { fieldTokens, isMetadataField } from './field-path';
+import { storedValue } from '../record-catalogue/mongo-value.js';
+import { fieldTokens, isMetadataField } from './field-path.js';
 import type { Document } from 'mongodb';
-/** Minimal driver contract keeps storage hooks compatible across pinned Mongo driver versions. */
-export interface ReportingMongoCollection {
-  aggregate(
-    pipeline: Document[],
-    options: { maxTimeMS: number; allowDiskUse: boolean }
-  ): { toArray(): Promise<Document[]> };
-}
-import { reportingMongoAuthorization } from './authorization';
+import { reportingMongoAuthorization } from './authorization.js';
 import {
   requireReportingField,
   reportingDate,
@@ -16,8 +9,8 @@ import {
   reportingFieldsUsed,
   validateReportingQuery,
   type ReportingRegistry,
-} from './registry';
-import type { MongoReportingQuery, ReportingFilter } from './query';
+} from './registry.js';
+import type { MongoReportingQuery, ReportingFilter } from './query.js';
 import {
   ReportingError,
   type ReportingPrincipal,
@@ -25,7 +18,15 @@ import {
   type ReportingPage,
   type ReportingGroup,
   type ReportingFieldDefinition,
-} from './types';
+} from './types.js';
+
+/** Minimal driver contract keeps storage hooks compatible across pinned Mongo driver versions. */
+export interface ReportingMongoCollection {
+  aggregate(
+    pipeline: Document[],
+    options: { maxTimeMS: number; allowDiskUse: boolean; collation: { locale: 'simple' } }
+  ): { toArray(): Promise<Document[]> };
+}
 
 function fieldValue(field: ReportingFieldDefinition): unknown {
   return field.catalogueId === 'record:createdOn'
@@ -258,16 +259,13 @@ export class MongoReportingProvider implements ReportingProvider {
     const registry = await this.registry(principal, input.recordType);
     const query = validateReportingQuery(input, registry);
     if (query.operation === 'search' || query.operation === 'get_record') throw new ReportingError('INVALID_QUERY');
-    if (
-      (query.operation === 'group' || query.operation === 'time_series') &&
-      (query.pagination?.limit ?? Math.min(20, registry.limits.maxGroups)) > registry.limits.maxGroups
-    )
-      throw new ReportingError('LIMIT_EXCEEDED');
     const pipeline = compileReportingPipeline(principal, query, registry);
     const results = await this.collection
       .aggregate(pipeline, {
         maxTimeMS: registry.limits.aggregationTimeoutMs,
         allowDiskUse: false,
+        // A collection's locale-aware default must never widen a username or brand grant.
+        collation: { locale: 'simple' },
       })
       .toArray();
     const bounded = <T>(value: T): T => {

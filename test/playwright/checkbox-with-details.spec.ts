@@ -1,5 +1,8 @@
 import { chromium, type Page, type Request, type Route } from '@playwright/test';
-import { expect, test } from './fixtures/test';
+import { expect, test as base } from './fixtures/test';
+import { PortalApi } from './fixtures/resources';
+import { createAuthenticatedContext } from './fixtures/auth';
+import { createPdfReader, pdfReaderCredentials } from './helpers/pdf-reader';
 import type { BrowserDiagnostics } from './fixtures/diagnostics';
 import { preloadSaveFeedback, waitForFormReload } from './helpers/forms';
 import { MongoClient, ObjectId } from 'mongodb';
@@ -7,13 +10,29 @@ import { writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+const test = base.extend<{ pdfReader: { page: Page; token: string } }>({
+  pdfReader: async ({ browser, adminPage, adminCsrfToken, resources }, use) => {
+    const api = new PortalApi(adminPage.context().request, adminCsrfToken);
+    const reader = pdfReaderCredentials(resources);
+    // Librarians can open the record route and view the demo workflow's draft and active records.
+    const token = await createPdfReader(api, resources, reader.username, reader.password, ['Librarians']);
+    const session = await createAuthenticatedContext(browser, reader);
+    try {
+      await use({ page: session.page, token });
+    } finally {
+      await session.context.close();
+    }
+  },
+});
 
 const prefix = '/default/rdmp';
 const newRecord = `${prefix}/record/checkbox-details-demo/edit`;
 const savePath = `${prefix}/recordmeta/`;
 const formatsLookupPath = `${prefix}/vocab/checkbox-details-formats/entries`;
 
-test('loads the demo vocabulary and saves, reopens, activates and prints selected details', async ({ adminPage: page }, testInfo) => {
+test('loads the demo vocabulary and saves, reopens, activates and prints selected details', async ({
+  adminPage: page,
+}, testInfo) => {
   const browserErrors: string[] = [];
   page.on('pageerror', error => browserErrors.push(error.message));
   const entries = page.waitForResponse(response => new URL(response.url()).pathname === formatsLookupPath);
@@ -21,9 +40,9 @@ test('loads the demo vocabulary and saves, reopens, activates and prints selecte
   const lookup = await entries;
   expect(lookup.ok()).toBeTruthy();
   const choices = await lookup.json();
-  expect(Array.isArray(choices) ? choices : choices.data).toEqual(expect.arrayContaining([
-    expect.objectContaining({ value: 'tabulated', label: 'Tabulated files' }),
-  ]));
+  expect(Array.isArray(choices) ? choices : choices.data).toEqual(
+    expect.arrayContaining([expect.objectContaining({ value: 'tabulated', label: 'Tabulated files' })])
+  );
   const title = page.getByRole('textbox', { name: 'Project title' });
   const openFormats = () => page.getByRole('tab', { name: 'Formats' }).click();
   const tabulated = page.getByRole('checkbox', { name: 'Tabulated files' });
@@ -177,12 +196,14 @@ const demoType = 'checkbox-details-demo';
 const openFormats = (page: Page) => page.getByRole('tab', { name: 'Formats' }).click();
 type SaveCapture = {
   ok: boolean;
-  body: { data: {
-    redboxOid: string;
-    workflow: { stage: string };
-    metaMetadata: { form: string };
-    metadata: { digitalFormatEstimates: unknown };
-  } };
+  body: {
+    data: {
+      redboxOid: string;
+      workflow: { stage: string };
+      metaMetadata: { form: string };
+      metadata: { digitalFormatEstimates: unknown };
+    };
+  };
   request: Request;
 };
 type SavePayload = Record<string, unknown>;
@@ -225,14 +246,19 @@ const save = async (
   label: string,
   method: 'POST' | 'PUT',
   id: string,
-  { waitForReload = method === 'POST', transformPayload }: {
+  {
+    waitForReload = method === 'POST',
+    transformPayload,
+  }: {
     waitForReload?: boolean;
     transformPayload?: (payload: SavePayload) => SavePayload;
   } = {}
 ) => {
   if (waitForReload) await preloadSaveFeedback(page, method);
   const { response } = await captureSave(page, method, id, transformPayload);
-  const reload = waitForReload ? waitForFormReload(page, page.getByRole('textbox', { name: 'Project title' })) : undefined;
+  const reload = waitForReload
+    ? waitForFormReload(page, page.getByRole('textbox', { name: 'Project title' }))
+    : undefined;
   const [data] = await Promise.all([
     response.then(({ ok, body }) => {
       expect(ok, JSON.stringify(body)).toBeTruthy();
@@ -271,7 +297,9 @@ test('initializes a newly selected row after reopening a saved record', async ({
   ]);
 });
 
-test('saves and submits in the same editor when optional contributor fields are omitted', async ({ adminPage: page }) => {
+test('saves and submits in the same editor when optional contributor fields are omitted', async ({
+  adminPage: page,
+}) => {
   const title = page.getByRole('textbox', { name: 'Project title' });
   await page.goto(newRecord);
   await title.fill('Contributor save regression');
@@ -294,21 +322,29 @@ test('saves and submits in the same editor when optional contributor fields are 
     form.configuration.componentDefinitions.push({
       name: 'contributor_ci',
       model: { class: 'GroupModel' },
-      component: { class: 'GroupComponent', config: {
-        componentDefinitions: ['name', 'email', 'orcid', 'ID'].map(name => ({
-          name,
-          layout: { class: 'DefaultLayout', config: { label: name } },
-          model: { class: 'SimpleInputModel' },
-          component: { class: 'SimpleInputComponent' },
-        })),
-      } },
+      component: {
+        class: 'GroupComponent',
+        config: {
+          componentDefinitions: ['name', 'email', 'orcid', 'ID'].map(name => ({
+            name,
+            layout: { class: 'DefaultLayout', config: { label: name } },
+            model: { class: 'SimpleInputModel' },
+            component: { class: 'SimpleInputComponent' },
+          })),
+        },
+      },
     });
     await forms.insertOne(form);
-    await records.updateOne({ redboxOid: oid }, { $set: {
-      'metaMetadata.form': formName,
-      'metadata.contributor_ci': contributor,
-      'metadata.digitalFormatEstimates': [{ value: 'tabulated', details: { volume: '10 GB' } }],
-    } });
+    await records.updateOne(
+      { redboxOid: oid },
+      {
+        $set: {
+          'metaMetadata.form': formName,
+          'metadata.contributor_ci': contributor,
+          'metadata.digitalFormatEstimates': [{ value: 'tabulated', details: { volume: '10 GB' } }],
+        },
+      }
+    );
 
     await page.goto(editUrl);
     await title.fill('Contributor draft edit');
@@ -319,11 +355,12 @@ test('saves and submits in the same editor when optional contributor fields are 
     const first = await saved;
     expect(first.ok(), await first.text()).toBeTruthy();
     const firstPayload = first.request().postDataJSON();
-    expect((firstPayload.metadata ?? firstPayload).contributor_ci)
-      .toEqual({ ...contributor, orcid: null, ID: null });
+    expect((firstPayload.metadata ?? firstPayload).contributor_ci).toEqual({ ...contributor, orcid: null, ID: null });
     expect((await records.findOne({ redboxOid: oid }))?.metadata.contributor_ci).toEqual(contributor);
     await expect(page.getByText('Saved successfully.', { exact: true })).toBeVisible();
-    await expect(page.getByText('The record was saved, but some server values could not be applied.', { exact: false })).toBeHidden();
+    await expect(
+      page.getByText('The record was saved, but some server values could not be applied.', { exact: false })
+    ).toBeHidden();
     // The core form throttles successive save requests for 250 ms.
     await page.waitForTimeout(250);
     const version = await first.headerValue('etag');
@@ -331,8 +368,8 @@ test('saves and submits in the same editor when optional contributor fields are 
 
     await title.fill('Contributor submit edit');
     const submit = page.waitForRequest(isUpdate);
-    const provenance = page.waitForResponse(response =>
-      new URL(response.url()).pathname === `${prefix}/record/${oid}/generation-provenance`
+    const provenance = page.waitForResponse(
+      response => new URL(response.url()).pathname === `${prefix}/record/${oid}/generation-provenance`
     );
     const active = await save(page, 'Activate', 'PUT', oid, { waitForReload: true });
     expect(await (await submit).headerValue('if-match')).toBe(version);
@@ -349,7 +386,9 @@ test('saves and submits in the same editor when optional contributor fields are 
   }
 });
 
-test('restores saved details when a researcher reselects a choice after its vocabulary loads', async ({ adminPage: page }) => {
+test('restores saved details when a researcher reselects a choice after its vocabulary loads', async ({
+  adminPage: page,
+}) => {
   await page.goto(newRecord);
   await page.getByRole('textbox', { name: 'Project title' }).fill('Undo while loading formats');
   await openFormats(page);
@@ -360,11 +399,17 @@ test('restores saved details when a researcher reselects a choice after its voca
   const draft = await save(page, 'Save draft', 'POST', demoType);
 
   let resumeLookup!: () => void;
-  const paused = new Promise<void>(resolve => { resumeLookup = resolve; });
-  await page.route(url => url.pathname === formatsLookupPath, async route => {
-    await paused;
-    await route.continue();
-  }, { times: 1 });
+  const paused = new Promise<void>(resolve => {
+    resumeLookup = resolve;
+  });
+  await page.route(
+    url => url.pathname === formatsLookupPath,
+    async route => {
+      await paused;
+      await route.continue();
+    },
+    { times: 1 }
+  );
   try {
     await page.goto(`${prefix}/record/edit/${draft.redboxOid}`);
     await openFormats(page);
@@ -379,8 +424,17 @@ test('restores saved details when a researcher reselects a choice after its voca
   await expect(description).toHaveValue('Instrument output saved before this session');
 });
 
-test('saves removals during a pending and failed lookup and validates retained rows after retry', async ({ adminPage: page, baseURL, diagnostics }, testInfo) => {
-  expectVocabularyFailure(diagnostics, new URL(`${formatsLookupPath}?search=&limit=1000&offset=0&includeHistoricalValues=true`, baseURL).href, 503, 1);
+test('saves removals during a pending and failed lookup and validates retained rows after retry', async ({
+  adminPage: page,
+  baseURL,
+  diagnostics,
+}, testInfo) => {
+  expectVocabularyFailure(
+    diagnostics,
+    new URL(`${formatsLookupPath}?search=&limit=1000&offset=0&includeHistoricalValues=true`, baseURL).href,
+    503,
+    1
+  );
   const title = page.getByRole('textbox', { name: 'Project title' });
   const formats = page.getByRole('group', { name: 'Digital formats and estimated volume' });
   const activate = page.getByRole('button', { name: 'Activate', exact: true });
@@ -403,25 +457,36 @@ test('saves removals during a pending and failed lookup and validates retained r
   const incomplete = [{ value: 'tabulated', details: {} }];
   const otherRow = { value: 'other', details: { volume: '10 GB', description: 'Custom exports' } };
   expect(draft.metadata.digitalFormatEstimates).toEqual([
-    ...incomplete, { value: 'image', details: { volume: '10 GB' } }, otherRow,
+    ...incomplete,
+    { value: 'image', details: { volume: '10 GB' } },
+    otherRow,
   ]);
 
   // Delay and fail just the editor request. Writes use the configured server vocabulary.
   let failLookup!: () => void;
-  const pendingLookup = new Promise<void>(resolve => { failLookup = resolve; });
-  let attempts = 0;
-  await page.route(url => url.pathname === formatsLookupPath, async route => {
-    if (++attempts === 1) {
-      await pendingLookup;
-      await route.fulfill({ status: 503, json: { message: 'Synthetic unavailable vocabulary' } });
-    } else {
-      await route.continue();
-    }
+  const pendingLookup = new Promise<void>(resolve => {
+    failLookup = resolve;
   });
+  let attempts = 0;
+  await page.route(
+    url => url.pathname === formatsLookupPath,
+    async route => {
+      if (++attempts === 1) {
+        await pendingLookup;
+        await route.fulfill({ status: 503, json: { message: 'Synthetic unavailable vocabulary' } });
+      } else {
+        await route.continue();
+      }
+    }
+  );
   let activationRequests = 0;
   page.on('request', request => {
     const url = new URL(request.url());
-    if (request.method() === 'PUT' && url.pathname === savePath + oid && url.searchParams.get('operation') === 'activate') {
+    if (
+      request.method() === 'PUT' &&
+      url.pathname === savePath + oid &&
+      url.searchParams.get('operation') === 'activate'
+    ) {
       activationRequests++;
     }
   });
@@ -494,8 +559,11 @@ test('saves removals during a pending and failed lookup and validates retained r
   await expect(formats.getByRole('checkbox', { name: 'Other', exact: true })).not.toBeChecked();
 });
 
-
-test('shows obsolete answers for current and historical choices and saves removal of a deleted choice', async ({ adminPage: page, baseURL }, testInfo) => {
+test('shows obsolete answers for current and historical choices and saves removal of a deleted choice', async ({
+  pdfReader,
+  adminPage: page,
+  baseURL,
+}, testInfo) => {
   const title = page.getByRole('textbox', { name: 'Project title' });
   await page.goto(newRecord);
   await title.fill('Synthetic archived details');
@@ -513,10 +581,10 @@ test('shows obsolete answers for current and historical choices and saves remova
     serverSelectionTimeoutMS: 5000,
   }).connect();
   try {
-    const seeded = await mongo.db('redbox-storage').collection('record').updateOne(
-      { redboxOid: oid },
-      { $set: { 'metadata.digitalFormatEstimates': saved } }
-    );
+    const seeded = await mongo
+      .db('redbox-storage')
+      .collection('record')
+      .updateOne({ redboxOid: oid }, { $set: { 'metadata.digitalFormatEstimates': saved } });
     expect(seeded.modifiedCount).toBe(1);
   } finally {
     await mongo.close();
@@ -559,45 +627,72 @@ test('shows obsolete answers for current and historical choices and saves remova
   const view = page.locator('.rb-view-checkbox-details');
   await expect(view).toContainText('Original table exports');
   await expect(view).not.toContainText('Keep private');
-  const pdf = await renderCheckboxPdf(page, baseURL!, oid, testInfo.outputPath('obsolete-details.pdf'));
+  const pdf = await renderCheckboxPdf(pdfReader, baseURL!, oid, testInfo.outputPath('obsolete-details.pdf'));
   for (const text of ['olderNotes', 'Original table exports', 'Stored on tape']) expect(pdf).toContain(text);
   expect(pdf).not.toContain('Keep private');
 });
 
-
 /** Render the real PDF service against the authorized portal page. Capture its staging-disk output. */
-async function renderCheckboxPdf(page: Page, baseURL: string, oid: string, output: string): Promise<string> {
+async function renderCheckboxPdf(
+  { page, token }: { page: Page; token: string },
+  baseURL: string,
+  oid: string,
+  output: string
+): Promise<string> {
   const pdfRequire = createRequire(path.resolve('packages/sails-hook-redbox-pdfgen/package.json'));
   const { Effect } = pdfRequire('effect');
-  const { installPdfgenTestGlobals, clearPdfgenTestGlobals } =
-    require('../../packages/sails-hook-redbox-pdfgen/test/support/globals');
   const cookies = await page.context().cookies(baseURL);
-  installPdfgenTestGlobals({ appUrl: baseURL });
+  const { Services } = pdfRequire('./dist/api/services/PDFService.js');
+  const sinon = pdfRequire('sinon');
+  const staged = sinon.stub().resolves();
+  const service = new Services.PDF({
+    config: { appUrl: baseURL },
+    log: { verbose: sinon.stub(), debug: sinon.stub(), info: sinon.stub(), warn: sinon.stub(), error: sinon.stub() },
+    datastreams: { addDatastream: sinon.stub().resolves({}) },
+    brandById: () => ({ name: 'default' }),
+    optionsForBrand: () => ({}),
+    stagingDisk: () => ({ put: staged, delete: sinon.stub().resolves() }),
+    runAcceptedWork: (operation: () => Promise<unknown>) => operation(),
+  });
+  await service.initialize();
+  await service.activate();
   try {
-    const { Services } = pdfRequire('./dist/api/services/PDFService.js');
-    const service = new Services.PDF();
-    const globals = globalThis as any;
-    service.DatastreamService = globals.sails.services.standarddatastreamservice;
-    const staged = globals.StorageManagerService.stagingDisk().put;
     const launch = service.launchBrowser.bind(service);
     service.launchBrowser = async (options: object) => {
       const browser = await launch({ ...options, executablePath: chromium.executablePath() });
       const newPage = browser.newPage.bind(browser);
       browser.newPage = async () => {
         const pdfPage = await newPage();
-        await pdfPage.setCookie(...cookies.map(({ name, value, domain, path, httpOnly, secure, sameSite }) =>
-          ({ name, value, domain, path, httpOnly, secure, sameSite })));
+        await pdfPage.setCookie(
+          ...cookies.map(({ name, value, domain, path, httpOnly, secure, sameSite }) => ({
+            name,
+            value,
+            domain,
+            path,
+            httpOnly,
+            secure,
+            sameSite,
+          }))
+        );
         return pdfPage;
       };
       return browser;
     };
-    const exit = await Effect.runPromiseExit(service.attemptPDFGeneration(oid, {}, {
-      token: 'session-authenticated-pdf-test',
-      readinessStrategy: 'selector',
-      waitForSelector: '.rb-view-checkbox-details li',
-      readinessTimeout: 15000,
-    }, { name: 'default' }, 1));
-    expect(exit._tag, JSON.stringify(exit)).toBe('Success');
+    const exit = await Effect.runPromiseExit(
+      service.attemptPDFGeneration(
+        oid,
+        {},
+        {
+          token,
+          readinessStrategy: 'selector',
+          waitForSelector: '.rb-view-checkbox-details li',
+          readinessTimeout: 15000,
+        },
+        { name: 'default' },
+        1
+      )
+    );
+    expect(exit._tag).toBe('Success');
     expect(staged.calledOnce).toBe(true);
     const buffer = staged.firstCall.args[1] as Uint8Array;
     await writeFile(output, buffer);
@@ -608,30 +703,43 @@ async function renderCheckboxPdf(page: Page, baseURL: string, oid: string, outpu
       const pages: string[] = [];
       for (let number = 1; number <= doc.numPages; number++) {
         const content = await (await doc.getPage(number)).getTextContent();
-        pages.push(content.items.map(item => 'str' in item ? item.str : '').join(' '));
+        pages.push(content.items.map(item => ('str' in item ? item.str : '')).join(' '));
       }
       return pages.join(' ');
     } finally {
       await pdf.destroy();
     }
   } finally {
-    clearPdfgenTestGlobals();
+    await service.close();
   }
 }
 
-test('recovers an inline lookup and prints the saved details while its vocabulary is missing', async ({ adminPage: page, baseURL, diagnostics }, testInfo) => {
+test('recovers an inline lookup and prints the saved details while its vocabulary is missing', async ({
+  pdfReader,
+  adminPage: page,
+  baseURL,
+  diagnostics,
+}, testInfo) => {
   await page.goto(newRecord);
   await page.getByRole('textbox', { name: 'Project title' }).fill('Synthetic inline vocabulary recovery');
   const draft = await save(page, 'Save draft', 'POST', demoType);
   const oid: string = draft.redboxOid;
   const originalForm = draft.metaMetadata.form;
   const formName = `checkbox-details-inline-${oid}`;
-  expectVocabularyFailure(diagnostics, new URL(`${prefix}/vocab/${formName}/entries?search=&limit=1000&offset=0&includeHistoricalValues=true`, baseURL).href, 404, 2);
+  expectVocabularyFailure(
+    diagnostics,
+    new URL(`${prefix}/vocab/${formName}/entries?search=&limit=1000&offset=0&includeHistoricalValues=true`, baseURL)
+      .href,
+    404,
+    2
+  );
   const vocabId = new ObjectId();
-  const saved = [{
-    value: 'legacy-media',
-    details: { volume: '1 TB', legacyNotes: 'Stored on tape', privateReference: 'Hidden fixture value' },
-  }];
+  const saved = [
+    {
+      value: 'legacy-media',
+      details: { volume: '1 TB', legacyNotes: 'Stored on tape', privateReference: 'Hidden fixture value' },
+    },
+  ];
   const mongo = await new MongoClient(process.env.CHECKBOX_DETAILS_MONGO_URL ?? 'mongodb://mongodb:27017', {
     serverSelectionTimeoutMS: 5000,
   }).connect();
@@ -649,12 +757,16 @@ test('recovers an inline lookup and prints the saved details while its vocabular
     form.configuration.name = formName;
     const formatsTab = form.configuration.componentDefinitions[0].component.config.tabs[1];
     Object.assign(formatsTab.component.config.componentDefinitions[0].component.config, {
-      vocabRef: formName, inlineVocab: true,
+      vocabRef: formName,
+      inlineVocab: true,
     });
     await forms.insertOne(form);
-    await records.updateOne({ redboxOid: oid }, {
-      $set: { 'metaMetadata.form': formName, 'metadata.digitalFormatEstimates': saved },
-    });
+    await records.updateOne(
+      { redboxOid: oid },
+      {
+        $set: { 'metaMetadata.form': formName, 'metadata.digitalFormatEstimates': saved },
+      }
+    );
 
     const openEdit = async () => {
       await page.goto(`${prefix}/record/edit/${oid}`);
@@ -674,7 +786,7 @@ test('recovers an inline lookup and prints the saved details while its vocabular
     await expect(view).toContainText('legacy-media');
     await expect(view).toContainText('Stored on tape');
     await view.screenshot({ path: testInfo.outputPath('inline-missing-view.png') });
-    const pdfText = await renderCheckboxPdf(page, baseURL!, oid, testInfo.outputPath('missing-vocabulary.pdf'));
+    const pdfText = await renderCheckboxPdf(pdfReader, baseURL!, oid, testInfo.outputPath('missing-vocabulary.pdf'));
     for (const text of ['legacy-media', 'Estimated volume', '1 TB', 'legacyNotes', 'Stored on tape']) {
       expect(pdfText).toContain(text);
     }
@@ -706,9 +818,18 @@ test('recovers an inline lookup and prints the saved details while its vocabular
 function expectVocabularyFailure(diagnostics: BrowserDiagnostics, url: string, status: number, count: number): void {
   const reason = 'This recovery scenario deliberately makes the checkbox vocabulary unavailable.';
   diagnostics.expectFailure({ kind: 'response', method: 'GET', url, status, count, reason });
-  diagnostics.expectFailure({ kind: 'console', url, message: new RegExp(`Failed to load resource.*${status}`), count, reason });
   diagnostics.expectFailure({
-    kind: 'console', url: /\/angular\/form\/browser\/(?:main|chunk)(?:-[\w-]+)?\.js$/,
-    message: /CheckboxWithDetailsComponent: could not load options for 'digitalFormatEstimates'/, count, reason,
+    kind: 'console',
+    url,
+    message: new RegExp(`Failed to load resource.*${status}`),
+    count,
+    reason,
+  });
+  diagnostics.expectFailure({
+    kind: 'console',
+    url: /\/angular\/form\/browser\/(?:main|chunk)(?:-[\w-]+)?\.js$/,
+    message: /CheckboxWithDetailsComponent: could not load options for 'digitalFormatEstimates'/,
+    count,
+    reason,
   });
 }

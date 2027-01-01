@@ -114,7 +114,11 @@ async function executeJSONataTransform(
  * - repeated executions must re-fetch so explicit refresh actions can observe
  *   external changes made after the initial load
  */
-async function executeFetchMetadata(value: unknown, ctx: BehaviourProcessorExecutionContext, consumerView = false): Promise<unknown> {
+async function executeFetchMetadata(
+  value: unknown,
+  ctx: BehaviourProcessorExecutionContext,
+  consumerView = false
+): Promise<unknown> {
   if (typeof value !== 'string') {
     return value;
   }

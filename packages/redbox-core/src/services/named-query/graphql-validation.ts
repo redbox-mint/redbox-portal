@@ -1,3 +1,4 @@
+import type { RecordGraphql } from '../../record-graphql/RecordGraphql.js';
 import {
   Kind,
   GraphQLError,
@@ -39,12 +40,12 @@ import type {
   NamedQueryPath,
   NamedQueryOperationVariableDescription,
 } from '@researchdatabox/sails-ng-common';
-import type { ReadCaller } from '../../record-graphql/read-record';
-import { GRID_LIMITS } from '../../record-graphql/grid-types';
-import { boundedQueryRule, QUERY_LIMITS } from '../../record-graphql/schema';
-import { checkDraftBudget, boundedJsonBytes } from '../../utilities/NamedQueryPreview';
-import { assertNamedQueryDefinition, NamedQueryDefinitionError, safeNamedQueryDiagnosticField } from './definition';
-import { consumerInput, convertGraphqlInput, GraphqlNamedQueryInputError, safeSegment } from './graphql-input';
+import type { ReadCaller } from '../../record-graphql/read-record.js';
+import { GRID_LIMITS } from '../../record-graphql/grid-types.js';
+import { boundedQueryRule, QUERY_LIMITS } from '../../record-graphql/schema.js';
+import { checkDraftBudget, boundedJsonBytes } from '../../utilities/NamedQueryPreview.js';
+import { assertNamedQueryDefinition, NamedQueryDefinitionError, safeNamedQueryDiagnosticField } from './definition.js';
+import { consumerInput, convertGraphqlInput, GraphqlNamedQueryInputError, safeSegment } from './graphql-input.js';
 
 export function graphqlDiagnostic(
   code: string,
@@ -368,7 +369,11 @@ export function validateGraphqlNamedQuery(
       diagnostics,
       capabilities: { lookup: !diagnostics.length && !capabilities.length, diagnostics: capabilities },
     };
-    return { validation, operationVariables, ...(prepared && validation.valid ? { prepared: { ...prepared, validation } } : {}) };
+    return {
+      validation,
+      operationVariables,
+      ...(prepared && validation.valid ? { prepared: { ...prepared, validation } } : {}),
+    };
   };
   try {
     checkDraftBudget(input);
@@ -445,10 +450,13 @@ export function validateGraphqlNamedQuery(
     if (!inputType || !isInputType(inputType)) continue;
     const leaf = getNamedType(inputType);
     operationVariables.push({
-      variable: declaration.variable.name.value, inputType: String(inputType),
-      required: isNonNullType(inputType), consumerSupported: consumerInput(inputType),
+      variable: declaration.variable.name.value,
+      inputType: String(inputType),
+      required: isNonNullType(inputType),
+      consumerSupported: consumerInput(inputType),
       hasOperationDefault: declaration.defaultValue !== undefined,
-      omissionSatisfied: !isNonNullType(inputType) ||
+      omissionSatisfied:
+        !isNonNullType(inputType) ||
         (declaration.defaultValue !== undefined && valueFromAST(declaration.defaultValue, inputType) !== undefined),
       ...(isEnumType(leaf) ? { enumValues: leaf.getValues().map(value => value.name) } : {}),
     });
@@ -695,7 +703,8 @@ export function validateGraphqlNamedQuery(
 export async function inspectGraphqlNamedQuery(
   input: unknown,
   caller: ReadCaller | undefined,
-  brandId: string
+  brandId: string,
+  recordGraphql: Pick<RecordGraphql, 'getReadSchema'> | undefined
 ): Promise<ReturnType<typeof validateGraphqlNamedQuery>> {
   if (
     !caller?.user?.username ||
@@ -719,7 +728,8 @@ export async function inspectGraphqlNamedQuery(
     };
   let schema: GraphQLSchema;
   try {
-    schema = await RecordGraphqlService.getReadSchema(caller);
+    if (!recordGraphql) throw new Error('Read schema unavailable');
+    schema = await recordGraphql.getReadSchema(caller);
   } catch (error) {
     const disabled = error instanceof Error && 'code' in error && error.code === 'GRAPHQL_DISABLED';
     return {

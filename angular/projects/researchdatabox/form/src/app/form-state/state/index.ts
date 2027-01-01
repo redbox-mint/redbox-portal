@@ -1,6 +1,6 @@
 /**
  * Form State
- * 
+ *
  * State model, reducer, selectors, and actions.
  */
 

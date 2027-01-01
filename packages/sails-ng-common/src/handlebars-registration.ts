@@ -1,5 +1,5 @@
 import type Handlebars from 'handlebars';
-import { handlebarsHelperDefinitions } from './handlebars-helper-definitions';
+import { handlebarsHelperDefinitions } from './handlebars-helper-definitions.js';
 
 // Registration is explicit and per instance. Importing the package never changes
 // a Handlebars registry, and subsequent calls preserve hook-registered overrides.

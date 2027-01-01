@@ -1,4 +1,4 @@
-import type { IntegrationAuditContext } from '../../services/IntegrationAuditService';
+import type { IntegrationAuditContext } from '../../queries/IntegrationAudits.js';
 
 export type FigshareIntentKind = 'sync' | 'cleanup' | 'observe';
 export interface FigshareSourceRequest {
@@ -108,7 +108,15 @@ export interface FigshareSyncModel {
   accessible?: boolean;
   observedAt?: string;
   publicationAuditKey?: string;
-  error?: { kind?: FigshareIntentKind; category: string; message: string; count: number; firstAt: string; lastAt: string; terminal: boolean };
+  error?: {
+    kind?: FigshareIntentKind;
+    category: string;
+    message: string;
+    count: number;
+    firstAt: string;
+    lastAt: string;
+    terminal: boolean;
+  };
   audit?: IntegrationAuditContext | null;
   auditClosed?: boolean;
   corrections?: Array<{

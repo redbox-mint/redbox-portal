@@ -3,9 +3,18 @@ import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { FormFieldBaseComponent, FormFieldCompMapEntry, LoggerService } from '@researchdatabox/portal-ng-common';
 import { FormComponentEventBus } from './form-component-event-bus.service';
 import { FormComponentValueChangeEventConsumer } from './form-component-change-event-consumer';
-import { createFieldValueChangedEvent, FormComponentEventType, FieldValueChangedEvent, recordImportApplications } from './form-component-event.types';
+import {
+  createFieldValueChangedEvent,
+  FormComponentEventType,
+  FieldValueChangedEvent,
+  recordImportApplications,
+} from './form-component-event.types';
 import { FormComponentValueChangeEventProducer } from './form-component-change-event-producer';
-import { ExpressionsConditionKind, FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
+import {
+  ExpressionsConditionKind,
+  FormExpressionsConfigFrame,
+  generatedRulePair,
+} from '@researchdatabox/sails-ng-common';
 import { Subject } from 'rxjs';
 import { CustomSetValueControl } from '../custom-set-value.control';
 import { createSetup } from './spec-helper';
@@ -34,13 +43,135 @@ describe('FormComponentValueChangeEventConsumer', () => {
     consumer.destroy();
   });
 
+  function bindGenerated(
+    target: FormComponentValueChangeEventConsumer,
+    form: FormGroup,
+    condition: (data: { source: string[] }) => boolean | Promise<boolean>,
+    write: jasmine.Spy
+  ) {
+    const rules = generatedRulePair('show-when', 'show-when-source', [
+      { path: ['source'], kind: 'code-list', comparison: 'includes', answer: 'other' },
+    ]) as FormExpressionsConfigFrame[];
+    for (const rule of rules) rule.config.hasTemplate = true;
+    const binding = createSetup({ expressions: rules, initialFormControlValue: 'sentinel' });
+    Object.assign(binding.definition, { compConfigJson: { generatedRulePairs: [0] } });
+    spyOn(binding.component, 'setProperty').and.callFake(write);
+    spyOn(binding.layout!, 'setProperty');
+    const evaluate = jasmine
+      .createSpy('compiled evaluation')
+      .and.callFake(async (key: (string | number)[], data: { formData: { source: string[] } }) =>
+        key.at(-1) === 'condition' ? condition(data.formData) : key.at(-3) === 0
+      );
+    spyOn<any>(target, 'getCompiledItems').and.resolveTo({ evaluate });
+    target.formComponent = { form, config: {}, getQuerySource: () => undefined } as unknown as NonNullable<
+      typeof target.formComponent
+    >;
+    target.bind(binding);
+    return { ...binding, evaluate };
+  }
+
+  function notify(sourceId = '*'): void {
+    eventStream$.next({ ...createFieldValueChangedEvent({ fieldId: '/source', sourceId, value: [] }), timestamp: 1 });
+  }
+
+  it('discards a generated result that finishes after a rapid toggle to newer input', fakeAsync(() => {
+    const source = new FormControl<string[]>([]);
+    const form = new FormGroup({ source });
+    const write = jasmine.createSpy('write');
+    const binding = bindGenerated(
+      consumer,
+      form,
+      data =>
+        new Promise(resolve =>
+          setTimeout(() => resolve(data.source.includes('other')), data.source.includes('other') ? 40 : 5)
+        ),
+      write
+    );
+    source.setValue(['other']);
+    notify();
+    tick(1);
+    source.setValue([]);
+    notify();
+    tick(50);
+    expect(write.calls.allArgs()).toEqual([['visible', false]]);
+    expect(binding.control.value).toBe('sentinel');
+    expect(binding.evaluate.calls.count()).toBe(3);
+  }));
+
+  it('coalesces the form-ready burst into one generated pass over the raw form', fakeAsync(() => {
+    const source = new FormControl<string[]>([]);
+    const form = new FormGroup({ source });
+    const write = jasmine.createSpy('write');
+    const condition = jasmine
+      .createSpy('condition')
+      .and.callFake((data: { source: string[] }) => data.source.includes('other'));
+    bindGenerated(consumer, form, condition, write);
+    notify(FormComponentEventType.FORM_DEFINITION_READY);
+    source.setValue(['other']);
+    notify(FormComponentEventType.FORM_DEFINITION_READY);
+    notify(FormComponentEventType.FORM_DEFINITION_READY);
+    tick();
+    expect(condition).toHaveBeenCalledOnceWith({ source: ['other'] });
+    expect(write).toHaveBeenCalledOnceWith('visible', true);
+  }));
+
+  it('refreshes a generated pair from a chained value write without another user event', fakeAsync(() => {
+    const first = createSetup([
+      {
+        name: 'copy-source',
+        config: {
+          conditionKind: 'jsonpointer',
+          condition: '/trigger::field.value.changed',
+          target: 'model.value',
+          template: '',
+        },
+      },
+    ]);
+    first.definition.lineagePaths!.angularComponentsJsonPointer = '/source';
+    const form = new FormGroup({ source: first.control });
+    const bus = TestBed.inject(FormComponentEventBus);
+    const producer = TestBed.runInInjectionContext(() => new FormComponentValueChangeEventProducer(bus));
+    const firstConsumer = TestBed.runInInjectionContext(() => new FormComponentValueChangeEventConsumer(bus));
+    const generated = TestBed.runInInjectionContext(() => new FormComponentValueChangeEventConsumer(bus));
+    const write = jasmine.createSpy('write');
+    try {
+      producer.bind(first);
+      firstConsumer.bind(first);
+      bindGenerated(generated, form, data => Array.isArray(data.source) && data.source.includes('other'), write);
+      bus.publish(createFieldValueChangedEvent({ fieldId: '/trigger', sourceId: '/trigger', value: ['other'] }));
+      tick();
+      expect(first.control.value).toEqual(['other']);
+      expect(write).toHaveBeenCalledOnceWith('visible', true);
+    } finally {
+      producer.destroy();
+      firstConsumer.destroy();
+      generated.destroy();
+    }
+  }));
+
   it('propagates a calculated value to a downstream expression without another user event', fakeAsync(() => {
-    const first = createSetup([{ name: 'first', config: {
-      conditionKind: 'jsonpointer', condition: '/source::field.value.changed', target: 'model.value', template: '',
-    } }]);
-    const second = createSetup([{ name: 'second', config: {
-      conditionKind: 'jsonpointer', condition: '/first::field.value.changed', target: 'model.value', template: '',
-    } }]);
+    const first = createSetup([
+      {
+        name: 'first',
+        config: {
+          conditionKind: 'jsonpointer',
+          condition: '/source::field.value.changed',
+          target: 'model.value',
+          template: '',
+        },
+      },
+    ]);
+    const second = createSetup([
+      {
+        name: 'second',
+        config: {
+          conditionKind: 'jsonpointer',
+          condition: '/first::field.value.changed',
+          target: 'model.value',
+          template: '',
+        },
+      },
+    ]);
     if (!first.definition.lineagePaths || !second.definition.lineagePaths) throw new Error('Missing fixture lineage');
     first.definition.lineagePaths.angularComponentsJsonPointer = '/first';
     second.definition.lineagePaths.angularComponentsJsonPointer = '/second';
@@ -54,18 +185,23 @@ describe('FormComponentValueChangeEventConsumer', () => {
       return [producer, fieldConsumer];
     });
     try {
-      bus.publish(createFieldValueChangedEvent({
-        fieldId: '/source',
-        sourceId: '/source',
-        value: 'changed',
-        behaviourChain: [7],
-      }));
+      bus.publish(
+        createFieldValueChangedEvent({
+          fieldId: '/source',
+          sourceId: '/source',
+          value: 'changed',
+          behaviourChain: [7],
+        })
+      );
       tick();
       expect(first.control.value).toBe('changed');
       expect(second.control.value).toBe('changed');
-      expect(publish).toHaveBeenCalledWith(jasmine.objectContaining({
-        fieldId: '/first', behaviourChain: [7],
-      }));
+      expect(publish).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          fieldId: '/first',
+          behaviourChain: [7],
+        })
+      );
     } finally {
       bindings.forEach(binding => binding.destroy());
     }
@@ -74,12 +210,26 @@ describe('FormComponentValueChangeEventConsumer', () => {
   it('does not rebroadcast structurally unchanged calculated values', fakeAsync(() => {
     const binding = createSetup({
       initialFormControlValue: { rows: ['one', 'two'] },
-      expressions: [{ name: 'rows', config: {
-        conditionKind: 'jsonpointer', condition: '/source::field.value.changed', target: 'model.value', template: '',
-      } }],
+      expressions: [
+        {
+          name: 'rows',
+          config: {
+            conditionKind: 'jsonpointer',
+            condition: '/source::field.value.changed',
+            target: 'model.value',
+            template: '',
+          },
+        },
+      ],
     });
     consumer.bind(binding);
-    eventStream$.next({ type: 'field.value.changed', fieldId: '/source', sourceId: '/source', value: { rows: ['one', 'two'] }, timestamp: 1 });
+    eventStream$.next({
+      type: 'field.value.changed',
+      fieldId: '/source',
+      sourceId: '/source',
+      value: { rows: ['one', 'two'] },
+      timestamp: 1,
+    });
     tick();
     expect(eventBus.publish).not.toHaveBeenCalled();
   }));
@@ -763,10 +913,12 @@ describe('FormComponentValueChangeEventConsumer', () => {
 
   for (const conditionKind of [ExpressionsConditionKind.JSONata, ExpressionsConditionKind.JSONataQuery]) {
     it(`keeps the event-value fallback for ordinary ${conditionKind} condition failures`, fakeAsync(() => {
-      const { control, definition, component } = createSetup([{
-        name: 'copy-value',
-        config: { conditionKind, condition: 'true', target: 'model.value', template: '' },
-      }]);
+      const { control, definition, component } = createSetup([
+        {
+          name: 'copy-value',
+          config: { conditionKind, condition: 'true', target: 'model.value', template: '' },
+        },
+      ]);
       const evaluate = jasmine.createSpy('evaluate').and.rejectWith(new Error('Expression evaluation failed'));
       spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({ evaluate });
       consumer.bind({ component, definition });
@@ -951,10 +1103,16 @@ describe('FormComponentValueChangeEventConsumer', () => {
     spyOn<any>(consumer, 'getCompiledItems').and.resolveTo({ evaluate });
     consumer.bind({ component, definition });
 
-    return async (person?: unknown, mode: FieldValueChangedEvent['recordImport'] | 'templated' = 'changed-selection') => {
+    return async (
+      person?: unknown,
+      mode: FieldValueChangedEvent['recordImport'] | 'templated' = 'changed-selection'
+    ) => {
       const pending: Promise<void>[] = [];
       eventStream$.next({
-        type: 'field.value.changed', fieldId: 'rdmpGetter', sourceId: '*', timestamp: Date.now(),
+        type: 'field.value.changed',
+        fieldId: 'rdmpGetter',
+        sourceId: '*',
+        timestamp: Date.now(),
         value: { person },
         ...(mode === 'templated' ? {} : { recordImport: mode }),
         [recordImportApplications]: { changedSelection: mode === 'changed-selection' || mode === 'templated', pending },
@@ -1014,7 +1172,9 @@ describe('FormComponentValueChangeEventConsumer', () => {
 
   it('preserves falsy values and clears every control for an empty imported object', async () => {
     const group = new FormGroup({
-      active: new FormControl(true), count: new FormControl(1), email: new FormControl('old@example.org'),
+      active: new FormControl(true),
+      count: new FormControl(1),
+      email: new FormControl('old@example.org'),
     });
     const select = bindContributorImport(group);
     const person = { active: false, count: 0, email: '' };
@@ -1030,7 +1190,11 @@ describe('FormComponentValueChangeEventConsumer', () => {
     bindContributorImport(group);
     const person = { email: 'sam@example.org' };
     eventStream$.next({
-      type: 'field.value.changed', fieldId: 'otherField', sourceId: '*', timestamp: Date.now(), value: { person },
+      type: 'field.value.changed',
+      fieldId: 'otherField',
+      sourceId: '*',
+      timestamp: Date.now(),
+      value: { person },
     });
     tick();
     expect(setter).toHaveBeenCalledWith(person, { emitEvent: true, onlySelf: true });
@@ -1038,7 +1202,9 @@ describe('FormComponentValueChangeEventConsumer', () => {
 
   it('rejects a failed import expression without clearing the contributor', async () => {
     const group = new FormGroup({ email: new FormControl('local@example.org') });
-    const select = bindContributorImport(group, () => { throw new Error('Invalid template'); });
+    const select = bindContributorImport(group, () => {
+      throw new Error('Invalid template');
+    });
     await expectAsync(select()).toBeRejectedWithError('Could not evaluate the linked record import.');
     expect(group.controls.email.value).toBe('local@example.org');
   });
@@ -1109,7 +1275,13 @@ describe('FormComponentValueChangeEventConsumer', () => {
     const bindings: { destroy(): void }[] = [];
     const expression = (name: string): FormExpressionsConfigFrame => ({
       name,
-      config: { target: 'model.value', hasTemplate: true, template: '', condition: 'true', conditionKind: ExpressionsConditionKind.JSONata },
+      config: {
+        target: 'model.value',
+        hasTemplate: true,
+        template: '',
+        condition: 'true',
+        conditionKind: ExpressionsConditionKind.JSONata,
+      },
     });
 
     beforeEach(() => {
@@ -1150,7 +1322,12 @@ describe('FormComponentValueChangeEventConsumer', () => {
 
     it('does not re-trigger a broadcast-matching expression from its own write', fakeAsync(() => {
       // Mirrors a JSONata condition, which matches every broadcast event.
-      const text2 = bindField('text_2', 'start', event => event.sourceId === '*', () => `${text2.control.value}__suffix`);
+      const text2 = bindField(
+        'text_2',
+        'start',
+        event => event.sourceId === '*',
+        () => `${text2.control.value}__suffix`
+      );
 
       bus.publish(createFieldValueChangedEvent({ fieldId: 'text_1', sourceId: '*', value: 'changed' }));
       tick();
@@ -1160,7 +1337,8 @@ describe('FormComponentValueChangeEventConsumer', () => {
     }));
 
     it('stops cross-field expression cycles after one pass without blocking later edits', fakeAsync(() => {
-      const fromOther = (other: string) => (event: FieldValueChangedEvent) => event.sourceId === '*' && event.fieldId === other;
+      const fromOther = (other: string) => (event: FieldValueChangedEvent) =>
+        event.sourceId === '*' && event.fieldId === other;
       const a = bindField('a', '', fromOther('b'), event => `${event.value}+`);
       const b = bindField('b', '', fromOther('a'), event => `${event.value}+`);
 
@@ -1176,7 +1354,12 @@ describe('FormComponentValueChangeEventConsumer', () => {
     }));
 
     it('does not re-trigger from a change an asynchronous setter makes after awaiting', fakeAsync(() => {
-      const text2 = bindField('text_2', 'start', event => event.sourceId === '*', () => `${text2.control.value}__suffix`);
+      const text2 = bindField(
+        'text_2',
+        'start',
+        event => event.sourceId === '*',
+        () => `${text2.control.value}__suffix`
+      );
       const control = text2.control as FormControl & CustomSetValueControl<unknown>;
       const setter = jasmine.createSpy('setCustomValue').and.callFake(async (value: unknown, options?: object) => {
         await Promise.resolve();
@@ -1219,7 +1402,9 @@ describe('FormComponentValueChangeEventConsumer', () => {
       const title = bindField('title', '', fromSelf, event => `${event.value}_suffix`);
       const control = title.control as FormControl & CustomSetValueControl<unknown>;
       let finish!: () => void;
-      const pause = new Promise<void>(resolve => { finish = resolve; });
+      const pause = new Promise<void>(resolve => {
+        finish = resolve;
+      });
       control.setCustomValue = async (value, options) => {
         await pause;
         control.setValue(value as string, options);
@@ -1312,7 +1497,12 @@ describe('FormComponentValueChangeEventConsumer', () => {
     }));
 
     it('carries the triggering behaviour chain into expression-driven notifications', fakeAsync(() => {
-      const target = bindField('target', '', event => event.fieldId === 'source', event => event.value);
+      const target = bindField(
+        'target',
+        '',
+        event => event.fieldId === 'source',
+        event => event.value
+      );
       const published: FieldValueChangedEvent[] = [];
       const sub = bus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).subscribe(event => published.push(event));
 

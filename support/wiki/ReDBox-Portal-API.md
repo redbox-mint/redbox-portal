@@ -8,12 +8,17 @@ The ReDBox Portal API facilitates comprehensive data and metadata management, su
 2. **User Creation**: Add a new local user, specifying the role required for API access.
 3. **Token Generation**: After the user is created. Generate a token for the user by clicking edit and then the Generate API Key button on the dialog that opens. This token serves as the bearer token for authenticating API requests.
 
-### Figshare administration
+### Record queries and browser administration
 
-The [Figshare administration API](Figshare-Administration-API.md) covers the queue,
-record inspection, draft reconciliation, previews, Apply and Outcome. These routes
-require a brand Admin browser session and CSRF on POST. The API key above cannot
-replace a session.
+Use [Record GraphQL](Record-GraphQL-Grids.md) for authenticated read operations
+and [named queries](Configuring-Named-Queries.md#first-page-lookup) for saved
+lookups. The [report viewer](Configuring-Reports.md#graphql-reports) has
+separate session routes for paging and CSV.
+
+[Saved grids](../../angular/projects/researchdatabox/data-grids/README.md#saved-queries),
+[email templates](Email-Template-Administration.md#browser-requests) and the
+[Figshare administration API](Figshare-Administration-API.md) require a brand
+Admin browser session and CSRF on mutations. A bearer token alone is insufficient.
 
 ### User Management API Additions
 
@@ -26,11 +31,17 @@ The Manage Users feature now exposes a small set of brand-admin endpoints for ac
 - `POST /:branding/:portal/api/users/:id/disable`
 - `POST /:branding/:portal/api/users/:id/enable`
 
-These endpoints are intended for brand-admin user management rather than general end-user automation. For behavior details and UI context, see the **[User Management](https://github.com/redbox-mint/redbox-portal/wiki/User-Management)** page.
+These endpoints are intended for brand-admin user management rather than general end-user automation. For behavior details and UI context, see the **[User Management](User-Management.md)** page.
 
 ### REST API Reference
 
-For the full REST API reference, see the [REST API Documentation](https://github.com/redbox-mint/redbox-portal/wiki/REST-API-Documentation) page.
+For the full REST API reference, see the [REST API Documentation](REST-API-Documentation.md) page.
+
+API endpoint response versions (`X-ReDBox-Api-Version`) are separate from extension
+API2. Hook authors use typed Fastify controllers and explicit route declarations;
+see the [API1 to API2 migration guide](../specs/fastify-migration/extension-api2.md).
+The generated REST reference comes from the same executable API declarations.
+Run `npm run doc:api` and `npm run docs:check` after changing them.
 
 ### Record schema contracts
 
@@ -39,7 +50,7 @@ caller-effective JSON Schema draft 2020-12 documents for create and partial
 update metadata, revalidate private caches with strong ETags, discover exact
 immutable schemas from record responses, and precondition updates against the
 current whole-document schema identity. See the
-[Record Schema Contract API](Record-Schema-Contract-API) for the exact routes,
+[Record Schema Contract API](Record-Schema-Contract-API.md) for the exact routes,
 headers, media types, statuses, diagnostics, and client workflow.
 
 ### Record save outcomes (API v2)
@@ -118,11 +129,14 @@ record values, request parameters, or exception text. API v1 retains its
 legacy body and status behavior.
 
 The generated OpenAPI product documents the operation query and additive issue
-schema. See [Generated Reference Documentation](Generated-Reference-Documentation)
+schema. See [Generated Reference Documentation](Generated-Reference-Documentation.md)
 for regeneration commands and
-[Operating Authoritative Server-Side Form Validation](Server-Side-Form-Validation-Operations)
+[Operating Authoritative Server-Side Form Validation](Server-Side-Form-Validation-Operations.md)
 for rollout and repair procedures.
 
-### Read-only GraphQL and data grids
-
-The authenticated `POST /:branding/:portal/api/graphql` endpoint supports single-record reads, bounded record collections and a scoped field catalogue. See [Record GraphQL Grids](Record-GraphQL-Grids) for enablement, index preparation, query examples, permissions, pagination and reusable grid configuration IDs. General introspection remains disabled.
+Global account mutations (profile/password, enable/disable and API token
+rotation/revocation) cannot be performed by a brand administrator on another
+account with foreign brand memberships. The account owner can use the existing
+self routes. Brand role edits remain scoped to the selected brand and preserve
+foreign memberships. Account linking requires both accounts to have no foreign
+memberships because an alias authenticates as its global primary account.

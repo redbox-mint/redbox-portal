@@ -4,12 +4,12 @@
  */
 
 export interface Ng2Config {
-    force_bundle: boolean;
-    use_bundled?: boolean;
-    apps: Record<string, unknown>;
+  force_bundle: boolean;
+  use_bundled?: boolean;
+  apps: Record<string, unknown>;
 }
 
 export const ng2: Ng2Config = {
-    force_bundle: false,
-    apps: {}
+  force_bundle: false,
+  apps: {},
 };

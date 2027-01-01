@@ -17,19 +17,11 @@
 // with this program; if not, write to the Free Software Foundation, Inc.,
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
-import { DateTime } from 'luxon';
-import {
-  get as _get,
-  isEmpty as _isEmpty,
-  isUndefined as _isUndefined,
-  isNull as _isNull,
-  isArray as _isArray,
-  isPlainObject as _isPlainObject,
-  isFunction as _isFunction,
-} from 'lodash';
-import { mapMomentToLuxonFormat } from './date-format-helpers';
-import { escapeHtmlText } from './html-helpers';
-import { guessType } from './config/helpers';
+import { DateTime } from './internal/luxon.cjs';
+import lodash from 'lodash';
+import { mapMomentToLuxonFormat } from './date-format-helpers.js';
+import { escapeHtmlText } from './html-helpers.js';
+import { guessType } from './config/helpers.js';
 
 /**
  * Get the handlebars helper options object.
@@ -47,16 +39,14 @@ function getHandlebarsOptions(value: unknown): unknown {
   let err = undefined;
   try {
     const args = value as unknown[];
-    const hbOpts: any = args[args.length - 1];
+    const hbOpts = args[args.length - 1];
 
     // The handlebars helper options is always an object.
     const isObj = hbOpts !== null && typeof hbOpts === 'object' && !Array.isArray(hbOpts);
 
     // The only documented property of the helper options object is the 'lookupProperty' function.
     // Require it to be present.
-    const hasLookupProperty = 'lookupProperty' in hbOpts && _isFunction(hbOpts.lookupProperty);
-
-    if (isObj && hasLookupProperty) {
+    if (isObj && 'lookupProperty' in hbOpts && lodash.isFunction(hbOpts.lookupProperty)) {
       return hbOpts;
     }
   } catch (error) {
@@ -79,8 +69,8 @@ function resolveDateFormatArg(formatOrOptions?: string | Record<string, unknown>
   return undefined;
 }
 
-import { getMarkdownParser } from './markdown-parser';
-export { loadMarkdownParser } from './markdown-parser';
+import { getMarkdownParser } from './markdown-parser.js';
+export { loadMarkdownParser } from './markdown-parser.js';
 
 function isPrimitiveMetadataValue(value: unknown): boolean {
   return (
@@ -93,7 +83,7 @@ function isPrimitiveMetadataValue(value: unknown): boolean {
 }
 
 function isFlatObject(value: unknown): value is Record<string, unknown> {
-  if (!_isPlainObject(value)) {
+  if (!lodash.isPlainObject(value)) {
     return false;
   }
 
@@ -101,7 +91,7 @@ function isFlatObject(value: unknown): value is Record<string, unknown> {
 }
 
 function renderMetadataPrimitive(value: unknown): string {
-  if (_isUndefined(value) || _isNull(value) || value === '') {
+  if (lodash.isUndefined(value) || lodash.isNull(value) || value === '') {
     return '<em class="text-muted">—</em>';
   }
 
@@ -171,11 +161,11 @@ function renderMetadataArray(value: unknown[]): string {
 }
 
 function renderMetadataValue(value: unknown): string {
-  if (_isArray(value)) {
+  if (lodash.isArray(value)) {
     return renderMetadataArray(value);
   }
 
-  if (_isPlainObject(value)) {
+  if (lodash.isPlainObject(value)) {
     return renderMetadataObjectEntries(value as Record<string, unknown>);
   }
 
@@ -219,7 +209,7 @@ function resolveAttachmentLocation(location: string, branding: unknown, portal: 
 }
 
 function buildAttachmentDownloadUrl(attachment: unknown, oid: unknown, branding: unknown, portal: unknown): string {
-  if (!_isPlainObject(attachment)) {
+  if (!lodash.isPlainObject(attachment)) {
     return '';
   }
 
@@ -268,7 +258,7 @@ function contributorDisplayName(
   givenOrOptions?: string | string[] | Record<string, unknown>,
   familyOrOptions?: string | string[] | Record<string, unknown>
 ) {
-  if (!_isPlainObject(value)) {
+  if (!lodash.isPlainObject(value)) {
     return '';
   }
   const pathOptions = function (provided: unknown, defaultValue: string[]) {
@@ -276,7 +266,7 @@ function contributorDisplayName(
   };
   const getPath = function (value: unknown, paths: string[]) {
     for (const path of paths) {
-      const raw = _get(value, path);
+      const raw = lodash.get(value, path);
       const guessedType = guessType(raw);
       if (['array', 'object', 'function'].includes(guessedType)) {
         // Skip properties that are likely to show an unfriendly string representation.
@@ -363,8 +353,9 @@ export const dateModifyPlusUnits = [
 ] as const;
 export type DateModifyOperations = (typeof dateModifyOperations)[number];
 
-function isIn<T>(values: readonly T[], x: any): x is T {
-  return values.includes(x);
+function isIn<T>(values: readonly T[], x: unknown): x is T {
+  const candidates: readonly unknown[] = values;
+  return candidates.includes(x);
 }
 
 /**
@@ -404,6 +395,8 @@ export const handlebarsHelperDefinitions = {
       let dt = dateValue instanceof Date ? DateTime.fromJSDate(dateValue) : DateTime.fromISO(dateValue);
       if (typeof zoneOrOptions === 'string') {
         dt = dt.setZone(zoneOrOptions);
+      } else if (hash?.['zone'] === 'utc') {
+        dt = dt.setZone('utc');
       }
       if (!dt.isValid) {
         return String(fallback ?? dateValue);
@@ -482,8 +475,8 @@ export const handlebarsHelperDefinitions = {
    *    2. Then the first 'plus' operation duration unit, or the operation name, or the handlebars options.
    *    3. Then the duration unit, or duration value (allows multiple pairs), or handlebars options.
    */
-  dateModify: function (...args: unknown[]): string | Date | unknown {
-    const hbOpts = getHandlebarsOptions(arguments);
+  dateModify: function (...args: unknown[]): unknown {
+    getHandlebarsOptions(arguments);
     args.pop();
 
     const dateValue = args.length > 0 ? args[0] : '';
@@ -580,7 +573,7 @@ export const handlebarsHelperDefinitions = {
     if (defaultValue === hbOpts) {
       defaultValue = null;
     }
-    return _get(obj, path, defaultValue ?? '');
+    return lodash.get(obj, path, defaultValue ?? '');
   },
 
   /**
@@ -593,7 +586,7 @@ export const handlebarsHelperDefinitions = {
     if (value === hbOpts) {
       return true;
     }
-    return _isEmpty(value);
+    return lodash.isEmpty(value);
   },
 
   /**
@@ -606,7 +599,7 @@ export const handlebarsHelperDefinitions = {
     if (value === hbOpts) {
       return true;
     }
-    return _isUndefined(value);
+    return lodash.isUndefined(value);
   },
 
   /**
@@ -619,7 +612,7 @@ export const handlebarsHelperDefinitions = {
     if (value === hbOpts) {
       return false;
     }
-    return _isNull(value);
+    return lodash.isNull(value);
   },
 
   /**
@@ -632,7 +625,7 @@ export const handlebarsHelperDefinitions = {
     if (value === hbOpts) {
       return false;
     }
-    return !_isUndefined(value) && !_isNull(value);
+    return !lodash.isUndefined(value) && !lodash.isNull(value);
   },
 
   /**
@@ -645,7 +638,7 @@ export const handlebarsHelperDefinitions = {
     if (value === hbOpts) {
       return false;
     }
-    return _isArray(value);
+    return lodash.isArray(value);
   },
 
   /**
@@ -658,7 +651,7 @@ export const handlebarsHelperDefinitions = {
     if (value === hbOpts) {
       return false;
     }
-    return _isPlainObject(value);
+    return lodash.isPlainObject(value);
   },
 
   /**
@@ -710,7 +703,7 @@ export const handlebarsHelperDefinitions = {
     getHandlebarsOptions(arguments);
     args.pop();
 
-    return args.length > 0 && args.some(Boolean);
+    return args.some(Boolean);
   },
 
   /**
@@ -810,7 +803,7 @@ export const handlebarsHelperDefinitions = {
    * @example {{trimArray {aProp: ['value']}}} -> {aProp: ['value']}
    * @param value
    */
-  trimArray: function (value: unknown): string[] | unknown {
+  trimArray: function (value: unknown): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       return [];
@@ -872,7 +865,7 @@ export const handlebarsHelperDefinitions = {
   join: function (arr: unknown[], separator?: string): string {
     const hbOpts = getHandlebarsOptions(arguments);
 
-    if (!_isArray(arr)) {
+    if (!lodash.isArray(arr)) {
       return '';
     }
 
@@ -897,7 +890,7 @@ export const handlebarsHelperDefinitions = {
     getHandlebarsOptions(arguments);
     args.pop();
 
-    if (args.length === 0 || !_isArray(args[0])) {
+    if (args.length === 0 || !lodash.isArray(args[0])) {
       return [];
     }
     const arr = args[0];
@@ -908,9 +901,9 @@ export const handlebarsHelperDefinitions = {
     const paths = args.slice(1).map(String);
 
     if (paths.length === 1) {
-      return arr.map(item => _get(item, paths[0], ''));
+      return arr.map(item => lodash.get(item, paths[0], ''));
     }
-    return arr.map(item => paths.map(path => _get(item, path, '')));
+    return arr.map(item => paths.map(path => lodash.get(item, path, '')));
   },
 
   /**
@@ -1175,7 +1168,7 @@ export const handlebarsHelperDefinitions = {
    * @example {{filterArray undefined}} -> undefined
    * @param value The array to filter.
    */
-  filterArray: function (value: unknown): unknown[] | unknown {
+  filterArray: function (value: unknown): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       value = [];
@@ -1234,7 +1227,7 @@ export const handlebarsHelperDefinitions = {
     honorificOrOptions?: string[],
     givenOrOptions?: string[],
     familyOrOptions?: string[]
-  ): string[] | unknown {
+  ): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       value = [];
@@ -1253,7 +1246,7 @@ export const handlebarsHelperDefinitions = {
    * @example {{sort {text_full_name: 'My Name'} }} -> {text_full_name: 'My Name'}
    * @param value
    */
-  sort: function (value: unknown): any[] | unknown {
+  sort: function (value: unknown): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       value = [];
@@ -1269,7 +1262,7 @@ export const handlebarsHelperDefinitions = {
    * A non-array is returned without changes.
    * @param value
    */
-  unique: function (value: unknown): string[] | unknown {
+  unique: function (value: unknown): unknown {
     const hbOpts = getHandlebarsOptions(arguments);
     if (value === hbOpts) {
       value = [];

@@ -7,17 +7,17 @@
 import type { RecordConfig } from '@researchdatabox/redbox-core';
 
 export const record: Partial<RecordConfig> = {
-    baseUrl: {
-        redbox: "http://redbox:9000/redbox",
-        mint: 'https://demo.redboxresearchdata.com.au/mint',
+  baseUrl: {
+    redbox: 'http://redbox:9000/redbox',
+    mint: 'https://demo.redboxresearchdata.com.au/mint',
+  },
+  contextVariables: {
+    '@referrer_rdmp': {
+      source: 'request',
+      type: 'header',
+      field: 'referer',
+      parseUrl: true,
+      searchParams: 'rdmp',
     },
-    contextVariables: {
-        '@referrer_rdmp': {
-            source: 'request',
-            type: 'header',
-            field: 'referer',
-            parseUrl: true,
-            searchParams: 'rdmp',
-        },
-    },
+  },
 };

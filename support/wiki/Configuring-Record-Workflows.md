@@ -1,12 +1,18 @@
 ReDBox workflows manage the lifecycle of different record types, from creation to archiving. This guide details configuring workflow stages, customizing the researcher dashboard, and utilizing template imports for dynamic data presentation.
 
+V6 configuration is explicit: put these section values in a deployment-owned data
+module, select its absolute filename with `REDBOX_APPLICATION_CONFIG`, or return
+them in a neutral extension declaration's `config`. See the [Configuration Guide](Configuration-Guide.md).
+Section fragments below are merged into that object; files are never discovered
+by their name or directory.
+
 ## Workflow Configuration Overview
 
 Define the lifecycle stages for records, specifying settings for access control and associated forms to guide users through their data management processes.
 
 ### Configuring Workflows
 
-Workflows are specified within the `sails.config.workflow` object, mapping stages to each record type:
+Workflows are specified within the `configuration.workflow` object, mapping stages to each record type:
 
 ```javascript
 module.exports.workflow = {
@@ -47,28 +53,41 @@ module.exports.workflow = {
 
 ## Record-type workflow guards
 
-Configure `workflowGuards` on the record type. The service checks `initialStages` on creation. When a `transitions` map is present, a move must be declared under its source and target stages. Creating directly in a different stage also requires the transition from the starting stage. Ordinary edits use the current stage's `saves` rule when one is configured.
+Use `recordtype.<type>.workflowGuards` to restrict the allowed initial stages, stage changes and ordinary edits. For example, a dataset can start as a draft and move to review only when a researcher has supplied a title.
 
-The service checks stage permissions and brand-scoped roles before running pre-save hooks. It evaluates each rule's metadata condition against the final candidate after pre-save hooks, validation and cleanup. This also applies to transitions requested by synchronous post-save hooks. A condition can still reject the save at that point. Keep external side effects out of pre-save hooks if they depend on the save succeeding.
+```javascript
+workflowGuards: {
+  initialStages: ['draft'],
+  transitions: {
+    draft: {
+      review: {
+        roles: ['Researcher'],
+        condition: "<%= metadata.title ? 'true' : '@title-required' %>"
+      }
+    }
+  },
+  saves: { review: { roles: ['Reviewer'] } },
+  managedRoles: ['Researcher', 'Reviewer']
+}
+```
 
-When `managedRoles` is configured, creation establishes the complete starting stage's view and edit roles. Each subsequent transition, including a target selected during creation, replaces only the listed roles using the target stage's grants. Other role grants and individual permissions persist. Create access discovery uses the same role calculation.
+Once you supply a `transitions` map, declare every allowed source and destination pair. Use `true` to allow a pair without extra conditions. Creation in a different stage also needs a permitted transition from the starting stage. Stage `transitionRoles` still apply. Role checks use the active brand. Set `deleteRoles` on the record type to restrict deletion.
 
-A synchronous `postSync` hook that writes metadata in the same stage continues the authorised save. The service does not reapply `saves` to this follow-up write. If the hook requests a different stage, the service checks the target's transition roles and the configured transition rule before persisting the change.
+The service checks stage and role permissions before pre-save hooks. It evaluates conditions against the prepared candidate after hooks, validation and cleanup. Conditions receive `record`, `metadata`, `user` and `today`. Configure `record.calendarTimeZone` for calendar dates. Keep pre-save hooks free of external effects that require a successful save. A same-stage `postSync` write continues the authorised operation without repeating the save rule. A stage change requested by a hook must pass the transition checks.
+
+With `managedRoles`, creation starts with the starting stage's complete view and edit grants. Moving to another stage replaces only the managed roles with that stage's grants. Other roles and individual permissions persist. Create access discovery uses the same calculation.
 
 ### Integration status
 
-Use `integrationStatus.roles` on the record type to restrict access to the status endpoint by brand. The form's `technicalDetailRoles` setting only controls the technical panel. Anyone with endpoint access can read the returned details, including the starter when an action is configured.
+Use `integrationStatus.roles` on the record type to restrict who can read integration status in the brand. The form's `technicalDetailRoles` controls panel visibility. Anyone authorised for the endpoint can read its response. Set `integrationStatus.action` to limit results to a specific action.
 
-With `integrationStatus.action` configured, the panel uses the latest attempt for each integration to decide what to display and when to poll. Technical details include the ten most recent attempts for the selected action plus the current attempt of any other matching integration.
+### Refreshing stored definitions
 
-### Deploying guards to existing record types
+When both `appmode.bootstrapAlways` and `appmode.refreshConfiguredDefinitions` are disabled, startup reuses existing definitions. To apply changes to a populated deployment, back up the database and reconcile any local edits first. On PostgreSQL apply the reference migrations through 031 before starting the new version.
 
-Rebootstrap record types whenever you add, change or remove `workflowGuards`, `deleteRoles` or `integrationStatus`. With `appmode.bootstrapAlways` disabled, startup reuses existing definitions for the brand. Changing the configuration files alone leaves the previous permissions in force.
+Set `appmode.refreshConfiguredDefinitions` to `true` and leave `appmode.bootstrapAlways` disabled. Startup refreshes the brand's configured record types, stages and forms in place, including standalone forms. Each configured stage must reference a registered form with a component definitions array. Historical definitions remain available to existing records. Duplicate rows are consolidated and workflow links are repaired. Stored form editor overrides take precedence over registered defaults, so review those overrides separately.
 
-1. Back up the database and reconcile local changes with the configuration for each affected brand. Bootstrap replaces the brand's record-type definitions and can also rebuild workflow steps, forms and dashboard definitions.
-2. During a maintenance window, start one instance with the updated configuration and `appmode.bootstrapAlways` set to `true`. Wait for bootstrap to complete before starting other instances.
-3. Verify the stored settings for each affected record type and brand. Test an allowed operation and a denied operation with accounts in that brand before reopening access.
-4. Restore the deployment's usual `appmode.bootstrapAlways` setting for subsequent starts.
+After startup, check the stored definitions and test both allowed and denied actions in the affected brand. Leave refresh enabled to reconcile configuration on each startup, or disable it to reuse the stored definitions.
 
 ## Example: Data Publication Workflow
 

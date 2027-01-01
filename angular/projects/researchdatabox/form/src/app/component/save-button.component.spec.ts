@@ -1,13 +1,13 @@
 import { SaveButtonComponent } from './save-button.component';
 import { SimpleInputComponent } from './simple-input.component';
-import { createFormAndWaitForReady, createTestbedModule } from "../helpers.spec";
-import { TestBed } from "@angular/core/testing";
+import { createFormAndWaitForReady, createTestbedModule } from '../helpers.spec';
+import { TestBed } from '@angular/core/testing';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { Store } from '@ngrx/store';
 import * as FormActions from '../form-state/state/form.actions';
 import { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { createFormStatusDirtyRequestEvent, FormComponentEventBus } from '../form-state/events';
-import { RecordActionResult, TranslationService } from "@researchdatabox/portal-ng-common";
+import { RecordActionResult, TranslationService } from '@researchdatabox/portal-ng-common';
 
 let formConfig: FormConfigFrame;
 
@@ -15,9 +15,9 @@ describe('SaveButtonComponent', () => {
   beforeEach(async () => {
     await createTestbedModule({
       declarations: {
-        "SimpleInputComponent": SimpleInputComponent,
-        "SaveButtonComponent": SaveButtonComponent,
-      }
+        SimpleInputComponent: SimpleInputComponent,
+        SaveButtonComponent: SaveButtonComponent,
+      },
     });
     formConfig = {
       name: 'testing',
@@ -26,20 +26,20 @@ describe('SaveButtonComponent', () => {
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
-      enabledValidationGroups: ["none"],
+      editCssClasses: 'redbox-form form',
+      enabledValidationGroups: ['none'],
       componentDefinitions: [
         {
           name: 'text_1_event',
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'hello world default!'
-            }
+              value: 'hello world default!',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
+            class: 'SimpleInputComponent',
+          },
         },
         {
           name: 'save_button',
@@ -47,17 +47,16 @@ describe('SaveButtonComponent', () => {
             class: 'SaveButtonComponent',
             config: {
               label: '@save-button-default',
-              labelSaving: "@save-button-saving",
+              labelSaving: '@save-button-saving',
               operation: 'submit-for-review',
               targetStep: 'next_step',
               forceSave: true,
-            }
-          }
-        }
-      ]
+            },
+          },
+        },
+      ],
     };
   });
-
 
   for (const { value, disableWhenPristine, oid, description } of [
     { value: '', description: 'the default workflow button with an invalid field' },
@@ -68,30 +67,53 @@ describe('SaveButtonComponent', () => {
     it(`uses the initial validity and dirtiness for ${description}`, async () => {
       const initSave = SaveButtonComponent.prototype.initComponent;
       const initField = SimpleInputComponent.prototype.initComponent;
-      let renderedSave!: SaveButtonComponent;
-      let saveInitialized!: () => void;
+      let saveInitialized!: (button: SaveButtonComponent) => void;
       let releaseField!: () => void;
-      const saveReady = new Promise<void>(resolve => { saveInitialized = resolve; });
-      const fieldReady = new Promise<void>(resolve => { releaseField = resolve; });
-      spyOn(SaveButtonComponent.prototype, 'initComponent').and.callFake(async function (this: SaveButtonComponent, entry) {
-        await initSave.call(this, entry);
-        renderedSave = this;
-        saveInitialized();
+      const saveReady = new Promise<SaveButtonComponent>(resolve => {
+        saveInitialized = resolve;
       });
-      spyOn(SimpleInputComponent.prototype, 'initComponent').and.callFake(async function (this: SimpleInputComponent, entry) {
+      const fieldReady = new Promise<void>(resolve => {
+        releaseField = resolve;
+      });
+      spyOn(SaveButtonComponent.prototype, 'initComponent').and.callFake(async function (
+        this: SaveButtonComponent,
+        entry
+      ) {
+        await initSave.call(this, entry);
+        saveInitialized(this);
+      });
+      spyOn(SimpleInputComponent.prototype, 'initComponent').and.callFake(async function (
+        this: SimpleInputComponent,
+        entry
+      ) {
         await fieldReady;
         await initField.call(this, entry);
       });
-      const creating = createFormAndWaitForReady({
-        name: 'save-before-fields', enabledValidationGroups: ['all'],
-        componentDefinitions: [
-          { name: 'save', component: { class: 'SaveButtonComponent', config: { targetStep: 'next', disableWhenPristine } } },
-          { name: 'answer', model: { class: 'SimpleInputModel', config: {
-            value, validators: [{ class: 'required' }],
-          } }, component: { class: 'SimpleInputComponent' } },
-        ],
-      }, oid === undefined ? { editMode: true } : { editMode: true, oid });
-      await saveReady;
+      const creating = createFormAndWaitForReady(
+        {
+          name: 'save-before-fields',
+          enabledValidationGroups: ['all'],
+          componentDefinitions: [
+            {
+              name: 'save',
+              component: { class: 'SaveButtonComponent', config: { targetStep: 'next', disableWhenPristine } },
+            },
+            {
+              name: 'answer',
+              model: {
+                class: 'SimpleInputModel',
+                config: {
+                  value,
+                  validators: [{ class: 'required' }],
+                },
+              },
+              component: { class: 'SimpleInputComponent' },
+            },
+          ],
+        },
+        oid === undefined ? { editMode: true } : { editMode: true, oid }
+      );
+      const renderedSave = await saveReady;
       // A workflow button can render before the FormGroup exists.
       expect(renderedSave.disabled()).toBe(disableWhenPristine === true);
       releaseField();
@@ -150,18 +172,30 @@ describe('SaveButtonComponent', () => {
             name,
             component: { class: 'SimpleInputComponent' as const },
             layout: { class: 'DefaultLayout' as const },
-            model: { class: 'SimpleInputModel' as const, config: {
-              value: name === missingField ? '' : value,
-              validators: [{ class: 'required', message, groups: { include: ['draft-minimum'] } }],
-            } },
+            model: {
+              class: 'SimpleInputModel' as const,
+              config: {
+                value: name === missingField ? '' : value,
+                validators: [{ class: 'required', message, groups: { include: ['draft-minimum'] } }],
+              },
+            },
           })),
-          { name: 'required_later', component: { class: 'SimpleInputComponent' },
-            model: { class: 'SimpleInputModel', config: { value: '', validators: [{ class: 'required' }] } } },
-          { name: 'save_draft', component: { class: 'SaveButtonComponent', config: {
-            disableWhenPristine: false,
-            forceSave: true,
-            enabledValidationGroups: ['draft-minimum'],
-          } } },
+          {
+            name: 'required_later',
+            component: { class: 'SimpleInputComponent' },
+            model: { class: 'SimpleInputModel', config: { value: '', validators: [{ class: 'required' }] } },
+          },
+          {
+            name: 'save_draft',
+            component: {
+              class: 'SaveButtonComponent',
+              config: {
+                disableWhenPristine: false,
+                forceSave: true,
+                enabledValidationGroups: ['draft-minimum'],
+              },
+            },
+          },
         ],
       };
 
@@ -171,9 +205,14 @@ describe('SaveButtonComponent', () => {
       const form = formComponent.form!;
       const value = form.getRawValue();
       const create = spyOn(formComponent.recordService, 'create');
-      const update = spyOn(formComponent.recordService, 'update').and.resolveTo(RecordActionResult.fromResponse({
-        success: true, outcome: 'saved', message: '', oid,
-      }));
+      const update = spyOn(formComponent.recordService, 'update').and.resolveTo(
+        RecordActionResult.fromResponse({
+          success: true,
+          outcome: 'saved',
+          message: '',
+          oid,
+        })
+      );
 
       expect(form.pristine).toBeTrue();
       expect(form.invalid).toBeTrue();
@@ -188,7 +227,9 @@ describe('SaveButtonComponent', () => {
         expect(update).not.toHaveBeenCalled();
         expect(formComponent.trimmedParams.oid()).toBe('');
         expect(errors.map(entry => entry.lineagePaths.dataModel)).toEqual([[missingField]]);
-        expect(root.querySelector('.rb-form-field-error-summary')?.textContent).toContain(draftFields[missingField].message);
+        expect(root.querySelector('.rb-form-field-error-summary')?.textContent).toContain(
+          draftFields[missingField].message
+        );
       } else {
         expect(update).toHaveBeenCalledOnceWith(oid, value, '', undefined, {});
         expect(errors).toEqual([]);
@@ -207,14 +248,26 @@ describe('SaveButtonComponent', () => {
       },
       componentDefinitions: [
         formConfig.componentDefinitions[0],
-        { name: 'reference', component: { class: 'SimpleInputComponent' },
-          model: { class: 'SimpleInputModel', config: { value: 'activity-oid' } } },
-        { name: 'title', component: { class: 'SimpleInputComponent' },
-          model: { class: 'SimpleInputModel', config: { value: 'Related title' } } },
-        { name: 'submit', component: { class: 'SaveButtonComponent', config: {
-          disableWhenPristine: true,
-          targetStep: 'submitted',
-        } } },
+        {
+          name: 'reference',
+          component: { class: 'SimpleInputComponent' },
+          model: { class: 'SimpleInputModel', config: { value: 'activity-oid' } },
+        },
+        {
+          name: 'title',
+          component: { class: 'SimpleInputComponent' },
+          model: { class: 'SimpleInputModel', config: { value: 'Related title' } },
+        },
+        {
+          name: 'submit',
+          component: {
+            class: 'SaveButtonComponent',
+            config: {
+              disableWhenPristine: true,
+              targetStep: 'submitted',
+            },
+          },
+        },
       ],
     };
     const { formComponent } = await createFormAndWaitForReady(config, { editMode: true });
@@ -229,6 +282,22 @@ describe('SaveButtonComponent', () => {
     expect(save.disabled()).toBeFalse();
   });
 
+  it('ignores Save and transition in a draft preview', async () => {
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
+    Object.defineProperty(formComponent, 'previewMode', { value: true });
+    const notice = spyOn(formComponent, 'showPreviewActionNotice').and.callThrough();
+    const publish = spyOn(TestBed.inject(FormComponentEventBus), 'publish');
+    const button = fixture.nativeElement.querySelector('redbox-form-save-button button') as HTMLButtonElement;
+    expect(button).toBeTruthy();
+    button.focus();
+    button.click();
+    await fixture.whenStable();
+    expect(publish).not.toHaveBeenCalled();
+    expect(formComponent.previewActionNotice()).toBe('form-preview-validation-action-blocked');
+    expect(notice).toHaveBeenCalledOnceWith(button, true);
+    expect(document.activeElement).toBe(button);
+  });
+
   for (const scenario of ['server action', 'local form', 'server field']) {
     it(`permits a different save after an action rejection, but keeps ${scenario} validation scoped`, async () => {
       const { fixture, formComponent } = await createFormAndWaitForReady(formConfig, { editMode: true });
@@ -237,9 +306,9 @@ describe('SaveButtonComponent', () => {
       if (scenario === 'server field') {
         form.get('text_1_event')!.setErrors({ 'server#0': { message: 'Invalid field' } });
       } else {
-        form.setErrors(scenario === 'server action'
-          ? { 'server#0': { message: 'Only the CI can activate' } }
-          : { required: true });
+        form.setErrors(
+          scenario === 'server action' ? { 'server#0': { message: 'Only the CI can activate' } } : { required: true }
+        );
       }
       formComponent.broadcastFormStatus(false);
       fixture.detectChanges();
@@ -270,14 +339,36 @@ describe('SaveButtonComponent', () => {
   });
 
   it('lets a draft action apply its own validation groups before checking required answers', async () => {
-    const draftConfig: FormConfigFrame = { name: 'incomplete-draft', enabledValidationGroups: ['all'],
-      validationGroups: { all: { description: '', initialMembership: 'all' }, none: { description: '', initialMembership: 'none' } }, componentDefinitions: [
-      { name: 'title', model: { class: 'SimpleInputModel' }, component: { class: 'SimpleInputComponent' } },
-      { name: 'requiredLater', model: { class: 'SimpleInputModel', config: { validators: [{ class: 'required', groups: { exclude: ['none'] } }] } },
-        component: { class: 'SimpleInputComponent' } },
-      { name: 'save', component: { class: 'SaveButtonComponent', config: { forceSave: true, enabledValidationGroups: ['none'] } } },
-      { name: 'submit', component: { class: 'SaveButtonComponent', config: { targetStep: 'submitted', enabledValidationGroups: ['all'] } } },
-    ] };
+    const draftConfig: FormConfigFrame = {
+      name: 'incomplete-draft',
+      enabledValidationGroups: ['all'],
+      validationGroups: {
+        all: { description: '', initialMembership: 'all' },
+        none: { description: '', initialMembership: 'none' },
+      },
+      componentDefinitions: [
+        { name: 'title', model: { class: 'SimpleInputModel' }, component: { class: 'SimpleInputComponent' } },
+        {
+          name: 'requiredLater',
+          model: {
+            class: 'SimpleInputModel',
+            config: { validators: [{ class: 'required', groups: { exclude: ['none'] } }] },
+          },
+          component: { class: 'SimpleInputComponent' },
+        },
+        {
+          name: 'save',
+          component: { class: 'SaveButtonComponent', config: { forceSave: true, enabledValidationGroups: ['none'] } },
+        },
+        {
+          name: 'submit',
+          component: {
+            class: 'SaveButtonComponent',
+            config: { targetStep: 'submitted', enabledValidationGroups: ['all'] },
+          },
+        },
+      ],
+    };
     const { fixture, formComponent } = await createFormAndWaitForReady(draftConfig, { editMode: true, oid: '' });
     const control = formComponent.form!.get('title')!;
     control.setValue('Draft title');
@@ -291,7 +382,10 @@ describe('SaveButtonComponent', () => {
     expect(draft.disabled()).toBeFalse();
     expect(submit.disabled()).toBeTrue();
     const create = spyOn(formComponent.recordService, 'create').and.resolveTo({
-      wasPersisted: () => true, isComplete: () => true, outcome: 'saved', metadata: { title: 'Draft title', requiredLater: null },
+      wasPersisted: () => true,
+      isComplete: () => true,
+      outcome: 'saved',
+      metadata: { title: 'Draft title', requiredLater: null },
     } as any);
     await draft.save();
     await fixture.whenStable();
@@ -317,13 +411,25 @@ describe('SaveButtonComponent', () => {
       const config: FormConfigFrame = {
         name: 'clickable-invalid-actions',
         componentDefinitions: [
-          { name: 'title', component: { class: 'SimpleInputComponent' }, model: {
-            class: 'SimpleInputModel', config: { value: '', validators: [{ class: 'required' }] },
-          } },
+          {
+            name: 'title',
+            component: { class: 'SimpleInputComponent' },
+            model: {
+              class: 'SimpleInputModel',
+              config: { value: '', validators: [{ class: 'required' }] },
+            },
+          },
           { name: 'save', component: { class: 'SaveButtonComponent', config: { disableWhenInvalid: false } } },
-          { name: 'transition', component: { class: 'SaveButtonComponent', config: {
-            disableWhenInvalid: false, targetStep: 'submitted',
-          } } },
+          {
+            name: 'transition',
+            component: {
+              class: 'SaveButtonComponent',
+              config: {
+                disableWhenInvalid: false,
+                targetStep: 'submitted',
+              },
+            },
+          },
         ],
       };
       const { fixture, formComponent } = await createFormAndWaitForReady(config, { editMode: true });
@@ -368,7 +474,7 @@ describe('SaveButtonComponent', () => {
     const saveButton = fixture.nativeElement.querySelector('button');
     expect(saveButton.disabled).toBeTrue();
 
-    expect(saveButton.textContent).toEqual("Save");
+    expect(saveButton.textContent).toEqual('Save');
   });
 
   it('should disable save button when form status is SAVING', async () => {
@@ -412,7 +518,6 @@ describe('SaveButtonComponent', () => {
 
     // TODO: the effect doesn't seem to trigger - how to test the change from Save to Saving?
     // expect(saveButton.textContent).toEqual("Saving");
-
   });
 
   it('should enable save button when form status is READY and valid/dirty', async () => {
@@ -427,7 +532,7 @@ describe('SaveButtonComponent', () => {
     const saveButton = fixture.nativeElement.querySelector('button');
     expect(saveButton.disabled).toBeFalse();
 
-    expect(saveButton.textContent).toEqual("@save-button-default");
+    expect(saveButton.textContent).toEqual('@save-button-default');
   });
 
   it('keeps Save disabled after a committed change requires the current form', async () => {
@@ -439,9 +544,11 @@ describe('SaveButtonComponent', () => {
     fixture.detectChanges();
     expect(save.disabled).toBeFalse();
     spyOn<any>(formComponent, 'reloadWindow');
-    const update = spyOn(formComponent.recordService, 'update').and.resolveTo(RecordActionResult.fromResponse({
-      meta: { oid: 'oid-123', outcome: 'saved', concurrency: { formReloadRequired: true } },
-    }));
+    const update = spyOn(formComponent.recordService, 'update').and.resolveTo(
+      RecordActionResult.fromResponse({
+        meta: { oid: 'oid-123', outcome: 'saved', concurrency: { formReloadRequired: true } },
+      })
+    );
 
     await formComponent.saveForm({ force: true });
     input.value = 'Edited while the page is still open';
@@ -545,7 +652,7 @@ describe('SaveButtonComponent', () => {
       expect(events[0].closeOnSave).toBe(true);
       expect(events[0].redirectLocation).toBe('redirect-location/one');
       expect(events[0].redirectDelaySeconds).toBe(2);
-      expect(events[0].enabledValidationGroups).toEqual(["none"]);
+      expect(events[0].enabledValidationGroups).toEqual(['none']);
       // name configured for the component in formConfig
       expect(events[0].sourceId).toBe('save_button');
     } finally {
@@ -598,7 +705,7 @@ describe('SaveButtonComponent', () => {
       expect(events[0].force).toBe(true);
       expect(events[0].operation).toBe('submit-for-review');
       expect(events[0].targetStep).toBe('next_step');
-      expect(events[0].enabledValidationGroups).toEqual(["none"]);
+      expect(events[0].enabledValidationGroups).toEqual(['none']);
     } finally {
       sub.unsubscribe();
     }

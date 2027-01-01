@@ -1,10 +1,20 @@
-/// <reference path="../sails.ts" />
+import type { PersistenceOwner } from '../persistence/owner.js';
+import {
+  registerPersistenceResource,
+  mongoDatabase,
+  mongoResourceDatabase,
+  persistenceReady,
+  persistenceOperation,
+  drainAcceptedPersistenceWork,
+} from '../persistence/runtime.js';
 import { createHash } from 'node:crypto';
 import { basename, posix } from 'node:path';
-import { Readable, Writable } from 'node:stream';
-import type { Collection, Db, Document, GridFSBucketWriteStreamOptions, GridFSFile, MongoClientOptions } from 'mongodb';
-import { GridFSBucket, MongoClient, ObjectId } from 'mongodb';
-import type { GridFSDriverOptions, Visibility } from '../config/storage.config';
+import { Readable, type Writable } from 'node:stream';
+import { writeGridFSStream } from './writeGridFSStream.js';
+import { ownGridFSDownload } from './ownGridFSDownload.js';
+import type { Collection, Db, Document, GridFSBucketWriteStreamOptions, GridFSFile } from 'mongodb';
+import { GridFSBucket, ObjectId } from 'mongodb';
+import type { GridFSDriverOptions, Visibility } from '../config/storage.config.js';
 
 type GridFSMetadata = {
   visibility?: Visibility;
@@ -52,15 +62,56 @@ type GridFSBucketLike = {
 
 type GridFSBucketFactory = (db: Db, options: { bucketName: string }) => GridFSBucketLike;
 type MongoDbFactory = (options: Required<GridFSDriverOptions>) => Promise<Db>;
-type CachedMongoDb = {
-  client: Pick<MongoClient, 'db'> & Partial<Pick<MongoClient, 'close' | 'on'>>;
-  db: Db;
-};
+const gridfsCacheKey: unique symbol = Symbol.for('@researchdatabox/redbox-core/gridfs/v1');
+interface GridFSCache {
+  connections: Map<string, Promise<Db>>;
+  active: Set<Promise<unknown>>;
+  registered: boolean;
+  closing: boolean;
+  closed: boolean;
+}
+type GridFSApplication = PersistenceOwner & { [gridfsCacheKey]?: GridFSCache };
 
 const UPLOAD_CHUNK_BYTES = 255 * 1024;
 
 export class GridFSDriver {
-  private static dbCache: Map<string, Promise<CachedMongoDb>> = new Map();
+  private static offlineState?: GridFSCache;
+  private readonly state: GridFSCache;
+
+  private static stateFor(app?: PersistenceOwner): GridFSCache {
+    const create = (registered = false): GridFSCache => ({
+      connections: new Map(),
+      active: new Set(),
+      registered,
+      closing: false,
+      closed: false,
+    });
+    if (!app) {
+      if (!this.offlineState || this.offlineState.closed) this.offlineState = create();
+      return this.offlineState;
+    }
+    const holder = app as GridFSApplication;
+    if (!holder[gridfsCacheKey]) Object.defineProperty(holder, gridfsCacheKey, { value: create(), writable: true });
+    if (holder[gridfsCacheKey]!.closed) holder[gridfsCacheKey] = create(holder[gridfsCacheKey]!.registered);
+    const state = holder[gridfsCacheKey]!;
+    if (!state.registered) {
+      registerPersistenceResource(app, 'gridfs', {
+        quiesce: () => {
+          state.closing = true;
+        },
+        drain: async () => {
+          await drainAcceptedPersistenceWork(app);
+          await GridFSDriver.drain(app);
+        },
+        close: async () => {
+          await GridFSDriver.dispose(app);
+          holder[gridfsCacheKey]!.registered = false;
+        },
+      });
+      state.registered = true;
+    }
+    return state;
+  }
 
   public readonly options: Required<GridFSDriverOptions>;
 
@@ -72,29 +123,50 @@ export class GridFSDriver {
   public constructor(
     options: GridFSDriverOptions = {},
     bucketFactory: GridFSBucketFactory = (db, bucketOptions) => new GridFSBucket(db, bucketOptions),
-    dbFactory: MongoDbFactory = resolvedOptions => GridFSDriver.connectDb(resolvedOptions)
+    dbFactory: MongoDbFactory = resolvedOptions => GridFSDriver.connectDb(resolvedOptions, this.state, this.app),
+    private readonly app: PersistenceOwner | undefined = undefined
   ) {
-    this.options = GridFSDriver.resolveOptions(options);
+    this.options = GridFSDriver.resolveOptions({
+      ...options,
+      datastore: options.datastore ?? (app?.config.datastores?.gridfs ? 'gridfs' : undefined),
+    });
     this.bucketFactory = bucketFactory;
     this.dbFactory = dbFactory;
+    this.state = GridFSDriver.stateFor(app);
   }
 
   public async exists(key: string): Promise<boolean> {
-    return (await this.findLatestFile(key)) !== null;
+    return this.operation(async () => {
+      return (await this.findLatestFile(key)) !== null;
+    });
   }
 
   public async get(key: string): Promise<string> {
-    const bytes = await this.getBytes(key);
-    return Buffer.from(bytes).toString('utf8');
+    return this.operation(async () => {
+      const bytes = await this.readBytes(key);
+      return Buffer.from(bytes).toString('utf8');
+    });
   }
 
   public async getStream(key: string): Promise<Readable> {
+    return this.operation(() => this.openStream(key));
+  }
+  private async openStream(key: string): Promise<Readable> {
     await this.requireLatestFile(key);
-    return (await this.getBucket()).openDownloadStreamByName(key, { revision: -1 }) as Readable;
+    const stream = (await this.getBucket()).openDownloadStreamByName(key, { revision: -1 }) as Readable & {
+      abort?: () => Promise<void>;
+    };
+    // GridFS destroy/close does not close its cursor. Keep cursor cleanup owned
+    // after cancellation/errors, and await it before allowing client disposal.
+    this.track(ownGridFSDownload(stream));
+    return stream;
   }
 
   public async getBytes(key: string): Promise<Uint8Array> {
-    const stream = await this.getStream(key);
+    return this.operation(() => this.readBytes(key));
+  }
+  private async readBytes(key: string): Promise<Uint8Array> {
+    const stream = await this.openStream(key);
     const buffer = await this.readStreamToBuffer(stream);
     return new Uint8Array(buffer);
   }
@@ -102,41 +174,58 @@ export class GridFSDriver {
   public async getMetaData(
     key: string
   ): Promise<{ contentType?: string; contentLength: number; etag: string; lastModified: Date }> {
-    const file = await this.requireLatestFile(key);
-    return this.fileToMetaData(file);
+    return this.operation(async () => {
+      const file = await this.requireLatestFile(key);
+      return this.fileToMetaData(file);
+    });
   }
 
   public async getVisibility(key: string): Promise<'public' | 'private'> {
-    const file = await this.requireLatestFile(key);
-    const metadata = this.readStoredMetadata(file);
-    return metadata.visibility ?? this.options.visibility;
+    return this.operation(async () => {
+      const file = await this.requireLatestFile(key);
+      const metadata = this.readStoredMetadata(file);
+      return metadata.visibility ?? this.options.visibility;
+    });
   }
 
   public async getUrl(key: string): Promise<string> {
-    await this.requireLatestFile(key);
-    return this.syntheticUrl(key);
+    return this.operation(async () => {
+      await this.requireLatestFile(key);
+      return this.syntheticUrl(key);
+    });
   }
 
   public async getSignedUrl(key: string, _options?: Record<string, unknown>): Promise<string> {
-    await this.requireLatestFile(key);
-    return this.syntheticUrl(key);
+    return this.operation(async () => {
+      await this.requireLatestFile(key);
+      return this.syntheticUrl(key);
+    });
   }
 
   public async getSignedUploadUrl(key: string, _options?: Record<string, unknown>): Promise<string> {
-    return this.syntheticUrl(key);
+    return this.operation(async () => {
+      return this.syntheticUrl(key);
+    });
   }
 
   public async setVisibility(key: string, _visibility: Visibility): Promise<void> {
-    await this.requireLatestFile(key);
-    throw new Error('GridFSDriver: visibility changes are not supported');
+    return this.operation(async () => {
+      await this.requireLatestFile(key);
+      throw new Error('GridFSDriver: visibility changes are not supported');
+    });
   }
 
   public async put(key: string, contents: string | Uint8Array, options?: GridFSWriteOptions): Promise<void> {
-    const stream = typeof contents === 'string' ? Readable.from([contents]) : Readable.from([Buffer.from(contents)]);
-    await this.putStream(key, stream, options);
+    return this.operation(async () => {
+      const stream = typeof contents === 'string' ? Readable.from([contents]) : Readable.from([Buffer.from(contents)]);
+      await this.writeStream(key, stream, options);
+    });
   }
 
   public async putStream(key: string, contents: Readable, options?: GridFSWriteOptions): Promise<void> {
+    return this.operation(() => this.writeStream(key, contents, options));
+  }
+  private async writeStream(key: string, contents: Readable, options?: GridFSWriteOptions): Promise<void> {
     // Snapshot completed versions before writing. Keep them readable until the
     // replacement succeeds, and leave concurrent writers' uploads intact.
     const previous = await this.findFilesByFilename(key);
@@ -148,7 +237,7 @@ export class GridFSDriver {
     await (await this.pendingUploads()).insertOne({ _id: uploadId, filename: key, startedAt: new Date(), metadata });
     try {
       const upload = bucket.openUploadStreamWithId(uploadId, key, { metadata, chunkSizeBytes: UPLOAD_CHUNK_BYTES });
-      await this.writeUpload(contents, upload);
+      await writeGridFSStream(contents, upload, UPLOAD_CHUNK_BYTES);
       await (await this.pendingUploads()).deleteOne({ _id: uploadId });
     } catch (error) {
       try {
@@ -159,63 +248,54 @@ export class GridFSDriver {
       throw error;
     }
     // Retiring old versions must not roll back an already committed replacement.
-    await Promise.all(previous.map(file => this.deleteUpload(file._id)));
-  }
-
-  private async writeUpload(contents: Readable, upload: Writable): Promise<void> {
-    // GridFS destroy()/abort() do not wait for outstanding Mongo inserts. Await each
-    // write before observing a source error, and bound its size so an insert failure
-    // cannot leave sibling inserts running after the write callback has failed.
-    upload.on('error', error => contents.destroy(error));
-    try {
-      for await (const chunk of contents) {
-        const buffer = Buffer.from(chunk);
-        for (let offset = 0; offset < buffer.length; offset += UPLOAD_CHUNK_BYTES) {
-          await new Promise<void>((resolve, reject) => {
-            upload.write(buffer.subarray(offset, offset + UPLOAD_CHUNK_BYTES), error =>
-              error ? reject(error) : resolve()
-            );
-          });
-        }
-      }
-      await new Promise<void>((resolve, reject) => {
-        upload.end((error?: Error | null) => (error ? reject(error) : resolve()));
-      });
-    } finally {
-      upload.destroy();
-    }
+    await this.deleteUploads(previous);
   }
 
   public async copy(source: string, destination: string, options?: GridFSWriteOptions): Promise<void> {
+    return this.operation(() => this.copyFile(source, destination, options));
+  }
+  private async copyFile(source: string, destination: string, options?: GridFSWriteOptions): Promise<void> {
     if (source === destination) {
       return;
     }
 
     const sourceFile = await this.requireLatestFile(source);
-    const sourceStream = await this.getStream(source);
-    await this.putStream(destination, sourceStream, {
-      ...this.readStoredMetadata(sourceFile),
-      ...options,
-    });
+    const sourceStream = await this.openStream(source);
+    try {
+      await this.writeStream(destination, sourceStream, {
+        ...this.readStoredMetadata(sourceFile),
+        ...options,
+      });
+    } finally {
+      // This stream is internal to the copy. Destination preparation can fail
+      // before the upload takes ownership, so always release it for disposal.
+      sourceStream.destroy();
+    }
   }
 
   public async move(source: string, destination: string, options?: GridFSWriteOptions): Promise<void> {
-    if (source === destination) {
-      return;
-    }
+    return this.operation(async () => {
+      if (source === destination) {
+        return;
+      }
 
-    await this.copy(source, destination, options);
-    await this.delete(source);
+      await this.copyFile(source, destination, options);
+      await this.deleteMatchingFiles(source);
+    });
   }
 
   public async delete(key: string): Promise<void> {
-    await this.deleteMatchingFiles(key);
+    return this.operation(async () => {
+      await this.deleteMatchingFiles(key);
+    });
   }
 
   public async deleteAll(prefix: string): Promise<void> {
-    const files = await this.findFilesByPrefix(prefix);
-    const pending = await this.findPendingUploads(this.prefixFilter(prefix));
-    await Promise.all([...files, ...pending].map(file => this.deleteUpload(file._id)));
+    return this.operation(async () => {
+      const files = await this.findFilesByPrefix(prefix);
+      const pending = await this.findPendingUploads(this.prefixFilter(prefix));
+      await this.deleteUploads([...files, ...pending]);
+    });
   }
 
   public async listAll(
@@ -225,41 +305,67 @@ export class GridFSDriver {
     paginationToken?: string;
     objects: Iterable<ListedObject>;
   }> {
-    const files = await this.findFilesByPrefix(prefix);
-    const objects = files.map(file => ({
-      key: file.filename,
-      name: basename(file.filename),
-      ...this.fileToMetaData(file),
-    }));
-    objects.sort((left, right) => left.key.localeCompare(right.key));
+    return this.operation(async () => {
+      const files = await this.findFilesByPrefix(prefix);
+      const objects = files
+        .sort((left, right) => left.filename.localeCompare(right.filename))
+        .map(file => ({
+          key: file.filename,
+          name: basename(file.filename),
+          ...this.fileToMetaData(file),
+        }));
 
-    return {
-      paginationToken: undefined,
-      objects,
-    };
+      return {
+        paginationToken: undefined,
+        objects,
+      };
+    });
   }
 
-  /** Cleanup discovery only: these uploads are not available through exists(), listAll(), or reads. */
+  /** Incomplete uploads are discoverable only for cleanup, never through listAll or reads. */
   public async listIncompleteUploads(prefix: string): Promise<{ key: string; lastModified: Date }[]> {
-    return (await this.findPendingUploads(this.prefixFilter(prefix))).map(upload => ({
-      key: upload.filename,
-      lastModified: upload.startedAt,
-    }));
+    return this.operation(async () => {
+      const pending = await this.findPendingUploads(this.prefixFilter(prefix));
+      return pending.map(upload => ({ key: upload.filename, lastModified: upload.startedAt }));
+    });
   }
 
   public bucket(bucketName: string): GridFSDriver {
-    return new GridFSDriver({ ...this.options, bucketName }, this.bucketFactory, this.dbFactory);
+    if (this.state.closed || (this.state.closing && !(this.app && persistenceReady(this.app))))
+      throw new Error('GridFSDriver: storage is draining or closed');
+    return new GridFSDriver({ ...this.options, bucketName }, this.bucketFactory, this.dbFactory, this.app);
   }
 
-  public static async dispose(): Promise<void> {
-    const cachedDbs = Array.from(GridFSDriver.dbCache.values());
-    GridFSDriver.dbCache.clear();
-    await Promise.all(
-      cachedDbs.map(async cachedDb => {
-        const { client } = await cachedDb;
-        await client.close?.();
-      })
+  private static async drain(app?: PersistenceOwner): Promise<void> {
+    const state = app ? (app as GridFSApplication)[gridfsCacheKey] : this.offlineState;
+    if (!state) return;
+    state.closing = true;
+    // An accepted getStream may register its stream while its own promise settles.
+    while (state.active.size) await Promise.allSettled(state.active);
+  }
+
+  public static async dispose(app?: PersistenceOwner): Promise<void> {
+    const state = app ? (app as GridFSApplication)[gridfsCacheKey] : this.offlineState;
+    if (!state) return;
+    await this.drain(app);
+    await Promise.allSettled(state.connections.values());
+    state.connections.clear();
+    state.closed = true;
+  }
+
+  private operation<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.state.closed || (this.state.closing && !(this.app && persistenceReady(this.app))))
+      return Promise.reject(new Error('GridFSDriver: storage is draining or closed'));
+    return this.track(this.app ? persistenceOperation(this.app, operation) : Promise.resolve().then(operation));
+  }
+
+  private track<T>(pending: Promise<T>): Promise<T> {
+    this.state.active.add(pending);
+    void pending.then(
+      () => this.state.active.delete(pending),
+      () => this.state.active.delete(pending)
     );
+    return pending;
   }
 
   private static resolveOptions(options: GridFSDriverOptions): Required<GridFSDriverOptions> {
@@ -316,46 +422,29 @@ export class GridFSDriver {
     await (await this.pendingUploads()).deleteOne({ _id: uploadId });
   }
 
-  private static async connectDb(options: Required<GridFSDriverOptions>): Promise<Db> {
-    const url = options.url || GridFSDriver.readDatastoreUrl(options.datastore);
-    if (!url) {
-      throw new Error(`GridFSDriver: datastore '${options.datastore}' does not have a MongoDB URL configured`);
+  private static async connectDb(
+    options: Required<GridFSDriverOptions>,
+    state: GridFSCache,
+    app?: PersistenceOwner
+  ): Promise<Db> {
+    if (!app) throw new Error('GridFSDriver requires an application-owned persistence runtime.');
+    const key = createHash('sha256')
+      .update(JSON.stringify([options.url, options.datastore, options.databaseName]))
+      .digest('hex');
+    let pending = state.connections.get(key);
+    if (!pending) {
+      pending = options.url
+        ? mongoResourceDatabase(app, 'gridfs:' + key, {
+            mongoUrl: options.url,
+            ...(options.databaseName ? { dbName: options.databaseName } : {}),
+          })
+        : mongoDatabase(app, options.datastore).then(db =>
+            options.databaseName ? db.client.db(options.databaseName) : db
+          );
+      state.connections.set(key, pending);
+      void pending.catch(() => state.connections.delete(key));
     }
-
-    const cacheKey = `${url}::${options.databaseName}`;
-    let cachedPromise = GridFSDriver.dbCache.get(cacheKey);
-    if (!cachedPromise) {
-      cachedPromise = GridFSDriver.createMongoClientDb(url, options.databaseName, cacheKey).catch(error => {
-        GridFSDriver.dbCache.delete(cacheKey);
-        throw error;
-      });
-      GridFSDriver.dbCache.set(cacheKey, cachedPromise);
-    }
-    return (await cachedPromise).db;
-  }
-
-  private static readDatastoreUrl(datastoreName: string): string {
-    const datastores = sails.config?.datastores as Record<string, { url?: string }> | undefined;
-    return GridFSDriver.readNonEmptyString(datastores?.[datastoreName]?.url, '');
-  }
-
-  private static async createMongoClientDb(
-    url: string,
-    databaseName: string,
-    cacheKey: string
-  ): Promise<CachedMongoDb> {
-    const clientOptions: MongoClientOptions = {};
-    const client = await MongoClient.connect(url, clientOptions);
-    client.on?.('close', () => {
-      GridFSDriver.dbCache.delete(cacheKey);
-    });
-    client.on?.('error', () => {
-      GridFSDriver.dbCache.delete(cacheKey);
-    });
-    return {
-      client,
-      db: databaseName ? client.db(databaseName) : client.db(),
-    };
+    return pending;
   }
 
   private async findLatestFile(key: string): Promise<GridFSFile | null> {
@@ -382,14 +471,20 @@ export class GridFSDriver {
 
   private prefixFilter(prefix: string): Document {
     const normalizedPrefix = this.normalizePrefix(prefix);
-    const filter = normalizedPrefix ? { filename: { $regex: `^${this.escapeRegExp(normalizedPrefix)}` } } : {};
-    return filter;
+    return normalizedPrefix ? { filename: { $regex: `^${this.escapeRegExp(normalizedPrefix)}` } } : {};
   }
 
   private async deleteMatchingFiles(key: string): Promise<void> {
     const files = await this.findFilesByFilename(key);
     const pending = await this.findPendingUploads({ filename: key });
-    await Promise.all([...files, ...pending].map(file => this.deleteUpload(file._id)));
+    await this.deleteUploads([...files, ...pending]);
+  }
+
+  private async deleteUploads(uploads: { _id: ObjectId }[]): Promise<void> {
+    // A crash after the final file insert may leave both a file and its pending marker.
+    const ids = new Map(uploads.map(({ _id }) => [_id.toHexString(), _id]));
+    // Keep sibling operations owned during shutdown even after the first rejection.
+    await Promise.all(Array.from(ids.values(), id => this.track(this.deleteUpload(id))));
   }
 
   private fileToMetaData(file: GridFSFile): {

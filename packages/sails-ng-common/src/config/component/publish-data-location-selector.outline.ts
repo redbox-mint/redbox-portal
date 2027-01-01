@@ -9,38 +9,38 @@ import {
   FieldModelDefinitionKindType,
   FormComponentDefinitionFrameKindType,
   FormComponentDefinitionKindType,
-} from "../shared.outline";
+} from '../shared.outline.js';
 import {
   FieldComponentConfigFrame,
   FieldComponentConfigOutline,
   FieldComponentDefinitionFrame,
   FieldComponentDefinitionOutline,
-} from "../field-component.outline";
+} from '../field-component.outline.js';
 import {
   FieldModelConfigFrame,
   FieldModelConfigOutline,
   FieldModelDefinitionFrame,
   FieldModelDefinitionOutline,
-} from "../field-model.outline";
-import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from "../form-component.outline";
+} from '../field-model.outline.js';
+import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline.js';
 import {
   AvailableFieldLayoutDefinitionFrames,
   AvailableFieldLayoutDefinitionOutlines,
   AvailableFormComponentDefinitionFrames,
   AvailableFormComponentDefinitionOutlines,
-} from "../dictionary.outline";
+} from '../dictionary.outline.js';
 import {
   DataLocationAttachmentValue,
   DataLocationFileValue,
   DataLocationOption,
   DataLocationPhysicalValue,
   DataLocationUrlValue,
-} from "./data-location.outline";
+} from './data-location.outline.js';
 
-export const PublishDataLocationSelectorComponentName = "PublishDataLocationSelectorComponent" as const;
+export const PublishDataLocationSelectorComponentName = 'PublishDataLocationSelectorComponent' as const;
 export type PublishDataLocationSelectorComponentNameType = typeof PublishDataLocationSelectorComponentName;
 
-export const PublishDataLocationSelectorModelName = "PublishDataLocationSelectorModel" as const;
+export const PublishDataLocationSelectorModelName = 'PublishDataLocationSelectorModel' as const;
 export type PublishDataLocationSelectorModelNameType = typeof PublishDataLocationSelectorModelName;
 
 export interface PublishDataLocationSelectorValueState {
@@ -83,8 +83,7 @@ export interface PublishDataLocationSelectorFieldComponentConfigFrame extends Fi
 }
 
 export interface PublishDataLocationSelectorFieldComponentConfigOutline
-  extends PublishDataLocationSelectorFieldComponentConfigFrame,
-  FieldComponentConfigOutline {
+  extends PublishDataLocationSelectorFieldComponentConfigFrame, FieldComponentConfigOutline {
   headerActions?: AvailableFormComponentDefinitionOutlines[];
 }
 
@@ -94,28 +93,27 @@ export interface PublishDataLocationSelectorFieldComponentDefinitionFrame extend
 }
 
 export interface PublishDataLocationSelectorFieldComponentDefinitionOutline
-  extends PublishDataLocationSelectorFieldComponentDefinitionFrame,
-  FieldComponentDefinitionOutline {
+  extends PublishDataLocationSelectorFieldComponentDefinitionFrame, FieldComponentDefinitionOutline {
   class: PublishDataLocationSelectorComponentNameType;
   config?: PublishDataLocationSelectorFieldComponentConfigOutline;
 }
 
-export interface PublishDataLocationSelectorFieldModelConfigFrame
-  extends FieldModelConfigFrame<PublishDataLocationModelValueType> { }
+export interface PublishDataLocationSelectorFieldModelConfigFrame extends FieldModelConfigFrame<PublishDataLocationModelValueType> {}
 
 export interface PublishDataLocationSelectorFieldModelConfigOutline
-  extends PublishDataLocationSelectorFieldModelConfigFrame,
-  FieldModelConfigOutline<PublishDataLocationModelValueType> { }
+  extends
+    PublishDataLocationSelectorFieldModelConfigFrame,
+    FieldModelConfigOutline<PublishDataLocationModelValueType> {}
 
-export interface PublishDataLocationSelectorFieldModelDefinitionFrame
-  extends FieldModelDefinitionFrame<PublishDataLocationModelValueType> {
+export interface PublishDataLocationSelectorFieldModelDefinitionFrame extends FieldModelDefinitionFrame<PublishDataLocationModelValueType> {
   class: PublishDataLocationSelectorModelNameType;
   config?: PublishDataLocationSelectorFieldModelConfigFrame;
 }
 
 export interface PublishDataLocationSelectorFieldModelDefinitionOutline
-  extends PublishDataLocationSelectorFieldModelDefinitionFrame,
-  FieldModelDefinitionOutline<PublishDataLocationModelValueType> {
+  extends
+    PublishDataLocationSelectorFieldModelDefinitionFrame,
+    FieldModelDefinitionOutline<PublishDataLocationModelValueType> {
   class: PublishDataLocationSelectorModelNameType;
   config?: PublishDataLocationSelectorFieldModelConfigOutline;
 }
@@ -133,8 +131,7 @@ export interface PublishDataLocationSelectorFormComponentDefinitionFrame extends
  * @see https://github.com/redbox-mint/redbox-portal/wiki/Configuring-Record-Forms
  */
 export interface PublishDataLocationSelectorFormComponentDefinitionOutline
-  extends PublishDataLocationSelectorFormComponentDefinitionFrame,
-  FormComponentDefinitionOutline {
+  extends PublishDataLocationSelectorFormComponentDefinitionFrame, FormComponentDefinitionOutline {
   component: PublishDataLocationSelectorFieldComponentDefinitionOutline;
   model?: PublishDataLocationSelectorFieldModelDefinitionOutline;
   layout?: AvailableFieldLayoutDefinitionOutlines;

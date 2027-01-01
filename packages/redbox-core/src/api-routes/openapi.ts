@@ -1,9 +1,8 @@
 import { OpenApiGeneratorV3, OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
-import { ZodType } from 'zod';
-import { redboxSession } from '../config/redboxSession.config';
+import type { ZodType } from 'zod';
 
-import { apiErrorResponseSchema, responseField } from './schemas/common';
-import { ApiResponseDefinition, ApiRouteDefinition } from './types';
+import { apiErrorResponseSchema, responseField } from './schemas/common.js';
+import type { ApiResponseDefinition, ApiRouteDefinition } from './types.js';
 import {
   ensureUniqueApiRoutes,
   allowsAdditionalObjectProperties,
@@ -13,7 +12,7 @@ import {
   isOptionalSchema,
   isZodObjectSchema,
   isRecord,
-} from './helpers';
+} from './helpers.js';
 
 type OpenApiObjectSchema = Record<string, unknown> & {
   properties?: Record<string, unknown>;
@@ -27,7 +26,7 @@ export interface OpenApiDocument {
   components: {
     securitySchemes: {
       bearerAuth: { type: 'http'; scheme: 'bearer'; bearerFormat?: string };
-      sessionAuth: { type: 'apiKey'; in: 'cookie'; name: string };
+      sessionAuth?: { type: 'apiKey'; in: 'cookie'; name: string };
     };
     schemas?: Record<string, unknown>;
   };
@@ -36,6 +35,7 @@ export interface OpenApiDocument {
 export interface OpenApiBuildOptions {
   branding?: string;
   portal?: string;
+  sessionCookieName?: string;
 }
 
 function getWildcardPathParameterNames(path: string): Set<string> {
@@ -97,12 +97,18 @@ function specializeParameters(parameters: Record<string, unknown>[] | undefined,
   return nextParameters.length ? nextParameters : undefined;
 }
 
-function specializeOperation(operation: Record<string, unknown>, options: OpenApiBuildOptions): Record<string, unknown> {
+function specializeOperation(
+  operation: Record<string, unknown>,
+  options: OpenApiBuildOptions
+): Record<string, unknown> {
   if (!options.branding && !options.portal) {
     return operation;
   }
 
-  const specializedParameters = specializeParameters(operation.parameters as Record<string, unknown>[] | undefined, options);
+  const specializedParameters = specializeParameters(
+    operation.parameters as Record<string, unknown>[] | undefined,
+    options
+  );
   return {
     ...operation,
     ...(specializedParameters ? { parameters: specializedParameters } : {}),
@@ -118,7 +124,10 @@ function specializeOpenApiDocument(document: OpenApiDocument, options: OpenApiBu
     Object.entries(document.paths).map(([path, operations]) => [
       specializeOpenApiPath(path, options),
       Object.fromEntries(
-        Object.entries(operations).map(([method, operation]) => [method, specializeOperation(operation as Record<string, unknown>, options)])
+        Object.entries(operations).map(([method, operation]) => [
+          method,
+          specializeOperation(operation as Record<string, unknown>, options),
+        ])
       ),
     ])
   );
@@ -284,10 +293,10 @@ function buildResponses(
       ...(Object.keys(content).length ? { content } : {}),
       ...(response.headers
         ? {
-          headers: Object.fromEntries(
-            Object.entries(response.headers).map(([name, schema]) => [name, { schema: toOpenApiSchema(schema) }])
-          ),
-        }
+            headers: Object.fromEntries(
+              Object.entries(response.headers).map(([name, schema]) => [name, { schema: toOpenApiSchema(schema) }])
+            ),
+          }
         : {}),
     };
   }
@@ -364,9 +373,7 @@ export function buildOpenApiDocument(
         summary: route.summary,
         description: route.description,
         operationId: route.operationId,
-        security: route.security
-          ? route.security.map(entry => ({ ...entry }))
-          : [{ bearerAuth: [] }],
+        security: route.security ? route.security.map(entry => ({ ...entry })) : [{ bearerAuth: [] }],
         parameters: buildParameters(route, toOpenApiSchema),
         requestBody: buildRequestBody(route, toOpenApiSchema),
         responses: buildResponses(route, toOpenApiSchema),
@@ -377,19 +384,26 @@ export function buildOpenApiDocument(
     {} as Record<string, Record<string, unknown>>
   );
 
+  const securitySchemes: OpenApiDocument['components']['securitySchemes'] = {
+    bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+  };
+  if (routes.some(route => route.security?.some(entry => Object.hasOwn(entry, 'sessionAuth')))) {
+    securitySchemes.sessionAuth = { type: 'apiKey', in: 'cookie', name: options.sessionCookieName ?? 'redbox.sid' };
+  }
   const componentSchemas = getComponentSchemas();
-  const sessionConfig = typeof sails === 'undefined' ? undefined : sails.config?.redboxSession;
 
-  return sanitizeOpenApiValue(specializeOpenApiDocument({
-    openapi: '3.0.3',
-    info,
-    paths,
-    components: {
-      securitySchemes: {
-        bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
-        sessionAuth: { type: 'apiKey', in: 'cookie', name: sessionConfig?.name ?? redboxSession.name },
+  return sanitizeOpenApiValue(
+    specializeOpenApiDocument(
+      {
+        openapi: '3.0.3',
+        info,
+        paths,
+        components: {
+          securitySchemes,
+          ...(componentSchemas ? { schemas: componentSchemas } : {}),
+        },
       },
-      ...(componentSchemas ? { schemas: componentSchemas } : {}),
-    },
-  }, options));
+      options
+    )
+  );
 }

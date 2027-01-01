@@ -1,10 +1,11 @@
-import { ILogger } from '../../logger.model';
-import { FieldLayoutConfigFrame } from '../field-layout.outline';
-import { FieldComponentConfigFrame } from '../field-component.outline';
-import { FieldModelConfigFrame } from '../field-model.outline';
-import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline';
-import { CanVisit, FormConfigVisitorOutline } from './base.outline';
-import { FormConstraintAuthorizationConfig, FormConstraintConfig } from '../form-component.model';
+import { formAnswerSegment } from '../form-arrangement.js';
+import { ILogger } from '../../logger.model.js';
+import { FieldLayoutConfigFrame } from '../field-layout.outline.js';
+import { FieldComponentConfigFrame } from '../field-component.outline.js';
+import { FieldModelConfigFrame } from '../field-model.outline.js';
+import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline.js';
+import { CanVisit, FormConfigVisitorOutline } from './base.outline.js';
+import { FormConstraintAuthorizationConfig, FormConstraintConfig } from '../form-component.model.js';
 import {
   FieldComponentDefinitionMap,
   FieldLayoutDefinitionMap,
@@ -16,16 +17,16 @@ import {
   VisitorFormComponentClassDefMapType,
   VisitorLayoutClassDefMapType,
   VisitorModelClassDefMapType,
-} from '../dictionary.model';
+} from '../dictionary.model.js';
 import {
   buildLineagePaths,
   LineagePath,
   LineagePaths,
   LineagePathsPartial,
-  normaliseVisual
-} from '../names/naming-helpers';
-import { AllFormComponentDefinitionOutlines } from '../dictionary.outline';
-import { FieldLayoutDefinitionKind, FieldModelDefinitionKind, FormComponentDefinitionKind } from '../shared.outline';
+  normaliseVisual,
+} from '../names/naming-helpers.js';
+import { AllFormComponentDefinitionOutlines } from '../dictionary.outline.js';
+import { FieldLayoutDefinitionKind, FieldModelDefinitionKind, FormComponentDefinitionKind } from '../shared.outline.js';
 
 export class PropertiesHelper {
   private fieldComponentMap: VisitorComponentClassDefMapType;
@@ -83,6 +84,9 @@ export class PropertiesHelper {
     // Set the constraints
     item.constraints = new FormConstraintConfig();
     item.constraints.allowModes = currentData?.constraints?.allowModes ?? [];
+    if (currentData?.constraints?.denyModes !== undefined) {
+      item.constraints.denyModes = currentData.constraints.denyModes;
+    }
 
     item.constraints.authorization = new FormConstraintAuthorizationConfig();
     item.constraints.authorization.allowRoles = currentData?.constraints?.authorization?.allowRoles ?? [];
@@ -251,27 +255,27 @@ export class PropertiesHelper {
     // Normalise the string to a form useful for comparing identifiers.
     const fieldRaw = normaliseVisual(value);
     // see: https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/String/codePointAt
-    const fieldReference = [...fieldRaw].map((char) => {
+    const fieldReference = [...fieldRaw].map(char => {
       const codePoint = char.codePointAt(0);
       if (codePoint === undefined) {
-        return ''
+        return '';
       }
       // Numbers 0 - 9
       if (codePoint >= 48 && codePoint <= 57) {
-        return char
+        return char;
       }
       // Letters A - Z
       if (codePoint >= 65 && codePoint <= 90) {
-        return char
+        return char;
       }
       // Letters a - z
       if (codePoint >= 97 && codePoint <= 122) {
-        return char
+        return char;
       }
       // Selected punctuation used in identifiers - : colon 58, @ at sign 64,
       // - hyphen minus 45, . full stop 46, _ low line 95
       if ([58, 64, 45, 46, 95].includes(codePoint)) {
-        return char
+        return char;
       }
       // Anything else is replaced with '_'
       return '_';
@@ -310,6 +314,16 @@ export class PropertiesHelper {
   }
 }
 
+export class FormConstructionError extends Error {
+  constructor(
+    readonly pointer: string,
+    cause: unknown,
+    readonly explanation?: string
+  ) {
+    super(cause instanceof Error ? cause.message : 'Could not construct the form.', { cause });
+  }
+}
+
 export class FormPathHelper {
   protected logName = 'FormPathHelper';
 
@@ -318,7 +332,11 @@ export class FormPathHelper {
 
   private _formPath: LineagePaths;
 
-  constructor(logger: ILogger, visitor: FormConfigVisitorOutline) {
+  constructor(
+    logger: ILogger,
+    visitor: FormConfigVisitorOutline,
+    private readonly locateError?: (path: LineagePath) => string
+  ) {
     this.logger = logger;
     this.visitor = visitor;
 
@@ -326,8 +344,8 @@ export class FormPathHelper {
   }
 
   /**
-     * Get the current form paths.
-     */
+   * Get the current form paths.
+   */
   get formPath(): LineagePaths {
     // Return a copy so the current form paths cannot be changed.
     return {
@@ -371,6 +389,8 @@ export class FormPathHelper {
       this._formPath = buildLineagePaths(original, more);
       await item.accept(this.visitor);
     } catch (error) {
+      if (this.locateError && !(error instanceof FormConstructionError))
+        throw new FormConstructionError(this.locateError(this._formPath.formConfig), error);
       throw error;
     } finally {
       this._formPath = original;
@@ -382,12 +402,12 @@ export class FormPathHelper {
    * @param item The form component definition outline.
    */
   public async acceptFormComponentDefinition(item: FormComponentDefinitionOutline): Promise<void> {
-    await this.acceptFormPath(item.component, {formConfig: ['component']});
+    await this.acceptFormPath(item.component, { formConfig: ['component'] });
     if (item.model) {
-      await this.acceptFormPath(item.model, {formConfig: ['model']});
+      await this.acceptFormPath(item.model, { formConfig: ['model'] });
     }
     if (item.layout) {
-      await this.acceptFormPath(item.layout, {formConfig: ['layout']});
+      await this.acceptFormPath(item.layout, { formConfig: ['layout'] });
     }
   }
 
@@ -498,21 +518,7 @@ export class FormPathHelper {
 
   /** Metadata lineage shared by canonical descriptor compilation and visitors. */
   public static metadataTokensForComponent(item: FormComponentDefinitionOutline): string[] {
-    const itemName = item?.name ?? '';
-    const className = item?.component?.class ?? '';
-
-    // NOTE: The repeatable elementTemplate should not be part of the data model path.
-    // This is done by also checking the name - it has a model, but it must have a 'falsy' name.
-
-    // TODO: does this need to cater for components that have no model but need the model data, like content component?
-
-    const dataModel = [];
-    const isGroupWithoutModel = className === 'GroupComponent' && (item.model === undefined || item.model === null);
-    if (itemName && (item.model !== undefined && item.model !== null || isGroupWithoutModel)) {
-      dataModel.push(itemName);
-    }
-
-    return dataModel;
+    return formAnswerSegment(item);
   }
 
   private getFormPathAngularComponents(item: FormComponentDefinitionOutline) {

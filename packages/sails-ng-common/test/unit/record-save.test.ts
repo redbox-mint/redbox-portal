@@ -9,39 +9,37 @@ import {
   reduceAttachmentStatus,
   sanitizeRecordSaveIssue,
   sanitizeRecordSaveValidatorParameters,
-} from '../../src';
-import type { RecordSaveCompletion, RecordSaveProblem } from '../../src';
+} from '../../src/index.js';
+import type { RecordSaveCompletion, RecordSaveProblem } from '../../src/index.js';
 
-function assertRecordSaveProblemProvenanceTypes(): void {
-  const schemaProblem: RecordSaveProblem = {
+function _assertRecordSaveProblemProvenanceTypes(): void {
+  const _schemaProblem: RecordSaveProblem = {
     kind: 'validation',
     source: 'schema',
     phase: 'schema',
     issues: [{ message: '@record-schema.type' }],
   };
-  const lifecycleProblem: RecordSaveProblem = {
+  const _lifecycleProblem: RecordSaveProblem = {
     kind: 'processing',
     phase: 'pre-save',
     issues: [{ message: '@record-save-failed' }],
   };
   // @ts-expect-error Schema provenance is valid only in the schema phase.
-  const schemaSourceWithLifecyclePhase: RecordSaveProblem = {
+  const _schemaSourceWithLifecyclePhase: RecordSaveProblem = {
     kind: 'validation',
     source: 'schema',
     phase: 'pre-save',
     issues: [{ message: '@record-schema.type' }],
   };
   // @ts-expect-error The schema phase requires schema provenance.
-  const schemaPhaseWithoutSource: RecordSaveProblem = {
+  const _schemaPhaseWithoutSource: RecordSaveProblem = {
     kind: 'validation',
     phase: 'schema',
     issues: [{ message: '@record-schema.type' }],
   };
-  void [schemaProblem, lifecycleProblem, schemaSourceWithLifecyclePhase, schemaPhaseWithoutSource];
 }
 
 describe('record-save contracts', function () {
-  void assertRecordSaveProblemProvenanceTypes;
   before(async function () {
     expect = (await import('chai')).expect;
   });
@@ -53,37 +51,43 @@ describe('record-save contracts', function () {
   });
 
   it('treats a saved outcome with incomplete attachments as incomplete', function () {
-    expect(isRecordSaveComplete({
-      outcome: 'saved',
-      problems: [],
-      completion: {
-        attachments: {
-          status: 'incomplete',
-          items: [{ field: 'attachments', attachmentId: 'a', operation: 'add', status: 'incomplete' }],
+    expect(
+      isRecordSaveComplete({
+        outcome: 'saved',
+        problems: [],
+        completion: {
+          attachments: {
+            status: 'incomplete',
+            items: [{ field: 'attachments', attachmentId: 'a', operation: 'add', status: 'incomplete' }],
+          },
         },
-      },
-    })).to.equal(false);
+      })
+    ).to.equal(false);
   });
 
   it('treats a saved outcome with unknown attachment completion as incomplete', function () {
-    expect(isRecordSaveComplete({
-      outcome: 'saved',
-      problems: [],
-      completion: {
-        attachments: {
-          status: 'unknown',
-          items: [{ field: 'attachments', attachmentId: 'a', operation: 'add', status: 'unknown' }],
+    expect(
+      isRecordSaveComplete({
+        outcome: 'saved',
+        problems: [],
+        completion: {
+          attachments: {
+            status: 'unknown',
+            items: [{ field: 'attachments', attachmentId: 'a', operation: 'add', status: 'unknown' }],
+          },
         },
-      },
-    })).to.equal(false);
+      })
+    ).to.equal(false);
   });
 
   it('rejects malformed completion data without throwing', function () {
-    expect(isRecordSaveComplete({
-      outcome: 'saved',
-      problems: [],
-      completion: {} as RecordSaveCompletion,
-    })).to.equal(false);
+    expect(
+      isRecordSaveComplete({
+        outcome: 'saved',
+        problems: [],
+        completion: {} as RecordSaveCompletion,
+      })
+    ).to.equal(false);
   });
 
   it('reduces attachment statuses with uncertainty taking precedence', function () {
@@ -174,17 +178,21 @@ describe('record-save contracts', function () {
   });
 
   it('preserves only allowlisted schema expected types', function () {
-    expect(sanitizeRecordSaveIssue({
-      message: '@record-schema.type',
-      expected: { type: 'string', submitted: 'secret' },
-    })).to.deep.equal({
+    expect(
+      sanitizeRecordSaveIssue({
+        message: '@record-schema.type',
+        expected: { type: 'string', submitted: 'secret' },
+      })
+    ).to.deep.equal({
       message: '@record-schema.type',
       expected: { type: 'string' },
     });
-    expect(sanitizeRecordSaveIssue({
-      message: '@record-schema.type',
-      expected: { type: 'custom', submitted: 'secret' },
-    })).to.deep.equal({ message: '@record-schema.type' });
+    expect(
+      sanitizeRecordSaveIssue({
+        message: '@record-schema.type',
+        expected: { type: 'custom', submitted: 'secret' },
+      })
+    ).to.deep.equal({ message: '@record-schema.type' });
   });
 
   it('drops raw exception/request data and nested validator values', function () {
@@ -212,20 +220,25 @@ describe('record-save contracts', function () {
   });
 
   it('returns undefined when no safe validator parameters survive', function () {
-    expect(sanitizeRecordSaveValidatorParameters({ nested: { secret: true }, invalid: () => true }, 'required'))
-      .to.equal(undefined);
-    expect(sanitizeRecordSaveIssue({ message: 'safe', targetField: { unknown: ['secret'] }, lineagePaths: {} }))
-      .to.deep.equal({ message: 'safe' });
+    expect(
+      sanitizeRecordSaveValidatorParameters({ nested: { secret: true }, invalid: () => true }, 'required')
+    ).to.equal(undefined);
+    expect(
+      sanitizeRecordSaveIssue({ message: 'safe', targetField: { unknown: ['secret'] }, lineagePaths: {} })
+    ).to.deep.equal({ message: 'safe' });
   });
 
   it('uses validator-specific parameter allowlists', function () {
-    const params = sanitizeRecordSaveValidatorParameters({
-      actualLength: 2,
-      requiredLength: 10,
-      actual: 'submitted-secret',
-      expression: '$configured-secret',
-      description: 'configured-secret-description',
-    }, 'minLength');
+    const params = sanitizeRecordSaveValidatorParameters(
+      {
+        actualLength: 2,
+        requiredLength: 10,
+        actual: 'submitted-secret',
+        expression: '$configured-secret',
+        description: 'configured-secret-description',
+      },
+      'minLength'
+    );
 
     expect(params).to.deep.equal({ actualLength: 2, requiredLength: 10 });
   });
@@ -250,13 +263,15 @@ describe('record-save contracts', function () {
   });
 
   it('bounds and validates every public issue locator', function () {
-    expect(sanitizeRecordSaveIssue({
-      message: 'safe',
-      code: `bad code ${'x'.repeat(200)}`,
-      field: '../secret',
-      pointer: 'not-a-pointer',
-      attachmentId: `attachment/${'x'.repeat(200)}`,
-      class: 'bad class',
-    })).to.deep.equal({ message: 'safe' });
+    expect(
+      sanitizeRecordSaveIssue({
+        message: 'safe',
+        code: `bad code ${'x'.repeat(200)}`,
+        field: '../secret',
+        pointer: 'not-a-pointer',
+        attachmentId: `attachment/${'x'.repeat(200)}`,
+        class: 'bad class',
+      })
+    ).to.deep.equal({ message: 'safe' });
   });
 });

@@ -1,11 +1,18 @@
 import { expect, test, type Page } from '@playwright/test';
 import { MongoClient } from 'mongodb';
-import { createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { createAuthenticatedContext, loginWithCsrf } from './fixtures/auth';
+import { installExternalAssetStubs } from './fixtures/stubs';
+import { PortalApi, ResourceLedger } from './fixtures/resources';
+import { findUser, trackUser } from './helpers/users';
+import { createPdfReader } from './helpers/pdf-reader';
 import { relatedPdfProof } from './related-record-pdf';
 
 const prefix = '/default/rdmp';
-const password = 'RR20Test123!';
+const resources = new ResourceLedger();
+const administrator = resources.name('related', 'admin');
+const librarian = resources.name('related', 'librarian');
+const password = 'Related-' + randomUUID();
 const refresh = '**/record/relatedMetadata/resolve';
 const aData = { title: 'Activity A', startDate: '2026-02-01', endDate: '2026-03-01' };
 const bData = { title: 'Activity B', startDate: '2025-02-01', endDate: '2025-03-01' };
@@ -20,37 +27,19 @@ test.describe('Related record resolution (RR-20)', () => {
   let a: string, b: string, p: string;
   const ids: string[] = [];
 
+  let administratorSession: Awaited<ReturnType<typeof createAuthenticatedContext>>;
+  let pdfToken: string;
   test.beforeAll(async ({ browser }) => {
-    const { context, csrfToken } = await createAuthenticatedContext(browser);
-    try {
-      const request = context.request;
-      mongo = await new MongoClient(process.env.RR20_MONGO_URL ?? 'mongodb://mongodb:27017').connect();
-      for (const [username, roles] of [
-        ['related-admin', ['Admin', 'Librarians', 'Researcher']],
-        ['related-librarian', ['Librarians']],
-      ] as const) {
-        const existing = await mongo.db('redbox-portal').collection('user').findOne({ username });
-        const response = await request.post(`${prefix}/admin/users/${existing ? 'update' : 'newUser'}`, {
-          headers: { 'X-Source': 'jsclient', 'X-CSRF-Token': csrfToken },
-          data: {
-            username,
-            ...(existing ? { userid: String(existing._id) } : {}),
-            details: { name: username, email: `${username}@example.invalid`, password, roles },
-          },
-        });
-        expect(response.ok(), await response.text()).toBeTruthy();
-        expect(await response.json()).toMatchObject({ status: true });
-      }
-      await mongo
-        .db('redbox-portal')
-        .collection('user')
-        .updateOne(
-          { username: 'related-admin' },
-          { $set: { token: createHash('sha256').update('rr20-isolated-pdf-token').digest('base64') } }
-        );
-    } finally {
-      await context.close();
-    }
+    administratorSession = await createAuthenticatedContext(browser);
+    const api = new PortalApi(administratorSession.context.request, administratorSession.csrfToken);
+    mongo = await new MongoClient(process.env.RR20_MONGO_URL ?? 'mongodb://mongodb:27017').connect();
+    pdfToken = await createPdfReader(api, resources, administrator, password, ['Admin', 'Librarians', 'Researcher']);
+    const response = await api.mutate('post', 'admin/users/newUser', {
+      username: librarian,
+      details: { name: librarian, email: librarian + '@example.invalid', password, roles: ['Librarians'] },
+    });
+    expect(response.ok()).toBeTruthy();
+    trackUser(api, resources, await findUser(api.request, librarian));
   });
 
   test.beforeEach(async () => {
@@ -71,15 +60,15 @@ test.describe('Related record resolution (RR-20)', () => {
             type,
             packageType: type,
             brandId: String(brand!._id),
-            createdBy: 'related-admin',
+            createdBy: administrator,
             form: `${type}-1.0-draft`,
             searchCore: 'default',
             attachmentFields: [],
           },
           workflow: { stage: 'draft', stageLabel: 'Draft' },
           authorization: {
-            edit: ['related-admin', 'related-librarian'],
-            view: ['related-admin', 'related-librarian'],
+            edit: [administrator, librarian],
+            view: [administrator, librarian],
             editRoles: [],
             viewRoles: [],
             editPending: [],
@@ -99,19 +88,28 @@ test.describe('Related record resolution (RR-20)', () => {
   });
 
   test.afterAll(async () => {
-    if (mongo) {
-      await mongo
-        .db('redbox-storage')
-        .collection('record')
-        .deleteMany({ redboxOid: { $in: ids } });
-      await mongo.close();
+    try {
+      if (mongo) {
+        await mongo
+          .db('redbox-storage')
+          .collection('record')
+          .deleteMany({ redboxOid: { $in: ids } });
+        await mongo.close();
+      }
+    } finally {
+      try {
+        await resources.cleanup();
+      } finally {
+        await administratorSession?.context.close();
+      }
     }
   });
 
-  async function open(page: Page, username = 'related-admin', mode = 'edit') {
+  async function open(page: Page, username = administrator, mode = 'edit') {
     // Dispose the old page before switching identities so its requests cannot race the login cookie.
     await page.goto('about:blank');
     await page.context().clearCookies();
+    await installExternalAssetStubs(page.context());
     await loginWithCsrf(page, { username, password });
     await page.goto(`${prefix}/record/${mode}/${p}`);
     await expect(page.locator('[data-rb-related-state]')).toHaveAttribute('data-rb-related-state', 'ready');
@@ -186,7 +184,7 @@ test.describe('Related record resolution (RR-20)', () => {
     expect(dirty).toBe(false);
   }
 
-  test('explicit same-ID refresh rereads changed source without dirtying the plan', async ({ page }, testInfo) => {
+  test('explicit same-ID refresh rereads changed source without dirtying the plan', async ({ page }) => {
     await open(page);
     const planBefore = await mongo.db('redbox-storage').collection('record').findOne({ redboxOid: p });
     await mongo
@@ -321,7 +319,7 @@ test.describe('Related record resolution (RR-20)', () => {
 
   test('role presentations share related data in edit and view modes', async ({ page }, testInfo) => {
     for (const mode of ['edit', 'view']) {
-      await open(page, 'related-admin', mode);
+      await open(page, administrator, mode);
       await expect(page.locator('textarea')).toHaveCount(0);
       if (mode === 'edit') {
         await expect(page.locator('redbox-simpleinput input').filter({ visible: true })).not.toHaveCount(0);
@@ -331,7 +329,7 @@ test.describe('Related record resolution (RR-20)', () => {
         await expect(viewField(page, 'Primary activity summary (read only)')).toHaveCount(0);
         await page.screenshot({ path: testInfo.outputPath(`admin-view.png`), fullPage: true });
       }
-      await open(page, 'related-librarian', mode);
+      await open(page, librarian, mode);
       if (mode === 'edit') {
         const summary = page.getByLabel('Primary activity summary (read only)', { exact: true });
         await expect(summary).toHaveValue(aData.title);
@@ -365,18 +363,18 @@ test.describe('Related record resolution (RR-20)', () => {
     await save.click();
     const response = await saved;
     expect(response.ok(), await response.text()).toBeTruthy();
-    const requestBody = response.request().postDataJSON();
-    const payload = new URL(response.url()).searchParams.get('rowEdits') === 'true'
-      ? requestBody.metadata
-      : requestBody;
-    expect(payload.notes).toBe('Real local edit');
-    for (const key of ['activityTitle', 'activityDates', 'activitySummaries', 'relatedMetadata']) {
+    const payload = response.request().postDataJSON();
+    // The v6 form-save envelope keeps repeatable-row proofs alongside the submitted metadata.
+    expect(payload.metadata.notes).toBe('Real local edit');
+    const transientKeys = ['activityTitle', 'activityDates', 'activitySummaries', 'relatedMetadata'];
+    for (const key of transientKeys) {
       expect(payload).not.toHaveProperty(key);
+      expect(payload.metadata).not.toHaveProperty(key);
     }
     await expect(save).toBeDisabled();
     const stored = await mongo.db('redbox-storage').collection('record').findOne({ redboxOid: p });
     expect(stored!.metadata.notes).toBe('Real local edit');
-    expect(stored!.metadata).not.toHaveProperty('activityTitle');
+    for (const key of transientKeys) expect(stored!.metadata).not.toHaveProperty(key);
 
     const other = await context.newPage();
     try {
@@ -411,6 +409,7 @@ test.describe('Related record resolution (RR-20)', () => {
         .collection('record')
         .updateOne({ redboxOid: a }, { $set: { metadata: aData } });
       await relatedPdfProof({
+        token: pdfToken,
         outputDir: testInfo.outputPath(),
         baseURL: baseURL!,
         oid: p,
@@ -431,6 +430,7 @@ test.describe('Related record resolution (RR-20)', () => {
       .collection('record')
       .updateOne({ redboxOid: a }, { $set: { metadata: aData } });
     await relatedPdfProof({
+      token: pdfToken,
       outputDir: testInfo.outputPath(),
       baseURL: baseURL!,
       oid: p,

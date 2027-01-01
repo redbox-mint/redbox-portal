@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import axios from 'axios';
-import { solr, SOLR_EXACT_ACL_FIELDS, SOLR_EXACT_ACL_VERSION } from '../../src/config/solr.config';
-import { BrandingModel } from '../../src/model/storage/BrandingModel';
-import { RoleModel } from '../../src/model/storage/RoleModel';
-import type { RecordModel, StoredRecordAuthorization } from '../../src/model/storage/RecordModel';
-import { Services } from '../../src/services/SolrSearchService';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails } from './testHelper';
+import { solr, SOLR_EXACT_ACL_FIELDS, SOLR_EXACT_ACL_VERSION } from '../../src/config/solr.config.js';
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
+import { RoleModel } from '../../src/model/storage/RoleModel.js';
+import type { RecordModel, StoredRecordAuthorization } from '../../src/model/storage/RecordModel.js';
+import { Services } from '../../src/services/SolrSearchService.js';
+import { createDomainFixture } from './testHelper.js';
 
 // Point SOLR_TEST_URL at a fresh disposable core, e.g. http://127.0.0.1:18986/solr/redbox.
 // Start the pinned repository image with `solr-precreate redbox`; remove it after this suite.
 // All writes are index fixtures in that core. No source record storage is used.
+let config: typeof solr;
 const liveDescribe = process.env.SOLR_TEST_URL ? describe : describe.skip;
 
 class LiveSolrSearchService extends Services.SolrSearchService {
@@ -69,27 +70,22 @@ liveDescribe('SolrSearchService real Solr authorization', function () {
     const endpoint = new URL(process.env.SOLR_TEST_URL!);
     coreUrl = endpoint.href.replace(/\/$/, '');
     const coreName = endpoint.pathname.split('/').filter(Boolean).at(-1)!;
-    const config = structuredClone(solr);
+    config = structuredClone(solr);
     config.cores.default.options = {
       host: endpoint.hostname,
       port: endpoint.port || (endpoint.protocol === 'https:' ? 443 : 80),
       https: endpoint.protocol === 'https:',
       core: coreName,
     };
-    setupServiceTestGlobals(
-      createMockSails({ config: { solr: config, queue: { serviceName: 'agendaqueueservice' } } })
-    );
-    service = new LiveSolrSearchService();
+    service = new LiveSolrSearchService({ config, log: createDomainFixture().log, retainFollowup: work => work });
     await service.loadImports();
-  });
-
-  after(function () {
-    cleanupServiceTestGlobals();
   });
 
   it('migrates a legacy schema and verifies effective StrField defaults before indexing', async function () {
     const legacySchema = structuredClone(solr.cores.default.schema);
-    legacySchema['add-field'] = legacySchema['add-field'].filter(field => !field.name.startsWith('redbox_acl2_'));
+    legacySchema['add-field'] = (legacySchema['add-field'] ?? []).filter(
+      field => !field.name.startsWith('redbox_acl2_')
+    );
     await axios.post(`${coreUrl}/schema`, legacySchema);
     await axios.post(
       `${coreUrl}/update`,
@@ -104,7 +100,7 @@ liveDescribe('SolrSearchService real Solr authorization', function () {
       false
     );
     assert.equal(before.fieldTypes.find((type: { name: string }) => type.name === 'string').class, 'solr.StrField');
-    await service.init();
+    await service.initialize();
     const after = (await axios.get(`${coreUrl}/schema`, { params: { showDefaults: true, wt: 'json' } })).data.schema;
     for (const required of SOLR_EXACT_ACL_FIELDS) {
       const effective = after.fields.find((field: { name: string }) => field.name === required.name);
@@ -114,8 +110,12 @@ liveDescribe('SolrSearchService real Solr authorization', function () {
     assert.equal(await service.index('projected', record('projected', { view: ['Owner+One'] })), true);
     assert.deepEqual(await ids('Owner+One'), ['projected']);
     // A new service reconciles the already migrated schema without changing it.
-    const restarted = new LiveSolrSearchService();
-    await restarted.init();
+    const restarted = new LiveSolrSearchService({
+      config,
+      log: createDomainFixture().log,
+      retainFollowup: work => work,
+    });
+    await restarted.initialize();
     assert.deepEqual(
       (await axios.get(`${coreUrl}/schema`, { params: { showDefaults: true, wt: 'json' } })).data.schema,
       after

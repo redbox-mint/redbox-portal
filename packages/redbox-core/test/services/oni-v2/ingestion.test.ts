@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import type { OniIngestionConfig } from '../../../src/configmodels/OniPublishing';
-import { ingestOniRepository, type OniIngestionHttpClient } from '../../../src/services/oni-v2/ingestion';
+import type { OniIngestionConfig } from '../../../src/configmodels/OniPublishing.js';
+import { ingestOniRepository, type OniIngestionHttpClient } from '../../../src/services/oni-v2/ingestion.js';
 
 const baseConfig: OniIngestionConfig = {
   enabled: true,

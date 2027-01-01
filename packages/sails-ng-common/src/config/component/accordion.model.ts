@@ -4,11 +4,11 @@ import {
   FieldLayoutConfigKind,
   FieldLayoutDefinitionKind,
   FormComponentDefinitionKind,
-} from '../shared.outline';
-import { FormComponentDefinition } from '../form-component.model';
-import { FormConfigVisitorOutline } from '../visitor/base.outline';
-import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model';
-import { FieldLayoutConfig, FieldLayoutDefinition } from '../field-layout.model';
+} from '../shared.outline.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { FieldLayoutConfig, FieldLayoutDefinition } from '../field-layout.model.js';
 import {
   AccordionComponentName,
   AccordionFieldComponentConfigOutline,
@@ -25,11 +25,14 @@ import {
   AccordionPanelFormComponentDefinitionOutline,
   AccordionStartingOpenModeOptionsType,
   AccordionPanelLayoutName,
-} from './accordion.outline';
+} from './accordion.outline.js';
 
 /* Accordion Component */
 
-export class AccordionFieldComponentConfig extends FieldComponentConfig implements AccordionFieldComponentConfigOutline {
+export class AccordionFieldComponentConfig
+  extends FieldComponentConfig
+  implements AccordionFieldComponentConfigOutline
+{
   panels: AccordionPanelFormComponentDefinitionOutline[];
   startingOpenMode: AccordionStartingOpenModeOptionsType = 'all-open';
   hostCssClasses = 'view-accordion';
@@ -40,7 +43,10 @@ export class AccordionFieldComponentConfig extends FieldComponentConfig implemen
   }
 }
 
-export class AccordionFieldComponentDefinition extends FieldComponentDefinition implements AccordionFieldComponentDefinitionOutline {
+export class AccordionFieldComponentDefinition
+  extends FieldComponentDefinition
+  implements AccordionFieldComponentDefinitionOutline
+{
   class = AccordionComponentName;
   config?: AccordionFieldComponentConfigOutline;
 
@@ -83,7 +89,10 @@ export class AccordionFieldLayoutConfig extends FieldLayoutConfig implements Acc
   }
 }
 
-export class AccordionFieldLayoutDefinition extends FieldLayoutDefinition implements AccordionFieldLayoutDefinitionOutline {
+export class AccordionFieldLayoutDefinition
+  extends FieldLayoutDefinition
+  implements AccordionFieldLayoutDefinitionOutline
+{
   class = AccordionLayoutName;
   config?: AccordionFieldLayoutConfigOutline;
 
@@ -119,7 +128,10 @@ export class AccordionPanelFieldLayoutDefinition
 
 /* Accordion Form Components */
 
-export class AccordionFormComponentDefinition extends FormComponentDefinition implements AccordionFormComponentDefinitionOutline {
+export class AccordionFormComponentDefinition
+  extends FormComponentDefinition
+  implements AccordionFormComponentDefinitionOutline
+{
   public component!: AccordionFieldComponentDefinitionOutline;
   public model?: never;
   public layout?: AccordionFieldLayoutDefinitionOutline;

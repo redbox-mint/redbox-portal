@@ -65,23 +65,35 @@ export class FigshareMappingPickerComponent implements OnInit {
   public localEntries: FigshareCrosswalkLocalEntry[] = [];
   public localTotal = 0;
   private readonly localLoadingState = signal(false);
-  public get localLoading(): boolean { return this.localLoadingState(); }
-  public set localLoading(value: boolean) { this.localLoadingState.set(value); }
+  public get localLoading(): boolean {
+    return this.localLoadingState();
+  }
+  public set localLoading(value: boolean) {
+    this.localLoadingState.set(value);
+  }
   public unmappedOnly = false;
   public selectedLocalEntry: FigshareCrosswalkLocalEntry | null = null;
 
   public categories: FigshareSourceCategory[] = [];
   public categoryTotal = 0;
   private readonly categoriesLoadingState = signal(false);
-  public get categoriesLoading(): boolean { return this.categoriesLoadingState(); }
-  public set categoriesLoading(value: boolean) { this.categoriesLoadingState.set(value); }
+  public get categoriesLoading(): boolean {
+    return this.categoriesLoadingState();
+  }
+  public set categoriesLoading(value: boolean) {
+    this.categoriesLoadingState.set(value);
+  }
   public includeHistorical = false;
   public selectedCategoryId = '';
 
   /** Targets the chosen local term already has in this revision. */
   private readonly targets = signal<Array<{ id: string; label: string }>>([]);
-  public get currentTargets(): Array<{ id: string; label: string }> { return this.targets(); }
-  public set currentTargets(value: Array<{ id: string; label: string }>) { this.targets.set(value); }
+  public get currentTargets(): Array<{ id: string; label: string }> {
+    return this.targets();
+  }
+  public set currentTargets(value: Array<{ id: string; label: string }>) {
+    this.targets.set(value);
+  }
   /** Kept per search: the two lists load in parallel, so one must not clear the other. */
   public localErrorMessage = '';
   public targetErrorMessage = '';

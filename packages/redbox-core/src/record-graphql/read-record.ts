@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
-import type { BrandingModel } from '../model/storage/BrandingModel';
-import type { RecordModel } from '../model/storage/RecordModel';
+import type { BrandingModel } from '../model/storage/BrandingModel.js';
+import type { RecordModel } from '../model/storage/RecordModel.js';
 
 export interface ReadCaller {
   readonly brand: BrandingModel;

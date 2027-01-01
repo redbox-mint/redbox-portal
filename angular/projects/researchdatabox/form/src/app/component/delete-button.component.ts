@@ -1,23 +1,28 @@
-import {Component, computed, ChangeDetectionStrategy, DestroyRef, inject} from '@angular/core';
-import {DeleteButtonComponentName, DeleteButtonFieldComponentDefinitionOutline} from '@researchdatabox/sails-ng-common';
-import {createFormDeleteRequestedEvent} from '../form-state';
-import {ButtonBaseComponent} from "./button-base.component";
+import { Component, computed, ChangeDetectionStrategy, DestroyRef, inject } from '@angular/core';
+import {
+  DeleteButtonComponentName,
+  DeleteButtonFieldComponentDefinitionOutline,
+} from '@researchdatabox/sails-ng-common';
+import { createFormDeleteRequestedEvent } from '../form-state';
+import { ButtonBaseComponent } from './button-base.component';
 
 @Component({
   selector: 'redbox-form-delete-button',
   template: `
     @if (isVisible) {
-      <ng-container *ngTemplateOutlet="getTemplateRef('before')"/>
+      <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
       <div class="rb-form-delete-button">
         <button
+          #actionButton
+          data-preview-action
           type="button"
           [class]="buttonCssClasses"
-          (click)="delete()"
+          (click)="delete(actionButton)"
           [disabled]="disabled()"
           [innerHtml]="displayLabel"
         ></button>
       </div>
-      <ng-container *ngTemplateOutlet="getTemplateRef('after')"/>
+      <ng-container *ngTemplateOutlet="getTemplateRef('after')" />
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -32,8 +37,14 @@ export class DeleteButtonComponent extends ButtonBaseComponent {
 
   protected readonly disabled = computed(() => {
     const hasOid = !!this.getFormComponent.oid()?.trim();
-    return this.isDisabled || this.formStateFacade.isDeleting() || this.formStateFacade.isSaving() ||
-      this.getFormComponent.saveNavigationPending() || this.getFormComponent.formReloadRequired() || !hasOid;
+    return (
+      this.isDisabled ||
+      this.formStateFacade.isDeleting() ||
+      this.formStateFacade.isSaving() ||
+      this.getFormComponent.saveNavigationPending() ||
+      this.getFormComponent.formReloadRequired() ||
+      (!hasOid && !this.getFormComponent.previewMode)
+    );
   });
 
   get displayLabel(): string {
@@ -41,13 +52,23 @@ export class DeleteButtonComponent extends ButtonBaseComponent {
     return label.trim() || this.formService.translate('@form-delete-button');
   }
 
-  async delete(): Promise<void> {
+  async delete(button?: HTMLButtonElement): Promise<void> {
+    if (this.getFormComponent.previewMode) {
+      if (!this.disabled() && (await this.confirmDelete()) && !this.destroyRef.destroyed) {
+        this.getFormComponent.showPreviewActionNotice(button);
+      }
+      return;
+    }
     const form = this.getFormComponent.form;
     const oid = this.getFormComponent.trimmedParams.oid();
-    const canDelete = () => !this.destroyRef.destroyed && this.getFormComponent.form === form &&
-      this.getFormComponent.trimmedParams.oid() === oid && !this.isDisabled && !this.disabled();
+    const canDelete = () =>
+      !this.destroyRef.destroyed &&
+      this.getFormComponent.form === form &&
+      this.getFormComponent.trimmedParams.oid() === oid &&
+      !this.isDisabled &&
+      !this.disabled();
 
-    if (!canDelete() || !await this.confirmDelete() || !canDelete()) {
+    if (!canDelete() || !(await this.confirmDelete()) || !canDelete()) {
       return;
     }
 

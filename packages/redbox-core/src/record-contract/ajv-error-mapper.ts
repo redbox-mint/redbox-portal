@@ -1,7 +1,7 @@
 import type { ErrorObject } from 'ajv';
-import { RECORD_SCHEMA_PROBLEM_CODES } from './codes';
-import { isRecordContractPointer, joinRecordContractPointer, recordContractPointer } from './json-pointer';
-import type { RecordContractPointer } from './types';
+import { RECORD_SCHEMA_PROBLEM_CODES } from './codes.js';
+import { isRecordContractPointer, joinRecordContractPointer, recordContractPointer } from './json-pointer.js';
+import type { RecordContractPointer } from './types.js';
 
 const MAX_PUBLIC_POINTER_LENGTH = 2_048;
 const MAX_PUBLIC_POINTER_TOKEN_LENGTH = 256;

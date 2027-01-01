@@ -1,5 +1,5 @@
-import type { GraphqlNamedQueryBinding, GraphqlNamedQueryResult, NamedQuerySource } from './named-query.model';
-import type { ContextSchemaField, EditorDiagnostic, FieldDescription, SchemaSelection } from './schema-assist.model';
+import type { GraphqlNamedQueryBinding, GraphqlNamedQueryResult, NamedQuerySource } from './named-query.model.js';
+import type { ContextSchemaField, EditorDiagnostic, FieldDescription, SchemaSelection } from './schema-assist.model.js';
 
 /** Guidance is ephemeral: selecting a schema never adds a query constraint. */
 export type NamedQuerySchemaSelection = Pick<SchemaSelection, 'recordType'> & Partial<Pick<SchemaSelection, 'stage'>>;
@@ -105,7 +105,9 @@ export interface GraphqlNamedQueryDescription extends NamedQueryValidation {
   source: 'graphql';
   name?: string;
   operationName?: string;
-  parameters: Array<GraphqlNamedQueryBinding & { variable: string; hasOperationDefault?: boolean; omissionSatisfied?: boolean }>;
+  parameters: Array<
+    GraphqlNamedQueryBinding & { variable: string; hasOperationDefault?: boolean; omissionSatisfied?: boolean }
+  >;
   operationVariables?: NamedQueryOperationVariableDescription[];
   result: FieldDescription;
 }

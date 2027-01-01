@@ -1,8 +1,17 @@
 import { expect, test } from '../fixtures/test';
-import { field, saveForm } from '../helpers/forms';
+import { field, saveForm, saveFormWithSchemaWarnings } from '../helpers/forms';
 
-test('F16 structure-tabs-accordions preserve independent values across hidden panels and reload', async ({ adminPage, records }) => {
-  const record = await records.create('e2e-structure-tabs-accordions', { title: 'Structure', overview: 'Overview stored', details: 'Details stored', first: 'First stored', second: 'Second stored' });
+test('F16 structure-tabs-accordions preserve independent values across hidden panels and reload', async ({
+  adminPage,
+  records,
+}) => {
+  const record = await records.create('e2e-structure-tabs-accordions', {
+    title: 'Structure',
+    overview: 'Overview stored',
+    details: 'Details stored',
+    first: 'First stored',
+    second: 'Second stored',
+  });
   await adminPage.goto(`/default/rdmp/record/edit/${record.oid}`);
   await expect(field(adminPage, 'Overview value')).toHaveValue('Overview stored');
   await expect(field(adminPage, 'Details value')).toBeHidden();
@@ -29,19 +38,39 @@ test('F16 structure-tabs-accordions preserve independent values across hidden pa
   await expect(field(adminPage, 'Details value')).toHaveValue('Details edited');
   await adminPage.getByRole('button', { name: 'Expand all', exact: true }).click();
   await expect(field(adminPage, 'Second panel value')).toHaveValue('Second edited');
-  expect((await records.read(record.oid)).body).toMatchObject({ overview: 'Overview edited', details: 'Details edited', first: 'First edited', second: 'Second edited' });
+  expect((await records.read(record.oid)).body).toMatchObject({
+    overview: 'Overview edited',
+    details: 'Details edited',
+    first: 'First edited',
+    second: 'Second edited',
+  });
 });
 
-test('F17 structure-nested-repeatables hydrate, add, remove and reindex at both levels', async ({ adminPage, records }) => {
-  const record = await records.create('e2e-structure-nested-repeatables', { title: 'Teams', teams: [
-    { name: 'Alpha', members: [{ name: 'Alice', email: 'alice@example.test' }, { name: 'Anne', email: 'anne@example.test' }] },
-    { name: 'Beta', members: [{ name: 'Bob', email: 'bob@example.test' }] },
-  ] });
+test('F17 structure-nested-repeatables hydrate, add, remove and reindex at both levels', async ({
+  adminPage,
+  records,
+}) => {
+  const record = await records.create('e2e-structure-nested-repeatables', {
+    title: 'Teams',
+    teams: [
+      {
+        name: 'Alpha',
+        members: [
+          { name: 'Alice', email: 'alice@example.test' },
+          { name: 'Anne', email: 'anne@example.test' },
+        ],
+      },
+      { name: 'Beta', members: [{ name: 'Bob', email: 'bob@example.test' }] },
+    ],
+  });
   await adminPage.goto(`/default/rdmp/record/edit/${record.oid}`);
   const outer = adminPage.locator('redbox-form-repeatable').first();
-  const teams = outer.locator('.rb-form-repeatable-item').filter({ has: adminPage.getByText('Team name', { exact: true }) });
+  const teams = outer
+    .locator('.rb-form-repeatable-item')
+    .filter({ has: adminPage.getByText('Team name', { exact: true }) });
   const members = (index: number) => teams.nth(index).locator('redbox-form-repeatable .rb-form-repeatable-item');
-  const remove = (row: import('@playwright/test').Locator) => row.locator(':scope > .rb-form-repeatable-item__actions .rb-form-repeatable-item__remove').click();
+  const remove = (row: import('@playwright/test').Locator) =>
+    row.locator(':scope > .rb-form-repeatable-item__actions .rb-form-repeatable-item__remove').click();
   await expect(teams).toHaveCount(2);
   await expect(members(0)).toHaveCount(2);
   await expect(field(members(0).nth(1), 'Member name')).toHaveValue('Anne');
@@ -73,14 +102,22 @@ test('F17 structure-nested-repeatables hydrate, add, remove and reindex at both 
   await expect(members(0)).toHaveCount(1);
   await expect(field(members(0).nth(0), 'Member email')).toHaveValue('bea-reindexed@example.test');
   await expect(field(members(1).nth(0), 'Member email')).toHaveValue('grace@example.test');
-  expect((await records.read(record.oid)).body).toMatchObject({ teams: [
-    { name: 'Beta', members: [{ name: 'Bea', email: 'bea-reindexed@example.test' }] },
-    { name: 'Gamma', members: [{ name: 'Grace', email: 'grace@example.test' }] },
-  ] });
+  expect((await records.read(record.oid)).body).toMatchObject({
+    teams: [
+      { name: 'Beta', members: [{ name: 'Bea', email: 'bea-reindexed@example.test' }] },
+      { name: 'Gamma', members: [{ name: 'Grace', email: 'grace@example.test' }] },
+    ],
+  });
 });
 
-test('F18 structure-question-tree clears hidden branches and restores the saved deeper selection', async ({ adminPage, records }) => {
-  const record = await records.create('e2e-structure-question-tree', { title: 'Decision', decision: { branch: 'alpha', alpha: 'open' } });
+test('F18 structure-question-tree clears hidden branches and restores the saved deeper selection', async ({
+  adminPage,
+  records,
+}) => {
+  const record = await records.create('e2e-structure-question-tree', {
+    title: 'Decision',
+    decision: { branch: 'alpha', alpha: 'open' },
+  });
   await adminPage.goto(`/default/rdmp/record/edit/${record.oid}`);
   await expect(adminPage.getByRole('radio', { name: 'Alpha branch', exact: true })).toBeChecked();
   await expect(adminPage.getByRole('radio', { name: 'Alpha open', exact: true })).toBeChecked();
@@ -89,13 +126,21 @@ test('F18 structure-question-tree clears hidden branches and restores the saved 
   await expect(adminPage.getByRole('radio', { name: 'Alpha open', exact: true })).toBeHidden();
   await adminPage.getByRole('radio', { name: 'Beta restricted', exact: true }).check();
   await adminPage.getByRole('radio', { name: 'Participant consent', exact: true }).check();
-  await saveForm(adminPage);
-  expect((await records.read(record.oid)).body).toMatchObject({ decision: { branch: 'beta', alpha: null, beta: 'restricted', reason: 'consent' } });
+  await saveFormWithSchemaWarnings(adminPage, [
+    { code: 'record-schema.type', pointer: '/decision/questiontree-outcome-info' },
+  ]);
+  expect((await records.read(record.oid)).body).toMatchObject({
+    decision: { branch: 'beta', alpha: null, beta: 'restricted', reason: 'consent' },
+  });
   await adminPage.reload();
   await expect(adminPage.getByRole('radio', { name: 'Beta branch', exact: true })).toBeChecked();
   await expect(adminPage.getByRole('radio', { name: 'Participant consent', exact: true })).toBeChecked();
   await adminPage.getByRole('radio', { name: 'Beta open', exact: true }).check();
   await expect(adminPage.getByRole('radio', { name: 'Participant consent', exact: true })).toBeHidden();
-  await saveForm(adminPage);
-  expect((await records.read(record.oid)).body).toMatchObject({ decision: { branch: 'beta', alpha: null, beta: 'open', reason: null } });
+  await saveFormWithSchemaWarnings(adminPage, [
+    { code: 'record-schema.type', pointer: '/decision/questiontree-outcome-info' },
+  ]);
+  expect((await records.read(record.oid)).body).toMatchObject({
+    decision: { branch: 'beta', alpha: null, beta: 'open', reason: null },
+  });
 });

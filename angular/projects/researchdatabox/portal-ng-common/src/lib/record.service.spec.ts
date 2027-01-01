@@ -64,11 +64,15 @@ describe('RecordService', () => {
   it('refreshes unsaved references through the CSRF-enabled session endpoint', async () => {
     const input = { recordType: 'plan', relations: ['activity'], references: { activity: 'new-source' } };
     const pending = recordService.resolveRelatedMetadata(input);
-    const request = httpTestingController.expectOne(`${recordService.brandingAndPortalUrl}/record/relatedMetadata/resolve`);
+    const request = httpTestingController.expectOne(
+      `${recordService.brandingAndPortalUrl}/record/relatedMetadata/resolve`
+    );
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual(input);
     expect(request.request.headers.get('X-ReDBox-Api-Version')).toBe('2.0');
-    const relatedMetadata = { activity: { status: 'unavailable' as const, records: [], issues: [{ code: 'unavailable' as const }] } };
+    const relatedMetadata = {
+      activity: { status: 'unavailable' as const, records: [], issues: [{ code: 'unavailable' as const }] },
+    };
     request.flush({ data: { relatedMetadata } });
     await expectAsync(pending).toBeResolvedTo(relatedMetadata);
   });
@@ -76,7 +80,9 @@ describe('RecordService', () => {
   it('rejects refresh request failures instead of returning a prior source', async () => {
     const pending = recordService.resolveRelatedMetadata({ oid: 'root', relations: ['activity'] });
     const rejected = expectAsync(pending).toBeRejected();
-    const request = httpTestingController.expectOne(`${recordService.brandingAndPortalUrl}/record/relatedMetadata/resolve`);
+    const request = httpTestingController.expectOne(
+      `${recordService.brandingAndPortalUrl}/record/relatedMetadata/resolve`
+    );
     request.flush({ errors: [] }, { status: 403, statusText: 'Forbidden' });
     await rejected;
   });
@@ -87,7 +93,12 @@ describe('RecordService', () => {
     expect(request.request.method).toBe('GET');
     expect(request.request.params.get('relations')).toBe('activity,project');
     expect(request.request.headers.has('If-None-Match')).toBeFalse();
-    const data = { redboxOid: 'root/one', metadata: {}, metaMetadata: { type: 'plan', brandId: 'default' }, relatedMetadata: {} };
+    const data = {
+      redboxOid: 'root/one',
+      metadata: {},
+      metaMetadata: { type: 'plan', brandId: 'default' },
+      relatedMetadata: {},
+    };
     request.flush({ data });
     await expectAsync(pending).toBeResolvedTo(data);
   });
@@ -179,10 +190,17 @@ describe('RecordService', () => {
   it('sends version preconditions with repeatable row proofs and reads save confirmation', async () => {
     const rowEdits = { '/creators': [{ source: 1, proof: 'loaded-row' }] };
     const metadata = { title: 'Edited record', creators: [{ name: 'Author' }] };
-    const save = recordService.update('oid-123', metadata, 'review', undefined, {
-      entityTag: entityTag(4),
-      formFingerprint: 'sha256:form_1',
-    }, { formName: 'draft', rowEdits });
+    const save = recordService.update(
+      'oid-123',
+      metadata,
+      'review',
+      undefined,
+      {
+        entityTag: entityTag(4),
+        formFingerprint: 'sha256:form_1',
+      },
+      { formName: 'draft', rowEdits }
+    );
     const request = httpTestingController.expectOne(req => req.url.endsWith('/recordmeta/oid-123'));
 
     expect(request.request.headers.get('If-Match')).toBe(entityTag(4));
@@ -194,9 +212,15 @@ describe('RecordService', () => {
     expect(request.request.body).toEqual({ metadata, rowEdits });
 
     const savedRowProofs = { '/creators': ['saved-row'] };
-    request.flush({ meta: {
-      outcome: 'saved', success: true, oid: 'oid-123', confirmedListPaths: ['/creators'], savedRowProofs,
-    } });
+    request.flush({
+      meta: {
+        outcome: 'saved',
+        success: true,
+        oid: 'oid-123',
+        confirmedListPaths: ['/creators'],
+        savedRowProofs,
+      },
+    });
     expect(await save).toEqual(jasmine.objectContaining({ savedRowProofs, confirmedListPaths: ['/creators'] }));
   });
 
@@ -365,10 +389,18 @@ describe('RecordService', () => {
   });
 
   it('keeps saved advisory issues without treating them as incomplete work', () => {
-    const result = RecordActionResult.fromResponse({ meta: {
-      outcome: 'saved',
-      problems: [{ kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'Suggestion' }] }],
-    } }, 200, '11111111-1111-4111-8111-111111111111');
+    const result = RecordActionResult.fromResponse(
+      {
+        meta: {
+          outcome: 'saved',
+          problems: [
+            { kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'Suggestion' }] },
+          ],
+        },
+      },
+      200,
+      '11111111-1111-4111-8111-111111111111'
+    );
 
     expect(result.isComplete()).toBeTrue();
     expect(result.problems).toEqual([
@@ -377,10 +409,16 @@ describe('RecordService', () => {
   });
 
   it('keeps a saved result with partial attachment completion safe and incomplete', () => {
-    const result = RecordActionResult.fromResponse({ meta: {
-      outcome: 'saved',
-      completion: {},
-    } }, 200, '11111111-1111-4111-8111-111111111111');
+    const result = RecordActionResult.fromResponse(
+      {
+        meta: {
+          outcome: 'saved',
+          completion: {},
+        },
+      },
+      200,
+      '11111111-1111-4111-8111-111111111111'
+    );
 
     expect(result.wasPersisted()).toBeTrue();
     expect(result.completion.attachments).toEqual({ status: 'unknown', items: [] });
@@ -389,15 +427,25 @@ describe('RecordService', () => {
 
   it('allows a schema-only warning to be complete but keeps post-save failures incomplete', () => {
     const schema = { kind: 'validation', source: 'schema', phase: 'schema', issues: [{ message: 'Type mismatch' }] };
-    const response = (problems: unknown[]) => RecordActionResult.fromResponse({ meta: {
-      outcome: 'saved-with-warnings', problems,
-      completion: { attachments: { status: 'not-required', items: [] } },
-    } }, 200, '11111111-1111-4111-8111-111111111111');
+    const response = (problems: unknown[]) =>
+      RecordActionResult.fromResponse(
+        {
+          meta: {
+            outcome: 'saved-with-warnings',
+            problems,
+            completion: { attachments: { status: 'not-required', items: [] } },
+          },
+        },
+        200,
+        '11111111-1111-4111-8111-111111111111'
+      );
 
     const schemaOnly = response([schema]);
     expect(schemaOnly.isComplete()).toBeTrue();
     expect(schemaOnly.problems[0].source).toBe('schema');
-    expect(response([schema, { kind: 'processing', phase: 'post-save', issues: [{ message: 'Hook failed' }] }]).isComplete()).toBeFalse();
+    expect(
+      response([schema, { kind: 'processing', phase: 'post-save', issues: [{ message: 'Hook failed' }] }]).isComplete()
+    ).toBeFalse();
   });
 
   it('normalises only bounded concurrency result metadata', async () => {
@@ -437,14 +485,17 @@ describe('RecordService', () => {
   it('exposes the reload requirement on a committed save with no destination fingerprint', async () => {
     const update = recordService.update('oid-123', { title: 'Local' });
     const request = httpTestingController.expectOne(`${recordService.brandingAndPortalUrl}/recordmeta/oid-123`);
-    request.flush({
-      data: { metaMetadata: { form: 'shared-form' }, workflow: { stage: 'published' } },
-      meta: {
-        oid: 'oid-123',
-        outcome: 'saved',
-        concurrency: { revision: 5, formReloadRequired: true },
+    request.flush(
+      {
+        data: { metaMetadata: { form: 'shared-form' }, workflow: { stage: 'published' } },
+        meta: {
+          oid: 'oid-123',
+          outcome: 'saved',
+          concurrency: { revision: 5, formReloadRequired: true },
+        },
       },
-    }, { headers: { ETag: entityTag(5) } });
+      { headers: { ETag: entityTag(5) } }
+    );
 
     const result = await update;
     expect(result.wasPersisted()).toBeTrue();
@@ -558,11 +609,13 @@ describe('RecordService', () => {
     outcome: 'not-saved',
     oid: '',
     concurrency: { mode: 'last-write-wins', formFingerprint: 'sha256:current' },
-    problems: [{
-      kind: 'conflict',
-      phase: 'pre-save',
-      issues: [{ code: 'form-definition-changed', message: '@record-save-form-definition-changed' }],
-    }],
+    problems: [
+      {
+        kind: 'conflict',
+        phase: 'pre-save',
+        issues: [{ code: 'form-definition-changed', message: '@record-save-form-definition-changed' }],
+      },
+    ],
   };
   const weakTagConflict = {
     status: 409,
@@ -603,9 +656,12 @@ describe('RecordService', () => {
     ['a current revision', { concurrency: { currentRevision: 5 } }],
     ['an expected revision', { concurrency: { expectedRevision: 5 } }],
     ['a contradictory success flag', { success: true }],
-    ['a persistence-phase problem', {
-      problems: [{ ...createFormConflict.problems[0], phase: 'persistence' }],
-    }],
+    [
+      'a persistence-phase problem',
+      {
+        problems: [{ ...createFormConflict.problems[0], phase: 'persistence' }],
+      },
+    ],
   ] as const) {
     it(`rejects the weak ETag on a create conflict with ${description}`, async () => {
       const create = recordService.create({ title: 'Estuary survey' }, 'rdmp');
@@ -711,16 +767,26 @@ describe('RecordService', () => {
   ] as const) {
     it(`classifies typed authorization ${code} without confusing action permission with edit access`, async () => {
       const updatePromise = recordService.update('oid-123', { title: 'Unsaved title' }, 'closed');
-      const request = httpTestingController.expectOne(request =>
-        request.url === `${recordService.brandingAndPortalUrl}/recordmeta/oid-123`);
+      const request = httpTestingController.expectOne(
+        request => request.url === `${recordService.brandingAndPortalUrl}/recordmeta/oid-123`
+      );
       expect(request.request.params.get('targetStep')).toBe('closed');
-      request.flush({ meta: {
-        outcome: 'not-saved', oid: 'oid-123',
-        problems: [{
-          kind: 'authorization', phase: 'pre-save',
-          issues: [{ code, message: 'You do not have permission to perform this action.' }],
-        }],
-      } }, { status: 403, statusText: 'Forbidden' });
+      request.flush(
+        {
+          meta: {
+            outcome: 'not-saved',
+            oid: 'oid-123',
+            problems: [
+              {
+                kind: 'authorization',
+                phase: 'pre-save',
+                issues: [{ code, message: 'You do not have permission to perform this action.' }],
+              },
+            ],
+          },
+        },
+        { status: 403, statusText: 'Forbidden' }
+      );
 
       const result = await updatePromise;
       expect(result.outcome).toBe('not-saved');
@@ -731,11 +797,21 @@ describe('RecordService', () => {
   }
 
   it('does not infer edit loss from an edit code outside an authorization problem', () => {
-    const result = RecordActionResult.fromResponse({ meta: {
-      outcome: 'not-saved', problems: [{ kind: 'validation', phase: 'pre-save',
-        issues: [{ code: 'record-validation-edit-unauthorized', message: 'Validation issue' }],
-      }],
-    } }, 403);
+    const result = RecordActionResult.fromResponse(
+      {
+        meta: {
+          outcome: 'not-saved',
+          problems: [
+            {
+              kind: 'validation',
+              phase: 'pre-save',
+              issues: [{ code: 'record-validation-edit-unauthorized', message: 'Validation issue' }],
+            },
+          ],
+        },
+      },
+      403
+    );
     expect(result.concurrencyOutcome).toBe('none');
     expect(result.problems[0].kind).toBe('validation');
   });
@@ -844,69 +920,77 @@ describe('RecordService', () => {
     expect(result.completion.attachments.status).toBe('completed');
   });
 
-  it("normalises a legacy post-save warning as persisted but incomplete", () => {
-    const result = RecordActionResult.fromResponse({
-      success: true,
-      oid: "oid-warning",
-      metadata: { postSaveSyncWarning: "true" }
-    }, 200, "33333333-3333-4333-8333-333333333333");
+  it('normalises a legacy post-save warning as persisted but incomplete', () => {
+    const result = RecordActionResult.fromResponse(
+      {
+        success: true,
+        oid: 'oid-warning',
+        metadata: { postSaveSyncWarning: 'true' },
+      },
+      200,
+      '33333333-3333-4333-8333-333333333333'
+    );
 
-    expect(result.outcome).toBe("saved-with-warnings");
+    expect(result.outcome).toBe('saved-with-warnings');
     expect(result.wasPersisted()).toBeTrue();
     expect(result.isComplete()).toBeFalse();
-    expect(result.completion.attachments.status).toBe("unknown");
-    expect(result.requestId).toBe("33333333-3333-4333-8333-333333333333");
+    expect(result.completion.attachments.status).toBe('unknown');
+    expect(result.requestId).toBe('33333333-3333-4333-8333-333333333333');
   });
 
-  it("keeps malformed dispatched responses uncertain and maps safe issue fields", () => {
-    const result = RecordActionResult.fromResponse({
-      errors: [
-        { title: "Title is invalid", field: "title" },
-        { detail: "Pointer is invalid", pointer: "/metadata/description", code: "invalid" },
-        { detail: "Nested pointer is invalid", source: { pointer: "/metadata/summary" } },
-        { detail: "Ignored unsafe fields", field: 42, pointer: null }
-      ]
-    }, 500, "request-malformed");
+  it('keeps malformed dispatched responses uncertain and maps safe issue fields', () => {
+    const result = RecordActionResult.fromResponse(
+      {
+        errors: [
+          { title: 'Title is invalid', field: 'title' },
+          { detail: 'Pointer is invalid', pointer: '/metadata/description', code: 'invalid' },
+          { detail: 'Nested pointer is invalid', source: { pointer: '/metadata/summary' } },
+          { detail: 'Ignored unsafe fields', field: 42, pointer: null },
+        ],
+      },
+      500,
+      'request-malformed'
+    );
 
-    expect(result.outcome).toBe("unknown");
-    expect(result.problems[0].kind).toBe("system");
+    expect(result.outcome).toBe('unknown');
+    expect(result.problems[0].kind).toBe('system');
     expect(result.problems[0].issues).toEqual([
-      { message: "Title is invalid", field: "title" },
-      { message: "Pointer is invalid", code: "invalid", pointer: "/metadata/description" },
-      { message: "Nested pointer is invalid", pointer: "/metadata/summary" },
-      { message: "Ignored unsafe fields" }
+      { message: 'Title is invalid', field: 'title' },
+      { message: 'Pointer is invalid', code: 'invalid', pointer: '/metadata/description' },
+      { message: 'Nested pointer is invalid', pointer: '/metadata/summary' },
+      { message: 'Ignored unsafe fields' },
     ]);
   });
 
-  it("uses a safe fallback message for an error without detail or title", () => {
-    const result = RecordActionResult.fromResponse({ errors: [{ field: "title" }] }, 500, "request-fallback");
+  it('uses a safe fallback message for an error without detail or title', () => {
+    const result = RecordActionResult.fromResponse({ errors: [{ field: 'title' }] }, 500, 'request-fallback');
 
-    expect(result.outcome).toBe("unknown");
-    expect(result.problems[0].issues).toEqual([{ message: "The submitted value is invalid.", field: "title" }]);
+    expect(result.outcome).toBe('unknown');
+    expect(result.problems[0].issues).toEqual([{ message: 'The submitted value is invalid.', field: 'title' }]);
   });
 
-  it("normalises an update transport error as an uncertain save", async () => {
-    const updatePromise = recordService.update("oid-transport", { title: "Test record" });
+  it('normalises an update transport error as an uncertain save', async () => {
+    const updatePromise = recordService.update('oid-transport', { title: 'Test record' });
     const request = httpTestingController.expectOne(`${recordService.brandingAndPortalUrl}/recordmeta/oid-transport`);
-    request.error(new ProgressEvent("network error"));
+    request.error(new ProgressEvent('network error'));
 
     const result = await updatePromise;
-    expect(result.outcome).toBe("unknown");
-    expect(result.problems[0].kind).toBe("network");
+    expect(result.outcome).toBe('unknown');
+    expect(result.problems[0].kind).toBe('network');
   });
 
-  it("normalises pre-dispatch failures and non-HTTP errors", () => {
-    const notDispatched = RecordActionResult.notDispatched("Could not build request", "oid-1", "request-1");
-    expect(notDispatched.outcome).toBe("not-saved");
-    expect(notDispatched.oid).toBe("oid-1");
-    expect(notDispatched.message).toBe("Could not build request");
-    expect(notDispatched.requestId).toBe("request-1");
-    expect(notDispatched.problems[0].phase).toBe("transport");
+  it('normalises pre-dispatch failures and non-HTTP errors', () => {
+    const notDispatched = RecordActionResult.notDispatched('Could not build request', 'oid-1', 'request-1');
+    expect(notDispatched.outcome).toBe('not-saved');
+    expect(notDispatched.oid).toBe('oid-1');
+    expect(notDispatched.message).toBe('Could not build request');
+    expect(notDispatched.requestId).toBe('request-1');
+    expect(notDispatched.problems[0].phase).toBe('transport');
 
-    const nonHttpError = RecordActionResult.fromHttpError(new Error("request failed"), "request-2");
-    expect(nonHttpError.outcome).toBe("not-saved");
-    expect(nonHttpError.requestId).toBe("request-2");
-    expect(nonHttpError.problems[0].kind).toBe("system");
+    const nonHttpError = RecordActionResult.fromHttpError(new Error('request failed'), 'request-2');
+    expect(nonHttpError.outcome).toBe('not-saved');
+    expect(nonHttpError.requestId).toBe('request-2');
+    expect(nonHttpError.problems[0].kind).toBe('system');
   });
 
   it('uses selected list revisions to fetch and send exact lifecycle entity tags', async () => {
@@ -1262,16 +1346,19 @@ describe('RecordService', () => {
         },
       ],
     } as any);
-  });  it("propagates failed attachment and metadata reads instead of reporting empty data", async () => {
-    const attachments = recordService.getAttachments("failed");
+  });
+  it('propagates failed attachment and metadata reads instead of reporting empty data', async () => {
+    const attachments = recordService.getAttachments('failed');
     const attachmentAssertion = expectAsync(attachments).toBeRejected();
-    httpTestingController.expectOne(`${recordService.brandingAndPortalUrl}/record/failed/attachments`)
-      .flush("unavailable", { status: 503, statusText: "Unavailable" });
+    httpTestingController
+      .expectOne(`${recordService.brandingAndPortalUrl}/record/failed/attachments`)
+      .flush('unavailable', { status: 503, statusText: 'Unavailable' });
     await attachmentAssertion;
-    const metadata = recordService.getRecordMeta("failed");
+    const metadata = recordService.getRecordMeta('failed');
     const metadataAssertion = expectAsync(metadata).toBeRejected();
-    httpTestingController.expectOne(request => request.url.includes("/record/metadata/failed"))
-      .flush("unavailable", { status: 503, statusText: "Unavailable" });
+    httpTestingController
+      .expectOne(request => request.url.includes('/record/metadata/failed'))
+      .flush('unavailable', { status: 503, statusText: 'Unavailable' });
     await metadataAssertion;
   });
   for (const rows of [undefined, 5, 20]) {
@@ -1289,14 +1376,16 @@ describe('RecordService', () => {
     });
   }
 
-
   for (const operation of ['restore', 'destroy']) {
     it(`cancels a stalled typed ${operation} while retaining an uncertain outcome`, fakeAsync(() => {
-      const pending = operation === 'restore'
-        ? recordService.restoreDeletedRecord('deleted', { entityTag: entityTag(3) })
-        : recordService.destroyDeletedRecord('deleted', { entityTag: entityTag(3) });
+      const pending =
+        operation === 'restore'
+          ? recordService.restoreDeletedRecord('deleted', { entityTag: entityTag(3) })
+          : recordService.destroyDeletedRecord('deleted', { entityTag: entityTag(3) });
       let result: RecordActionResult | undefined;
-      pending.then(value => { result = value; });
+      void pending.then(value => {
+        result = value;
+      });
       flushMicrotasks();
       const request = httpTestingController.expectOne(() => true);
       expect(request.request.headers.get('If-Match')).toBe(entityTag(3));
@@ -1309,8 +1398,12 @@ describe('RecordService', () => {
   }
 
   it('bulk dispatches exact selected tags with CSRF options and retains preflight failures', fakeAsync(() => {
-    const promise = recordService.bulkDeletedRecords('restore', [{ oid: 'one', revision: 3 }, { oid: 'two', revision: 3 }]);
-    let result: any; promise.then(value => result = value);
+    const promise = recordService.bulkDeletedRecords('restore', [
+      { oid: 'one', revision: 3 },
+      { oid: 'two', revision: 3 },
+    ]);
+    let result: any;
+    void promise.then(value => (result = value));
     const first = httpTestingController.expectOne(req => req.url.endsWith('/record/delete/one'));
     first.flush({ data: {}, meta: { revision: 3, entityTag: entityTag(3) } }, { headers: { ETag: entityTag(3) } });
     flushMicrotasks();
@@ -1322,17 +1415,23 @@ describe('RecordService', () => {
     expect(bulk.request.body).toEqual({ action: 'restore', items: [{ oid: 'one', entityTag: entityTag(3) }] });
     bulk.flush({ results: [{ oid: 'one', status: 'succeeded', reason: 'completed' }] });
     flushMicrotasks();
-    expect(result.results).toEqual(jasmine.arrayContaining([{ oid: 'two', status: 'failed', reason: 'record-changed' }, { oid: 'one', status: 'succeeded', reason: 'completed' }]));
+    expect(result.results).toEqual(
+      jasmine.arrayContaining([
+        { oid: 'two', status: 'failed', reason: 'record-changed' },
+        { oid: 'one', status: 'succeeded', reason: 'completed' },
+      ])
+    );
   }));
 
   it('treats a missing bulk result as unknown and never silently reports success', fakeAsync(() => {
     let result: any;
-    recordService.bulkDeletedRecords('destroy', [{ oid: 'one', revision: 3 }]).then(value => result = value);
-    httpTestingController.expectOne(req => req.url.endsWith('/record/delete/one')).flush({ data: {}, meta: { revision: 3, entityTag: entityTag(3) } }, { headers: { ETag: entityTag(3) } });
+    void recordService.bulkDeletedRecords('destroy', [{ oid: 'one', revision: 3 }]).then(value => (result = value));
+    httpTestingController
+      .expectOne(req => req.url.endsWith('/record/delete/one'))
+      .flush({ data: {}, meta: { revision: 3, entityTag: entityTag(3) } }, { headers: { ETag: entityTag(3) } });
     flushMicrotasks();
     httpTestingController.expectOne(req => req.url.endsWith('/admin/deletedRecords/bulk')).flush({ results: [] });
     flushMicrotasks();
     expect(result.results).toEqual([{ oid: 'one', status: 'unknown', reason: 'outcome-unknown' }]);
   }));
-
 });

@@ -1,4 +1,4 @@
-import type { RecordContract, RecordContractEffectiveForm } from '../record-contract';
+import type { RecordContract, RecordContractEffectiveForm } from '../record-contract/index.js';
 
 export interface ReadContractCandidate {
   readonly recordType: string;

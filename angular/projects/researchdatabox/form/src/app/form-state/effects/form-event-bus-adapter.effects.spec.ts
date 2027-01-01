@@ -10,7 +10,11 @@ import { provideMockActions } from '@ngrx/effects/testing';
 import { MockStore, provideMockStore } from '@ngrx/store/testing';
 import { merge, Observable, ReplaySubject } from 'rxjs';
 import { Provider } from '@angular/core';
-import { FormEventBusAdapterEffects, FORM_EVENT_BUS_ADAPTER_CONFIG, FormEventBusAdapterConfig } from './form-event-bus-adapter.effects';
+import {
+  FormEventBusAdapterEffects,
+  FORM_EVENT_BUS_ADAPTER_CONFIG,
+  FormEventBusAdapterConfig,
+} from './form-event-bus-adapter.effects';
 import { FormComponentEventBus } from '../events/form-component-event-bus.service';
 import { LoggerService } from '@researchdatabox/portal-ng-common';
 import {
@@ -22,7 +26,7 @@ import {
   createFormDeleteRequestedEvent,
   createFormSaveRequestedEvent,
   createFormSaveSuccessEvent,
-  createFormSaveFailureEvent
+  createFormSaveFailureEvent,
 } from '../events/form-component-event.types';
 import * as FormActions from '../state/form.actions';
 import * as FormSelectors from '../state/form.selectors';
@@ -83,7 +87,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
 
       tick(10);
@@ -101,7 +105,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: false,
-        errors: { field1: ['Error message'] }
+        errors: { field1: ['Error message'] },
       });
 
       tick(10);
@@ -120,7 +124,7 @@ describe('FormEventBusAdapterEffects', () => {
         type: FormComponentEventType.FIELD_DEPENDENCY_TRIGGER,
         fieldId: 'field1',
         dependentFields: ['field2', 'field3'],
-        reason: 'value-changed'
+        reason: 'value-changed',
       });
 
       tick(10);
@@ -142,7 +146,7 @@ describe('FormEventBusAdapterEffects', () => {
         type: FormComponentEventType.FIELD_VALUE_CHANGED,
         fieldId: 'field1',
         value: 'test',
-        previousValue: null
+        previousValue: null,
       });
 
       tick(10);
@@ -197,7 +201,7 @@ describe('FormEventBusAdapterEffects', () => {
         eventBus.publish<FormValidationBroadcastEvent>({
           type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
           isValid: true,
-          errors: {}
+          errors: {},
         });
         tick(50); // 50ms between events (within 250ms window)
       }
@@ -216,7 +220,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
       tick(10);
 
@@ -227,7 +231,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
       tick(10);
 
@@ -245,7 +249,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
       tick(10);
 
@@ -254,7 +258,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
       tick(10);
 
@@ -263,7 +267,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
       tick(10);
 
@@ -288,7 +292,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
 
       tick(10);
@@ -297,7 +301,7 @@ describe('FormEventBusAdapterEffects', () => {
         jasmine.stringMatching(/promoting/i),
         jasmine.objectContaining({
           eventType: FormComponentEventType.FORM_VALIDATION_BROADCAST,
-          criterion: 'a'
+          criterion: 'a',
         })
       );
     }));
@@ -313,7 +317,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
 
       tick(10);
@@ -332,7 +336,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
 
       tick(10);
@@ -341,7 +345,7 @@ describe('FormEventBusAdapterEffects', () => {
         jasmine.stringMatching(/skipped/i),
         jasmine.objectContaining({
           eventType: FormComponentEventType.FORM_VALIDATION_BROADCAST,
-          reason: 'Adapter disabled'
+          reason: 'Adapter disabled',
         })
       );
     }));
@@ -363,7 +367,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
 
       tick(10);
@@ -382,7 +386,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
 
       tick(10);
@@ -406,7 +410,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
 
       tick(10);
@@ -424,7 +428,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
       tick(10);
 
@@ -434,7 +438,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: false,
-        errors: { field1: ['Error'] }
+        errors: { field1: ['Error'] },
       });
       tick(10);
 
@@ -463,7 +467,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
 
       // Assert immediately; publish/subscribe path is synchronous here
@@ -486,7 +490,7 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormValidationBroadcastEvent>({
         type: FormComponentEventType.FORM_VALIDATION_BROADCAST,
         isValid: true,
-        errors: {}
+        errors: {},
       });
       tick(10);
 
@@ -495,7 +499,7 @@ describe('FormEventBusAdapterEffects', () => {
         type: FormComponentEventType.FIELD_DEPENDENCY_TRIGGER,
         fieldId: 'field1',
         dependentFields: ['field2'],
-        reason: 'value-changed'
+        reason: 'value-changed',
       });
       tick(10);
 
@@ -555,28 +559,30 @@ describe('FormEventBusAdapterEffects', () => {
       eventBus.publish<FormSaveRequestedEvent>({
         ...createFormSaveRequestedEvent({
           force: true,
-          enabledValidationGroups: ["none"],
+          enabledValidationGroups: ['none'],
           operation: 'submit',
           targetStep: 'next',
           closeOnSave: true,
           redirectLocation: 'redirect-location/one',
-          redirectDelaySeconds: 2
-        })
+          redirectDelaySeconds: 2,
+        }),
       });
 
       tick(10);
 
       expect(promoted.length).toBe(1);
       expect(promoted[0].type).toBe(FormActions.submitForm.type);
-      expect(promoted[0]).toEqual(jasmine.objectContaining({
-        force: true,
-        enabledValidationGroups: ["none"],
-        operation: 'submit',
-        targetStep: 'next',
-        closeOnSave: true,
-        redirectLocation: 'redirect-location/one',
-        redirectDelaySeconds: 2
-      }));
+      expect(promoted[0]).toEqual(
+        jasmine.objectContaining({
+          force: true,
+          enabledValidationGroups: ['none'],
+          operation: 'submit',
+          targetStep: 'next',
+          closeOnSave: true,
+          redirectLocation: 'redirect-location/one',
+          redirectDelaySeconds: 2,
+        })
+      );
     }));
 
     it('suppresses overlapping saves and accepts an immediate retry after failure', fakeAsync(() => {

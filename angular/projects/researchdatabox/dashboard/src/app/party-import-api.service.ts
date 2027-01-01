@@ -6,11 +6,23 @@ import { ConfigService, HttpClientService, UtilityService } from '@researchdatab
 
 @Injectable({ providedIn: 'root' })
 export class PartyImportApiService extends HttpClientService {
-  constructor(@Inject(HttpClient) http: HttpClient, @Inject(APP_BASE_HREF) root: string, @Inject(UtilityService) util: UtilityService, @Inject(ConfigService) config: ConfigService) { super(http, root, util, config); }
+  constructor(
+    @Inject(HttpClient) http: HttpClient,
+    @Inject(APP_BASE_HREF) root: string,
+    @Inject(UtilityService) util: UtilityService,
+    @Inject(ConfigService) config: ConfigService
+  ) {
+    super(http, root, util, config);
+  }
   async request(action: string, body: object): Promise<any> {
     await this.waitForInit();
     this.enableCsrfHeader();
-    const response: any = await firstValueFrom(this.http.post(`${this.brandingAndPortalUrl}/admin/parties/import/${action}`, body, { ...this.reqOptsJsonBodyOnly, context: this.httpContext }));
+    const response: any = await firstValueFrom(
+      this.http.post(`${this.brandingAndPortalUrl}/admin/parties/import/${action}`, body, {
+        ...this.reqOptsJsonBodyOnly,
+        context: this.httpContext,
+      })
+    );
     return response?.data ?? response;
   }
 }

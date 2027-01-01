@@ -1,0 +1,424 @@
+<dialog #dialog class="qt-dialog" aria-labelledby="qt-dialog-title" (close)="closed()" (keydown)="keydown($event)" (cancel)="cancel($event)" [class.qt-sheet-open]="narrow && editing && tab === 'flow'">
+  <header #header class="qt-head" [attr.inert]="narrow && editing && tab === 'flow' ? '' : null">
+    <div class="qt-title">
+      <div><h2 id="qt-dialog-title">Question tree flow builder</h2><p>{{ name }} · {{ tree.questions.length }} questions</p></div>
+      <div class="qt-edit-actions">
+        @if (copy) {
+          <span class="qt-health-pill" [class.qt-danger]="tree.issues.length || invalidField">
+            {{ tree.issues.length || invalidField ? issueCount(tree.issues.length + (invalidField ? 1 : 0)) : '✓ ' + tree.questions.length + ' valid' }}
+          </span>
+          <button type="button" class="qt-primary" [attr.aria-disabled]="!changeCount || null"
+            (click)="changeCount && openReview()">Review changes ({{ changeCount }})</button>
+        }
+        <button type="button" autofocus (click)="close()">Close builder</button>
+      </div>
+    </div>
+    @if (tab === 'simulate' && !tree.errors.length) {
+      <div class="qt-sim-summary">
+        <h3 id="qt-sim-outcome">{{ outcomeLabel ? 'Outcome: ' + outcomeLabel : 'No outcome yet' }}</h3>
+        <p>{{ activeSummary }}</p>
+      </div>
+    }
+  </header>
+  <div class="qt-tabs" role="tablist" aria-label="Question tree" (keydown)="tabKey($event)" [attr.inert]="narrow && editing && tab === 'flow' ? '' : null">
+    <button type="button" id="qt-tab-flow" role="tab" aria-controls="qt-panel-flow"
+      [attr.aria-selected]="tab === 'flow'" [attr.tabindex]="tab === 'flow' ? 0 : -1" (click)="chooseTab('flow')">Flow</button>
+    <button type="button" id="qt-tab-simulate" role="tab" aria-controls="qt-panel-simulate"
+      [attr.aria-selected]="tab === 'simulate'" [attr.tabindex]="tab === 'simulate' ? 0 : -1" (click)="chooseTab('simulate')">Simulator</button>
+    <button type="button" id="qt-tab-outcomes" role="tab" aria-controls="qt-panel-outcomes"
+      [attr.aria-selected]="tab === 'outcomes'" [attr.tabindex]="tab === 'outcomes' ? 0 : -1" (click)="chooseTab('outcomes')">Outcomes and tags</button>
+  </div>
+  <p #live class="fc-sr-only" role="status"></p>
+  <section id="qt-panel-flow" role="tabpanel" aria-labelledby="qt-tab-flow" [hidden]="tab !== 'flow'">
+    <div class="qt-flow-workspace" [class.qt-with-editor]="editing">
+    <div class="qt-flow-content" [attr.inert]="narrow && editing && tab === 'flow' ? '' : null">
+    @if (tree.issues.length) {
+      <details class="qt-issues">
+        <summary>{{ issueCount(tree.issues.length) }}</summary>
+        <ul>@for (issue of tree.issues; track $index) {
+          <li>{{ issue.text }}
+            @for (question of issue.questions; track question.index) {
+              <button type="button" class="fc-link" (click)="locate(question.index)">{{ questionLabel(question) }}</button>
+            }
+          </li>
+        }</ul>
+        <button type="button" class="fc-link" (click)="close(true)">Open question tree JSON to fix</button>
+      </details>
+    }
+    @if (warnings.length) {
+      <details class="qt-issues">
+        <summary>{{ warnings.length }} {{ warnings.length === 1 ? 'warning' : 'warnings' }}</summary>
+        <ul>@for (warning of warnings; track $index) { <li>{{ warning.text }}</li> }</ul>
+      </details>
+    }
+    <div class="qt-tools">
+      @if (branches.length) {
+        <div class="qt-branches" role="group" aria-label="Focus branch">
+          <strong>Branch</strong>
+          <button type="button" [attr.aria-pressed]="branch === -1" (click)="branchFocus(-1)">All</button>
+          @for (item of branches; track $index) {
+            <button type="button" [attr.aria-pressed]="branch === $index" (click)="branchFocus($index)">{{ item.label }}</button>
+          }
+        </div>
+      }
+      <div class="qt-tools-row">
+        <div role="group" aria-label="Flow display">
+          <button type="button" [attr.aria-pressed]="!outline" (click)="setOutline(false)">Diagram</button>
+          <button type="button" [attr.aria-pressed]="outline" (click)="setOutline(true)">Outline</button>
+        </div>
+        @if (!outline) {
+          <div role="group" aria-label="Orientation">
+            <button type="button" [attr.aria-pressed]="orientation === 'down'" (click)="orient('down')">↓ Top-Down</button>
+            <button type="button" [attr.aria-pressed]="orientation === 'right'" (click)="orient('right')">→ Left-Right</button>
+          </div>
+          <div role="group" aria-label="Diagram zoom">
+            <button type="button" aria-label="Zoom out" (click)="zoom(1 / 1.3)">−</button>
+            <span>{{ percentage }}%</span>
+            <button type="button" aria-label="Zoom in" (click)="zoom(1.3)">+</button>
+            <button type="button" (click)="fit()">Fit</button>
+            @if (selection; as item) {
+              <button type="button" (click)="focusSelection()">Focus Q{{ item.index + 1 }}</button>
+            }
+          </div>
+        }
+        <button type="button" [attr.aria-pressed]="overlay" (click)="toggleOverlay()">Sim path</button>
+        @if (editable) { <button type="button" (click)="addQuestion()">+ Question</button> }
+        @if (editable && selection && !editing) {
+          <button type="button" id="qt-edit-question" class="qt-primary" (click)="openQuestion()">
+            Edit question<span class="fc-sr-only"> Q{{ selection.index + 1 }}</span>
+          </button>
+        }
+        @if (copy) {
+          <details class="qt-find-question">
+            <summary>Find a question</summary>
+            <label>Search questions <input type="search" [value]="jumpQuery" (input)="jumpQuery = $any($event.target).value" /></label>
+            <ul>
+              @for (item of answersToJump; track item.index) {
+                <li><button type="button" class="fc-link" (click)="locate(item.index)">{{ questionLabel(item) }}</button></li>
+              } @empty { <li>No matching questions.</li> }
+            </ul>
+          </details>
+        }
+      </div>
+    </div>
+    @if (selectionOutsideBranch) {
+      <p class="qt-branch-note">Selected Q{{ selected! + 1 }} is in {{ branches[containingBranch]?.label ?? 'another branch' }}.&ngsp;
+        <button type="button" class="fc-link" (click)="showSelectionBranch()">Show Q{{ selected! + 1 }}</button>
+      </p>
+    }
+    @if (!outline) {
+      <div #canvas class="qt-canvas" (pointerdown)="startDrag($event)" (pointermove)="pan($event)"
+        (pointerup)="stopDrag()" (pointercancel)="stopDrag()" (lostpointercapture)="stopDrag()">
+        <svg class="qt-svg" role="group" aria-label="Question and answer flow" [attr.width]="graph.width * scale"
+          [attr.height]="graph.height * scale" [attr.viewBox]="'0 0 ' + graph.width + ' ' + graph.height">
+          <defs>
+            <marker id="qt-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 0 L 10 5 L 0 10 z" />
+            </marker>
+            <marker id="qt-open-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 1 1 L 9 5 L 1 9" />
+            </marker>
+          </defs>
+          @for (route of graph.routes; track route.index) {
+            <g [attr.class]="edgeClasses(route.edge)" aria-hidden="true">
+              @if (overlay && simulation.edges.has(route.edge)) {
+                <path class="qt-route-path" [attr.d]="route.path" />
+              }
+              <path class="qt-route" [attr.d]="route.path" marker-end="url(#qt-arrow)" />
+              <title>{{ edgeName(route.edge) }}</title>
+              <text class="qt-edge-label" [attr.x]="route.x" [attr.y]="route.y - 3" text-anchor="middle">
+                {{ wrap(route.edge.shortLabel, 29, 1)[0] }}
+              </text>
+            </g>
+          }
+          @for (node of graph.nodes; track node.question.index) {
+            @let question = node.question;
+            @let badge = wrap(question.outcomes.join(' · '), 30, 1)[0] || '';
+            <g role="button" [attr.tabindex]="nodeStop === question.index ? 0 : -1" [attr.id]="'qt-node-' + question.index"
+              [attr.aria-label]="nodeName(question, badge)" [attr.aria-pressed]="selected === question.index"
+              [attr.transform]="'translate(' + node.x + ',' + node.y + ')'" [attr.class]="nodeClasses(question)"
+              (click)="select(question.index)" (keydown)="nodeKey($event, question.index)">
+              <rect class="qt-node-box" [attr.width]="nodeWidth" [attr.height]="nodeHeight" rx="8" />
+              @if (overlay && simulation.active.has(question.index)) {
+                <rect class="qt-node-path" x="-5" y="-5" [attr.width]="nodeWidth + 10" [attr.height]="nodeHeight + 10" rx="12" />
+              }
+              <text x="12" y="21" class="qt-node-meta">{{ nodeMeta(question) }}</text>
+              <foreignObject x="12" y="30" width="220" height="66">
+                <div class="qt-node-prompt">{{ question.prompt }}</div>
+              </foreignObject>
+              @if (badge) {
+                <rect class="qt-badge" x="10" y="94" width="224" height="23" rx="5" />
+                <text class="qt-node-outcome" x="15" y="110">{{ badge }}</text>
+              }
+            </g>
+          }
+        </svg>
+      </div>
+      @if (selection || overlay) {
+        <p class="qt-legend">
+          @if (selection) {
+            <span class="qt-ancestor-key">Upstream triggers</span><span class="qt-descendant-key">Follow-up questions</span>
+            <span class="qt-dimmed-key">Other questions</span>
+          }
+          @if (overlay) { <span class="qt-path-key">Simulation path</span> }
+        </p>
+      }
+    } @else {
+      <ol class="qt-outline" role="list" aria-label="Questions and their incoming triggers">
+        @for (question of visibleQuestions; track question.index) {
+          <li [class.qt-outline-path]="overlay && simulation.active.has(question.index)">
+            <button type="button" [id]="'qt-node-' + question.index" [attr.aria-pressed]="selected === question.index"
+              [attr.aria-describedby]="'qt-rule-' + question.index" (click)="select(question.index)">
+              Q{{ question.index + 1 }} {{ question.prompt }}
+              <small>{{ question.selection }}@if (question.issues.length) { · {{ issueCount(question.issues.length) }} }</small>
+            </button>
+            <p [id]="'qt-rule-' + question.index">{{ question.outlineRule }}
+              @if (overlay && simulation.active.has(question.index)) { <strong>· On simulation path</strong> }
+            </p>
+          </li>
+        } @empty { <li>No questions to display.</li> }
+      </ol>
+    }
+    @if (selection; as item) {
+      <section class="qt-detail" aria-labelledby="qt-selected">
+        <div class="qt-edit-title">
+          <h3 id="qt-selected">Q{{ item.index + 1 }} {{ item.prompt }}</h3>
+        </div>
+        <p>{{ item.selection }} · {{ item.outlineRule }}</p>
+        <h4>Answers and outcomes</h4>
+        <ul>@for (answer of item.answers; track $index) { <li>{{ answer.summary }}</li> }</ul>
+        @if (followUps(item.index); as edges) {
+          @if (edges.length) {
+            <details><summary>Follow-up triggers ({{ edges.length }})</summary>
+              <ul>@for (edge of edges; track $index) {
+                <li>{{ edge.label }} → <button type="button" class="fc-link" (click)="locate(edge.target)">{{ questionLabel(tree.questions[edge.target]) }}</button></li>
+              }</ul>
+            </details>
+          }
+        }
+        @if (item.issues.length) {
+          <ul>@for (issue of item.issues; track $index) { <li>{{ issue }}</li> }</ul>
+          <button type="button" class="fc-link" (click)="close(true)">Open question tree JSON to fix</button>
+        }
+
+      </section>
+    }
+    </div>
+    @if (editing && editable && panelQuestion && copy) {
+      <form-config-question-tree-question-editor [copy]="copy" [tree]="tree" [question]="panelQuestion" [narrow]="narrow"
+        [changeCount]="changeCount" (review)="openReview()" (edited)="refreshEdit($event)" (closed)="closeQuestion()"
+        (closeBuilder)="close()" (deleteQuestion)="startDelete()" (deleteAnswer)="startDelete($event)" />
+    }
+    </div>
+  </section>
+  <section id="qt-panel-simulate" role="tabpanel" aria-labelledby="qt-tab-simulate" [hidden]="tab !== 'simulate'">
+    @if (tree.errors.length) {
+      <div class="qt-issues">
+        <p>Resolve the question tree’s validation issues before simulating.</p>
+        <button type="button" (click)="showIssues()">Show issues in Flow</button>
+      </div>
+    } @else {
+      <div class="qt-simulator">
+        <section class="qt-result" aria-label="Simulation details">
+          @if (tags.length) {
+            <ul class="qt-tags" aria-label="Collected metadata tags">
+              @for (tag of tags; track tag) { <li>{{ tag }}</li> }
+            </ul>
+          }
+          <div class="qt-tools-row">
+            <button type="button" (click)="viewPath()">Show simulation path</button>
+            <button type="button" (click)="resetSimulation()">Clear answers</button>
+          </div>
+          <details>
+            <summary>Payload JSON</summary>
+            <pre aria-label="questiontree-outcome-info">{{ payload }}</pre>
+          </details>
+        </section>
+        <div class="qt-answers">
+          @for (question of active; track question.index) {
+            <fieldset>
+              <legend>Q{{ question.index + 1 }} {{ question.prompt }}</legend>
+              @if (question.definition.answersMax > 1) {
+                <p [id]="'qt-pick-' + question.index">Choose {{ question.definition.answersMin }}–{{ question.definition.answersMax }} answers.</p>
+              }
+              @for (option of question.answers; track $index) {
+                @let multi = question.definition.answersMax > 1;
+                <label>
+                  <input [type]="multi ? 'checkbox' : 'radio'" [name]="'qt-answer-' + question.index"
+                    [checked]="checked(question.index, option.value)"
+                    [attr.aria-describedby]="multi ? 'qt-pick-' + question.index : null"
+                    [disabled]="multi && !checked(question.index, option.value) && maximumReached(question)"
+                    (change)="answer(question, option.value, $any($event.target).checked)" />
+                  {{ option.label }}
+                </label>
+              }
+            </fieldset>
+          } @empty { <p>No questions are active.</p> }
+        </div>
+      </div>
+    }
+  </section>
+  <section id="qt-panel-outcomes" role="tabpanel" aria-labelledby="qt-tab-outcomes" [hidden]="tab !== 'outcomes'">
+    @if (copy && editable) {
+      <form-config-question-tree-assets [copy]="copy" [tree]="tree"
+        (edited)="refreshEdit({ message: $event })" (locate)="locate($event)" (review)="startAsset($event)" />
+    } @else {
+      <div class="qt-detail">
+        <h3>Outcome ladder</h3>
+        <p>The highest triggered outcome wins.</p>
+        <ol>
+          @for (item of tree.outcomes; track $index) {
+            <li><strong>{{ item.name }}</strong>
+              <ul>@for (use of item.uses; track use.question.index) {
+                <li><button type="button" class="fc-link" (click)="locate(use.question.index)">{{ questionLabel(use.question) }}</button></li>
+              }</ul>
+            </li>
+          } @empty { <li>No configured outcomes.</li> }
+        </ol>
+      </div>
+    }
+  </section>
+  <dialog #reviewDialog class="qt-review-dialog" aria-labelledby="qt-review-title"
+    (cancel)="$event.preventDefault(); referenceLocation ? showReference() : closeReview()">
+    @if (referenceLocation; as reference) {
+      <header><h3 id="qt-review-title">Reference location</h3></header>
+      <div class="qt-review-body" tabindex="0" role="region" aria-label="Reference location">
+        <h4 id="qt-location-title" tabindex="-1">{{ reference.label }}</h4>
+        <p><code>{{ reference.pointer }}</code></p>
+        <pre>{{ sourceJson(reference.current) }}</pre>
+      </div>
+      <footer class="qt-edit-actions"><button type="button" (click)="showReference()">Back to Review</button></footer>
+    } @else if (reviewMode === 'close') {
+      <header><h3 id="qt-review-title">Close with unapplied changes?</h3></header>
+      <div class="qt-review-body">
+        @if (changeCount) {
+          <p>You have {{ changeCount }} unapplied {{ changeCount === 1 ? 'change' : 'changes' }} in the question tree.</p>
+        } @else { <p>Some settings need your attention before they can be applied.</p> }
+      </div>
+      <footer class="qt-edit-actions">
+        <button id="qt-review-return" type="button" autofocus (click)="closeReview()">Keep editing</button>
+        <button type="button" class="qt-destructive" (click)="discard()">Discard changes</button>
+        <button type="button" class="qt-primary" (click)="openReview()">Review</button>
+      </footer>
+    } @else {
+      <header><h3 id="qt-review-title">Review changes ({{ changeCount }})</h3></header>
+      <div class="qt-review-body qt-edit-stack" tabindex="0" role="region" aria-label="Review details" [attr.inert]="applying ? '' : null">
+        @if (selectedForDeletion; as item) {
+          @if (followUpCount) {
+            <fieldset class="qt-rule-group">
+              <legend>Follow-up questions</legend>
+              <p>{{ followUpNumbers }}</p>
+              <label class="fc-inline"><input type="radio" name="qt-delete-followups" [checked]="deletion?.choice === 'delete'"
+                (change)="chooseDeletion('delete')" /> Delete with {{ followUpCount }} {{ followUpCount === 1 ? 'follow-up' : 'follow-ups' }}</label>
+              <label class="fc-inline"><input type="radio" name="qt-delete-followups" [checked]="deletion?.choice === 'keep'"
+                (change)="chooseDeletion('keep')" /> Keep follow-ups</label>
+              <p class="fc-muted">Keep replaces a lost trigger with Q{{ item.index + 1 }}’s rule. {{ item.rule }}.</p>
+            </fieldset>
+          }
+        }
+        @if (asset; as setting) {
+          <h4>{{ setting.kind === 'value' ? 'Change stored value for' : 'Delete' }} {{ assetLabel }}</h4>
+          @if (assetUses.length) {
+            <div class="qt-warning-note">
+              <p>{{ usageLabel(assetUses) }} use this {{ setting.kind === 'group' ? 'group' : setting.group === undefined ? 'outcome' : 'tag' }}.</p>
+              <details><summary>Show affected questions</summary><ul>
+                @for (use of assetUses; track use.index) {
+                  <li><button type="button" class="fc-link" (click)="reviewQuestion(use.index)">{{ questionLabel(tree.questions[use.index]) }}</button></li>
+                }
+              </ul></details>
+            </div>
+          }
+          @if (setting.kind === 'value') {
+            <label>New stored value <input [value]="replacement" (input)="assetChange($any($event.target).value)" /></label>
+          } @else if (setting.kind === 'delete' && assetUses.length) {
+            <label>{{ setting.group === undefined ? 'Replacement outcome' : 'Replacement tag' }}
+              <select [value]="replacement" (change)="assetChange($any($event.target).value)">
+                <option value="">Choose replacement</option>
+                @if (setting.group !== undefined) { <option [value]="removeTagValue">Remove this tag from answers</option> }
+                @for (item of assetOptions; track item.value) { <option [value]="item.value">{{ item.label }}</option> }
+              </select>
+            </label>
+            @if (!assetOptions.length && setting.group === undefined) {
+              <p class="fc-muted">Add a replacement outcome or clear this outcome from its answers.</p>
+            }
+          } @else if (setting.kind === 'group' && assetUses.length) {
+            <p>Apply removes the group’s tags from these answers.</p>
+          }
+        }
+        @if (reviewItems.length) {
+          <ul class="qt-review-items">
+            @for (item of reviewItems; track $index) {
+              <li [class.qt-warning-note]="item.warning">
+                <span class="qt-net-change">{{ item.text }}</span>
+                @if (item.note) { <p class="qt-warning-note">{{ item.note }}</p> }
+                @if (item.question !== undefined) {
+                  &ngsp;<button type="button" class="fc-link" (click)="reviewQuestion(item.question)">Show Q{{ item.question + 1 }}</button>
+                }
+              </li>
+            }
+          </ul>
+        }
+        @if (references.length) {
+          <section aria-labelledby="qt-review-reference-title">
+            <h4 id="qt-review-reference-title">Form validators and bindings ({{ references.length }})</h4>
+            <ul class="qt-review-items">
+              @for (reference of references; track reference.pointer) {
+                <li>
+                  <strong>{{ reference.label }}</strong>&ngsp;
+                  <button type="button" class="fc-link" (click)="showReference(reference)">
+                    Show location<span class="fc-sr-only"> for {{ reference.label }}</span>
+                  </button>
+                  @if (requiresChoice(reference)) {
+                    <label>Action for {{ reference.label }}
+                      <select [value]="referenceAction(reference) ?? ''" (change)="selectReference(reference, $any($event.target).value)">
+                        <option value="">Choose an action</option>
+                        @if (reference.manualKeys?.length) { <option value="update">Update expression</option> }
+                        <option value="remove">{{ reference.validator === undefined ? 'Remove binding' : 'Remove check' }}</option>
+                        <option value="keep">{{ reference.validator === undefined ? 'Keep binding' :
+                          reference.deleted ? 'Keep check (never matches)' : 'Keep check with warning' }}</option>
+                      </select>
+                    </label>
+                    @if (referenceAction(reference) === 'update') {
+                      @for (key of reference.manualKeys; track key) {
+                        <label>Update {{ key }}
+                          <textarea rows="5" [value]="referenceText(reference, key)"
+                            (input)="editReference(reference, key, $any($event.target).value)"></textarea>
+                        </label>
+                      }
+                      @if (!resolvedReference(reference)) { <p>Enter a changed, valid expression to apply.</p> }
+                    } @else if (referenceAction(reference) !== 'remove') {
+                      <p class="qt-warning-note">{{ reference.deleted ?
+                        (reference.answer ? 'The deleted answer' : 'The deleted question') + ' can no longer match. Other conditions may still match.' :
+                        'Check this expression before keeping it. It may still use the old value.' }}</p>
+                    }
+                  } @else if (reference.updated && !reference.warning) {
+                    @for (preview of reference.previews; track $index) {
+                      <p><code>{{ preview }}</code></p>
+                    } @empty { <p>Update this reference in the form draft.</p> }
+                  } @else if (reference.warning || reference.deleted) {
+                    <p class="qt-warning-note">Some references need manual review.</p>
+                  }
+                </li>
+              }
+            </ul>
+          </section>
+        }
+        @if (proposalErrors || invalidField) {
+          <p class="qt-control-errors">Resolve the question tree issues before applying.</p>
+        }
+        @if (warnings.length) {
+          <details><summary>{{ warnings.length }} {{ warnings.length === 1 ? 'warning' : 'warnings' }}</summary>
+            <ul>@for (warning of warnings; track $index) { <li>{{ warning.text }}</li> }</ul>
+          </details>
+        }
+        @if (proposalIssue) { <p class="qt-control-errors" role="status">{{ proposalIssue }}</p> }
+      </div>
+      @if (applying) { <p class="qt-review-body" role="status">Checking the proposed form draft…</p> }
+      <footer class="qt-edit-actions">
+        <button id="qt-review-return" type="button" autofocus [attr.aria-disabled]="applying || null" (click)="closeReview()">Back to editing</button>
+        <button type="button" [class.qt-primary]="!destructive" [class.qt-destructive]="destructive"
+          [attr.aria-disabled]="cannotApply || null" (click)="apply()">{{ destructive ? 'Apply deletion' : 'Apply changes' }}</button>
+      </footer>
+    }
+  </dialog>
+</dialog>

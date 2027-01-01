@@ -1,0 +1,269 @@
+<fieldset class="fc-pipeline-section">
+  <legend class="fc-section-legend" id="fc-behaviour-when" tabindex="-1">When</legend>
+  <div class="fc-pipeline-fields">
+    <label>Trigger
+      <select #triggerChoice id="fc-behaviour-trigger" [value]="trigger" (change)="chooseTrigger(triggerChoice)"
+        (keydown)="triggerKey($event, triggerChoice)" (blur)="commitTrigger(triggerChoice, browsingTrigger)" (pointerdown)="browsingTrigger = false"
+        [attr.aria-describedby]="pendingTrigger ? 'fc-behaviour-trigger-confirm' : trigger === 'ready' ? 'fc-behaviour-opening-help' : null">
+        <option value="change">{{ triggerLabels.change }}</option>
+        <option value="ready">{{ triggerLabels.ready }}</option>
+        <option value="advanced">{{ triggerLabels.advanced }}</option>
+      </select>
+    </label>
+    @if (pendingTrigger; as pending) {
+      <div>
+        <p id="fc-behaviour-trigger-confirm">{{ pending.message }}</p>
+        <div class="fc-behaviour-actions">
+          <button type="button" id="fc-behaviour-trigger-switch" (click)="resolveTrigger(true)">Switch</button>
+          <button type="button" (click)="resolveTrigger(false)">Keep</button>
+        </div>
+      </div>
+    }
+    @if (trigger === 'change') {
+      <ng-container *ngTemplateOutlet="fieldPicker; context: { $implicit: sourcePath, id: 'fc-behaviour-source', label: 'Source field', usage: 'source', key: 'condition', row: value }" />
+    } @else if (trigger === 'ready') {
+      <p id="fc-behaviour-opening-help">{{ openingHelp }}</p>
+    } @else {
+      <label>Condition type
+        <select [ngModel]="value['conditionKind']" (ngModelChange)="write(value, 'conditionKind', $event)">
+          <option [ngValue]="undefined">Use the default field event</option>
+          <option value="jsonpointer">Field event</option>
+          <option value="jsonata">Data formula</option>
+          <option value="jsonata_query">Form query</option>
+          @if (value['conditionKind'] && value['conditionKind'] !== 'jsonpointer' && value['conditionKind'] !== 'jsonata' && value['conditionKind'] !== 'jsonata_query') {
+            <option [ngValue]="value['conditionKind']">Authored condition type</option>
+          }
+        </select>
+      </label>
+      <label>Condition
+        <textarea #conditionInput id="fc-behaviour-advanced-condition" rows="3"
+          [attr.aria-invalid]="invalid('fc-behaviour-advanced-condition') ? 'true' : null"
+          [attr.aria-describedby]="errorHelp('fc-behaviour-advanced-condition')" spellcheck="false" [ngModel]="value['condition']"
+          (ngModelChange)="write(value, 'condition', $event)"></textarea>
+      </label>
+      @if (value['conditionKind'] === 'jsonata' || value['conditionKind'] === 'jsonata_query') {
+        <label>Insert a stored answer
+          <select #answerSource (change)="0">
+            <option value="">Choose a field</option>
+            @for (entry of dataSources; track entry.node.pointer) {
+              <option [value]="entry.node.pointer">{{ editor.visibilityLocation(entry.node) }}</option>
+            }
+          </select>
+        </label>
+        <button type="button" [disabled]="!answerSource.value"
+          (click)="insertSource(answerSource.value, conditionInput); answerSource.value = ''">Insert answer</button>
+      }
+      <label>Handling when the form opens
+        <select [ngModel]="value['runOnFormReady']" (ngModelChange)="write(value, 'runOnFormReady', $event)">
+          <option [ngValue]="undefined">Use the existing default</option>
+          <option [ngValue]="false">Ignore initial answer changes</option>
+          <option [ngValue]="true">Use the authored opening policy</option>
+        </select>
+      </label>
+      <p class="fc-muted">The condition is tested against the received event. Initial answer events and the form opening event are separate.</p>
+    }
+  </div>
+</fieldset>
+
+@for (section of sections; track section.key) {
+  @let items = steps(section.key);
+  @let prefix = 'fc-behaviour-' + section.key + '-';
+  <fieldset class="fc-pipeline-section">
+    <legend class="fc-section-legend" [id]="prefix + 'heading'" tabindex="-1">{{ section.label }}</legend>
+    @if (section.key === 'onError') { <p>Runs if a step fails. Changes already made stay in place.</p> }
+    @if (items.length) {
+      <ol class="fc-pipeline-list" role="list">
+        @for (step of items; track step; let i = $index) {
+          @let id = prefix + i;
+          @let cfg = config(step);
+          @let type = text(step, 'type');
+          @let kind = outputKind(section.key, i);
+          <li>
+            <fieldset class="fc-pipeline-step">
+              <legend [id]="id" tabindex="-1">{{ labels[type] }}</legend>
+              <div class="fc-pipeline-fields">
+                @switch (type) {
+                  @case ('jsonataTransform') {
+                    <label>Transformation
+                      <select [ngModel]="cfg['template'] === trim ? 'trim' : 'formula'"
+                        (ngModelChange)="write(cfg, 'template', $event === 'trim' ? trim : '')">
+                        <option value="trim">Trim text</option>
+                        <option value="formula">Formula</option>
+                      </select>
+                    </label>
+                    @if (cfg['template'] === trim) {
+                      <p>Removes surrounding whitespace and collapses repeated spaces within the answer.</p>
+                    } @else {
+                      <label>Transformation formula
+                        <textarea [id]="id + '-template'" rows="3" spellcheck="false"
+                          [attr.aria-invalid]="invalid(id + '-template') ? 'true' : null" [attr.aria-describedby]="errorHelp(id + '-template')" [ngModel]="cfg['template']" (ngModelChange)="write(cfg, 'template', $event)"></textarea>
+                      </label>
+                    }
+                  }
+                  @case ('fetchMetadata') { <p>Looks up the current record identifier and passes its metadata to the next step.</p> }
+                  @case ('runTemplate') {
+                    <label>Formula
+                      <textarea [id]="id + '-template'" rows="3" spellcheck="false"
+                          [attr.aria-invalid]="invalid(id + '-template') ? 'true' : null" [attr.aria-describedby]="errorHelp(id + '-template')" [ngModel]="cfg['template']" (ngModelChange)="write(cfg, 'template', $event)"></textarea>
+                    </label>
+                    <label>Result name (optional)
+                      <input [id]="id + '-resultKey'" [attr.aria-invalid]="invalid(id + '-resultKey') ? 'true' : null"
+                        [attr.aria-describedby]="errorHelp(id + '-resultKey')" [ngModel]="cfg['resultKey']" (ngModelChange)="write(cfg, 'resultKey', $event || undefined)">
+                    </label>
+                    <p class="fc-muted">A name makes the result available in later formulas. Leave it blank to replace the processed value.</p>
+                  }
+                  @case ('setValue') {
+                    <ng-container *ngTemplateOutlet="answerRow; context: { $implicit: cfg, id, kind, isAnnouncement: false }" />
+                  }
+                  @case ('emitEvent') {
+                    <ng-container *ngTemplateOutlet="answerRow; context: { $implicit: cfg, id, kind, isAnnouncement: true }" />
+                  }
+                  @case ('setUIProperty') {
+                    <ng-container *ngTemplateOutlet="settingRow; context: { $implicit: cfg, id }" />
+                  }
+                  @default {
+                    @let key = type === 'setValues' ? 'values' : 'properties';
+                    @let rows = $any(cfg[key]);
+                    @if (rows.length) {
+                      <ol class="fc-pipeline-list" role="list">
+                        @for (row of rows; track row; let j = $index) {
+                          @let rowPrefix = id + '-' + key + '-';
+                          <li>
+                            <fieldset class="fc-pipeline-step">
+                              <legend [id]="rowPrefix + j" tabindex="-1">{{ key === 'values' ? 'Answer' : 'Setting' }} {{ j + 1 }}</legend>
+                              @if (key === 'values') {
+                                <ng-container *ngTemplateOutlet="answerRow; context: { $implicit: row, id: rowPrefix + j, kind, isAnnouncement: false }" />
+                              } @else {
+                                <ng-container *ngTemplateOutlet="settingRow; context: { $implicit: row, id: rowPrefix + j }" />
+                              }
+                              <ng-container *ngTemplateOutlet="reorderButtons; context: { $implicit: cfg, key, i: j, size: rows.length, prefix: rowPrefix, label: (key === 'values' ? 'answer ' : 'setting ') + (j + 1), removeFocus: id + '-add-row' }" />
+                            </fieldset>
+                          </li>
+                        }
+                      </ol>
+                    }
+                    <div><button type="button" [id]="id + '-add-row'" (click)="addRow(cfg, key, id + '-' + key + '-')">
+                      {{ key === 'values' ? 'Add answer' : 'Add field setting' }}
+                    </button></div>
+                  }
+                }
+              </div>
+              <ng-container *ngTemplateOutlet="reorderButtons; context: { $implicit: value, key: section.key, i, size: items.length, prefix, label: (section.key === 'processors' ? 'process step ' : section.key === 'onError' ? 'error action ' : 'action ') + (i + 1), removeFocus: prefix + 'add' }" />
+            </fieldset>
+          </li>
+        }
+      </ol>
+    }
+    @let stepLabel = section.key === 'processors' ? 'process step' : section.key === 'onError' ? 'error action' : 'action';
+    <div class="fc-behaviour-actions">
+      <label>Add {{ stepLabel }}
+        <select [id]="prefix + 'add'" #add (change)="0">
+          <option value="">Choose a step</option>
+          @for (option of section.key === 'processors' ? processors : actions; track option.type) {
+            <option [value]="option.type">{{ option.label }}</option>
+          }
+        </select>
+      </label>
+      <button type="button" [disabled]="!add.value" [attr.aria-label]="'Add selected ' + stepLabel"
+        (click)="addStep(section.key, add.value); add.value = ''">Add</button>
+    </div>
+  </fieldset>
+}
+
+<fieldset class="fc-pipeline-section">
+  <legend class="fc-section-legend">Settings</legend>
+  <div class="fc-pipeline-fields">
+    <label class="fc-sync-choice">
+      <input id="fc-behaviour-enabled" type="checkbox" [checked]="value['enabled'] !== false"
+        (change)="write(value, 'enabled', $any($event.target).checked)">
+      Enabled
+    </label>
+    @if (trigger !== 'ready') {
+      <label>Wait after changes (milliseconds)
+        <input id="fc-behaviour-wait" type="number" min="0" step="1" [ngModel]="value['debounceMs'] ?? 0"
+          (ngModelChange)="changeWait($event)" [attr.aria-invalid]="invalid('fc-behaviour-wait') ? 'true' : null"
+          [attr.aria-describedby]="'fc-behaviour-wait-help' + (invalid('fc-behaviour-wait') ? ' fc-behaviour-errors' : '')">
+      </label>
+      <p id="fc-behaviour-wait-help" class="fc-muted">Wait for changes to settle before testing the trigger. Another change can restart the wait.</p>
+    }
+  </div>
+</fieldset>
+
+<ng-template #answerRow let-row let-id="id" let-kind="kind" let-isAnnouncement="isAnnouncement">
+  @let key = isAnnouncement ? 'fieldId' : 'fieldPath';
+  @let path = text(row, key);
+  @let target = field(path);
+  <ng-container *ngTemplateOutlet="fieldPicker; context: { $implicit: path, id: id + '-target', label: isAnnouncement ? 'Field to announce' : 'Destination field', usage: isAnnouncement ? 'announce' : 'answer', key, row }" />
+  @if (target) {
+    <form-config-behaviour-value [editor]="editor" [field]="target" [fieldLabel]="editor.arrangementLabel(target)" [source]="source" [controlId]="id + '-value'"
+      [pipelineKind]="kind" [invalid]="invalid(id + '-value')" [formulaInvalid]="invalid(id + '-value-formula')"
+      [announce]="isAnnouncement" [formula]="$any(row['valueTemplate'])"
+      (mappingConverted)="focusCheckedMapping(id + '-value')"
+      (formulaChange)="write(row, 'valueTemplate', $event)" />
+  }
+</ng-template>
+
+<ng-template #settingRow let-row let-id="id">
+  @let target = text(row, 'target');
+  <label>Field setting
+    <select [id]="id + '-property'" [ngModel]="target" (ngModelChange)="setTarget(row, $event)">
+      @for (setting of targetSettings; track setting.key) {
+        <option [value]="setting.key">{{ setting.label }}</option>
+      }
+    </select>
+  </label>
+  @if (target === 'form.enabledValidationGroups') {
+    <p class="fc-muted">These groups control which validation messages appear while people edit the form.</p>
+    <form-config-chip-picker [controlId]="id + '-include'" label="Include feedback groups" [options]="groupOptions"
+      [selected]="groups(row, 'include')" (selectionChange)="setGroups(row, 'include', $event)" />
+    <form-config-chip-picker [controlId]="id + '-exclude'" label="Exclude feedback groups" [options]="groupOptions"
+      [selected]="groups(row, 'exclude')" (selectionChange)="setGroups(row, 'exclude', $event)" />
+  } @else {
+    @let unlocks = removesReadonlyLock(row);
+    <ng-container *ngTemplateOutlet="fieldPicker; context: { $implicit: text(row, 'fieldPath'), id: id + '-target', label: 'Destination field', usage: target, key: 'fieldPath', row }" />
+    <label>Setting value
+      <select [id]="id + '-value'" [ngModel]="row['value']" (ngModelChange)="write(row, 'value', $event)"
+        [attr.aria-describedby]="unlocks ? id + '-unlock-help' : null">
+        <option [ngValue]="true">{{ target === 'field.visible' ? 'Show' : target === 'field.readonly' ? 'Make read-only' : 'Disable' }}</option>
+        <option [ngValue]="false">{{ target === 'field.visible' ? 'Hide' : target === 'field.readonly' ? 'Clear behaviour lock' : 'Enable' }}</option>
+      </select>
+    </label>
+    @if (unlocks) {
+      <p [id]="id + '-unlock-help'" class="fc-muted">{{ readonlyUnlockHelp }}</p>
+    }
+  }
+</ng-template>
+
+<ng-template #fieldPicker let-path let-id="id" let-label="label" let-usage="usage" let-key="key" let-row="row">
+  @let options = fieldOptions(usage);
+  @let unavailable = path && !hasOption(options, path);
+  @let stored = unavailable && usage === 'field.disabled' ? disabledAnswer(path) : '';
+  @let caption = unavailable ? unavailableCaption(path) : '';
+  <form-config-field-combobox [controlId]="id" [label]="label" [options]="options" [selected]="path"
+    [caption]="caption" [replacement]="!!unavailable && !stored" [invalid]="invalid(id) || !!unavailable"
+    [describedBy]="(unavailable ? id + '-unavailable' : errorHelp(id) || '') + (usage === 'field.disabled' && !stored ? ' ' + id + '-disabled-help' : '') || null"
+    (selectionChange)="key === 'condition' ? setSource($event) : write(row, key, $event)" />
+  @if (unavailable) {
+    <p [id]="id + '-unavailable'" class="fc-inline-error">
+      @if (stored) {
+        {{ stored }} stores an answer, so it can’t be disabled. Use Read-only instead.
+      } @else {
+        @if (caption) { <strong>{{ caption }}</strong> is unavailable. }
+        {{ fieldFindings.get(id) || (usage === 'source' ? 'The source field was removed or is unavailable here.' : usage === 'answer' ? 'Choose a destination available in Edit.' : 'The destination field was removed or is unavailable here.') }}
+      }
+    </p>
+  }
+  @if (usage === 'field.disabled' && !stored) {
+    <p [id]="id + '-disabled-help'" class="fc-muted">Disabled is only for calculated fields. To stop edits to a stored answer, choose Read-only.</p>
+  }
+</ng-template>
+
+<ng-template #reorderButtons let-owner let-key="key" let-i="i" let-size="size" let-prefix="prefix" let-label="label" let-removeFocus="removeFocus">
+  <div class="fc-behaviour-actions">
+    @if (size > 1) {
+      <button type="button" [disabled]="i === 0" [attr.aria-label]="'Move earlier · ' + label" (click)="reorder(owner, key, i, -1, prefix)">Move earlier</button>
+      <button type="button" [disabled]="i === size - 1" [attr.aria-label]="'Move later · ' + label" (click)="reorder(owner, key, i, 1, prefix)">Move later</button>
+    }
+    <button type="button" [attr.aria-label]="'Remove ' + label" (click)="remove(owner, key, i, removeFocus)">Remove {{ label }}</button>
+  </div>
+</ng-template>

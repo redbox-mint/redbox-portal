@@ -1,8 +1,9 @@
-import { ZodIssue, ZodType } from 'zod';
+import type { ApiRequestInput } from './types.js';
+import type { ZodIssue, ZodType } from 'zod';
 
-import { ApiFileConstraint, ApiRequestDefinition, ApiRouteDefinition } from './types';
-import { getRequestFiles, isRecord } from './helpers';
-import { buildRequestSourceInput, extractApiRequest } from './request-extraction';
+import type { ApiFileConstraint, ApiRequestDefinition, ApiRouteDefinition } from './types.js';
+import { getRequestFiles, isRecord } from './helpers.js';
+import { buildRequestSourceInput, extractApiRequest } from './request-extraction.js';
 
 export interface ApiValidationIssue {
   path: string;
@@ -12,8 +13,6 @@ export interface ApiValidationIssue {
 export interface ApiValidationResult {
   valid: boolean;
   issues: ApiValidationIssue[];
-  /** The strict schema output, including normalised fields such as trimmed reasons. */
-  parsedBody?: unknown;
 }
 
 export interface ApiValidationOptions {
@@ -45,13 +44,13 @@ function addZodIssues(prefix: string, issues: ZodIssue[], output: ApiValidationI
 }
 
 function validateSource(
-  req: Sails.Req,
+  req: ApiRequestInput,
   request: ApiRequestDefinition,
   source: 'params' | 'query' | 'headers' | 'body',
   schema: ZodType | undefined,
   prefix: string,
   issues: ApiValidationIssue[]
-): unknown {
+): void {
   if (!schema) {
     return;
   }
@@ -59,9 +58,7 @@ function validateSource(
   const result = schema.safeParse(value);
   if (!result.success) {
     addZodIssues(prefix, result.error.issues, issues);
-    return;
   }
-  return result.data;
 }
 
 function validateFiles(
@@ -110,14 +107,14 @@ function validateFiles(
   }
 }
 
-function getHeaderValue(req: Sails.Req, name: string): string | string[] | undefined {
+function getHeaderValue(req: ApiRequestInput, name: string): string | string[] | undefined {
   const headers = req.headers as Record<string, string | string[] | undefined> | undefined;
   return headers == null
     ? undefined
     : Object.entries(headers).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1];
 }
 
-function getBodyContentType(req: Sails.Req, contentTypes: string[]): string | undefined {
+function getBodyContentType(req: ApiRequestInput, contentTypes: string[]): string | undefined {
   const contentTypeHeader = getHeaderValue(req, 'content-type');
   const requestContentType =
     typeof contentTypeHeader === 'string' ? contentTypeHeader.split(';')[0]?.trim().toLowerCase() : undefined;
@@ -129,7 +126,7 @@ function getBodyContentType(req: Sails.Req, contentTypes: string[]): string | un
 }
 
 export function validateApiRequest(
-  req: Sails.Req,
+  req: ApiRequestInput,
   request?: ApiRequestDefinition,
   options: ApiValidationOptions = {}
 ): ApiValidationResult {
@@ -142,25 +139,15 @@ export function validateApiRequest(
   validateSource(req, request, 'query', request.query, 'query', issues);
   validateSource(req, request, 'headers', request.headers, 'headers', issues);
 
-  if (request.strictInput && !request.body) {
-    // Skipper skips GET bodies. Check the HTTP framing even when req.body is empty.
-    const length = getHeaderValue(req, 'content-length');
-    const framed = getHeaderValue(req, 'transfer-encoding') != null ||
-      (length != null && (typeof length !== 'string' || !/^0+$/.test(length)));
-    if (framed || (req.body != null && (!isRecord(req.body) || Object.keys(req.body).length))) {
-      issues.push({ path: 'body', message: 'Body is not allowed' });
-    }
-  }
   if (request.body?.required && buildRequestSourceInput(req, request, 'body') == null) {
     issues.push({ path: 'body', message: 'Body is required' });
   }
-  let parsedBody: unknown;
   if (request.body?.content) {
     const contentTypes = Object.keys(request.body.content);
     const contentType = getBodyContentType(req, contentTypes);
     const schema = contentType ? request.body.content[contentType]?.schema : undefined;
     if (schema) {
-      parsedBody = validateSource(req, request, 'body', schema, 'body', issues);
+      validateSource(req, request, 'body', schema, 'body', issues);
     }
   }
 
@@ -169,7 +156,7 @@ export function validateApiRequest(
     validateFiles(files, request.files, issues);
   }
 
-  return { valid: issues.length === 0, issues, ...(request.strictInput ? { parsedBody } : {}) };
+  return { valid: issues.length === 0, issues };
 }
 
 export interface ValidatedApiRequest {
@@ -192,8 +179,8 @@ export type ApiRouteRequestResult = ValidatedApiRequest | InvalidApiRequest;
 export type ValidatedApiRouteRequest = Omit<ValidatedApiRequest, 'valid'>;
 
 export function validateApiRouteRequest(
-  req: Sails.Req,
-  route: ApiRouteDefinition,
+  req: ApiRequestInput,
+  route: Pick<ApiRouteDefinition, 'request'>,
   options: ApiRouteValidationOptions = {}
 ): ApiRouteRequestResult {
   const validation = validateApiRequest(req, route.request, options);
@@ -206,13 +193,13 @@ export function validateApiRouteRequest(
     params: extracted.params,
     query: extracted.query,
     headers: extracted.headers,
-    body: route.request?.strictInput ? validation.parsedBody : extracted.body,
+    body: extracted.body,
     files: options.files ?? extracted.files,
   };
 }
 
 export function validateApiRouteFiles(
-  route: ApiRouteDefinition,
+  route: Pick<ApiRouteDefinition, 'request'>,
   files: Record<string, unknown[]>,
   options: { maxBytesOverrides?: Record<string, number> } = {}
 ): ApiValidationResult {
@@ -221,13 +208,4 @@ export function validateApiRouteFiles(
     validateFiles(files, route.request.files, issues, options.maxBytesOverrides);
   }
   return { valid: issues.length === 0, issues };
-}
-
-export function getValidatedApiRequest(req: Sails.Req): ValidatedApiRouteRequest {
-  if (!req.apiRequest) {
-    throw new Error(
-      `Missing validated API request context for ${String(req.method).toUpperCase()} ${req.path ?? req.originalUrl}`
-    );
-  }
-  return req.apiRequest;
 }

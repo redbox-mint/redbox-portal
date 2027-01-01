@@ -21,7 +21,7 @@
 import { find } from '@jsonjoy.com/json-pointer/lib/find.js';
 import { findByPointer } from '@jsonjoy.com/json-pointer/lib/findByPointer/v5.js';
 import { formatJsonPointer } from '@jsonjoy.com/json-pointer/lib/util.js';
-import {arrayStartsWithArray} from "../helpers";
+import { arrayStartsWithArray } from '../helpers.js';
 
 // Shared lineage path helpers and types.
 // Moved from FormService and form-field-base.component to make them reusable across libs.
@@ -37,31 +37,31 @@ export type LineagePath = (string | number)[];
  * A collection of lineage paths that describe different relationships.
  */
 export interface LineagePaths {
-    /**
-     * The path to the item in the form config.
-     */
-    formConfig: LineagePath;
-    /**
-     * The path to the item in the form data model.
-     */
-    dataModel: LineagePath;
-    /**
-     * The path to the item in the angular control hierarchy.
-     */
-    angularComponents: LineagePath;
-    /**
-     * The JSONPointer to the angular control.
-     */
-    angularComponentsJsonPointer?: string;
-    /**
-     * The path to the item in the layout hierarchy.
-     * Uses the component name with a "-layout" suffix.
-     */
-    layout: LineagePath;
-    /**
-     * The JSONPointer to the layout item.
-     */
-    layoutJsonPointer?: string;
+  /**
+   * The path to the item in the form config.
+   */
+  formConfig: LineagePath;
+  /**
+   * The path to the item in the form data model.
+   */
+  dataModel: LineagePath;
+  /**
+   * The path to the item in the angular control hierarchy.
+   */
+  angularComponents: LineagePath;
+  /**
+   * The JSONPointer to the angular control.
+   */
+  angularComponentsJsonPointer?: string;
+  /**
+   * The path to the item in the layout hierarchy.
+   * Uses the component name with a "-layout" suffix.
+   */
+  layout: LineagePath;
+  /**
+   * The JSONPointer to the layout item.
+   */
+  layoutJsonPointer?: string;
 }
 
 /**
@@ -72,10 +72,10 @@ export interface LineagePaths {
  * Use LineagePathsOptional to include the json pointer fields.
  */
 export interface LineagePathsPartial {
-    formConfig?: LineagePath;
-    dataModel?: LineagePath;
-    angularComponents?: LineagePath;
-    layout?: LineagePath;
+  formConfig?: LineagePath;
+  dataModel?: LineagePath;
+  angularComponents?: LineagePath;
+  layout?: LineagePath;
 }
 
 /**
@@ -92,15 +92,15 @@ export type LineagePathsOptional = Partial<LineagePaths>;
  * This was previously an instance method of FormService.
  */
 export function buildLineagePaths(base?: LineagePaths, more?: LineagePathsPartial): LineagePaths {
-    const lineagePaths: LineagePaths = {
-        formConfig: [...(base?.formConfig ?? []), ...(more?.formConfig ?? [])],
-        dataModel: [...(base?.dataModel ?? []), ...(more?.dataModel ?? [])],
-        angularComponents: [...(base?.angularComponents ?? []), ...(more?.angularComponents ?? [])],
-        layout: [...(base?.layout ?? []), ...(more?.layout ?? [])],
-    };
-    lineagePaths.angularComponentsJsonPointer = getJSONPointerByArrayPaths(lineagePaths.angularComponents);
-    lineagePaths.layoutJsonPointer = getJSONPointerByArrayPaths(lineagePaths.layout);
-    return lineagePaths;
+  const lineagePaths: LineagePaths = {
+    formConfig: [...(base?.formConfig ?? []), ...(more?.formConfig ?? [])],
+    dataModel: [...(base?.dataModel ?? []), ...(more?.dataModel ?? [])],
+    angularComponents: [...(base?.angularComponents ?? []), ...(more?.angularComponents ?? [])],
+    layout: [...(base?.layout ?? []), ...(more?.layout ?? [])],
+  };
+  lineagePaths.angularComponentsJsonPointer = getJSONPointerByArrayPaths(lineagePaths.angularComponents);
+  lineagePaths.layoutJsonPointer = getJSONPointerByArrayPaths(lineagePaths.layout);
+  return lineagePaths;
 }
 
 /**
@@ -115,7 +115,7 @@ export function getJSONPointerByArrayPaths(paths: (string | number)[]): string {
     return formatJsonPointer(paths);
   } catch (err) {
     console.error(`getJSONPointerByArrayPaths failed with paths '${paths}'`, err);
-    return "";
+    return '';
   }
 }
 
@@ -128,37 +128,37 @@ export function getJSONPointerByArrayPaths(paths: (string | number)[]): string {
  */
 export function getObjectWithJsonPointer(obj: any, pointer: string | string[]): any {
   try {
-        if (Array.isArray(pointer)) {
-            return find(obj, pointer);
-        }
-        // Documentation has the order of the parameters reversed compared to the type definition.
-        return findByPointer(pointer, obj);
-    } catch (e: unknown) {
-        console.error(`getObjectWithJsonPointer failed with obj '${obj}' and pointer '${pointer}'`, e);
-        // @jsonjoy.com/json-pointer throws on missing keys: `find` throws `new Error("NOT_FOUND")`,
-        // `findByPointer` throws the literal string "NOT_FOUND". All current callers are written
-        // as tolerant lookups (optional chaining / undefined checks), so treat a miss as undefined
-        // instead of letting the throw escape into Angular's global ErrorHandler.
-        const msg = e instanceof Error ? e.message : e;
-        if (msg === 'NOT_FOUND') {
-            return undefined;
-        }
-        throw e;
+    if (Array.isArray(pointer)) {
+      return find(obj, pointer);
     }
+    // Documentation has the order of the parameters reversed compared to the type definition.
+    return findByPointer(pointer, obj);
+  } catch (e: unknown) {
+    console.error(`getObjectWithJsonPointer failed with obj '${obj}' and pointer '${pointer}'`, e);
+    // @jsonjoy.com/json-pointer throws on missing keys: `find` throws `new Error("NOT_FOUND")`,
+    // `findByPointer` throws the literal string "NOT_FOUND". All current callers are written
+    // as tolerant lookups (optional chaining / undefined checks), so treat a miss as undefined
+    // instead of letting the throw escape into Angular's global ErrorHandler.
+    const msg = e instanceof Error ? e.message : e;
+    if (msg === 'NOT_FOUND') {
+      return undefined;
+    }
+    throw e;
+  }
 }
 
 /**
  * Retrieve the last segment of a JSONPointer string
  */
 export function getLastSegmentFromJSONPointer(pointer: string): string {
-    if (!pointer) {
-      return "";
-    }
-    if (!pointer.includes('/')) {
-      return pointer;
-    }
-    const segments = pointer.split('/');
-    return segments[segments.length - 1];
+  if (!pointer) {
+    return '';
+  }
+  if (!pointer.includes('/')) {
+    return pointer;
+  }
+  const segments = pointer.split('/');
+  return segments[segments.length - 1];
 }
 
 /**
@@ -168,11 +168,11 @@ export function getLastSegmentFromJSONPointer(pointer: string): string {
  * @return The string normalised to remove visual variants.
  */
 export function normaliseVisual(value: unknown): string {
-  const str = value?.toString() ?? "";
+  const str = value?.toString() ?? '';
 
   // Use NFKC: Compatibility Decomposition, followed by Canonical Composition.
   // For Identifiers matching: Canonical form, no visual variants
-  return str.normalize("NFKC");
+  return str.normalize('NFKC');
 }
 
 /**
@@ -186,8 +186,8 @@ export function isMatchingLineagePaths(a: LineagePathsOptional, b: LineagePathsO
   const keys = Array.from(new Set<string>([...Object.keys(aRecord), ...Object.keys(bRecord)]));
   return keys.every(key => {
     if (key in aRecord && key in bRecord) {
-      const aValue = aRecord[key] ?? "";
-      const bValue = bRecord[key] ?? "";
+      const aValue = aRecord[key] ?? '';
+      const bValue = bRecord[key] ?? '';
       return aValue === bValue || isMatchingLineagePath(aValue, bValue);
     }
     // A key in only a or b is allowed.
@@ -201,7 +201,7 @@ export function isMatchingLineagePaths(a: LineagePathsOptional, b: LineagePathsO
  * @param b The second lineage path or string.
  */
 export function isMatchingLineagePath(a: LineagePath | string, b: LineagePath | string): boolean {
-  if (typeof a === "string" && typeof b === "string") {
+  if (typeof a === 'string' && typeof b === 'string') {
     return a === b;
   }
   if (!Array.isArray(a) || !Array.isArray(b)) {
@@ -224,8 +224,8 @@ export function isPrefixLineagePaths(base: LineagePathsOptional, check: LineageP
   const keys = Array.from(new Set<string>([...Object.keys(aRecord), ...Object.keys(bRecord)]));
   return keys.every(key => {
     if (key in aRecord && key in bRecord) {
-      const aValue = aRecord[key] ?? "";
-      const bValue = bRecord[key] ?? "";
+      const aValue = aRecord[key] ?? '';
+      const bValue = bRecord[key] ?? '';
       return aValue === bValue || isPrefixLineagePath(aValue, bValue);
     }
     // A key in only base or check is allowed.
@@ -239,7 +239,7 @@ export function isPrefixLineagePaths(base: LineagePathsOptional, check: LineageP
  * @param check The item that should start with prefix.
  */
 export function isPrefixLineagePath(base: LineagePath | string, check: LineagePath | string): boolean {
-  if (typeof base === "string" && typeof check === "string") {
+  if (typeof base === 'string' && typeof check === 'string') {
     return base === check || check.startsWith(base + '/');
   }
   if (!Array.isArray(base) || !Array.isArray(check)) {
@@ -250,6 +250,6 @@ export function isPrefixLineagePath(base: LineagePath | string, check: LineagePa
   }
   return arrayStartsWithArray(
     base.map(i => i?.toString()),
-    check.map(i => i?.toString()),
+    check.map(i => i?.toString())
   );
 }

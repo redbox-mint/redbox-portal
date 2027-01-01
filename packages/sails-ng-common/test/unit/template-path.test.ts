@@ -1,5 +1,5 @@
 import { expect } from 'chai';
-import { pathParent, pathSegments } from '../../src/template-path';
+import { pathParent, pathSegments } from '../../src/template-path.js';
 
 describe('template path segments', () => {
   it('preserves literal keys, offsets, parent traversal and array markers', () => {
@@ -32,9 +32,7 @@ describe('template path segments', () => {
 
   it('handles long unfinished bracket paths without repeated suffix scans', () => {
     const count = 100_000;
-    expect(pathSegments('['.repeat(count) + 'tail')).to.deep.equal([
-      { name: 'tail', start: count, end: count + 4 },
-    ]);
+    expect(pathSegments('['.repeat(count) + 'tail')).to.deep.equal([{ name: 'tail', start: count, end: count + 4 }]);
     const segments = pathSegments('[\\'.repeat(count));
     expect(segments).to.have.length(count);
     expect(segments[count - 1]).to.deep.equal({ name: '\\', start: count * 2 - 1, end: count * 2 });

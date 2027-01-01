@@ -2,7 +2,7 @@ import {
   BaseFieldComponentConfigFrame,
   BaseFieldComponentDefinitionFrame,
   BaseFieldComponentDefinitionOutline,
-} from './base-field-component.outline';
+} from './base-field-component.outline.js';
 
 export interface FieldComponentConfigFrame extends BaseFieldComponentConfigFrame {
   /** Server-derived view carrier: retain this declared related control in disabled groups. */

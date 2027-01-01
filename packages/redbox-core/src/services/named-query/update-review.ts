@@ -1,14 +1,12 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { getOperationAST, parse, print } from 'graphql';
 import type {
   NamedQueryBreakingChange,
   NamedQueryDefinition,
   NamedQueryUpdateReview,
 } from '@researchdatabox/sails-ng-common';
-import type { ReadCaller } from '../../record-graphql/read-record';
+import type { ReadCaller } from '../../record-graphql/read-record.js';
 
-/** Restart invalidates acknowledgements when no shared session/cursor secret is configured. */
-const processSecret = randomBytes(32).toString('hex');
 const object = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 function canonical(value: unknown): string {
@@ -93,14 +91,6 @@ export function namedQueryBreakingChanges(
   }
   return changes;
 }
-function secret(): string {
-  const session = sails.config.session;
-  return (
-    (session && typeof session.secret === 'string' && session.secret) ||
-    sails.config.recordGraphql?.cursorSecret ||
-    processSecret
-  );
-}
 function digest(saved: unknown, next: unknown, review: NamedQueryUpdateReview, caller?: ReadCaller): string {
   return createHash('sha256')
     .update(
@@ -115,6 +105,7 @@ function digest(saved: unknown, next: unknown, review: NamedQueryUpdateReview, c
     .digest('hex');
 }
 export function updateConfirmation(
+  secret: string,
   saved: unknown,
   next: unknown,
   review: NamedQueryUpdateReview,
@@ -123,7 +114,7 @@ export function updateConfirmation(
 ): string | undefined {
   const hash = digest(saved, next, review, caller);
   const sign = (message: string) =>
-    createHmac('sha256', secret())
+    createHmac('sha256', secret)
       .update('named-query-update/1:' + message)
       .digest('hex');
   if (token !== undefined) {

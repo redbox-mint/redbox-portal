@@ -1,7 +1,7 @@
 meta {
   name: AI Generation 3 - Launch
   type: http
-  seq: 62
+  seq: 64
 }
 
 post {
@@ -27,6 +27,7 @@ body:json {
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
+  await bruHelper.csrf({bru, req});
 }
 
 tests {

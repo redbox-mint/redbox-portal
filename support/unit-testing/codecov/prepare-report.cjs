@@ -13,7 +13,7 @@ const [, , reportArgument, sourceRootArgument = '.'] = process.argv;
 if (!reportArgument) usage();
 
 const repositoryRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-  encoding: 'utf8'
+  encoding: 'utf8',
 }).trim();
 const trackedFiles = new Set(
   execFileSync('git', ['ls-files', '-z'], { cwd: repositoryRoot, encoding: 'utf8' })
@@ -22,7 +22,10 @@ const trackedFiles = new Set(
     .map(file => file.replaceAll('\\', '/'))
 );
 const reportPath = path.resolve(reportArgument);
-const sourceRoot = sourceRootArgument.replaceAll('\\', '/').replace(/^\.?\//, '').replace(/\/$/, '');
+const sourceRoot = sourceRootArgument
+  .replaceAll('\\', '/')
+  .replace(/^\.?\//, '')
+  .replace(/\/$/, '');
 
 // Codecov maps coverage to source files by matching report paths to the Git tree.
 // Normalize LCOV SF entries and Istanbul JSON paths to tracked, repository-relative paths:
@@ -45,8 +48,8 @@ function repositoryPath(sourcePath) {
     candidates.push(`${sourceRoot}/${normalized.replace(/^\.\//, '')}`);
   }
 
-  const match = candidates.find(candidate =>
-    candidate && !candidate.startsWith('../') && trackedFiles.has(path.posix.normalize(candidate))
+  const match = candidates.find(
+    candidate => candidate && !candidate.startsWith('../') && trackedFiles.has(path.posix.normalize(candidate))
   );
   return match ? path.posix.normalize(match) : null;
 }

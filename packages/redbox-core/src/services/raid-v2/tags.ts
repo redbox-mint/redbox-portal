@@ -1,6 +1,13 @@
 import * as Context from 'effect/Context';
-import type { RaidPublishingConfigData } from '../../configmodels/RaidPublishing';
-import type { RaidAuditService, RaidHttpClient, RaidMapper, RaidQueue, RaidRecordRepository, RaidRunContext } from './types';
+import type { RaidPublishingConfigData } from '../../configmodels/RaidPublishing.js';
+import type {
+  RaidAuditService,
+  RaidHttpClient,
+  RaidMapper,
+  RaidQueue,
+  RaidRecordRepository,
+  RaidRunContext,
+} from './types.js';
 
 export const RaidConfigTag = Context.Service<RaidPublishingConfigData>('redbox/RaidConfig');
 export const RaidRunContextTag = Context.Service<RaidRunContext>('redbox/RaidRunContext');

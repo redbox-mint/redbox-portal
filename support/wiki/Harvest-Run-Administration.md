@@ -22,16 +22,9 @@ If retention removes the requested event or chunk page while earlier rows remain
 
 Pages sort by timestamp and ID so rows with matching timestamps have a stable order. A running harvest can add events between requests, so pages do not represent a frozen snapshot. Deep pages use offset pagination and take more database work as the offset grows.
 
-## Deploy and check MongoDB indexes
+## Prepare persistence
 
-Deploy the backend and Angular assets together. The UI needs the totals and chunk endpoint supplied by the backend.
-
-For `sails-mongo`, startup waits for `HarvestRunService.init()` to create the indexes defined in `packages/redbox-core/src/utilities/HarvestRunIndexes.ts`. The Waterline models use the same definitions. This provisions compound indexes even with `migrate: safe`. Other adapters need their own index management.
-
-Index creation is safe to repeat and preserves existing records and indexes. Initial builds can extend startup time, and the MongoDB user needs permission to create indexes. Before deployment, check for duplicate values in these unique keys:
-
-- Runs: `(brandId, recordType, sourceName, sourceRunId)`.
-- Chunks: `(runId, contentHash, attempt)`.
+Deploy the backend and Angular assets together. Before enabling background jobs, stop old writers and apply PostgreSQL migration 019 for the PostgreSQL harvest group. MongoDB deployments should inspect the existing data and indexes first. The unique keys are `(brandId, recordType, sourceName, sourceRunId)` for runs and `(runId, contentHash, attempt)` for chunks.
 
 ### Run the index preflight before deployment
 
@@ -50,15 +43,13 @@ The command checks both unique keys for duplicate groups, including keys with mi
 
 Run this before the deployment window, resolve any reported conflicts, then run it again with harvest writers stopped. A successful check cannot rule out new duplicates introduced by older workers after the check.
 
-Startup still provisions the required indexes and fails if they cannot be created. These constraints protect run identity and chunk retry detection, so serving tracked submissions without them is unsafe. Duplicates or conflicting index options cause initialization to fail. Resolve those conflicts explicitly; startup does not delete duplicates or replace indexes. Existing indexes with different keys remain in place. Review them before removing any that appear redundant.
-
-After deployment, use `getIndexes()` on `harvestrun`, `harvestrunchunk`, and `harvestrecordevent` in the portal datastore. Check chunk and event page queries with `explain('executionStats')`. Ordered page queries should use index scans without blocking sorts. The run-specific event count should use an index without fetching whole event documents.
+Use `npm run persistence:indexes -- --inspect` with the deployment configuration. Resolve duplicates and incompatible definitions before provisioning the missing indexes with `npm run persistence:indexes -- --ensure`. Inspect again before starting the portal. The startup checks require the selected indexes to be ready.
 
 ## Configure history retention
 
-Retention removes expired event and chunk detail across all brands. Run summaries, their lifetime counters, and the harvested records remain. The cleanup requires a MongoDB datastore.
+Retention removes expired event and chunk detail across all brands. Run summaries, their lifetime counters, and the harvested records remain. Cleanup uses the selected harvest repository.
 
-The defaults for `sails.config.harvestRuns.retention` are:
+The defaults for `harvestRuns.retention` are:
 
 ```js
 {
@@ -79,7 +70,7 @@ Submissions acquire an atomic guard on the run document before reading chunk his
 
 Stop older portal workers before enabling retention during an upgrade. They do not acquire this guard and cannot safely share a datastore with an active retention worker.
 
-If a process crashes before releasing its guard, the run's `activeSubmissions` count stays positive and retention skips it. The guard does not expire automatically. To recover, stop harvest writers on all portal instances, confirm that no submission is still executing, inspect the run's processing chunks, and resolve any interrupted work. Only then reset that run's `activeSubmissions` to 0 in MongoDB and resume writers. The normal recent-activity and processing-chunk checks still apply.
+If a process crashes before releasing its guard, the run's `activeSubmissions` count stays positive and retention skips it. The guard does not expire automatically. To recover, stop harvest writers on all portal instances, confirm that no submission is still executing, inspect the run's processing chunks, and resolve any interrupted work. Only then reset that run's `activeSubmissions` to 0 in the selected datastore and resume writers. The normal recent-activity and processing-chunk checks still apply.
 
 Only terminal runs with a completion date older than the successful retention window are considered. Running runs, runs without a completion date, recently active runs, and runs with processing chunks are skipped.
 
@@ -102,19 +93,4 @@ Deletes use batches of IDs scoped to the run and brand. A partial sweep can be r
 
 ## Verify changes
 
-For changes to harvesting, run the harvest Angular tests and the core harvest service, controller, and API contract tests. The Bruno harvest collection covers the chunk endpoint with its tracked-run fixture. See [ReDBox automated tests](https://github.com/redbox-mint/redbox-portal/wiki/ReDBox-Automated-Tests) for the test environment and commands.
-
-The MongoDB integration tests check index idempotency, uniqueness, conflicting definitions, query plans, and retention. From the repository root, run:
-
-```sh
-cd packages/redbox-core
-HARVEST_MONGO_TEST_URL=mongodb://127.0.0.1:27017 npm exec -- mocha \
-  --no-config --node-option no-experimental-strip-types \
-  --require ts-node/register/transpile-only --require chai --require test/setup.ts \
-  --timeout 5000 \
-  test/integration/harvest-run-indexes.test.ts \
-  test/integration/harvest-history-retention.test.ts \
-  test/services/HarvestRunService.test.ts
-```
-
-Use an isolated test MongoDB instance. These tests create and drop randomly named `harvest-index-test-*`, `harvest-retention-test-*`, and `harvest-concurrency-test-*` databases. The MongoDB suites are skipped unless `HARVEST_MONGO_TEST_URL` is supplied.
+Run the harvest service, route and HTTP tests and the harvest-runs Angular suite. The Bruno harvest collection exercises the chunk endpoint. The retention integration tests use disposable databases. Set `HARVEST_MONGO_TEST_URL` for the MongoDB suite and `REDBOX_PRISMA_POSTGRESQL_TEST_URL` for PostgreSQL, using the test database `redbox_prisma_test` with migrations applied. The tests remove their test data. See [automated tests](ReDBox-Automated-Tests.md).

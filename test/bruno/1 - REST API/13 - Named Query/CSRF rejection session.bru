@@ -1,0 +1,44 @@
+meta {
+  name: Admin session for CSRF rejection checks
+  type: http
+  seq: 14.5
+}
+
+post {
+  url: {{host}}/user/login_local
+  body: json
+  auth: none
+}
+
+headers {
+  X-Source: jsclient
+  Content-Type: application/json
+  Accept: application/json
+  X-CSRF-Token: {{queryEditorCsrf}}
+}
+
+body:json {
+  {
+    "username": "admin",
+    "password": "rbadmin",
+    "branding": "default",
+    "portal": "rdmp"
+  }
+}
+
+script:pre-request {
+  require("./bruno-helpers.js").setCookies({ bru, req, bruCookieVar: "queryEditorCookie" });
+}
+
+tests {
+  test("Authenticates the brand Admin", () => {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().user.username).to.equal("admin");
+    require("./bruno-helpers.js").saveCookies({ bru, res, bruCookieVar: "queryEditorCookie" });
+  });
+}
+
+docs {
+  v6 accepts a valid bearer token without browser CSRF. Use this authenticated
+  session without bearer credentials for the following negative requests.
+}

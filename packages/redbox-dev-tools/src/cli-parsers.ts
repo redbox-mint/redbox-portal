@@ -1,41 +1,38 @@
-import { RouteMapping } from './generators/controller';
-import { ModelAttribute, ModelAssociation } from './generators/model';
-import { NavigationMapping, LanguageDefaultEntry } from './utils/config-helper';
+import { RouteMapping } from './generators/controller.js';
+import { NavigationMapping, LanguageDefaultEntry } from './utils/config-helper.js';
 
 // Helper functions for parsing model options
-export function parseAttributes(val: string): ModelAttribute[] {
-  return val.split(',').map(attr => {
-    const parts = attr.trim().split(':');
-    const name = parts[0];
-    const type = (parts[1] || 'string') as ModelAttribute['type'];
-    const required = parts.includes('required');
-    const unique = parts.includes('unique');
-    return { name, type, required, unique };
-  });
-}
 
 // Helper function for parsing route mappings
 // Format: action:verb:path[:role1:role2:...] (e.g., "listItems:get:/api/items:Admin:Researcher,deleteItem:delete:/api/items/:id:Admin")
 export function parseRoutes(val: string): RouteMapping[] {
   return val.split(',').map(route => {
-    const parts = route.trim().split(':');
-    if (parts.length < 2) {
+    const match = /^([^:]+):(?:(get|post|put|patch|delete|head|options):)?(\/.*)$/i.exec(route.trim());
+    if (!match) {
       throw new Error(`Invalid route format: ${route}. Expected action:verb:path or action:path`);
     }
-    if (parts.length === 2) {
-      // action:path format (verb defaults to get)
-      return { action: parts[0], verb: 'get', path: parts[1] };
-    }
-    // action:verb:path[:role1:role2:...] format
-    const action = parts[0];
-    const verb = parts[1].toLowerCase();
-    const path = parts[2];
-    const auth = parts.length > 3 ? parts.slice(3) : undefined;
-    return { action, verb, path, auth };
+    // A segment parameter's colon belongs to the path, not the role list.
+    const [path, ...roles] = match[3].split(/(?<!\/):/);
+    return {
+      action: match[1],
+      verb: (match[2] ?? 'get').toLowerCase(),
+      path,
+      ...(roles.length ? { auth: roles } : {}),
+    };
   });
 }
 
-const NAV_TYPES = new Set(['menu', 'menuRoot', 'menu-root', 'homePanel', 'home-panel', 'adminSection', 'admin-section', 'adminFooter', 'admin-footer']);
+const NAV_TYPES = new Set([
+  'menu',
+  'menuRoot',
+  'menu-root',
+  'homePanel',
+  'home-panel',
+  'adminSection',
+  'admin-section',
+  'adminFooter',
+  'admin-footer',
+]);
 
 function normalizeNavType(type: string): NavigationMapping['target'] {
   switch (type) {
@@ -55,9 +52,14 @@ function normalizeNavType(type: string): NavigationMapping['target'] {
 // Format: [action:]type[:containerId]:labelKey[:itemId]
 export function parseNavMappings(val: string): NavigationMapping[] {
   return val.split(',').map(entry => {
-    const rawParts = entry.trim().split(':').filter(p => p.length > 0);
+    const rawParts = entry
+      .trim()
+      .split(':')
+      .filter(p => p.length > 0);
     if (rawParts.length < 2) {
-      throw new Error(`Invalid navigation format: ${entry}. Expected action:type:containerId:labelKey or type:containerId:labelKey.`);
+      throw new Error(
+        `Invalid navigation format: ${entry}. Expected action:type:containerId:labelKey or type:containerId:labelKey.`
+      );
     }
 
     let action: string | undefined;
@@ -71,7 +73,9 @@ export function parseNavMappings(val: string): NavigationMapping[] {
     }
 
     if (!NAV_TYPES.has(typeToken)) {
-      throw new Error(`Invalid navigation type: ${typeToken}. Allowed: menu, menuRoot, homePanel, adminSection, adminFooter.`);
+      throw new Error(
+        `Invalid navigation type: ${typeToken}. Allowed: menu, menuRoot, homePanel, adminSection, adminFooter.`
+      );
     }
 
     const target = normalizeNavType(typeToken);
@@ -113,29 +117,5 @@ export function parseLanguageDefaults(val: string): LanguageDefaultEntry[] {
       throw new Error(`Invalid language default format: ${entry}. Expected key=value[:lang].`);
     }
     return { key, value, language };
-  });
-}
-
-export function parseBelongsTo(val: string): ModelAssociation[] {
-  return val.split(',').map(assoc => {
-    const parts = assoc.trim().split(':');
-    return {
-      name: parts[0],
-      type: 'belongsTo' as const,
-      model: parts[1] || parts[0]
-    };
-  });
-}
-
-export function parseHasMany(val: string): ModelAssociation[] {
-  return val.split(',').map(assoc => {
-    const parts = assoc.trim().split(':');
-    return {
-      name: parts[0],
-      type: 'hasMany' as const,
-      model: parts[1] || parts[0],
-      via: parts[2],
-      dominant: parts.includes('dominant')
-    };
   });
 }

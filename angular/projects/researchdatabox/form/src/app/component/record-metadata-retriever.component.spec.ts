@@ -1,12 +1,12 @@
 import { fakeAsync, flushMicrotasks, TestBed } from '@angular/core/testing';
-import { EMPTY, Subject } from 'rxjs';
+import { EMPTY, Subject, firstValueFrom, filter, timeout } from 'rxjs';
 import { RecordMetadataRetrieverComponent } from './record-metadata-retriever.component';
-import {createTestbedModule, ensureApplicationRefFormComponent} from '../helpers.spec';
+import { createTestbedModule, ensureApplicationRefFormComponent } from '../helpers.spec';
 import { FormComponentEventBus } from '../form-state/events/form-component-event-bus.service';
 import { FieldValueChangedEvent, FormComponentEventType } from '../form-state/events/form-component-event.types';
 import { RecordService, LoggerService } from '@researchdatabox/portal-ng-common';
 import { FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
-import {FormComponent} from "../form.component";
+import { FormComponent } from '../form.component';
 
 describe('RecordMetadataRetrieverComponent', () => {
   let eventBus: jasmine.SpyObj<FormComponentEventBus>;
@@ -61,7 +61,10 @@ describe('RecordMetadataRetrieverComponent', () => {
   function deferred<T>() {
     let resolve!: (value: T) => void;
     let reject!: (error: Error) => void;
-    const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+    const promise = new Promise<T>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
     return { promise, resolve, reject };
   }
 
@@ -74,44 +77,68 @@ describe('RecordMetadataRetrieverComponent', () => {
     const fixture = TestBed.createComponent(RecordMetadataRetrieverComponent);
     const component = fixture.componentInstance;
     component.formFieldCompMapEntry = {
-      lineagePaths: { angularComponentsJsonPointer: '/rdmpGetter', formConfig: ['getter'] }, expressions,
+      lineagePaths: { angularComponentsJsonPointer: '/rdmpGetter', formConfig: ['getter'] },
+      expressions,
     } as never;
     await (component as unknown as { initEventHandlers(): Promise<void> }).initEventHandlers();
     const published: unknown[] = [];
     bus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).subscribe(event => {
       if (event.fieldId === '/rdmpGetter') published.push(event.value);
     });
-    const select = (oid: string, fieldId = '/related') => bus.publish<FieldValueChangedEvent>({
-      type: FormComponentEventType.FIELD_VALUE_CHANGED, fieldId, sourceId: '*', value: oid,
-    });
+    const select = (oid: string, fieldId = '/related') =>
+      bus.publish<FieldValueChangedEvent>({
+        type: FormComponentEventType.FIELD_VALUE_CHANGED,
+        fieldId,
+        sourceId: '*',
+        value: oid,
+      });
     return { bus, fixture, component, published, select, formComponent: formFixture.componentInstance };
   }
 
   const selectionExpression = {
-    name: 'selected', config: {
-      operation: 'fetchMetadata', runOnFormReady: false,
-      conditionKind: 'jsonata', condition: 'event.fieldId = "/related"',
-      hasTemplate: true, template: 'event.value',
+    name: 'selected',
+    config: {
+      operation: 'fetchMetadata',
+      runOnFormReady: false,
+      conditionKind: 'jsonata',
+      condition: 'event.fieldId = "/related"',
+      hasTemplate: true,
+      template: 'event.value',
     },
   } as FormExpressionsConfigFrame;
 
   it('accepts descendant broadcasts through the shared matcher when conditionKind is omitted', async () => {
     const expression = {
-      name: 'related', config: {
-        operation: 'fetchMetadata', runOnFormReady: false,
+      name: 'related',
+      config: {
+        operation: 'fetchMetadata',
+        runOnFormReady: false,
         condition: '/related::field.value.changed',
       },
     } as FormExpressionsConfigFrame;
-    const { bus, formComponent, fixture, published, select } = await bindRealBus([expression], jasmine.createSpy('evaluate'));
+    const { bus, formComponent, fixture, published, select } = await bindRealBus(
+      [expression],
+      jasmine.createSpy('evaluate')
+    );
     const publish = spyOn(bus, 'publish').and.callThrough();
     recordService.getRecordMeta.and.resolveTo({ title: 'Related record' });
 
+    const metadata = firstValueFrom(
+      bus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).pipe(
+        filter(event => event.fieldId === '/rdmpGetter'),
+        timeout({ first: 2000 })
+      )
+    );
     select('record-123', '/related/selection');
+    await metadata;
     await fixture.whenStable();
 
-    expect(publish).toHaveBeenCalledWith(jasmine.objectContaining({
-      fieldId: '/rdmpGetter', formScopeId: formComponent.eventScopeId
-    }));
+    expect(publish).toHaveBeenCalledWith(
+      jasmine.objectContaining({
+        fieldId: '/rdmpGetter',
+        formScopeId: formComponent.eventScopeId,
+      })
+    );
     expect(recordService.getRecordMeta).toHaveBeenCalledOnceWith('record-123');
     expect(published).toEqual([{ title: 'Related record', oid: 'record-123' }]);
     fixture.destroy();
@@ -119,9 +146,11 @@ describe('RecordMetadataRetrieverComponent', () => {
 
   for (const outcome of ['success', 'failure'] as const) {
     it(`preserves a pending accepted read across an unrelated broadcast (${outcome})`, async () => {
-      const evaluate = jasmine.createSpy('evaluate').and.callFake((key, context) => Promise.resolve(
-        key.at(-1) === 'condition' ? context.event.fieldId === '/related' : context.event.value
-      ));
+      const evaluate = jasmine
+        .createSpy('evaluate')
+        .and.callFake((key, context) =>
+          Promise.resolve(key.at(-1) === 'condition' ? context.event.fieldId === '/related' : context.event.value)
+        );
       const { select, published, component } = await bindRealBus([selectionExpression], evaluate);
       fakeAsync(() => {
         const read = deferred<Record<string, unknown>>();
@@ -156,7 +185,8 @@ describe('RecordMetadataRetrieverComponent', () => {
   it('accepts an older delayed match when the newer broadcast does not match', async () => {
     const match = deferred<boolean>();
     const evaluate = jasmine.createSpy('evaluate').and.callFake((key, context) => {
-      if (key.at(-1) === 'condition') return context.event.fieldId === '/related' ? match.promise : Promise.resolve(false);
+      if (key.at(-1) === 'condition')
+        return context.event.fieldId === '/related' ? match.promise : Promise.resolve(false);
       return Promise.resolve(context.event.value);
     });
     const { select, published } = await bindRealBus([selectionExpression], evaluate);
@@ -176,7 +206,8 @@ describe('RecordMetadataRetrieverComponent', () => {
   it('keeps the accepted read current during newer matching, then accepts the newer match', async () => {
     const match = deferred<boolean>();
     const evaluate = jasmine.createSpy('evaluate').and.callFake((key, context) => {
-      if (key.at(-1) === 'condition') return context.event.value === 'new' ? match.promise : Promise.resolve(context.event.fieldId === '/related');
+      if (key.at(-1) === 'condition')
+        return context.event.value === 'new' ? match.promise : Promise.resolve(context.event.fieldId === '/related');
       return Promise.resolve(context.event.value);
     });
     const { select, published, component } = await bindRealBus([selectionExpression], evaluate);
@@ -193,7 +224,10 @@ describe('RecordMetadataRetrieverComponent', () => {
       recordService.getRecordMeta.and.resolveTo({ title: 'New' });
       match.resolve(true);
       flushMicrotasks();
-      expect(published).toEqual([{ title: 'Old', oid: 'old' }, { title: 'New', oid: 'new' }]);
+      expect(published).toEqual([
+        { title: 'Old', oid: 'old' },
+        { title: 'New', oid: 'new' },
+      ]);
       expect(component.metadataLoading).toBeFalse();
     })();
   });
@@ -222,10 +256,16 @@ describe('RecordMetadataRetrieverComponent', () => {
     it(`fails closed on a rejected ${conditionKind} condition and preserves retry context`, async () => {
       const rejectedCondition = deferred<boolean>();
       const evaluate = jasmine.createSpy('evaluate').and.callFake((key, context) => {
-        if (key.at(-1) === 'condition') return context.event.value === 'bad-condition' ? rejectedCondition.promise : Promise.resolve(context.event.fieldId === '/related');
+        if (key.at(-1) === 'condition')
+          return context.event.value === 'bad-condition'
+            ? rejectedCondition.promise
+            : Promise.resolve(context.event.fieldId === '/related');
         return Promise.resolve(context.event.value);
       });
-      const expression = { ...selectionExpression, config: { ...selectionExpression.config, conditionKind } } as FormExpressionsConfigFrame;
+      const expression = {
+        ...selectionExpression,
+        config: { ...selectionExpression.config, conditionKind },
+      } as FormExpressionsConfigFrame;
       const { select, published, component } = await bindRealBus([expression], evaluate);
       fakeAsync(() => {
         recordService.getRecordMeta.and.rejectWith(new Error('offline'));
@@ -297,16 +337,25 @@ describe('RecordMetadataRetrieverComponent', () => {
   }
 
   it('lets two matching expressions complete independently even when one publishes while the other is pending', async () => {
-    const expressions = ['first', 'second'].map(name => ({
-      ...selectionExpression, name, config: { ...selectionExpression.config, template: name },
-    } as FormExpressionsConfigFrame));
-    const evaluate = jasmine.createSpy('evaluate').and.callFake((key, context) => Promise.resolve(
-      key.at(-1) === 'condition' ? context.event.fieldId === '/related' : expressions[key[2]].name
-    ));
+    const expressions = ['first', 'second'].map(
+      name =>
+        ({
+          ...selectionExpression,
+          name,
+          config: { ...selectionExpression.config, template: name },
+        }) as FormExpressionsConfigFrame
+    );
+    const evaluate = jasmine
+      .createSpy('evaluate')
+      .and.callFake((key, context) =>
+        Promise.resolve(key.at(-1) === 'condition' ? context.event.fieldId === '/related' : expressions[key[2]].name)
+      );
     const { select, published, component } = await bindRealBus(expressions, evaluate);
     fakeAsync(() => {
       const slow = deferred<Record<string, unknown>>();
-      recordService.getRecordMeta.and.callFake(oid => oid === 'first' ? slow.promise : Promise.resolve({ title: oid }));
+      recordService.getRecordMeta.and.callFake(oid =>
+        oid === 'first' ? slow.promise : Promise.resolve({ title: oid })
+      );
       select('selected');
       flushMicrotasks();
       expect(component.metadataLoading).toBeTrue();
@@ -319,27 +368,36 @@ describe('RecordMetadataRetrieverComponent', () => {
       void component.retryMetadata();
       flushMicrotasks();
       expect(recordService.getRecordMeta.calls.allArgs()).toEqual([['first']]);
-      expect(published).toEqual([{ title: 'second', oid: 'second' }, { title: 'Recovered', oid: 'first' }]);
+      expect(published).toEqual([
+        { title: 'second', oid: 'second' },
+        { title: 'Recovered', oid: 'first' },
+      ]);
       expect(component.metadataLoadWarning).toBeFalse();
     })();
   });
 
   it('keeps independent form-ready failures and retries only unresolved original expression/OID contexts', async () => {
-    const expressions = ['first', 'second', 'success'].map(name => ({
-      name, config: { operation: 'fetchMetadata', runOnFormReady: true, hasTemplate: true, template: name },
-    } as FormExpressionsConfigFrame));
+    const expressions = ['first', 'second', 'success'].map(
+      name =>
+        ({
+          name,
+          config: { operation: 'fetchMetadata', runOnFormReady: true, hasTemplate: true, template: name },
+        }) as FormExpressionsConfigFrame
+    );
     const evaluate = jasmine.createSpy('evaluate').and.callFake(key => Promise.resolve(expressions[key[2]].name));
     const { bus, component, published } = await bindRealBus(expressions, evaluate);
     fakeAsync(() => {
-      recordService.getRecordMeta.and.callFake(oid => oid === 'success'
-        ? Promise.resolve({ title: oid }) : Promise.reject(new Error('offline')));
+      recordService.getRecordMeta.and.callFake(oid =>
+        oid === 'success' ? Promise.resolve({ title: oid }) : Promise.reject(new Error('offline'))
+      );
       bus.publish({ type: FormComponentEventType.FORM_DEFINITION_READY });
       flushMicrotasks();
       expect(component.metadataLoadWarning).toBeTrue();
       expect(published).toEqual([{ title: 'success', oid: 'success' }]);
       recordService.getRecordMeta.calls.reset();
-      recordService.getRecordMeta.and.callFake(oid => oid === 'first'
-        ? Promise.resolve({ title: oid }) : Promise.reject(new Error('still offline')));
+      recordService.getRecordMeta.and.callFake(oid =>
+        oid === 'first' ? Promise.resolve({ title: oid }) : Promise.reject(new Error('still offline'))
+      );
       void component.retryMetadata();
       flushMicrotasks();
       expect(recordService.getRecordMeta.calls.allArgs()).toEqual([['first'], ['second']]);
@@ -351,15 +409,19 @@ describe('RecordMetadataRetrieverComponent', () => {
       expect(recordService.getRecordMeta.calls.allArgs()).toEqual([['second']]);
       expect(component.metadataLoadWarning).toBeFalse();
       expect(published).toEqual([
-        { title: 'success', oid: 'success' }, { title: 'first', oid: 'first' }, { title: 'Recovered', oid: 'second' },
+        { title: 'success', oid: 'success' },
+        { title: 'first', oid: 'first' },
+        { title: 'Recovered', oid: 'second' },
       ]);
     })();
   });
 
   it('supersedes an event-bus retry with a newer selection without stale failure or publication', async () => {
-    const evaluate = jasmine.createSpy('evaluate').and.callFake((key, context) => Promise.resolve(
-      key.at(-1) === 'condition' ? context.event.fieldId === '/related' : context.event.value
-    ));
+    const evaluate = jasmine
+      .createSpy('evaluate')
+      .and.callFake((key, context) =>
+        Promise.resolve(key.at(-1) === 'condition' ? context.event.fieldId === '/related' : context.event.value)
+      );
     const { select, component, published } = await bindRealBus([selectionExpression], evaluate);
     fakeAsync(() => {
       recordService.getRecordMeta.and.rejectWith(new Error('offline'));
@@ -393,7 +455,9 @@ describe('RecordMetadataRetrieverComponent', () => {
     recordService.getRecordMeta.and.resolveTo({ title: 'Recovered' });
     await component.retryMetadata();
     expect(recordService.getRecordMeta).toHaveBeenCalledWith('related-123');
-    expect(eventBus.publish).toHaveBeenCalledOnceWith(jasmine.objectContaining({ value: { title: 'Recovered', oid: 'related-123' } }));
+    expect(eventBus.publish).toHaveBeenCalledOnceWith(
+      jasmine.objectContaining({ value: { title: 'Recovered', oid: 'related-123' } })
+    );
     expect(component.metadataLoadWarning).toBeFalse();
     expect(component.metadataLoading).toBeFalse();
   });
@@ -419,14 +483,20 @@ describe('RecordMetadataRetrieverComponent', () => {
   it('does not publish stale metadata or revive a warning after selection changes', async () => {
     const component = createComponent();
     let resolveOld!: (value: Record<string, unknown>) => void;
-    recordService.getRecordMeta.and.returnValue(new Promise<Record<string, unknown>>(resolve => { resolveOld = resolve; }));
+    recordService.getRecordMeta.and.returnValue(
+      new Promise<Record<string, unknown>>(resolve => {
+        resolveOld = resolve;
+      })
+    );
     const old = component.fetchMetadata('old');
     recordService.getRecordMeta.and.resolveTo({ title: 'Current' });
     await component.fetchMetadata('current');
     resolveOld({ title: 'Stale' });
     await old;
     expect(eventBus.publish).toHaveBeenCalledTimes(1);
-    expect(eventBus.publish).toHaveBeenCalledWith(jasmine.objectContaining({ value: { title: 'Current', oid: 'current' } }));
+    expect(eventBus.publish).toHaveBeenCalledWith(
+      jasmine.objectContaining({ value: { title: 'Current', oid: 'current' } })
+    );
     expect(component.metadataLoadWarning).toBeFalse();
     expect(component.metadataLoading).toBeFalse();
   });
@@ -434,7 +504,11 @@ describe('RecordMetadataRetrieverComponent', () => {
   it('invalidates in-flight reads when selection is cleared or the component is destroyed', async () => {
     const component = createComponent();
     let resolveOld!: (value: Record<string, unknown>) => void;
-    recordService.getRecordMeta.and.returnValue(new Promise<Record<string, unknown>>(resolve => { resolveOld = resolve; }));
+    recordService.getRecordMeta.and.returnValue(
+      new Promise<Record<string, unknown>>(resolve => {
+        resolveOld = resolve;
+      })
+    );
     const old = component.fetchMetadata('old');
     await component.fetchMetadata('');
     resolveOld({ title: 'Stale' });
@@ -494,8 +568,9 @@ describe('RecordMetadataRetrieverComponent', () => {
 
   it('should defer form-ready fetch expressions until the form definition ready event', async () => {
     const formReady$ = new Subject<unknown>();
-    eventBus.select$.and.callFake((eventType: any) =>
-      (eventType === FormComponentEventType.FORM_DEFINITION_READY ? formReady$.asObservable() : EMPTY) as any
+    eventBus.select$.and.callFake(
+      (eventType: any) =>
+        (eventType === FormComponentEventType.FORM_DEFINITION_READY ? formReady$.asObservable() : EMPTY) as any
     );
 
     // FormComponent is required for setup of the component.

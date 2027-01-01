@@ -31,10 +31,7 @@ describe('FormStateFacade', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [
-        FormStateFacade,
-        provideMockStore({ initialState: { form: initialState } }),
-      ],
+      providers: [FormStateFacade, provideMockStore({ initialState: { form: initialState } })],
     });
 
     facade = TestBed.inject(FormStateFacade);
@@ -206,7 +203,7 @@ describe('FormStateFacade', () => {
         force: true,
         operation: 'submit',
         targetStep: 'review',
-        enabledValidationGroups: ["all"],
+        enabledValidationGroups: ['all'],
       });
 
       expect(store.dispatch).toHaveBeenCalledWith(
@@ -214,7 +211,7 @@ describe('FormStateFacade', () => {
           force: true,
           operation: 'submit',
           targetStep: 'review',
-          enabledValidationGroups: ["all"],
+          enabledValidationGroups: ['all'],
         })
       );
     });
@@ -265,9 +262,7 @@ describe('FormStateFacade', () => {
       const snapshot = { field1: 'value1', field2: 'value2' };
       facade.syncModelSnapshot(snapshot);
 
-      expect(store.dispatch).toHaveBeenCalledWith(
-        FormActions.syncModelSnapshot({ snapshot })
-      );
+      expect(store.dispatch).toHaveBeenCalledWith(FormActions.syncModelSnapshot({ snapshot }));
     });
   });
 

@@ -58,13 +58,12 @@ let nextPickerId = 0;
             (mousedown)="$event.preventDefault()"
             (click)="choose(field.path)"
           >
-            <span>{{ field.label }}</span
-            ><code [title]="field.path">
+            <span>{{ field.label }}</span><code [title]="field.path">
               @for (part of field.path.split('.'); track $index) {
-                @if ($index) {
-                  .<wbr />
+                <span>{{ part }}{{ $last ? '' : '.' }}</span>
+                @if (!$last) {
+                  <wbr />
                 }
-                {{ part }}
               }
             </code>
           </button>

@@ -8,15 +8,9 @@
     "inlineSources": true,
     "types": [],
     "paths": {
-      "@researchdatabox/portal-ng-common": [
-        "../../../dist/researchdatabox/portal-ng-common"
-      ],
-      "*": [
-        "../../../node_modules/*"
-      ]
+      "@researchdatabox/portal-ng-common": ["../../../dist/researchdatabox/portal-ng-common"],
+      "*": ["../../../node_modules/*"]
     }
   },
-  "exclude": [
-    "**/*.spec.ts"
-  ]
+  "exclude": ["**/*.spec.ts"]
 }

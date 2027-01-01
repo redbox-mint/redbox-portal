@@ -3,7 +3,7 @@ import { FieldType, FieldTypeConfig } from '@ngx-formly/core';
 import {
   FigshareCrosswalkApiService,
   FigshareCrosswalkOption,
-  FigshareLocalVocabularyOption
+  FigshareLocalVocabularyOption,
 } from '../../services/figshare-crosswalk-api.service';
 
 type BindingKind = 'path' | 'handlebars' | 'jsonata' | 'crosswalk';
@@ -98,37 +98,50 @@ const HUMAN_LABELS: Record<string, string> = {
 @Component({
   selector: 'formly-value-binding-editor-type',
   templateUrl: './value-binding-editor.type.html',
-  styles: [`
-    .binding-card {
-      border-left: 3px solid #dee2e6;
-      transition: border-color 0.2s, box-shadow 0.2s;
-      border-radius: 4px;
-    }
-    .binding-card.configured { border-left-color: #198754; }
-    .binding-card.has-default-only { border-left-color: #0d6efd; }
-    .binding-header {
-      width: 100%;
-      border: 0;
-      background: transparent;
-      color: inherit;
-      font: inherit;
-      text-align: left;
-      cursor: pointer;
-      user-select: none;
-      transition: background-color 0.15s;
-      border-radius: 4px;
-    }
-    .binding-header:hover { background-color: rgba(0,0,0,0.03); }
-    .binding-source {
-      font-size: inherit;
-    }
-    .binding-summary {
-      max-width: 400px;
-    }
-    .binding-badge { font-size: 0.7rem; font-weight: 500; }
-  `],
+  styles: [
+    `
+      .binding-card {
+        border-left: 3px solid #dee2e6;
+        transition:
+          border-color 0.2s,
+          box-shadow 0.2s;
+        border-radius: 4px;
+      }
+      .binding-card.configured {
+        border-left-color: #198754;
+      }
+      .binding-card.has-default-only {
+        border-left-color: #0d6efd;
+      }
+      .binding-header {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        user-select: none;
+        transition: background-color 0.15s;
+        border-radius: 4px;
+      }
+      .binding-header:hover {
+        background-color: rgba(0, 0, 0, 0.03);
+      }
+      .binding-source {
+        font-size: inherit;
+      }
+      .binding-summary {
+        max-width: 400px;
+      }
+      .binding-badge {
+        font-size: 0.7rem;
+        font-weight: 500;
+      }
+    `,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> implements OnInit {
   readonly simpleKinds: SimpleBindingKind[] = ['path', 'handlebars', 'jsonata'];
@@ -139,8 +152,12 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
   vocabularies: FigshareLocalVocabularyOption[] = [];
   crosswalks: FigshareCrosswalkOption[] = [];
   private readonly crosswalksLoadingState = signal(false);
-  get crosswalksLoading(): boolean { return this.crosswalksLoadingState(); }
-  set crosswalksLoading(value: boolean) { this.crosswalksLoadingState.set(value); }
+  get crosswalksLoading(): boolean {
+    return this.crosswalksLoadingState();
+  }
+  set crosswalksLoading(value: boolean) {
+    this.crosswalksLoadingState.set(value);
+  }
   crosswalksLoadError = '';
   adminUrl = '';
 
@@ -190,8 +207,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
    */
   get allowCrosswalk(): boolean {
     const props = (this.props ?? (this.field as { templateOptions?: Record<string, unknown> })?.templateOptions) as
-      | Record<string, unknown>
-      | undefined;
+      Record<string, unknown> | undefined;
     return props?.['allowCrosswalk'] === true;
   }
 
@@ -212,9 +228,9 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
   private isSimpleConfigured(binding: ValueBindingValue | undefined): boolean {
     if (!binding) return false;
     const kind = binding.kind && binding.kind !== 'crosswalk' ? binding.kind : 'path';
-    if (kind === 'path') return !!(binding.path?.trim());
-    if (kind === 'handlebars') return !!(binding.template?.trim());
-    return !!(binding.expression?.trim());
+    if (kind === 'path') return !!binding.path?.trim();
+    if (kind === 'handlebars') return !!binding.template?.trim();
+    return !!binding.expression?.trim();
   }
 
   get crosswalkOptions(): FigshareCrosswalkOption[] {
@@ -222,11 +238,11 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
     if (!vocabularyId) {
       return this.crosswalks;
     }
-    return this.crosswalks.filter((crosswalk) => crosswalk.localVocabularyId === vocabularyId);
+    return this.crosswalks.filter(crosswalk => crosswalk.localVocabularyId === vocabularyId);
   }
 
   get selectedCrosswalk(): FigshareCrosswalkOption | undefined {
-    return this.crosswalks.find((crosswalk) => crosswalk.id === this.value.crosswalkId);
+    return this.crosswalks.find(crosswalk => crosswalk.id === this.value.crosswalkId);
   }
 
   /** Mirrors the server-side gates so misconfiguration surfaces before a publish attempt. */
@@ -244,11 +260,15 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
   }
 
   get isConfigured(): boolean {
-    if (this.kind === 'path') return !!(this.value.path?.trim());
-    if (this.kind === 'handlebars') return !!(this.value.template?.trim());
-    if (this.kind === 'jsonata') return !!(this.value.expression?.trim());
+    if (this.kind === 'path') return !!this.value.path?.trim();
+    if (this.kind === 'handlebars') return !!this.value.template?.trim();
+    if (this.kind === 'jsonata') return !!this.value.expression?.trim();
     if (this.kind === 'crosswalk') {
-      return !!(this.value.crosswalkId?.trim() && this.value.sourceVocabularyId?.trim() && this.isSimpleConfigured(this.value.source));
+      return !!(
+        this.value.crosswalkId?.trim() &&
+        this.value.sourceVocabularyId?.trim() &&
+        this.isSimpleConfigured(this.value.source)
+      );
     }
     return false;
   }
@@ -267,9 +287,10 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
   }
 
   get summarySource(): string {
-    const source = this.kind === 'crosswalk'
-      ? `${this.simpleSummary(this.value.source)} \u21e2 ${this.value.outputs || 'categoryId'}`
-      : this.simpleSummary(this.value);
+    const source =
+      this.kind === 'crosswalk'
+        ? `${this.simpleSummary(this.value.source)} \u21e2 ${this.value.outputs || 'categoryId'}`
+        : this.simpleSummary(this.value);
     return source.length > 60 ? source.substring(0, 57) + '\u2026' : source;
   }
 
@@ -301,7 +322,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
               kind: previous.kind === 'crosswalk' ? 'path' : (previous.kind ?? 'path'),
               path: previous.path,
               template: previous.template,
-              expression: previous.expression
+              expression: previous.expression,
             };
         nextValue.outputs = nextValue.outputs || 'categoryId';
       } else {
@@ -316,7 +337,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
     }
     // A crosswalk is only valid against its own local vocabulary.
     if (key === 'sourceVocabularyId') {
-      const selected = this.crosswalks.find((crosswalk) => crosswalk.id === nextValue.crosswalkId);
+      const selected = this.crosswalks.find(crosswalk => crosswalk.id === nextValue.crosswalkId);
       if (!value || (selected && selected.localVocabularyId !== value)) {
         nextValue.crosswalkId = '';
       }
@@ -365,7 +386,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
     const kind = value?.kind || 'path';
     const nextValue: ValueBindingValue = {
       ...value,
-      kind
+      kind,
     };
 
     if (kind === 'path') {
@@ -435,7 +456,7 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
       source: this.toSimpleModelValue(value.source ?? { kind: 'path' }),
       sourceVocabularyId: value.sourceVocabularyId ?? '',
       crosswalkId: value.crosswalkId ?? '',
-      outputs: value.outputs || 'categoryId'
+      outputs: value.outputs || 'categoryId',
     };
     if (hasText(value.defaultValue)) {
       next['defaultValue'] = value.defaultValue;
@@ -490,13 +511,14 @@ export class ValueBindingEditorTypeComponent extends FieldType<FieldTypeConfig> 
           template: '',
           expression: '',
           defaultValue: '',
-          ...((next['source'] as Record<string, unknown> | undefined) ?? {})
-        }
+          ...((next['source'] as Record<string, unknown> | undefined) ?? {}),
+        },
       };
       const group = this.formControl as unknown as { contains?: (key: string) => boolean };
-      const patch: Record<string, unknown> = typeof group.contains === 'function'
-        ? Object.fromEntries(Object.entries(desired).filter(([key]) => group.contains?.(key)))
-        : desired;
+      const patch: Record<string, unknown> =
+        typeof group.contains === 'function'
+          ? Object.fromEntries(Object.entries(desired).filter(([key]) => group.contains?.(key)))
+          : desired;
       const control = this.formControl as {
         patchValue?: (val: unknown, options?: { emitEvent?: boolean; onlySelf?: boolean }) => void;
         setValue?: (val: unknown, options?: { emitEvent?: boolean; onlySelf?: boolean }) => void;

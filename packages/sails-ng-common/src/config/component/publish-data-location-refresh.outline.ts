@@ -1,14 +1,11 @@
-import {
-  AvailableFieldLayoutDefinitionFrames,
-  AvailableFieldLayoutDefinitionOutlines,
-} from '../dictionary.outline';
+import { AvailableFieldLayoutDefinitionFrames, AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
 import {
   FieldComponentConfigFrame,
   FieldComponentConfigOutline,
   FieldComponentDefinitionFrame,
   FieldComponentDefinitionOutline,
-} from '../field-component.outline';
-import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline';
+} from '../field-component.outline.js';
+import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline.js';
 import {
   FieldComponentConfigFrameKindType,
   FieldComponentConfigKindType,
@@ -16,7 +13,7 @@ import {
   FieldComponentDefinitionKindType,
   FormComponentDefinitionFrameKindType,
   FormComponentDefinitionKindType,
-} from '../shared.outline';
+} from '../shared.outline.js';
 
 export const PublishDataLocationRefreshComponentName = 'PublishDataLocationRefreshComponent' as const;
 export type PublishDataLocationRefreshComponentNameType = typeof PublishDataLocationRefreshComponentName;
@@ -33,8 +30,7 @@ export interface PublishDataLocationRefreshFieldComponentConfigFrame extends Fie
 }
 
 export interface PublishDataLocationRefreshFieldComponentConfigOutline
-  extends PublishDataLocationRefreshFieldComponentConfigFrame,
-    FieldComponentConfigOutline {}
+  extends PublishDataLocationRefreshFieldComponentConfigFrame, FieldComponentConfigOutline {}
 
 export interface PublishDataLocationRefreshFieldComponentDefinitionFrame extends FieldComponentDefinitionFrame {
   class: PublishDataLocationRefreshComponentNameType;
@@ -42,8 +38,7 @@ export interface PublishDataLocationRefreshFieldComponentDefinitionFrame extends
 }
 
 export interface PublishDataLocationRefreshFieldComponentDefinitionOutline
-  extends PublishDataLocationRefreshFieldComponentDefinitionFrame,
-    FieldComponentDefinitionOutline {
+  extends PublishDataLocationRefreshFieldComponentDefinitionFrame, FieldComponentDefinitionOutline {
   class: PublishDataLocationRefreshComponentNameType;
   config?: PublishDataLocationRefreshFieldComponentConfigOutline;
 }
@@ -63,8 +58,7 @@ export interface PublishDataLocationRefreshFormComponentDefinitionFrame extends 
  * @see https://github.com/redbox-mint/redbox-portal/wiki/Configuring-Record-Forms
  */
 export interface PublishDataLocationRefreshFormComponentDefinitionOutline
-  extends PublishDataLocationRefreshFormComponentDefinitionFrame,
-    FormComponentDefinitionOutline {
+  extends PublishDataLocationRefreshFormComponentDefinitionFrame, FormComponentDefinitionOutline {
   component: PublishDataLocationRefreshFieldComponentDefinitionOutline;
   model?: never;
   layout?: AvailableFieldLayoutDefinitionOutlines;

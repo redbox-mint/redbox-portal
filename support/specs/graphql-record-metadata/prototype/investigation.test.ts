@@ -48,7 +48,7 @@ function harness(contractList: readonly RecordContract[] = contracts, input?: Re
   return { query, schema, ports, record, reads: () => reads };
 }
 
-test('matches typed and opaque coverage from both render paths for all six publication forms', () => {
+void test('matches typed and opaque coverage from both render paths for all six publication forms', () => {
   for (const contract of contracts) {
     const document = renderRecordJsonSchema(contract);
     const tree = fromTree(contract.root);
@@ -73,7 +73,7 @@ test('matches typed and opaque coverage from both render paths for all six publi
   }
 });
 
-test('executes real draft, queued, and published stub contracts and richer nested/repeatable/hook fragments', async () => {
+void test('executes real draft, queued, and published stub contracts and richer nested/repeatable/hook fragments', async () => {
   for (const contract of contracts) {
     const fixture = harness(contracts, recordFor(contract));
     const extra = contract.context.form.startsWith('investigation')
@@ -89,7 +89,7 @@ test('executes real draft, queued, and published stub contracts and richer neste
   }
 });
 
-test('keeps omitted metadata nullable and historical enum values unchanged', async () => {
+void test('keeps omitted metadata nullable and historical enum values unchanged', async () => {
   const contract = contracts[1];
   const record = recordFor(contract);
   const fixture = harness(contracts, { ...record, metadata: { fixed_choice: 'a-retired-vocabulary-value' } });
@@ -104,7 +104,7 @@ test('keeps omitted metadata nullable and historical enum values unchanged', asy
   });
 });
 
-test('reports safe partial errors for historical type mismatches and retains large integers', async () => {
+void test('reports safe partial errors for historical type mismatches and retains large integers', async () => {
   const record = recordFor(contracts[1]);
   const fixture = harness(contracts, {
     ...record,
@@ -119,7 +119,7 @@ test('reports safe partial errors for historical type mismatches and retains lar
   assert.deepEqual(projectMetadata(fixture.record.metadata, '/amount'), { amount: 'old-number-string' });
 });
 
-test('maps invalid and reserved names injectively without renaming stored values', async () => {
+void test('maps invalid and reserved names injectively without renaming stored values', async () => {
   const names = ['dc:title', 'dc/title', '9start', '__private', 'rb_64633a7469746c65', 'dc_title', 'é', '', 'a~b'];
   assert.equal(new Set(names.map(fieldName)).size, names.length);
   const fixture = harness();
@@ -131,7 +131,7 @@ test('maps invalid and reserved names injectively without renaming stored values
   assert.equal(result.body.data.record.metadata[fieldName('dc:title')], fixture.record.metadata['dc:title']);
 });
 
-test('unregistered hooks remain explicitly opaque and incompatible branches use a JSON fallback', async () => {
+void test('unregistered hooks remain explicitly opaque and incompatible branches use a JSON fallback', async () => {
   const contract = await compileForm(richForm('draft'), 'draft', false);
   assert.equal(contract.completeness, 'partial');
   assert.equal(fromTree(contract.root).kind, 'object');
@@ -153,7 +153,7 @@ test('unregistered hooks remain explicitly opaque and incompatible branches use 
   assert.deepEqual(shape, { kind: 'json', reason: 'incompatible-conditional-shapes' });
 });
 
-test('converts local definitions and conditional shapes while refusing unsupported JSON Schema shapes', () => {
+void test('converts local definitions and conditional shapes while refusing unsupported JSON Schema shapes', () => {
   const node: ContractNode = {
     kind: 'object',
     nullable: true,
@@ -179,7 +179,7 @@ test('converts local definitions and conditional shapes while refusing unsupport
   });
 });
 
-test('recovers conditional fields inside repeatable rows from lifted JSON Schema branches', () => {
+void test('recovers conditional fields inside repeatable rows from lifted JSON Schema branches', () => {
   const conditional: ContractNode = {
     kind: 'conditional',
     nullable: true,
@@ -207,7 +207,7 @@ test('recovers conditional fields inside repeatable rows from lifted JSON Schema
   );
 });
 
-test('resolves a second record type through its exact workflow and form union member', async () => {
+void test('resolves a second record type through its exact workflow and form union member', async () => {
   const form = richForm('draft');
   const contract = await compileForm({ ...form, type: 'dataRecord', name: 'investigation-data-record-draft' }, 'draft');
   const fixture = harness([...contracts, contract], recordFor(contract));
@@ -219,11 +219,11 @@ test('resolves a second record type through its exact workflow and form union me
   assert.equal(response.body.data.record.metadata.__typename, metadataTypeName(contract));
 });
 
-test('denies non-viewers and cross-brand reads using the real RecordsService permission check', async () => {
+void test('denies non-viewers and cross-brand reads using the real RecordsService permission check', async () => {
   const fixture = harness();
   for (const [currentCaller, code] of [
     [{ ...caller, user: { username: 'stranger', roles: [] } }, 'RECORD_FORBIDDEN'],
-    [{ ...caller, brand: { ...caller.brand, id: 'another-brand' } }, 'RECORD_NOT_FOUND'],
+    [{ ...caller, brand: Object.assign({}, caller.brand, { id: 'another-brand' }) }, 'RECORD_NOT_FOUND'],
   ] as const) {
     const result = await fixture.query('{ record(oid: "draft") { oid } }', currentCaller);
     assert.equal(result.body.data.record, null);
@@ -237,7 +237,7 @@ test('denies non-viewers and cross-brand reads using the real RecordsService per
   assert.equal(missing.body.errors[0].extensions.code, 'RECORD_NOT_FOUND');
 });
 
-test('grants readers, editors, and brand roles according to existing record permissions', async () => {
+void test('grants readers, editors, and brand roles according to existing record permissions', async () => {
   const original = recordFor(contracts[1]);
   for (const authorization of [
     { view: ['reader'], edit: [], viewRoles: [], editRoles: [] },
@@ -253,7 +253,7 @@ test('grants readers, editors, and brand roles according to existing record perm
   }
 });
 
-test('deduplicates concurrent aliases within each request and reauthorizes later requests', async () => {
+void test('deduplicates concurrent aliases within each request and reauthorizes later requests', async () => {
   const fixture = harness();
   const query = '{ a: record(oid: "draft") { oid } b: record(oid: "draft") { form } }';
   const result = await fixture.query(query);
@@ -267,7 +267,7 @@ test('deduplicates concurrent aliases within each request and reauthorizes later
   assert.equal(fixture.reads(), 3);
 });
 
-test('rejects excessive aliases, expanded fragments, depth, tokens, mutations, discovery and multiple operations before storage reads', async () => {
+void test('rejects excessive aliases, expanded fragments, depth, tokens, mutations, discovery and multiple operations before storage reads', async () => {
   const fixture = harness();
   const queries = [
     `{ ${Array.from({ length: 6 }, (_, i) => `a${i}: record(oid: "draft") { oid }`).join(' ')} }`,
@@ -286,7 +286,7 @@ test('rejects excessive aliases, expanded fragments, depth, tokens, mutations, d
   assert.equal(fixture.reads(), 0);
 });
 
-test('rejects oversized variables and HTTP batch requests before storage reads', async () => {
+void test('rejects oversized variables and HTTP batch requests before storage reads', async () => {
   const fixture = harness();
   const result = await fixture.query('query($id: ID!) { record(oid: $id) { oid } }', caller, {
     id: 'x'.repeat(70_000),
@@ -307,7 +307,7 @@ test('rejects oversized variables and HTTP batch requests before storage reads',
   assert.equal(fixture.reads(), 0);
 });
 
-test('bounds selected list size and aggregate stored-value work', async () => {
+void test('bounds selected list size and aggregate stored-value work', async () => {
   const original = recordFor(contracts[1]);
   const fixture = harness(contracts, {
     ...original,
@@ -330,7 +330,7 @@ test('bounds selected list size and aggregate stored-value work', async () => {
   );
 });
 
-test('enforces depth bounds for a structurally valid nested query before storage access', async () => {
+void test('enforces depth bounds for a structurally valid nested query before storage access', async () => {
   let node: ContractNode = { kind: 'scalar', nullable: false, scalarType: 'string' };
   for (let i = 0; i < 14; i += 1)
     node = { kind: 'object', nullable: false, unknownProperties: 'allow', properties: { nested: node } };
@@ -342,7 +342,7 @@ test('enforces depth bounds for a structurally valid nested query before storage
   assert.equal(fixture.reads(), 0);
 });
 
-test('configuration changes keep variant names stable, change the schema, and reject stale fields', async () => {
+void test('configuration changes keep variant names stable, change the schema, and reject stale fields', async () => {
   const before = contracts[1];
   const updatedForm = richForm('draft');
   const after = await compileForm(
@@ -360,7 +360,7 @@ test('configuration changes keep variant names stable, change the schema, and re
   assert.equal(current.reads(), 0);
 });
 
-test('fails a stale or unknown form contract without guessing the union member', async () => {
+void test('fails a stale or unknown form contract without guessing the union member', async () => {
   const original = recordFor(contracts[1]);
   const fixture = harness(contracts, { ...original, metaMetadata: { ...original.metaMetadata, form: 'removed-form' } });
   const result = await fixture.query('{ record(oid: "draft") { oid metadata { __typename } } }');
@@ -369,7 +369,7 @@ test('fails a stale or unknown form contract without guessing the union member',
   assert.equal(result.body.errors[0].extensions.code, 'UNRESOLVED_READ_CONTRACT');
 });
 
-test('projects nested and repeatable values without altering the default or stored metadata', () => {
+void test('projects nested and repeatable values without altering the default or stored metadata', () => {
   const metadata = {
     title: 'T',
     details: { description: 'D', hidden: 'H' },

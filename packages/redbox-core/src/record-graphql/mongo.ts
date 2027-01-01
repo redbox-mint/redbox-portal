@@ -1,19 +1,12 @@
-import { storedValue } from '../record-catalogue/mongo-value';
+import { storedValue } from '../record-catalogue/mongo-value.js';
 import type { Document } from 'mongodb';
-import { recordRoleNames } from '../reporting/authorization';
-import { buildCatalogue, gridError } from './catalogue';
-import { queryPlan } from './collection';
-import {
-  GRID_LIMITS,
-  type GridStorageRequest,
-  type GridStoragePage,
-  type GridScalar,
-  type GridKey,
-} from './grid-types';
-import { isObject } from './renderer';
+import { brandWhitespace, collectionGrants, storagePlan, storagePage } from './storage-plan.js';
+import { gridError } from './catalogue.js';
+import { GRID_LIMITS, type GridStorageRequest, type GridStoragePage, type GridScalar } from './grid-types.js';
+import { isObject } from './renderer.js';
 
 /** Structural boundary for hooks with different drivers. Requires cursor lifetime
- * timeouts and AbortSignal support (Sails is pinned to MongoDB driver 6.21.0).
+ * timeouts and AbortSignal support.
  */
 export interface CollectionMongoSource {
   aggregate(
@@ -39,22 +32,23 @@ function normalizedValue(input: unknown, type: GridScalar): Document {
     const pattern =
       '^\\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\\d|3[01])(?:T(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d{1,3})?(?:Z|[+-](?:[01]\\d|2[0-3]):[0-5]\\d)?)?\\z';
     const date = {
-      $switch: {
-        branches: [
-          { case: { $eq: [{ $type: ref }, 'date'] }, then: ref },
-          {
-            case: { $eq: [{ $type: ref }, 'string'] },
-            then: {
+      $cond: [
+        { $eq: [{ $type: ref }, 'date'] },
+        ref,
+        {
+          $cond: [
+            { $eq: [{ $type: ref }, 'string'] },
+            {
               $cond: [
                 { $regexMatch: { input: ref, regex: pattern } },
                 { $convert: { input: ref, to: 'date', onError: null, onNull: null } },
                 null,
               ],
             },
-          },
-        ],
-        default: null,
-      },
+            null,
+          ],
+        },
+      ],
     };
     expression = {
       $let: {
@@ -148,28 +142,13 @@ function normalizedList(input: unknown, type: GridScalar): Document {
   };
 }
 export function recordMongoPermissions(
-  caller: Pick<GridStorageRequest['caller'], 'brand' | 'user' | 'roles'>, editOnly = false
+  caller: Pick<GridStorageRequest['caller'], 'brand' | 'user' | 'roles'>,
+  editOnly = false
 ): Document {
-  if (
-    !caller?.brand?.id ||
-    typeof caller.user?.username !== 'string' ||
-    !caller.user.username ||
-    !Array.isArray(caller.roles) ||
-    !Array.isArray(caller.brand.roles)
-  )
-    gridError('UNAUTHENTICATED', 'Authenticated record collection context is required.');
-  const roles = caller.roles.flatMap(role => (isObject(role) && role.id != null ? [{ id: String(role.id) }] : []));
-  const names = recordRoleNames(caller.brand, roles);
-  // recordHasAccess resolves role names with String(value). Invert that mapping
-  // for JSON scalars so Mongo numeric formatting cannot change JS name semantics.
-  const roleValues = names.flatMap<string | number | boolean>(name => {
-    const numeric = Number(name);
-    return [
-      name,
-      ...(Number.isFinite(numeric) && String(numeric) === name ? [numeric] : []),
-      ...(name === 'true' ? [true] : name === 'false' ? [false] : []),
-    ];
-  });
+  return mongoGrants(collectionGrants(caller), editOnly);
+}
+
+function mongoGrants({ username, roleValues }: ReturnType<typeof collectionGrants>, editOnly = false): Document {
   const grants = editOnly ? ['edit', 'editRoles'] : ['edit', 'view', 'editRoles', 'viewRoles'];
   const clauses = grants.map(name => {
     const roleGrant = name.endsWith('Roles');
@@ -210,7 +189,7 @@ export function recordMongoPermissions(
                         : { $eq: [{ $type: '$$grant' }, 'string'] },
                     },
                   },
-                  literal(roleGrant ? roleValues : [caller.user.username]),
+                  literal(roleGrant ? roleValues : [username]),
                 ],
               },
             },
@@ -226,29 +205,8 @@ export function recordMongoPermissions(
 /** Rebuild capabilities from trusted read contracts and revalidate the DSL for direct storage callers. */
 export function compileCollectionPipeline(request: GridStorageRequest): Document[] {
   const { query, caller } = request;
-  if (
-    !isObject(query) ||
-    Object.keys(query).some(
-      key => !['recordType', 'revision', 'workflowStages', 'filters', 'sort', 'first', 'after'].includes(key)
-    )
-  )
-    gridError('INVALID_SCOPE', 'Invalid collection query.');
-  const auth = recordMongoPermissions(caller);
-  if (
-    request.contracts.some(
-      contract => contract.context.brand !== caller.brand.name || contract.context.portal !== caller.portal
-    )
-  )
-    gridError('INVALID_SCOPE', 'Read contracts do not belong to the authenticated scope.');
-  const snapshot = buildCatalogue(request.contracts, query.recordType, query.workflowStages ?? []);
-  const plan = queryPlan(query, snapshot);
-  if (
-    query.first !== undefined &&
-    query.first !== null &&
-    (!Number.isInteger(query.first) || query.first < 1 || query.first > GRID_LIMITS.pageSize)
-  )
-    gridError('INVALID_PAGE_SIZE', 'Page size must be between 1 and 50.');
-  const usesMetadata = [...plan.filters, ...plan.sort].some(item => item.field.startsWith('metadata:'));
+  const { snapshot, plan, usesMetadata, grants } = storagePlan(request);
+  const auth = mongoGrants(grants);
   const scope: Document[] = [
     auth,
     { 'metaMetadata.type': query.recordType },
@@ -260,10 +218,7 @@ export function compileCollectionPipeline(request: GridStorageRequest): Document
               input: {
                 $convert: { input: storedValue(['metaMetadata', 'brandId']), to: 'string', onError: null, onNull: '' },
               },
-              // Match String.trim() in readAuthorizedRecord, including Unicode
-              // whitespace and excluding NUL (which Mongo trims by default).
-              chars:
-                '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff',
+              chars: brandWhitespace,
             },
           },
           literal(String(caller.brand.id).trim()),
@@ -271,7 +226,13 @@ export function compileCollectionPipeline(request: GridStorageRequest): Document
       },
     },
     { 'workflow.stage': { $in: [...new Set(snapshot.catalogue.variants.map(variant => variant.workflowStage))] } },
-    { $expr: { $eq: [{ $type: '$redboxOid' }, 'string'] } },
+    // Mongo equality predicates also match arrays containing the requested value.
+    // Scope fields must themselves be scalar strings, as on hydrated records.
+    ...['redboxOid', 'metaMetadata.type', 'workflow.stage', ...(usesMetadata ? ['metaMetadata.form'] : [])].map(
+      path => ({
+        $expr: { $eq: [{ $type: '$' + path }, 'string'] },
+      })
+    ),
   ];
   if (usesMetadata)
     scope.push({
@@ -350,22 +311,6 @@ export function compileCollectionPipeline(request: GridStorageRequest): Document
   for (const item of plan.sort) sort[references.get(item.field)!.slice(1)] = item.direction;
   if (request.after) {
     const values = request.after.keys;
-    if (
-      !Array.isArray(values) ||
-      values.length !== keys.length ||
-      values.some((value, index) => {
-        const type = snapshot.bindings.get(plan.sort[index].field)!.type;
-        if (value === null) return plan.sort[index].field === 'record:oid';
-        if (type === 'STRING') return typeof value !== 'string' || Buffer.byteLength(value) > GRID_LIMITS.cursorBytes;
-        if (type === 'BOOLEAN') return typeof value !== 'boolean';
-        return (
-          typeof value !== 'number' ||
-          !Number.isFinite(value) ||
-          (['INTEGER', 'DATETIME'].includes(type) && !Number.isSafeInteger(value))
-        );
-      })
-    )
-      gridError('INVALID_CURSOR', 'Cursor keys do not match the current sort.');
     // The initial scalar-string guard makes raw OID order/comparison identical
     // to normalization. Compound tuples still need their normalized keyset.
     if (oidSort) scope.push({ redboxOid: { [plan.sort[0].direction === 1 ? '$gt' : '$lt']: values[0] } });
@@ -462,20 +407,6 @@ export class MongoRecordCollectionProvider {
       clearTimeout(timer!);
       close();
     }
-    if (results.length > GRID_LIMITS.batchSize || Buffer.byteLength(JSON.stringify(results)) > GRID_LIMITS.storageBytes)
-      gridError('COLLECTION_LIMIT', 'Storage page exceeds its resource bound.');
-    const candidates = results.map(row => {
-      if (row.overflow) gridError('COLLECTION_LIMIT', 'A stored sort key exceeds the continuation bound.');
-      if (
-        typeof row.oid !== 'string' ||
-        !row.oid ||
-        row.oid.length > 256 ||
-        !Array.isArray(row.keys) ||
-        row.keys.some((key: unknown) => key !== null && !['string', 'number', 'boolean'].includes(typeof key))
-      )
-        gridError('STORAGE_UNAVAILABLE', 'Invalid stored collection key.');
-      return { oid: row.oid, keys: row.keys as GridKey[] };
-    });
-    return { candidates, exhausted: candidates.length < GRID_LIMITS.batchSize };
+    return storagePage(results);
   }
 }

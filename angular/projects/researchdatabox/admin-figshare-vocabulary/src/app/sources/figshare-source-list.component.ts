@@ -7,7 +7,7 @@ import { FigshareSourceSummary } from '../services/figshare-vocabulary-api.servi
   selector: 'figshare-source-list',
   templateUrl: './figshare-source-list.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class FigshareSourceListComponent {
   readonly adminDates = inject(AdminDateService);
@@ -21,7 +21,11 @@ export class FigshareSourceListComponent {
   @Output() addRequested = new EventEmitter<void>();
   get filteredItems() {
     const q = this.search.trim().toLowerCase();
-    return this.sources.filter(item => (!this.scopeFilter || item.scope === this.scopeFilter) && `${item.displayName} ${item.taxonomyId}`.toLowerCase().includes(q));
+    return this.sources.filter(
+      item =>
+        (!this.scopeFilter || item.scope === this.scopeFilter) &&
+        `${item.displayName} ${item.taxonomyId}`.toLowerCase().includes(q)
+    );
   }
 
   @Output() scopeFilterChanged = new EventEmitter<'' | 'public' | 'account'>();

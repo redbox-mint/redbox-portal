@@ -1,3 +1,4 @@
+import type { RecordGraphql } from '../../record-graphql/RecordGraphql.js';
 import { getOperationAST, Kind, parse, type SelectionSetNode } from 'graphql';
 import { z } from 'zod';
 import { recordGridFilter, recordGridRequest, recordGridSort } from '@researchdatabox/sails-ng-common';
@@ -6,8 +7,8 @@ import type {
   NamedQueryPromotionDraft,
   GraphqlNamedQueryMappings,
 } from '@researchdatabox/sails-ng-common';
-import type { ReadCaller } from '../../record-graphql/read-record';
-import { savedGridDefinition, savedGridId, savedGridRevision, SavedGridError } from '../SavedGridService';
+import type { ReadCaller } from '../../record-graphql/read-record.js';
+import { savedGridDefinition, savedGridId, savedGridRevision, SavedGridError } from '../SavedGridService.js';
 
 const discovery = z.object({
   data: z.object({
@@ -86,7 +87,11 @@ function candidateMappings(document: string, resultPath: string[]): GraphqlNamed
 }
 
 /** No storage or explorer execution. Only visual discovery reads the current catalogue. */
-export async function prepareExplorerNamedQuery(input: unknown, caller: ReadCaller): Promise<NamedQueryPromotionDraft> {
+export async function prepareExplorerNamedQuery(
+  input: unknown,
+  caller: ReadCaller,
+  recordGraphql: Pick<RecordGraphql, 'execute'>
+): Promise<NamedQueryPromotionDraft> {
   if (!input || typeof input !== 'object' || Array.isArray(input) || Buffer.byteLength(JSON.stringify(input)) > 65536)
     throw new SavedGridError(400, 'invalid-definition');
   const {
@@ -98,7 +103,7 @@ export async function prepareExplorerNamedQuery(input: unknown, caller: ReadCall
     ...values
   } = input as Record<string, unknown>;
   if (
-    (id !== undefined && !savedGridId.safeParse(id).success) ||
+    (id !== undefined && (typeof id !== 'string' || !savedGridId.safeParse(id).success)) ||
     (revision !== undefined && !savedGridRevision.safeParse(revision).success)
   )
     throw new SavedGridError(400, 'invalid-definition');
@@ -121,7 +126,7 @@ export async function prepareExplorerNamedQuery(input: unknown, caller: ReadCall
         ...(grid.sort ? [grid.sort.fieldId] : []),
       ]),
     ];
-    const response = await RecordGraphqlService.execute(caller, {
+    const response = await recordGraphql.execute(caller, {
       query: `query PromotionFields($type: String!, $stages: [String!], $ids: [ID!]) {
         recordFields(recordType: $type, workflowStages: $stages, ids: $ids) {
           fields { id scalarType selectable filterable repeating cardinality availableInAllVariants operators sortable selections { selection responsePath } }
@@ -221,7 +226,7 @@ export async function prepareExplorerNamedQuery(input: unknown, caller: ReadCall
         ...(id !== undefined
           ? {
               provenance: {
-                explorerId: String(id),
+                explorerId: id,
                 ...(typeof revision === 'number' ? { explorerPortal: caller.portal } : {}),
                 ...(typeof revision === 'number' ? { explorerRevision: revision } : {}),
               },

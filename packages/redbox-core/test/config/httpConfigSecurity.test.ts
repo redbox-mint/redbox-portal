@@ -1,18 +1,16 @@
-import assert from 'node:assert/strict';
-import express from 'express';
-import supertest from 'supertest';
-import * as path from 'path';
+import * as path from 'node:path';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import { nothingLogger } from '@researchdatabox/sails-ng-common';
 import { escapeHtmlText } from '@researchdatabox/sails-ng-common';
 import {
   buildCompanionSendTokenConfig,
   buildCompanionSendTokenHtml,
-  http,
-  isImmutableAssetPath,
-  resolvePublicAssetPath,
-  shouldSkipBodyParser,
-  sanitizeStaticResourcePath,
-  sanitizeStaticSegment
-} from '../../src/config/http.config';
+} from '../../src/http/integrations/companion/companionSendToken.js';
+import { isImmutableAssetPath, applyPageHeaders } from '../../src/pages/headers.js';
+import { PageArtifacts } from '../../src/pages/Artifacts.js';
+import { serveStaticAsset } from '../../src/http/fastify/assets.js';
+import fastify from 'fastify';
 
 let expect!: Chai.ExpectStatic;
 
@@ -59,308 +57,198 @@ describe('HTTP config security helpers', function () {
     });
   });
 
-  describe('branding static routing path helpers', function () {
-    it('should accept simple branding and portal segments', function () {
-      expect(sanitizeStaticSegment('default')).to.equal('default');
-      expect(sanitizeStaticSegment('rdmp_portal-1')).to.equal('rdmp_portal-1');
+  describe('declared static routing path protection', () => {
+    let directory: string;
+    let artifacts: PageArtifacts;
+    beforeEach(async () => {
+      directory = await fs.mkdtemp(path.join(os.tmpdir(), 'redbox-static-path-'));
+      await fs.mkdir(path.join(directory, 'default/rdmp_portal-1/assets'), { recursive: true });
+      await fs.writeFile(path.join(directory, 'default/rdmp_portal-1/assets/app.js'), 'safe');
+      artifacts = new PageArtifacts([directory], [directory]);
     });
-
-    it('should reject malicious branding or portal segments', function () {
-      expect(sanitizeStaticSegment('../default')).to.equal(null);
-      expect(sanitizeStaticSegment('%2e%2e')).to.equal(null);
-      expect(sanitizeStaticSegment('default<script>')).to.equal(null);
-      expect(sanitizeStaticSegment('')).to.equal(null);
+    afterEach(async () => fs.rm(directory, { recursive: true, force: true }));
+    async function request(url: string) {
+      const app = fastify();
+      app.get('/*', async (req, reply) => {
+        await serveStaticAsset(
+          req,
+          reply,
+          artifacts,
+          '',
+          { publicUrl: 'http://example.invalid', noCache: [] },
+          async () => {}
+        );
+        if (!reply.sent) reply.code(404).send();
+      });
+      try {
+        const response = await app.inject({ method: 'GET', url });
+        expect(response.statusCode).to.equal(200);
+        return response.body;
+      } finally {
+        await app.close();
+      }
+    }
+    it('accepts simple branding and portal segments', async () => {
+      expect(await request('/default/rdmp_portal-1/assets/app.js')).to.equal('safe');
     });
-
-    it('should sanitize resource paths and reject traversal', function () {
-      expect(sanitizeStaticResourcePath('assets/app.js?cache=1')).to.equal('assets/app.js');
-      expect(sanitizeStaticResourcePath('../secrets.txt')).to.equal(null);
-      expect(sanitizeStaticResourcePath('%2e%2e/secrets.txt')).to.equal(null);
-      expect(sanitizeStaticResourcePath('/absolute/path')).to.equal(null);
-      expect(sanitizeStaticResourcePath('assets/%2e%2e/secrets.txt')).to.equal(null);
+    it('rejects malicious branding and portal segments', async () => {
+      for (const name of ['../default', '%2e%2e', 'default<script>', ''])
+        expect(artifacts.find(artifacts.assets, `${name}/rdmp/assets/app.js`)).to.equal(undefined);
     });
-
-    it('should resolve asset paths only under the public directory', function () {
-      const publicBase = path.resolve('/tmp/redbox/.tmp/public');
-
-      expect(resolvePublicAssetPath(publicBase, 'default', 'rdmp', 'assets/app.js')).to.equal(
-        path.join(publicBase, 'default', 'rdmp', 'assets/app.js')
+    it('excludes query data from resource paths and rejects traversal', async () => {
+      expect(await request('/default/rdmp_portal-1/assets/app.js?cache=1')).to.equal('safe');
+      for (const name of ['../secrets.txt', '%2e%2e/secrets.txt', '/absolute/path', 'assets/%2e%2e/secrets.txt'])
+        expect(artifacts.find(artifacts.assets, name)).to.equal(undefined);
+    });
+    it('resolves assets only under declared roots', () => {
+      expect(artifacts.find(artifacts.assets, 'default/rdmp_portal-1/assets/app.js')).to.equal(
+        path.join(directory, 'default/rdmp_portal-1/assets/app.js')
       );
-      expect(resolvePublicAssetPath(publicBase, 'default', '..', '..', 'secrets.txt')).to.equal(null);
+      expect(artifacts.find(artifacts.assets, 'default/../../secrets.txt')).to.equal(undefined);
     });
-
-    it('should only mark fingerprinted static asset paths as immutable', function () {
-      expect(isImmutableAssetPath('/default/default/angular/form/browser/main-IJTXDIZ5.js')).to.equal(true);
-      expect(isImmutableAssetPath('/default/default/angular/form/browser/styles-5INURTSO.css')).to.equal(true);
-      expect(isImmutableAssetPath('/default/default/js/index.bundle.js')).to.equal(false);
-      expect(isImmutableAssetPath('/default/default/js/jquery.min.js')).to.equal(false);
-      expect(isImmutableAssetPath('/default/default/images/logo.png')).to.equal(false);
+    it('marks only fingerprinted static paths immutable', () => {
+      expect(isImmutableAssetPath('/default/default/angular/form/browser/main-CK6TCAPR.js')).to.equal(true);
+      expect(isImmutableAssetPath('/default/default/angular/form/browser/styles-CK6TCAPR.css')).to.equal(true);
+      for (const name of [
+        '/default/default/js/index.bundle.js',
+        '/default/default/js/jquery.min.js',
+        '/default/default/images/logo.png',
+        '/api/main-CK6TCAPR.js',
+        '/js/main-CK6TCAPR.js',
+        '/angular/form/browser/main-12345678.js',
+        '/angular/form/browser/main-abcdefgh.js',
+        '/angular/form/browser/vendor-CK6TCAPR.js',
+        '/angular/form/browser/index.html',
+        '/images/photograph.png',
+      ])
+        expect(isImmutableAssetPath(name)).to.equal(false);
     });
   });
 
-  describe('cache-control middleware', function () {
-    let originalSessionConfig: unknown;
-    let originalCustomConfig: unknown;
-
-    beforeEach(function () {
-      originalSessionConfig = (global as any).sails.config.session;
-      originalCustomConfig = (global as any).sails.config.custom;
-      (global as any).sails.config.session = { cookie: { maxAge: 600000 } };
-      (global as any).sails.config.custom = { cacheControl: { noCache: [] } };
-    });
-
-    afterEach(function () {
-      (global as any).sails.config.session = originalSessionConfig;
-      (global as any).sails.config.custom = originalCustomConfig;
-    });
-
-    function runCacheControl(pathname: string): Record<string, string> {
-      const headers: Record<string, string> = {};
-      const req = { path: pathname } as any;
-      const res = {
-        set(name: string, value: string) {
-          headers[name] = value;
-          return this;
-        },
-        setHeader(name: string, value: number | string | readonly string[]) {
-          headers[name] = Array.isArray(value) ? value.join(',') : String(value);
-          return this;
-        },
-        removeHeader(name: string) {
-          delete headers[name];
-        }
-      } as any;
-
-      http.middleware.cacheControl?.(req, res, () => undefined);
-      return headers;
-    }
-
-    it('should keep immutable caching for fingerprinted Angular bundles', function () {
-      const headers = runCacheControl('/default/default/angular/form/browser/main-IJTXDIZ5.js');
-
-      expect(headers['Cache-Control']).to.equal('public, max-age=31536000, immutable');
-      expect(headers['Pragma']).to.equal(undefined);
-      expect(headers['Cross-Origin-Opener-Policy']).to.equal('same-origin-allow-popups');
-    });
-
-    it('should fall back to non-immutable caching for unversioned js bundles', function () {
-      const headers = runCacheControl('/default/default/js/index.bundle.js');
-
-      expect(headers['Cache-Control']).to.equal('no-cache');
-      expect(headers['Pragma']).to.equal('no-cache');
-      expect(headers['Cross-Origin-Opener-Policy']).to.equal('same-origin-allow-popups');
-    });
-
-    for (const { description, session, expectedCacheControl } of [
-      {
-        description: 'honor configured no-cache paths with a zero-age session',
-        session: { cookie: { maxAge: 0 } },
-        expectedCacheControl: 'no-cache, no-store',
-      },
-      {
-        description: 'honor configured no-cache paths with a positive cookie age',
-        session: { cookie: { maxAge: 600000 } },
-        expectedCacheControl: 'no-cache, no-store',
-      },
-      {
-        description: 'honor configured no-cache paths when the cookie age is unset',
-        session: { cookie: {} },
-        expectedCacheControl: 'no-cache, no-store',
-      },
-      {
-        description: 'honor configured no-cache paths when the cookie config is unset',
-        session: {},
-        expectedCacheControl: 'no-cache, no-store',
-      },
-      {
-        description: 'honor configured no-cache paths when sessions are disabled',
-        session: false,
-        expectedCacheControl: 'no-cache, no-store',
-      },
-    ]) {
-      it(`should ${description}`, function () {
-        (global as any).sails.config.session = session;
-        (global as any).sails.config.custom.cacheControl.noCache = ['/js/index.bundle.js'];
-
-        const headers = runCacheControl('/default/default/js/index.bundle.js');
-
-        expect(headers['Cache-Control']).to.equal(expectedCacheControl);
+  describe('owned cache-control response headers', () => {
+    async function headers(
+      pathname: string,
+      session: { cookie?: { maxAge?: number } } | false = { cookie: { maxAge: 600000 } },
+      noCache: string[] = [],
+      publicUrl = 'https://portal.example.edu',
+      forwarded: Record<string, string> = {}
+    ) {
+      const app = fastify();
+      app.get('/*', async (req, reply) => {
+        applyPageHeaders(
+          { path: req.url.split('?')[0] },
+          {
+            set: (name: string | Record<string, string>, value?: string) =>
+              typeof name === 'string' ? reply.header(name, value!) : reply.headers(name),
+            removeHeader: name => reply.removeHeader(name),
+          },
+          { sessionMaxAgeMs: session ? session.cookie?.maxAge : undefined, noCache, publicUrl },
+          true
+        );
+        return reply.send();
       });
+      try {
+        return await app.inject({ method: 'GET', url: pathname, headers: forwarded });
+      } finally {
+        await app.close();
+      }
     }
+    it('preserves immutable caching for fingerprinted Angular artifacts', async () => {
+      const response = await headers('/default/default/angular/form/browser/main-CK6TCAPR.js');
+      expect(response.headers['cache-control']).to.equal('public, max-age=31536000, immutable');
+      expect(response.headers.pragma).to.equal(undefined);
+      expect(response.headers['cross-origin-opener-policy']).to.equal('same-origin-allow-popups');
+    });
+    it('respects explicit no-store even for fingerprinted assets', async () => {
+      const response = await headers('/angular/form/browser/main-CK6TCAPR.js?v=1', false, ['main-CK6TCAPR.js']);
+      expect(response.headers['cache-control']).to.equal('no-cache, no-store');
+      expect(response.headers.pragma).to.equal('no-cache');
+    });
+    it('keeps dynamic locales private and revalidates root static files', async () => {
+      expect((await headers('/default/rdmp/locales/en.json')).headers['cache-control']).to.equal(
+        'max-age=600, private'
+      );
+      for (const url of [
+        '/locales/en.json',
+        '/favicon.ico',
+        '/robots.txt',
+        '/site.webmanifest',
+        '/styles/app.css',
+        '/fonts/body.woff2',
+        '/images/example.png',
+      ]) {
+        expect((await headers(url)).headers['cache-control'], url).to.equal('no-cache');
+      }
+    });
+    it('revalidates unversioned bundles', async () => {
+      const response = await headers('/default/default/js/index.bundle.js');
+      expect(response.headers['cache-control']).to.equal('no-cache');
+      expect(response.headers.expires).to.equal(new Date(0).toUTCString());
+      expect(response.headers.pragma).to.equal('no-cache');
+      expect(response.headers['cross-origin-opener-policy']).to.equal('same-origin-allow-popups');
+    });
+    it('omits the HTTPS-only opener policy on a configured HTTP origin despite forwarded protocol headers', async () => {
+      const response = await headers('/default/default/js/index.bundle.js', false, [], 'http://redboxportal:1500', {
+        'X-Forwarded-Proto': 'https',
+      });
+      expect(response.headers['cross-origin-opener-policy']).to.equal(undefined);
+      expect(response.headers['cache-control']).to.equal('no-cache');
+    });
+    it('retains the opener policy for a configured HTTPS origin despite forwarded HTTP headers', async () => {
+      const response = await headers('/default/default/js/index.bundle.js', undefined, [], undefined, {
+        'X-Forwarded-Proto': 'http',
+      });
+      expect(response.headers['cross-origin-opener-policy']).to.equal('same-origin-allow-popups');
+    });
+    for (const { description, session, expected } of [
+      { description: 'zero-age fallback', session: { cookie: { maxAge: 0 } }, expected: 'no-cache, no-store' },
+      { description: 'positive cookie age', session: { cookie: { maxAge: 600000 } }, expected: 'no-cache, no-store' },
+      { description: 'unset cookie age', session: { cookie: {} }, expected: 'no-cache, no-store' },
+      { description: 'unset cookie config', session: {}, expected: 'no-cache, no-store' },
+      { description: 'no cookie lifetime', session: false as const, expected: 'no-cache, no-store' },
+    ])
+      it(`honors configured no-cache suffixes with ${description}`, async () => {
+        expect(
+          (await headers('/default/default/js/index.bundle.js', session, ['/js/index.bundle.js'])).headers[
+            'cache-control'
+          ]
+        ).to.equal(expected);
+      });
   });
+});
 
-  describe('body parser skip path helpers', function () {
-    it('defers malformed JSON to validation only on registered Figshare administration POST paths', async () => {
-      const previous = sails.config.http;
-      const app = express();
-      app.use(http.middleware.myBodyParser as express.RequestHandler);
-      app.use((req, res) => res.json({ discarded: req.body === undefined }));
-      app.use((_err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-        res.status(400).json({ parserError: true });
-      });
-      try {
-        sails.config.http = { ...previous, rootContext: 'portal/root' };
-        for (const prefix of ['', '/portal/root']) {
-          const target = prefix + '/brand/portal/api/figshare-admin/records/oid/';
-          const request = (path: string) => supertest(app).post(path).type('json').send('{');
-          await request(target + 'apply').expect(200, { discarded: true });
-          await request(target + 'unregistered').expect(400, { parserError: true });
-          await request(target.replace('figshare-admin', 'other') + 'apply').expect(400, { parserError: true });
-        }
-      } finally { sails.config.http = previous; }
+describe('Angular production assets', () => {
+  const output = process.env.REDBOX_ANGULAR_BROWSER_OUTPUT;
+  (output ? it : it.skip)('serves emitted bundles with the deployment cache policy', async function () {
+    this.timeout(60000);
+    const browser = path.resolve(output!);
+    const root = path.resolve(browser, '../../..');
+    const prefix = path.relative(root, browser).split(path.sep).join('/');
+    expect(prefix).to.match(/^angular\/[A-Za-z0-9_-]+\/browser$/);
+    const files = (await fs.readdir(browser)).filter(file => /\.(js|css)$/.test(file));
+    const index = await fs.readFile(path.join(browser, 'index.html'), 'utf8');
+    expect(files.some(file => /^main-[A-Z2-7]{8}\.js$/.test(file) && index.includes(file))).to.equal(true);
+    const app = fastify();
+    const artifacts = new PageArtifacts([root], [root]);
+    app.get('/*', async (request, reply) => {
+      reply.header('Set-Cookie', 'session=private');
+      await serveStaticAsset(request, reply, artifacts, '/portal', {}, async () => {});
+      if (!reply.sent) reply.code(404).send();
     });
-
-    it('keeps unrelated form and multipart routes containing the email substring on Skipper', async () => {
-      const previous = sails.config.http;
-      const app = express();
-      app.use(http.middleware.myBodyParser as any);
-      app.use((req, res) => res.json({ body: req.body ?? null, multipart: typeof (req as any).file === 'function' }));
-      try {
-        for (const root of ['', '/portal/root']) {
-          sails.config.http = { ...previous, rootContext: root };
-          const unrelated = `${root}/app/email-templates/recordmeta/rdmp`;
-          const form = await supertest(app).post(unrelated).type('form').send({ title: 'Hello' }).expect(200);
-          assert.deepEqual(form.body.body, { title: 'Hello' });
-          const multipart = await supertest(app).post(unrelated).field('title', 'Multipart').expect(200);
-          assert.deepEqual(multipart.body.body, { title: 'Multipart' });
-          assert.equal(multipart.body.multipart, true);
-          const upload = await supertest(app).post(`${root}/app/email-templates/record/oid/attach`)
-            .field('title', 'Attachment').expect(200);
-          assert.equal(upload.body.multipart, true);
-          const admin = `${root}/brand/portal/app/email-templates/templates/notice/draft`;
-          const parsed = await supertest(app).put(admin).send({ content: { subject: 'Draft' } }).expect(200);
-          assert.deepEqual(parsed.body.body, { content: { subject: 'Draft' } });
-          const malformed = await supertest(app).put(admin).set('Content-Type', 'application/json').send('{').expect(400);
-          assert.equal(malformed.body.error.code, 'INVALID_TEMPLATE');
-        }
-      } finally { sails.config.http = previous; }
-    });
-    it('preserves explicit configured parser skips for admin and multipart paths', async () => {
-      const previous = sails.config.custom;
-      try {
-        sails.config.custom = { ...previous, bodyParser: { skipPaths: {
-          admin: '/:branding/:portal/app/email-templates/templates/:id/draft',
-          upload: '/:branding/:portal/record/:oid/attach',
-        } } };
-        const app = express();
-        app.use(http.middleware.myBodyParser as any);
-        app.use((req, res) => res.json({ parsed: req.body !== undefined }));
-        for (const path of ['/a/p/app/email-templates/templates/notice/draft', '/app/email-templates/record/oid/attach']) {
-          const result = await supertest(app).post(path).send({ hello: 'world' }).expect(200);
-          assert.equal(result.body.parsed, false);
-        }
-      } finally { sails.config.custom = previous; }
-    });
-    it('should only match branded routes when the configured pattern includes branding and portal placeholders', function () {
-      expect(shouldSkipBodyParser('/default/rdmp/record/oid-1/attach', ['/:branding/:portal/record/:oid/attach'])).to.equal(true);
-      expect(shouldSkipBodyParser('/default/rdmp/record/oid-1/attach/file-1', ['/:branding/:portal/record/:oid/attach/:attachId'])).to.equal(true);
-      expect(shouldSkipBodyParser('/DEFAULT/RDMP/record/oid-1/attach', ['/:branding/:portal/record/:oid/attach'])).to.equal(true);
-      expect(shouldSkipBodyParser('/default/rdmp/record/oid-1/attach?foo=bar', ['/:branding/:portal/record/:oid/attach'])).to.equal(true);
-      expect(shouldSkipBodyParser('/default/rdmp/record/oid-1/attach/', ['/:branding/:portal/record/:oid/attach'])).to.equal(true);
-      expect(shouldSkipBodyParser('/default/rdmp/record/oid-1/attach////', ['/:branding/:portal/record/:oid/attach'])).to.equal(true);
-      expect(shouldSkipBodyParser('/user/login_oidc', ['/user/login_oidc'])).to.equal(true);
-      expect(shouldSkipBodyParser('/default/rdmp/user/login_oidc', ['/user/login_oidc'])).to.equal(false);
-      expect(shouldSkipBodyParser('/default/rdmp/user/login_oidc', ['/:branding/:portal/user/login_oidc'])).to.equal(true);
-      expect(shouldSkipBodyParser('/default/rdmp/user/login', ['/user/login_oidc'])).to.equal(false);
-    });
-
-    it('should support hook-provided skip paths alongside the defaults', function () {
-      const configuredSkipPaths = Object.values({
-        attachmentUpload: '/:branding/:portal/record/:oid/attach',
-        openIdConnectLogin: '/user/login_oidc',
-        hookCallback: '/:branding/:portal/hook/callback'
-      });
-
-      expect(shouldSkipBodyParser('/default/rdmp/hook/callback', configuredSkipPaths)).to.equal(true);
-      expect(shouldSkipBodyParser('/default/rdmp/record/oid-1/attach', configuredSkipPaths)).to.equal(true);
-      expect(shouldSkipBodyParser('/hook/callback', configuredSkipPaths)).to.equal(false);
-      expect(shouldSkipBodyParser('/default/rdmp/hook/other', configuredSkipPaths)).to.equal(false);
-    });
-
-    it('should let middleware read configured skip paths from sails.config.custom', function () {
-      const originalCustomConfig = (global as any).sails.config.custom;
-      (global as any).sails.config.custom = {
-        cacheControl: { noCache: [] },
-        bodyParser: {
-          skipPaths: {
-            attachmentUpload: '/:branding/:portal/record/:oid/attach',
-            openIdConnectLogin: '/user/login_oidc',
-            hookCallback: '/:branding/:portal/hook/callback'
-          }
-        }
-      };
-
-      let nextCalls = 0;
-      try {
-        http.middleware.myBodyParser?.(
-          { originalUrl: '/default/rdmp/hook/callback', url: '/default/rdmp/hook/callback' } as any,
-          {} as any,
-          () => {
-            nextCalls += 1;
-          }
+    try {
+      for (const file of [...files, 'index.html']) {
+        const url = '/portal/' + prefix + '/' + file;
+        const response = await app.inject({ method: 'GET', url });
+        expect(response.statusCode, url).to.equal(200);
+        expect(response.rawPayload, url).to.deep.equal(await fs.readFile(path.join(browser, file)));
+        const immutable = /^(?:(?:main|polyfills|scripts|chunk)-[A-Z2-7]{8}\.js|styles-[A-Z2-7]{8}\.css)$/.test(file);
+        expect(response.headers['cache-control'], url).to.equal(
+          immutable ? 'public, max-age=31536000, immutable' : 'no-cache'
         );
-      } finally {
-        (global as any).sails.config.custom = originalCustomConfig;
+        expect(response.headers['set-cookie'], url).to.equal(immutable ? undefined : 'session=private');
       }
-
-      expect(nextCalls).to.equal(1);
-    });
-
-    it('should delegate non-matching requests to skipper instead of calling next directly', function () {
-      const originalCustomConfig = (global as any).sails.config.custom;
-      const httpConfigModulePath = require.resolve('../../src/config/http.config');
-      const skipperModulePath = require.resolve('skipper');
-      const originalHttpModule = require.cache[httpConfigModulePath];
-      const originalSkipperModule = require.cache[skipperModulePath];
-      const originalSkipperExports = originalSkipperModule?.exports;
-
-      let nextCalls = 0;
-      let skipperCalls = 0;
-
-      try {
-        (global as any).sails.config.custom = {
-          cacheControl: { noCache: [] },
-          bodyParser: {
-            skipPaths: {
-              attachmentUpload: '/:branding/:portal/record/:oid/attach',
-              openIdConnectLogin: '/user/login_oidc',
-              hookCallback: '/:branding/:portal/hook/callback'
-            }
-          }
-        };
-
-        if (originalSkipperModule) {
-          originalSkipperModule.exports = function () {
-            return function () {
-              skipperCalls += 1;
-            };
-          };
-        }
-
-        delete require.cache[httpConfigModulePath];
-        const reloadedHttp = require('../../src/config/http.config').http;
-
-        reloadedHttp.middleware.myBodyParser?.(
-          { originalUrl: '/default/rdmp/hook/other', url: '/default/rdmp/hook/other' } as any,
-          {} as any,
-          () => {
-            nextCalls += 1;
-          }
-        );
-      } finally {
-        (global as any).sails.config.custom = originalCustomConfig;
-        if (originalSkipperModule) {
-          originalSkipperModule.exports = originalSkipperExports;
-        }
-        if (originalHttpModule) {
-          require.cache[httpConfigModulePath] = originalHttpModule;
-        } else {
-          delete require.cache[httpConfigModulePath];
-        }
-      }
-
-      expect(skipperCalls).to.equal(1);
-      expect(nextCalls).to.equal(0);
-    });
+    } finally {
+      await app.close();
+    }
   });
 });

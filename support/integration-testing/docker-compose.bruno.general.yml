@@ -2,7 +2,7 @@ networks:
   main:
 
 x-bruno-service: &bruno-service
-  image: node:24.22.1-bookworm@sha256:6449e19d8184d84062525b6a7524def03146c2cb04a7f08b076680d0e8e4240a
+  image: node:26.12.1-bookworm@sha256:5c4012d11d9857c42713ba511fbc19645cac1706bb710d51d42b0d301dff7f88
   pull_policy: 'missing'
   volumes:
     - '../../.tmp/junit/backend-bruno:/opt/junit/backend-bruno'
@@ -22,7 +22,8 @@ x-bruno-service: &bruno-service
     - '../../support/integration-testing/run-bruno-general.sh:/opt/bruno-tests/run-bruno-general.sh'
     - '../../test/bruno/validate-bruno-files.js:/opt/bruno-tests/validate-bruno-files.js'
   environment:
-    - RUN_LIVE_INTEGRATION_TESTS=${RUN_LIVE_INTEGRATION_TESTS:-false}
+    - 'BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}'
+    - &datacite-fixture BRUNO_DATACITE_BASE_URL=http://bruno-stubs:8787
   working_dir: /opt/bruno-tests
   stop_grace_period: 30m
   networks:
@@ -36,8 +37,11 @@ x-bruno-service: &bruno-service
 
 x-rbportal-env: &rbportal-env
   - NODE_ENV=integrationtest
-  # Test-only GraphQL/lookup fixtures shared by the CI and mount portal services.
-  - sails_config=/opt/redbox-portal/test/resources/config/named-query-lookups.json
+  - RBPORTAL_TEST_PROFILE=general
+  - RBPORTAL_BRUNO_GENERAL=true
+  - BRUNO_GENERATION_KEY=ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=
+  - REDBOX_APPLICATION_CONFIG=/opt/redbox-portal/support/integration-testing/portal-integration.config.cjs
+  - REDBOX_SESSION_SECRET=integrationtest-only-v6-session-secret-at-least-32
   - PORT=1500
   - NODE_OPTIONS=--max-old-space-size=1024
   - 'RBPORTAL_REMOTE_DEBUG=${RBPORTAL_REMOTE_DEBUG:-}'
@@ -52,27 +56,9 @@ x-rbportal-env: &rbportal-env
   - UPPY_GOOGLE_SECRET=integrationtest-google-secret
   - UPPY_ONEDRIVE_KEY=integrationtest-onedrive-key
   - UPPY_ONEDRIVE_SECRET=integrationtest-onedrive-secret
-  - sails__generation_enabled=true
-  - sails__generation_adapters=fake
-  - sails__generation_artifacts_encryptionKeyRef=env:REDBOX_GENERATION_BRUNO_KEY
-  - sails__generation_artifacts_diagnosticRetentionDays=0
-  - REDBOX_GENERATION_BRUNO_KEY=ExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExM=
-  - sails_redbox__apiKey=c8e844fc-8550-497f-b970-7900ec8741ca
-  - sails_record__baseUrl_redbox=http://redbox:9000/redbox
-  - sails_record__baseUrl_mint=http://203.101.226.160/mint
   - LOAD_DEFAULT_FORMS=true
-  # - sails_log__level=verbose
-  - sails_brandingConfigurationDefaults__auth__local__default__token=d077835a-696b-4728-85cf-3ffd57152b1e
-  - sails_recordSchema__enabled=true
-  - sails_recordSchema__unknownProperties=allow
-  - sails_recordValidation__mode=shadow
-  - sails_recordtype__dataPublication__recordValidation__mode=enforce
-  - sails_security__csrf=false
-  # Use service DNS so disposable Compose project names work for email tests.
-  - sails_emailnotification__settings__serverOptions__host=email
-  # Exercise the real DOI adapter without depending on public DataCite availability.
-  - sails_vocab__services__dataciteDois__options__baseUrl=http://bruno-stubs:8787
-  - 'BRUNO_POST_SLEEP_SECONDS=${BRUNO_POST_SLEEP_SECONDS:-30}'
+  # Keep the real DOI adapter on the owned Bruno fixture.
+  - *datacite-fixture
 
 x-rbportal-depends: &rbportal-depends
   bruno-stubs:
@@ -97,19 +83,17 @@ x-rbportal-service: &rbportal-service
     - '../../test:/opt/redbox-portal/test'
     - '../../support:/opt/redbox-portal/support'
     - '../../coverage/bruno-general:/opt/redbox-portal/coverage/bruno-general'
-    - '../../app.integrationtest.js:/opt/redbox-portal/app.integrationtest.js'
     - '../../.tmp/attachments:/attachments'
-    - '../../test/resources/config/emailnotification.js:/opt/redbox-portal/config/emailnotification.js'
     - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
     - '../../package.json:/opt/redbox-portal/package.json:ro'
     - '../../package-lock.json:/opt/redbox-portal/package-lock.json:ro'
   stop_grace_period: 30m
   healthcheck:
-    test: ['CMD-SHELL', 'curl http://localhost:1500/default/rdmp/home']
+    test: ['CMD-SHELL', 'curl -fsS --max-time 4 http://localhost:1500/readyz']
     interval: '10s'
     timeout: '5s'
     retries: 10
-    start_period: '60s'
+    start_period: '180s'
   depends_on: *rbportal-depends
   expose:
     - '1500'
@@ -162,17 +146,18 @@ services:
     volumes:
       - '../../:/opt/redbox-portal:delegated'
       - '../../.tmp/attachments:/attachments'
-      - '../../test/resources/config/emailnotification.js:/opt/redbox-portal/config/emailnotification.js'
       - '../resources/development/bootstrap-data:/opt/redbox-portal/bootstrap-data:ro'
     # Mount version runs npm install so needs longer startup time
     healthcheck:
-      test: ['CMD-SHELL', 'curl http://localhost:1500/default/rdmp/home']
+      test: ['CMD-SHELL', 'curl -fsS --max-time 4 http://localhost:1500/readyz']
       interval: '10s'
       timeout: '5s'
       retries: 30
       start_period: '600s'
   mongodb:
-    image: mongo:9.0.4@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058
+    volumes:
+      - '../resources/mongodb-persistence-indexes.js:/docker-entrypoint-initdb.d/20-persistence-indexes.js:ro'
+    image: mongo:9.0.4@sha256:dc28ed5a9d0fc616903c3f463bb1e53b92b49f441721b91926e87d90bf957ce8
     pull_policy: 'missing'
     networks:
       main:
@@ -245,3 +230,4 @@ services:
       main:
         aliases:
           - 'email'
+          - 'integration-testing-email-1'

@@ -1,5 +1,5 @@
-import type { ContractNode, ContractScalarType } from '../record-contract/types';
-import { hasWriteOnlyFields, mergeReadNodes } from '../record-contract/read-visibility';
+import type { ContractNode, ContractScalarType } from '../record-contract/types.js';
+import { hasWriteOnlyFields, mergeReadNodes } from '../record-contract/read-visibility.js';
 
 export type ReadShape = { readonly nullable?: true } & (
   | { readonly kind: ContractScalarType }

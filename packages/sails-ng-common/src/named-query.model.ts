@@ -1,4 +1,4 @@
-import type { EditorDiagnostic } from './schema-assist.model';
+import type { EditorDiagnostic } from './schema-assist.model.js';
 
 /** Source-independent, data-only named-query contracts shared by server and browser. */
 export type NamedQuerySource = 'database' | 'graphql';
@@ -66,9 +66,7 @@ export interface GraphqlNamedQueryBinding {
   defaultValue?: NamedQueryJson;
 }
 export type GraphqlNamedQueryVariable =
-  | { ownership: 'fixed'; value: NamedQueryJson }
-  | GraphqlNamedQueryBinding
-  | { ownership: 'omitted' };
+  { ownership: 'fixed'; value: NamedQueryJson } | GraphqlNamedQueryBinding | { ownership: 'omitted' };
 
 /** Paths are relative to data, including aliased collection/continuation fields.
  * firstVariable and afterVariable are exclusively server-owned, absent from variables.

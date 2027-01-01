@@ -1,0 +1,84 @@
+@if (repeatableIssue; as unavailable) {
+  <p class="fc-muted">{{ unavailable }}</p>
+} @else if (pair || customView) {
+  <details [open]="!cancelled">
+    <summary [id]="controlId + '-unlink'" (click)="cancelled = false">Unlink View</summary>
+    <form aria-label="Unlink View settings" [attr.aria-busy]="working" (ngSubmit)="reviewUnlink()">
+      @if (reviewFocused) {
+        <p>Chosen: <strong>{{ unlinkChoice }}</strong></p>
+      } @else {
+      <fieldset>
+        <legend>Remove the separate View display?</legend>
+        @if (pair) {
+          <div class="fc-special-row">
+            <label class="fc-special-option"><input type="radio" name="after" value="edit" [checked]="after === 'edit'" (change)="after = 'edit'" [disabled]="working" /> Keep Edit only</label>
+            <label class="fc-special-option"><input type="radio" name="after" value="standard" [checked]="after === 'standard'" (change)="after = 'standard'" [disabled]="working || !!standardIssue"
+              [attr.aria-describedby]="standardIssue ? controlId + '-standard' : null" /> Return to standard View</label>
+            @if (standardIssue) {
+              <div class="fc-special-option-help">
+                <p class="fc-muted" [id]="controlId + '-standard'">{{ standardIssue }}</p>
+                <button type="button" class="fc-link" (click)="inspectView($event)">Inspect View settings in Advanced</button>
+              </div>
+            }
+          </div>
+        } @else if (standardIssue) {
+          <p class="fc-muted" [id]="controlId + '-standard'">{{ standardIssue }}</p>
+          <button type="button" class="fc-link" (click)="inspectView($event)">Inspect View settings in Advanced</button>
+        }
+        @if (pair || !standardIssue) { <p>{{ unlinkConsequence }}</p> }
+        <div class="fc-special-actions">
+          <button type="button" [disabled]="working" (click)="cancel()">Cancel</button>
+          <button type="submit" class="fc-primary" [id]="controlId + '-review-action'" [attr.aria-disabled]="working || null"
+            [disabled]="!pair && !!standardIssue">Review unlink</button>
+        </div>
+      </fieldset>
+      }
+    </form>
+  </details>
+} @else if (canSplit) {
+  <details>
+    <summary>Split into Edit and View</summary>
+    <form aria-label="Split into Edit and View settings" [attr.aria-busy]="working" (ngSubmit)="reviewSplit()">
+      @if (splitIssue) {
+        <p>{{ splitIssue }}</p>
+      } @else {
+        <fieldset [disabled]="!!review">
+          <legend>Create a separate View display</legend>
+          <label>View display
+            <select [(ngModel)]="display" name="display" [disabled]="working">
+              @for (choice of displays; track choice[0]) {
+                <option [value]="choice[0]">{{ choice[1] }}</option>
+              }
+            </select>
+          </label>
+          <p class="fc-muted">Both versions use the same saved answer and keep the current access restrictions.</p>
+          <button type="submit" class="fc-primary" [id]="controlId + '-review-action'" [attr.aria-disabled]="working || null">Review split</button>
+        </fieldset>
+      }
+    </form>
+  </details>
+}
+@if (working) {
+  <p class="fc-muted">Checking the draft…</p>
+}
+@if (issue) {
+  <p class="fc-error" tabindex="-1" [id]="controlId + '-issue'">{{ issue }}</p>
+}
+@if (review; as result) {
+  <section class="fc-guidance" [attr.aria-labelledby]="controlId + '-review'">
+    <h3 class="fc-special-review" tabindex="-1" [id]="controlId + '-review'">Review Edit and View changes</h3>
+    @if (pair || customView) {
+      @for (item of result.summary; track $index) { <p>{{ item }}</p> }
+      <details>
+        <summary>View settings that will be removed</summary>
+        <ul>@for (setting of removal; track setting) { <li>{{ setting }}</li> }</ul>
+      </details>
+    } @else {
+      <ul>@for (item of result.summary; track $index) { <li>{{ item }}</li> }</ul>
+    }
+    <div class="fc-special-actions">
+      <button type="button" (click)="resetReview(); editor.focusElement(controlId + '-review-action', { defer: true })">Back to settings</button>
+      <button type="button" [class.fc-primary]="!pair && !customView" [class.fc-destructive]="pair || customView" (click)="apply()">{{ pair || customView ? 'Confirm unlink View' : 'Apply split' }}</button>
+    </div>
+  </section>
+}

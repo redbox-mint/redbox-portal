@@ -15,7 +15,7 @@ import {
   FormRuntimeAction,
   GenerationRunPhase,
   GenerationRunStatus,
-} from "@researchdatabox/sails-ng-common";
+} from '@researchdatabox/sails-ng-common';
 
 /**
  * Base event interface with common properties
@@ -205,7 +205,8 @@ export interface SaveOperationEventConfig {
  * Form save requested event
  * Published by UI (e.g., SaveButton) to request a save
  */
-export interface FormSaveRequestedEvent extends FormComponentEventBase, SaveOperationEventConfig, SaveRedirectEventConfig {
+export interface FormSaveRequestedEvent
+  extends FormComponentEventBase, SaveOperationEventConfig, SaveRedirectEventConfig {
   readonly type: 'form.save.requested';
 }
 
@@ -213,7 +214,8 @@ export interface FormSaveRequestedEvent extends FormComponentEventBase, SaveOper
  * Form save execute command event
  * Published by effects to instruct the component to execute saveForm
  */
-export interface FormSaveExecuteEvent extends FormComponentEventBase, SaveOperationEventConfig, SaveRedirectEventConfig {
+export interface FormSaveExecuteEvent
+  extends FormComponentEventBase, SaveOperationEventConfig, SaveRedirectEventConfig {
   readonly type: 'form.save.execute';
 }
 
@@ -340,8 +342,7 @@ export type FormComponentEvent =
   | FormRedirectRequestedEvent
   | FormRuntimeActionInvokedEvent
   | GenerationLifecycleChangedEvent
-  | GenerationPatchAppliedEvent
-  ;
+  | GenerationPatchAppliedEvent;
 
 /**
  * Event type literals for type-safe subscriptions (R15.17)
@@ -550,7 +551,10 @@ export function createFormRuntimeActionInvokedEvent(
 export function createGenerationLifecycleChangedEvent(
   options: FormComponentEventOptions<GenerationLifecycleChangedEvent>
 ): FormComponentEventResult<GenerationLifecycleChangedEvent> {
-  return createEventResult<GenerationLifecycleChangedEvent>(FormComponentEventType.GENERATION_LIFECYCLE_CHANGED, options);
+  return createEventResult<GenerationLifecycleChangedEvent>(
+    FormComponentEventType.GENERATION_LIFECYCLE_CHANGED,
+    options
+  );
 }
 
 export function createGenerationPatchAppliedEvent(
@@ -593,7 +597,10 @@ export function createFormValidationBroadcastEvent(
 export function createFormValidationGroupsChangeRequestEvent(
   options: FormComponentEventOptions<FormValidationGroupsChangeRequestEvent>
 ): FormComponentEventResult<FormValidationGroupsChangeRequestEvent> {
-  return createEventResult<FormValidationGroupsChangeRequestEvent>(FormComponentEventType.FORM_VALIDATION_CHANGE_REQUEST, options);
+  return createEventResult<FormValidationGroupsChangeRequestEvent>(
+    FormComponentEventType.FORM_VALIDATION_CHANGE_REQUEST,
+    options
+  );
 }
 
 /** Helper factory for creating form dirty status request events */

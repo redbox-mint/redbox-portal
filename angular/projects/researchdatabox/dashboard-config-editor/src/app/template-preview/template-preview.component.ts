@@ -10,7 +10,12 @@ import { TemplatePreviewService } from './template-preview.service';
       <div class="panel-body">
         <div class="form-group">
           <label>Sample Data (JSON)</label>
-          <textarea class="form-control" rows="4" [(ngModel)]="sampleDataJson" (ngModelChange)="onSampleDataChange($event)"></textarea>
+          <textarea
+            class="form-control"
+            rows="4"
+            [(ngModel)]="sampleDataJson"
+            (ngModelChange)="onSampleDataChange($event)"
+          ></textarea>
         </div>
         <div class="preview-output well">
           <div [innerHTML]="previewHtml"></div>
@@ -19,7 +24,7 @@ import { TemplatePreviewService } from './template-preview.service';
     </div>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class TemplatePreviewComponent implements OnInit, OnChanges {
   @Input() template = '';

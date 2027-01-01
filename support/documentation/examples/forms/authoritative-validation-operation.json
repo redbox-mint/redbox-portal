@@ -1,6 +1,8 @@
 {
   "name": "authoritative-validation-operation-example",
   "type": "dataset",
+  "debugValue": false,
+  "serverSyncOnSave": "preserveLocalEdits",
   "enabledValidationGroups": ["draft"],
   "validationGroups": {
     "all": { "description": "Run every validator.", "initialMembership": "all" },

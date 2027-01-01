@@ -1,8 +1,8 @@
 import { Effect } from 'effect';
 import { expect } from 'chai';
 import { Observable, of } from 'rxjs';
-import { ActionTransientFailure, createActionExecutionOperation } from '../../src/action-execution/index';
-import { RecordHookCoordinator } from '../../src/services/record-hooks/coordinator';
+import { ActionTransientFailure, createActionExecutionOperation } from '../../src/action-execution/index.js';
+import { RecordHookCoordinator, validateRecordHookConfiguration } from '../../src/services/record-hooks/coordinator.js';
 
 type AnyRecord = Record<string, unknown>;
 
@@ -40,14 +40,22 @@ describe('record-hook legacy compatibility characterization', function () {
       const calls: unknown[][] = [];
       const instance = new RecordHookCoordinator({
         operation: createActionExecutionOperation(operationMode),
-        resolveHook: () => (...args: unknown[]) => {
-          calls.push(args);
-          return args[1];
-        },
+        resolveHook:
+          () =>
+          (...args: unknown[]) => {
+            calls.push(args);
+            return args[1];
+          },
       });
-      await instance.runPre('oid-1', record, {
-        hooks: { [hookMode]: { pre: [{ function: 'capture', options }] } },
-      }, hookMode, actor);
+      await instance.runPre(
+        'oid-1',
+        record,
+        {
+          hooks: { [hookMode]: { pre: [{ function: 'capture', options }] } },
+        },
+        hookMode,
+        actor
+      );
       expect(calls).to.have.length(1);
       expect(calls[0].slice(0, 5)).to.deep.equal(['oid-1', record, options, actor, undefined]);
       expect(calls[0][5]).to.deep.equal({ operation: expected });
@@ -449,4 +457,32 @@ describe('record-hook legacy compatibility characterization', function () {
     expect(errors).to.have.length(2);
     expect(JSON.stringify(errors)).not.to.include('secret');
   });
+});
+
+describe('nested record hook validation', () => {
+  for (const nested of [[{ function: 'institution.missing' }], [null], {}]) {
+    it(`rejects invalid notification callbacks before the parent hook can send (${JSON.stringify(nested)})`, () => {
+      let calls = 0;
+      const parent = () => {
+        calls++;
+      };
+      const resolve = (hook: unknown) => {
+        if ((hook as { function: string }).function !== 'email.sendRecordNotification')
+          throw new Error('Unregistered hook');
+        return parent;
+      };
+      expect(() =>
+        validateRecordHookConfiguration(
+          {
+            hooks: {
+              onCreate: { pre: [{ function: 'email.sendRecordNotification', options: { onNotifySuccess: nested } }] },
+            },
+          },
+          ['onCreate'],
+          resolve
+        )
+      ).to.throw();
+      expect(calls).to.equal(0);
+    });
+  }
 });

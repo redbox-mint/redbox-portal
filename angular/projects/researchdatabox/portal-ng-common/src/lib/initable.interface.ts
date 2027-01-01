@@ -29,9 +29,9 @@ export interface Initable {
 
   /**
    * Convenience promised-based method for waiting on service initialisation. Implementations can optionally return data.
-   * 
+   *
    */
-  
+
   waitForInit(): Promise<any>;
 
   /**

@@ -30,13 +30,7 @@ describe('FormEffects', () => {
     actions$ = of();
 
     TestBed.configureTestingModule({
-      providers: [
-        FormEffects,
-        provideMockActions(() => actions$),
-        provideStore(),
-        provideFormFeature(),
-        LoggerService
-      ]
+      providers: [FormEffects, provideMockActions(() => actions$), provideStore(), provideFormFeature(), LoggerService],
     });
 
     effects = TestBed.inject(FormEffects);
@@ -57,16 +51,18 @@ describe('FormEffects', () => {
     it('should dispatch loadInitialDataSuccess on successful load (AC2)', () => {
       testScheduler.run(({ hot, cold, expectObservable }) => {
         // Set store to INIT status
-        store.dispatch(FormActions.loadInitialData({
-          oid: 'test-123',
-          recordType: 'rdmp',
-          formName: 'default'
-        }));
+        store.dispatch(
+          FormActions.loadInitialData({
+            oid: 'test-123',
+            recordType: 'rdmp',
+            formName: 'default',
+          })
+        );
 
         const action = FormActions.loadInitialData({
           oid: 'test-123',
           recordType: 'rdmp',
-          formName: 'default'
+          formName: 'default',
         });
 
         const completion = FormActions.loadInitialDataSuccess({ data: {} });
@@ -85,17 +81,19 @@ describe('FormEffects', () => {
       // Flush state updates
       tick(0);
 
-      actions$ = of(FormActions.loadInitialData({
-        oid: 'test-123',
-        recordType: 'rdmp',
-        formName: 'default'
-      }));
+      actions$ = of(
+        FormActions.loadInitialData({
+          oid: 'test-123',
+          recordType: 'rdmp',
+          formName: 'default',
+        })
+      );
 
       let emitted = false;
       const sub = effects.loadInitialData$.subscribe({
         next: () => {
           emitted = true;
-        }
+        },
       });
 
       // Let effects process the action
@@ -110,18 +108,20 @@ describe('FormEffects', () => {
     it('should handle load errors with sanitization (R5.4, R11.1)', () => {
       testScheduler.run(({ hot, cold, expectObservable }) => {
         // Set initial INIT state
-        store.dispatch(FormActions.loadInitialData({
-          oid: 'test-123',
-          recordType: 'rdmp',
-          formName: 'default'
-        }));
+        store.dispatch(
+          FormActions.loadInitialData({
+            oid: 'test-123',
+            recordType: 'rdmp',
+            formName: 'default',
+          })
+        );
 
         // Note: Stub implementation returns success, so this tests the catchError path
         // In production, this would test actual service failures
         const action = FormActions.loadInitialData({
           oid: 'test-123',
           recordType: 'rdmp',
-          formName: 'default'
+          formName: 'default',
         });
 
         const completion = FormActions.loadInitialDataSuccess({ data: {} });
@@ -154,10 +154,12 @@ describe('FormEffects', () => {
 
     it('should gate reset when status is SAVING (R2.10)', fakeAsync(() => {
       // Transition to SAVING state
-      store.dispatch(FormActions.submitForm({
-        force: false,
-        enabledValidationGroups: ["all"]
-      }));
+      store.dispatch(
+        FormActions.submitForm({
+          force: false,
+          enabledValidationGroups: ['all'],
+        })
+      );
 
       // Advance timers to allow state to reflect SAVING
       tick(10);
@@ -168,7 +170,7 @@ describe('FormEffects', () => {
       const sub = effects.resetAllFields$.subscribe({
         next: () => {
           emitted = true;
-        }
+        },
       });
 
       // Flush any pending work
@@ -193,25 +195,22 @@ describe('FormEffects', () => {
       });
     });
 
-    it('should log diagnostics for reset operations (R11.4)', (done) => {
+    it('should log diagnostics for reset operations (R11.4)', done => {
       const consoleSpy = spyOn(console, 'debug');
 
       actions$ = of(FormActions.resetAllFields());
 
       effects.resetAllFields$.subscribe({
         next: () => {
-          expect(consoleSpy).toHaveBeenCalledWith(
-            '[FormEffects] resetAllFields triggered',
-            {}
-          );
+          expect(consoleSpy).toHaveBeenCalledWith('[FormEffects] resetAllFields triggered', {});
           done();
-        }
+        },
       });
     });
   });
 
   describe('Success Logging Effect', () => {
-    it('should log loadInitialDataSuccess (R11.4)', (done) => {
+    it('should log loadInitialDataSuccess (R11.4)', done => {
       const consoleSpy = spyOn(console, 'debug');
 
       actions$ = of(FormActions.loadInitialDataSuccess({ data: {} }));
@@ -223,11 +222,11 @@ describe('FormEffects', () => {
             jasmine.objectContaining({ type: '[Form] Load Initial Data Success' })
           );
           done();
-        }
+        },
       });
     });
 
-    it('should log submitFormSuccess (R11.4)', (done) => {
+    it('should log submitFormSuccess (R11.4)', done => {
       const consoleSpy = spyOn(console, 'debug');
 
       actions$ = of(FormActions.submitFormSuccess({ savedData: {}, lastSavedAt: new Date().toISOString() }));
@@ -239,11 +238,11 @@ describe('FormEffects', () => {
             jasmine.objectContaining({ type: '[Form] Submit Form Success' })
           );
           done();
-        }
+        },
       });
     });
 
-    it('should log resetAllFieldsComplete (R11.4)', (done) => {
+    it('should log resetAllFieldsComplete (R11.4)', done => {
       const consoleSpy = spyOn(console, 'debug');
 
       actions$ = of(FormActions.resetAllFieldsComplete());
@@ -255,13 +254,13 @@ describe('FormEffects', () => {
             jasmine.objectContaining({ type: '[Form] Reset All Fields Complete' })
           );
           done();
-        }
+        },
       });
     });
   });
 
   describe('Failure Logging Effect', () => {
-    it('should log loadInitialDataFailure (R11.4)', (done) => {
+    it('should log loadInitialDataFailure (R11.4)', done => {
       const consoleSpy = spyOn(console, 'debug');
 
       actions$ = of(FormActions.loadInitialDataFailure({ error: 'Test error' }));
@@ -271,15 +270,15 @@ describe('FormEffects', () => {
           expect(consoleSpy).toHaveBeenCalledWith(
             '[FormEffects] Failure action',
             jasmine.objectContaining({
-              type: '[Form] Load Initial Data Failure'
+              type: '[Form] Load Initial Data Failure',
             })
           );
           done();
-        }
+        },
       });
     });
 
-    it('should log submitFormFailure (R11.4)', (done) => {
+    it('should log submitFormFailure (R11.4)', done => {
       const consoleSpy = spyOn(console, 'debug');
 
       actions$ = of(FormActions.submitFormFailure({ error: 'Validation failed' }));
@@ -289,15 +288,15 @@ describe('FormEffects', () => {
           expect(consoleSpy).toHaveBeenCalledWith(
             '[FormEffects] Failure action',
             jasmine.objectContaining({
-              type: '[Form] Submit Form Failure'
+              type: '[Form] Submit Form Failure',
             })
           );
           done();
-        }
+        },
       });
     });
 
-    it('should log formValidationFailure (R11.4)', (done) => {
+    it('should log formValidationFailure (R11.4)', done => {
       const consoleSpy = spyOn(console, 'debug');
 
       actions$ = of(FormActions.formValidationFailure({ error: 'Invalid data' }));
@@ -307,22 +306,21 @@ describe('FormEffects', () => {
           expect(consoleSpy).toHaveBeenCalledWith(
             '[FormEffects] Failure action',
             jasmine.objectContaining({
-              type: '[Form] Validation Failure'
+              type: '[Form] Validation Failure',
             })
           );
           done();
-        }
+        },
       });
     });
   });
 
   describe('Error Sanitization', () => {
-
     it('should handle error objects with message property', () => {
       const action = FormActions.loadInitialData({
         oid: 'test',
         recordType: 'rdmp',
-        formName: 'default'
+        formName: 'default',
       });
 
       store.dispatch(action); // Set INIT state
@@ -345,7 +343,7 @@ describe('FormEffects', () => {
       const loadAction = FormActions.loadInitialData({
         oid: 'test',
         recordType: 'rdmp',
-        formName: 'default'
+        formName: 'default',
       });
 
       store.dispatch(loadAction);
@@ -357,7 +355,7 @@ describe('FormEffects', () => {
       actions$ = of(loadAction);
 
       let emittedType: string | undefined;
-      const sub = effects.loadInitialData$.subscribe((action) => {
+      const sub = effects.loadInitialData$.subscribe(action => {
         emittedType = action.type;
       });
 
@@ -381,22 +379,22 @@ describe('FormEffects', () => {
 
         expectObservable(effects.resetAllFields$).toBe(expected, {
           c: FormActions.resetAllFieldsComplete(),
-          d: FormActions.resetAllFieldsComplete()
+          d: FormActions.resetAllFieldsComplete(),
         });
       });
     });
   });
 
   describe('publishSaveExecuteOnSubmit$ Effect (Task 14)', () => {
-    it('should publish form.save.execute on submitForm', (done) => {
+    it('should publish form.save.execute on submitForm', done => {
       const bus = TestBed.inject(FormComponentEventBus);
       const publishSpy = spyOn(bus, 'publish').and.callThrough();
 
       const action = FormActions.submitForm({
         force: true,
-        enabledValidationGroups: ["none"],
+        enabledValidationGroups: ['none'],
         operation: 'publish',
-        targetStep: 'S2'
+        targetStep: 'S2',
       });
 
       actions$ = of(action);
@@ -405,15 +403,17 @@ describe('FormEffects', () => {
         complete: () => {
           expect(publishSpy).toHaveBeenCalledTimes(1);
           const arg = publishSpy.calls.mostRecent().args[0] as any;
-          expect(arg).toEqual(jasmine.objectContaining({
-            type: 'form.save.execute',
-            force: true,
-            enabledValidationGroups: ["none"],
-            operation: 'publish',
-            targetStep: 'S2'
-          }));
+          expect(arg).toEqual(
+            jasmine.objectContaining({
+              type: 'form.save.execute',
+              force: true,
+              enabledValidationGroups: ['none'],
+              operation: 'publish',
+              targetStep: 'S2',
+            })
+          );
           done();
-        }
+        },
       });
     });
   });

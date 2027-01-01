@@ -7,7 +7,7 @@ import {
   recordConcurrencyRequestFailureResponse,
   recordRepresentationConcurrency,
   recordSaveResultHeaders,
-} from '../../src';
+} from '../../src/index.js';
 
 describe('RecordHttpConcurrency', function () {
   const oid = 'record-1';

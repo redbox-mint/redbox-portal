@@ -12,7 +12,15 @@ import {
   untracked,
   ViewChild,
 } from '@angular/core';
-import { AbstractControl, FormArray, FormControl, FormGroup, ValidationErrors, ValidatorFn, Validators } from '@angular/forms';
+import {
+  AbstractControl,
+  FormArray,
+  FormControl,
+  FormGroup,
+  ValidationErrors,
+  ValidatorFn,
+  Validators,
+} from '@angular/forms';
 import {
   GenerationCandidatePatch,
   GenerationCommitRequest,
@@ -54,7 +62,9 @@ export class GenerationSidePanelComponent implements OnDestroy {
   readonly run = signal<GenerationRunView | null>(null);
   readonly busy = signal(false);
   readonly statusChecksPaused = signal(false);
-  readonly activeRun = computed(() => ['queued', 'running', 'validating', 'cancelRequested', 'committing'].includes(this.run()?.status ?? ''));
+  readonly activeRun = computed(() =>
+    ['queued', 'running', 'validating', 'cancelRequested', 'committing'].includes(this.run()?.status ?? '')
+  );
   readonly error = signal<string | null>(null);
   readonly reviewError = signal<string | null>(null);
   readonly conflicts = signal<string[]>([]);
@@ -71,8 +81,13 @@ export class GenerationSidePanelComponent implements OnDestroy {
   readonly documents = signal<GenerationDocument[]>([]);
   readonly documentsReviewed = signal(false);
   readonly documentNotes = new FormControl('', { nonNullable: true, validators: [Validators.maxLength(2000)] });
-  readonly documentLaunch = computed(() => this.launches().find((launch) => launch.allowDocumentsOnly));
-  readonly documentAccept = computed(() => this.run()?.documentPolicy?.formats.map((format) => `.${format}`).join(',') ?? '');
+  readonly documentLaunch = computed(() => this.launches().find(launch => launch.allowDocumentsOnly));
+  readonly documentAccept = computed(
+    () =>
+      this.run()
+        ?.documentPolicy?.formats.map(format => `.${format}`)
+        .join(',') ?? ''
+  );
   readonly completed = computed(() => this.candidate() !== null);
   readonly restartRequired = computed(() => {
     const status = this.run()?.status;
@@ -108,7 +123,7 @@ export class GenerationSidePanelComponent implements OnDestroy {
     private readonly applier: GenerationPatchApplierService,
     public readonly provenance: GenerationProvenanceStoreService,
     private readonly eventBus: FormComponentEventBus,
-    private readonly store: Store,
+    private readonly store: Store
   ) {
     effect(() => {
       const session = this.session();
@@ -134,29 +149,35 @@ export class GenerationSidePanelComponent implements OnDestroy {
         untracked(() => queueMicrotask(() => this.positionInlineHost()));
       }
     });
-    this.subscriptions.add(this.eventBus.select$(FormComponentEventType.FORM_DEFINITION_READY).subscribe(() => {
-      queueMicrotask(() => this.positionInlineHost());
-    }));
-    this.subscriptions.add(this.eventBus.select$(FormComponentEventType.FORM_SAVE_SUCCESS).subscribe((event) => {
-      if (event.oid && this.candidate()) void this.commitAfterSave(event.oid);
-    }));
-    this.subscriptions.add(this.eventBus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).subscribe((event) => {
-      if (event.origin === 'generation') return;
-      void this.maybeLaunchFromSelection(event.fieldId);
-      const provenancePointer = this.resolveEditedPointer(event.fieldId);
-      const item = this.candidate()?.items.find((candidateItem) => candidateItem.metadataPointer === provenancePointer);
-      if (provenancePointer) {
-        this.provenance.markEdited(provenancePointer, event.value);
-      }
-      if (item?.reviewRequired) {
-        this.store.dispatch(GenerationActions.fieldReviewed({ fieldId: item.fieldId }));
-      }
-    }));
+    this.subscriptions.add(
+      this.eventBus.select$(FormComponentEventType.FORM_DEFINITION_READY).subscribe(() => {
+        queueMicrotask(() => this.positionInlineHost());
+      })
+    );
+    this.subscriptions.add(
+      this.eventBus.select$(FormComponentEventType.FORM_SAVE_SUCCESS).subscribe(event => {
+        if (event.oid && this.candidate()) void this.commitAfterSave(event.oid);
+      })
+    );
+    this.subscriptions.add(
+      this.eventBus.select$(FormComponentEventType.FIELD_VALUE_CHANGED).subscribe(event => {
+        if (event.origin === 'generation') return;
+        void this.maybeLaunchFromSelection(event.fieldId);
+        const provenancePointer = this.resolveEditedPointer(event.fieldId);
+        const item = this.candidate()?.items.find(candidateItem => candidateItem.metadataPointer === provenancePointer);
+        if (provenancePointer) {
+          this.provenance.markEdited(provenancePointer, event.value);
+        }
+        if (item?.reviewRequired) {
+          this.store.dispatch(GenerationActions.fieldReviewed({ fieldId: item.fieldId }));
+        }
+      })
+    );
   }
 
   private resolveEditedPointer(fieldId: string): string | undefined {
     const tracked = new Set([
-      ...(this.candidate()?.items.map((item) => item.metadataPointer) ?? []),
+      ...(this.candidate()?.items.map(item => item.metadataPointer) ?? []),
       ...Object.keys(this.provenance.byPointer()),
     ]);
     const known = new Set(tracked);
@@ -178,11 +199,12 @@ export class GenerationSidePanelComponent implements OnDestroy {
       } else {
         // Component lineage can prefix a metadata path with layout-only ancestors.
         // Prefer the complete nested path over a shared leaf name.
-        pointer = [...known].filter((candidate) => fieldId.endsWith(candidate))
+        pointer = [...known]
+          .filter(candidate => fieldId.endsWith(candidate))
           .sort((left, right) => right.length - left.length)[0];
       }
     } else {
-      const matches = [...known].filter((candidate) => this.pointerFieldId(candidate) === fieldId);
+      const matches = [...known].filter(candidate => this.pointerFieldId(candidate) === fieldId);
       if (matches.length === 1) pointer = matches[0];
     }
     return pointer && tracked.has(pointer) ? pointer : undefined;
@@ -198,8 +220,18 @@ export class GenerationSidePanelComponent implements OnDestroy {
   public async generate(): Promise<void> {
     const currentSession = this.effectiveSession();
     const form = this.form();
-    if (this.destroyed || !currentSession || !form || this.activeRun() || this.busy() || this.completed() || this.questionForm.invalid || this.documentNotes.invalid ||
-      (this.documents().length > 0 && !this.documentsReviewed())) return;
+    if (
+      this.destroyed ||
+      !currentSession ||
+      !form ||
+      this.activeRun() ||
+      this.busy() ||
+      this.completed() ||
+      this.questionForm.invalid ||
+      this.documentNotes.invalid ||
+      (this.documents().length > 0 && !this.documentsReviewed())
+    )
+      return;
     const revision = this.operationRevision;
     this.busy.set(true);
     this.error.set(null);
@@ -208,22 +240,29 @@ export class GenerationSidePanelComponent implements OnDestroy {
       const retainedAnswers = this.questionValues();
       const session = await this.ensureExecutableSession(currentSession, form, retainedAnswers, revision);
       if (!this.isCurrentOperation(revision, form, session.runId)) return;
-      const sourcePointer = this.launches().find((launch) => launch.bindingKey === session.bindingKey)?.sourcePointer;
+      const sourcePointer = this.launches().find(launch => launch.bindingKey === session.bindingKey)?.sourcePointer;
       const selectedSource = sourcePointer ? this.readPointer(form.getRawValue(), sourcePointer) : undefined;
       const run = await this.api.execute(session.runId, {
-        ...(sourcePointer ? { sourceOid: typeof selectedSource === 'string' && selectedSource.trim() ? selectedSource.trim() : null } : {}),
-        answers: this.questions().map((question) => ({ id: question.id, value: this.questionForm.get(question.id)?.value })),
+        ...(sourcePointer
+          ? { sourceOid: typeof selectedSource === 'string' && selectedSource.trim() ? selectedSource.trim() : null }
+          : {}),
+        answers: this.questions().map(question => ({
+          id: question.id,
+          value: this.questionForm.get(question.id)?.value,
+        })),
         targetForm: {
           recordType: this.recordType(),
           ...(this.formName() ? { formName: this.formName() } : {}),
           mode: 'create',
         },
         targetDraft: this.executionSnapshot,
-        ...(this.documents().length ? {
-          documentIds: this.documents().map((document) => document.id),
-          documentsReviewed: this.documentsReviewed(),
-          documentNotes: this.documentNotes.value,
-        } : {}),
+        ...(this.documents().length
+          ? {
+              documentIds: this.documents().map(document => document.id),
+              documentsReviewed: this.documentsReviewed(),
+              documentNotes: this.documentNotes.value,
+            }
+          : {}),
       });
       if (!this.isCurrentOperation(revision, form, session.runId)) return;
       this.consumeRun(run, form);
@@ -238,8 +277,16 @@ export class GenerationSidePanelComponent implements OnDestroy {
   public async resumeStatusChecks(): Promise<void> {
     const session = this.effectiveSession();
     const form = this.form();
-    if (this.destroyed || !session || !form || this.busy() || !this.statusChecksPaused() ||
-      !this.activeRun() || this.run()?.runId !== session.runId) return;
+    if (
+      this.destroyed ||
+      !session ||
+      !form ||
+      this.busy() ||
+      !this.statusChecksPaused() ||
+      !this.activeRun() ||
+      this.run()?.runId !== session.runId
+    )
+      return;
     const revision = this.operationRevision;
     this.busy.set(true);
     this.error.set(null);
@@ -265,15 +312,21 @@ export class GenerationSidePanelComponent implements OnDestroy {
       const result = await this.api.launch({ bindingKey: launch.bindingKey, ...(sourceOid ? { sourceOid } : {}) });
       if (!this.isCurrentOperation(revision, form)) return;
       const session: GenerationRuntimeSession = {
-        runId: result.runId, bindingKey: launch.bindingKey, autoOpen: true,
-        initialValues: sourceOid && launch.sourcePointer ? [{ metadataPointer: launch.sourcePointer, value: sourceOid }] : [],
+        runId: result.runId,
+        bindingKey: launch.bindingKey,
+        autoOpen: true,
+        initialValues:
+          sourceOid && launch.sourcePointer ? [{ metadataPointer: launch.sourcePointer, value: sourceOid }] : [],
       };
       this.activeSession.set(session);
       this.inlineOpen.set(true);
       this.store.dispatch(GenerationActions.openPanel());
       await this.initialise(session, form);
-    } catch (error) { if (this.isCurrentOperation(revision, form)) this.fail(error); }
-    finally { if (this.isCurrentOperation(revision, form)) this.busy.set(false); }
+    } catch (error) {
+      if (this.isCurrentOperation(revision, form)) this.fail(error);
+    } finally {
+      if (this.isCurrentOperation(revision, form)) this.busy.set(false);
+    }
   }
 
   public async uploadDocument(event: Event): Promise<void> {
@@ -350,10 +403,19 @@ export class GenerationSidePanelComponent implements OnDestroy {
   }
 
   public candidateFieldLabel(fieldId: string): string {
-    return this.candidate()?.items.find(item => item.fieldId === fieldId)?.label ||
-      fieldId.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[._-]+/g, ' ').replace(/^./, c => c.toUpperCase());
+    return (
+      this.candidate()?.items.find(item => item.fieldId === fieldId)?.label ||
+      fieldId
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/[._-]+/g, ' ')
+        .replace(/^./, c => c.toUpperCase())
+    );
   }
-  public conflictFieldLabels(): string { return this.conflicts().map(id => this.candidateFieldLabel(id)).join(', '); }
+  public conflictFieldLabels(): string {
+    return this.conflicts()
+      .map(id => this.candidateFieldLabel(id))
+      .join(', ');
+  }
 
   public async markReviewed(fieldId: string, pointer: string): Promise<void> {
     const form = this.form();
@@ -392,7 +454,9 @@ export class GenerationSidePanelComponent implements OnDestroy {
       if (!this.isCurrentOperation(revision, form, session.runId)) return;
       this.configureQuestions(run.questions);
       this.consumeRun(run, form);
-      queueMicrotask(() => { if (this.isCurrentOperation(revision, form, session.runId)) this.panelTitle?.nativeElement.focus(); });
+      queueMicrotask(() => {
+        if (this.isCurrentOperation(revision, form, session.runId)) this.panelTitle?.nativeElement.focus();
+      });
       if (['queued', 'running', 'validating', 'cancelRequested'].includes(run.status)) {
         await this.pollUntilSettled(session.runId, form, revision);
       }
@@ -411,7 +475,7 @@ export class GenerationSidePanelComponent implements OnDestroy {
   toggleChoice(id: string, value: string, checked: boolean): void {
     const control = this.questionForm.get(id);
     if (!control || control.disabled) return;
-    const selected = Array.isArray(control.value) ? control.value as string[] : [];
+    const selected = Array.isArray(control.value) ? (control.value as string[]) : [];
     control.setValue(checked ? [...new Set([...selected, value])] : selected.filter(v => v !== value));
     control.markAsDirty();
     control.markAsTouched();
@@ -419,42 +483,48 @@ export class GenerationSidePanelComponent implements OnDestroy {
 
   private configureQuestions(
     questions: GenerationQuestion[],
-    retainedAnswers: ReadonlyMap<string, GenerationQuestionValue> = new Map(),
+    retainedAnswers: ReadonlyMap<string, GenerationQuestionValue> = new Map()
   ): void {
     this.questions.set(questions);
     for (const existing of Object.keys(this.questionForm.controls)) this.questionForm.removeControl(existing);
     for (const question of questions) {
-      let value = retainedAnswers.has(question.id) ? retainedAnswers.get(question.id) ?? null : question.defaultValue ?? null;
+      let value = retainedAnswers.has(question.id)
+        ? (retainedAnswers.get(question.id) ?? null)
+        : (question.defaultValue ?? null);
       const options = new Set(question.options?.map(option => option.value));
       if (question.type === 'enum' && (typeof value !== 'string' || !options.has(value))) value = null;
       if (question.type === 'multiEnum') value = Array.isArray(value) ? value.filter(item => options.has(item)) : [];
-      this.questionForm.addControl(question.id, new FormControl<GenerationQuestionValue>(
-        value,
-        this.questionValidators(question),
-      ));
+      this.questionForm.addControl(
+        question.id,
+        new FormControl<GenerationQuestionValue>(value, this.questionValidators(question))
+      );
     }
   }
 
   private questionValues(): ReadonlyMap<string, GenerationQuestionValue> {
-    return new Map(this.questions().map((question) => [
-      question.id,
-      this.questionForm.get(question.id)?.value as GenerationQuestionValue,
-    ]));
+    return new Map(
+      this.questions().map(question => [
+        question.id,
+        this.questionForm.get(question.id)?.value as GenerationQuestionValue,
+      ])
+    );
   }
 
   private async ensureExecutableSession(
     session: GenerationRuntimeSession,
     form: FormGroup,
     retainedAnswers: ReadonlyMap<string, GenerationQuestionValue>,
-    revision: number,
+    revision: number
   ): Promise<GenerationRuntimeSession> {
     if (!this.restartRequired() || (this.run()?.status === 'failed' && this.run()?.retryable)) return session;
     if (this.documents().length) throw new Error('generation-document-reupload');
 
-    const launch = this.launches().find((candidate) => candidate.bindingKey === session.bindingKey);
+    const launch = this.launches().find(candidate => candidate.bindingKey === session.bindingKey);
     if (!launch) throw new Error('generation-request-failed');
-    const selectedSource = launch.sourcePointer ? this.readPointer(form.getRawValue(), launch.sourcePointer)
-      ?? session.initialValues.find((value) => value.metadataPointer === launch.sourcePointer)?.value : undefined;
+    const selectedSource = launch.sourcePointer
+      ? (this.readPointer(form.getRawValue(), launch.sourcePointer) ??
+        session.initialValues.find(value => value.metadataPointer === launch.sourcePointer)?.value)
+      : undefined;
     if (!launch.allowDocumentsOnly && (typeof selectedSource !== 'string' || !selectedSource.trim())) {
       throw new Error('generation-request-failed');
     }
@@ -466,7 +536,8 @@ export class GenerationSidePanelComponent implements OnDestroy {
       runId: result.runId,
       bindingKey: launch.bindingKey,
       autoOpen: true,
-      initialValues: launch.sourcePointer && sourceOid ? [{ metadataPointer: launch.sourcePointer, value: sourceOid }] : [],
+      initialValues:
+        launch.sourcePointer && sourceOid ? [{ metadataPointer: launch.sourcePointer, value: sourceOid }] : [],
     };
     const freshRun = await this.api.getRun(replacement.runId);
     if (!this.isCurrentOperation(revision, form, session.runId)) return session;
@@ -501,8 +572,13 @@ export class GenerationSidePanelComponent implements OnDestroy {
   }
 
   private isCurrentOperation(revision: number, form: FormGroup, runId?: string): boolean {
-    return !this.destroyed && revision === this.operationRevision && form === this.form() &&
-      this.session() === this.observedSession && (!runId || this.effectiveSession()?.runId === runId);
+    return (
+      !this.destroyed &&
+      revision === this.operationRevision &&
+      form === this.form() &&
+      this.session() === this.observedSession &&
+      (!runId || this.effectiveSession()?.runId === runId)
+    );
   }
 
   private stopPollDelay(): void {
@@ -513,7 +589,7 @@ export class GenerationSidePanelComponent implements OnDestroy {
   }
 
   private waitForPoll(delayMs: number): Promise<void> {
-    return new Promise<void>((resolve) => {
+    return new Promise<void>(resolve => {
       const timer = setTimeout(() => {
         this.pollDelay = undefined;
         resolve();
@@ -528,7 +604,12 @@ export class GenerationSidePanelComponent implements OnDestroy {
     try {
       for (let attempt = 0; attempt < 80 && this.isCurrentOperation(revision, form, runId); attempt += 1) {
         const current = this.run();
-        if (!current || current.runId !== runId || ['completed', 'failed', 'cancelled', 'expired', 'committed'].includes(current.status)) break;
+        if (
+          !current ||
+          current.runId !== runId ||
+          ['completed', 'failed', 'cancelled', 'expired', 'committed'].includes(current.status)
+        )
+          break;
         await this.waitForPoll(delayMs);
         if (!this.isCurrentOperation(revision, form, runId)) return;
         const next = await this.api.getRun(runId);
@@ -553,46 +634,47 @@ export class GenerationSidePanelComponent implements OnDestroy {
     this.run.set(run);
     if (!this.activeRun()) this.statusChecksPaused.set(false);
     if (run.documents && ['draft', 'failed'].includes(run.status)) {
-      const changed = this.documents().map((document) => document.id).join() !== run.documents.map((document) => document.id).join();
+      const changed =
+        this.documents()
+          .map(document => document.id)
+          .join() !== run.documents.map(document => document.id).join();
       this.documents.set(run.documents);
       if (changed) this.documentsReviewed.set(false);
     }
     this.error.set(run.error?.messageKey ?? null);
-    this.store.dispatch(GenerationActions.lifecycleChanged({
-      status: run.status,
-      phase: run.phase,
-      questions: run.questions,
-      candidate: run.result,
-      error: run.error?.messageKey ?? null,
-    }));
-    this.eventBus.publish(createGenerationLifecycleChangedEvent({
-      runId: run.runId,
-      status: run.status,
-      phase: run.phase,
-      error: run.error?.messageKey,
-      sourceId: 'generation',
-      origin: 'generation',
-      correlationId: run.runId,
-    }));
+    this.store.dispatch(
+      GenerationActions.lifecycleChanged({
+        status: run.status,
+        phase: run.phase,
+        questions: run.questions,
+        candidate: run.result,
+        error: run.error?.messageKey ?? null,
+      })
+    );
+    this.eventBus.publish(
+      createGenerationLifecycleChangedEvent({
+        runId: run.runId,
+        status: run.status,
+        phase: run.phase,
+        error: run.error?.messageKey,
+        sourceId: 'generation',
+        origin: 'generation',
+        correlationId: run.runId,
+      })
+    );
   }
 
   private applyCandidate(
     candidate: GenerationCandidatePatch,
     form: FormGroup,
-    completionValues: GenerationRunView['completionValues'] = [],
+    completionValues: GenerationRunView['completionValues'] = []
   ): void {
-    const result = this.applier.apply(
-      candidate,
-      form,
-      this.executionSnapshot,
-      this.eventBus,
-      completionValues,
-    );
+    const result = this.applier.apply(candidate, form, this.executionSnapshot, this.eventBus, completionValues);
     this.candidate.set(candidate);
     this.conflicts.set(result.conflictFieldIds);
     const changed = new Set(result.changedFieldIds);
-    const appliedItems = candidate.items.filter((item) => changed.has(item.fieldId));
-    this.appliedFieldIds = appliedItems.map((item) => item.fieldId);
+    const appliedItems = candidate.items.filter(item => changed.has(item.fieldId));
+    this.appliedFieldIds = appliedItems.map(item => item.fieldId);
     this.provenance.setPending({ ...candidate, items: appliedItems });
     this.store.dispatch(GenerationActions.patchApplied({ candidate, conflictFieldIds: result.conflictFieldIds }));
   }
@@ -607,14 +689,18 @@ export class GenerationSidePanelComponent implements OnDestroy {
       const appliedFieldIds = [...this.appliedFieldIds];
       const applied = new Set(appliedFieldIds);
       const reviewedFieldIds = candidate.items
-        .filter((item) => {
+        .filter(item => {
           if (!applied.has(item.fieldId) || !item.reviewRequired) return false;
           const field = this.provenance.byPointer()[item.metadataPointer];
-          return field?.runId === candidate.runId && field.profileFieldId === item.fieldId && field.reviewRequired === false;
+          return (
+            field?.runId === candidate.runId && field.profileFieldId === item.fieldId && field.reviewRequired === false
+          );
         })
-        .map((item) => item.fieldId);
+        .map(item => item.fieldId);
       receipt = {
-        revision, candidate, state: 'retryable',
+        revision,
+        candidate,
+        state: 'retryable',
         request: { targetOid, candidateDigest: candidate.candidateDigest, appliedFieldIds, reviewedFieldIds },
       };
       this.commitReceipt = receipt;
@@ -632,7 +718,7 @@ export class GenerationSidePanelComponent implements OnDestroy {
         } catch (error) {
           if (!this.isCurrentOperation(revision, form)) return;
           lastError = error;
-          await new Promise<void>((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+          await new Promise<void>(resolve => setTimeout(resolve, 500 * (attempt + 1)));
           continue;
         }
         if (!this.isCurrentOperation(revision, form)) return;
@@ -659,13 +745,15 @@ export class GenerationSidePanelComponent implements OnDestroy {
     const message = error instanceof Error ? error.message : 'generation-request-failed';
     this.error.set(message);
     if (this.inline()) this.inlineOpen.set(true);
-    this.eventBus.publish(createGenerationLifecycleChangedEvent({
-      runId: this.effectiveSession()?.runId,
-      error: message,
-      sourceId: 'generation',
-      origin: 'generation',
-      correlationId: this.effectiveSession()?.runId,
-    }));
+    this.eventBus.publish(
+      createGenerationLifecycleChangedEvent({
+        runId: this.effectiveSession()?.runId,
+        error: message,
+        sourceId: 'generation',
+        origin: 'generation',
+        correlationId: this.effectiveSession()?.runId,
+      })
+    );
   }
 
   private pointerFieldId(pointer: string): string {
@@ -681,12 +769,12 @@ export class GenerationSidePanelComponent implements OnDestroy {
 
     const sourcePointers = new Set(
       this.launches()
-        .map((launch) => this.rootPointer(launch.sourcePointer))
-        .filter((pointer): pointer is string => pointer !== null),
+        .map(launch => this.rootPointer(launch.sourcePointer))
+        .filter((pointer): pointer is string => pointer !== null)
     );
     const sourceField = Array.from(
-      this.formRoot.querySelectorAll<HTMLElement>('.rb-form-components > redbox-form-base-wrapper'),
-    ).find((wrapper) => sourcePointers.has(wrapper.getAttribute('data-metadata-pointer') ?? ''));
+      this.formRoot.querySelectorAll<HTMLElement>('.rb-form-components > redbox-form-base-wrapper')
+    ).find(wrapper => sourcePointers.has(wrapper.getAttribute('data-metadata-pointer') ?? ''));
     if (!sourceField || sourceField.nextElementSibling === host) return;
 
     sourceField.insertAdjacentElement('afterend', host);
@@ -699,8 +787,12 @@ export class GenerationSidePanelComponent implements OnDestroy {
 
   private async maybeLaunchFromSelection(fieldId?: string): Promise<void> {
     const form = this.form();
-    const normalizedFieldId = String(fieldId ?? '').split('/').filter(Boolean).at(-1) ?? '';
-    const launch = this.launches().find((candidate) => {
+    const normalizedFieldId =
+      String(fieldId ?? '')
+        .split('/')
+        .filter(Boolean)
+        .at(-1) ?? '';
+    const launch = this.launches().find(candidate => {
       if (!candidate.sourcePointer) return false;
       const segments = candidate.sourcePointer.split('/').filter(Boolean);
       return segments[0] === normalizedFieldId || this.pointerFieldId(candidate.sourcePointer) === normalizedFieldId;
@@ -733,7 +825,10 @@ export class GenerationSidePanelComponent implements OnDestroy {
 
   private readPointer(value: unknown, pointer: string): unknown {
     let current: unknown = value;
-    for (const segment of pointer.split('/').slice(1).map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'))) {
+    for (const segment of pointer
+      .split('/')
+      .slice(1)
+      .map(part => part.replaceAll('~1', '/').replaceAll('~0', '~'))) {
       if (!current || typeof current !== 'object') return undefined;
       current = (current as Record<string, unknown>)[segment];
     }
@@ -743,9 +838,12 @@ export class GenerationSidePanelComponent implements OnDestroy {
   private questionValidators(question: GenerationQuestion): ValidatorFn[] {
     const validators: ValidatorFn[] = [];
     if (question.required) {
-      validators.push(question.type === 'boolean'
-        ? (control: AbstractControl): ValidationErrors | null => control.value === null || control.value === undefined ? { required: true } : null
-        : Validators.required);
+      validators.push(
+        question.type === 'boolean'
+          ? (control: AbstractControl): ValidationErrors | null =>
+              control.value === null || control.value === undefined ? { required: true } : null
+          : control => Validators.required(control)
+      );
     }
     if (question.maxLength !== undefined && ['text', 'textarea'].includes(question.type)) {
       validators.push(Validators.maxLength(question.maxLength));

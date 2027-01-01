@@ -1,4 +1,4 @@
-import { manualWorkflows } from '../form-config/pw-remaining-manual';
+import { manualWorkflows } from '../form-config/pw-remaining-manual.js';
 import type { WorkflowConfig } from '@researchdatabox/redbox-core';
 
 /**
@@ -7,25 +7,33 @@ import type { WorkflowConfig } from '@researchdatabox/redbox-core';
  */
 export const workflow: WorkflowConfig = {
   ...manualWorkflows,
-    'checkbox-details-demo': {
-        draft: {
-            starting: true,
-            config: {
-                workflow: { stage: 'draft', stageLabel: 'Draft' },
-                authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin', 'Librarians'] },
-                form: 'checkbox-details-1.0',
-            },
+
+  researchActivity: {
+    draft: {
+      config: {
+        workflow: { stage: 'draft', stageLabel: 'Draft' },
+        authorization: {
+          viewRoles: ['Admin', 'Librarians', 'Researcher'],
+          editRoles: ['Admin', 'Librarians', 'Researcher'],
         },
-        active: {
-            config: {
-                workflow: { stage: 'active', stageLabel: 'Active' },
-                authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin', 'Librarians'] },
-                form: 'checkbox-details-1.0',
-            },
-        },
+        form: 'researchActivity-1.0-draft',
+      },
+      starting: true,
     },
-
-
+  },
+  demoRdmp: {
+    draft: {
+      config: {
+        workflow: { stage: 'draft', stageLabel: 'Draft' },
+        authorization: {
+          viewRoles: ['Admin', 'Librarians', 'Researcher'],
+          editRoles: ['Admin', 'Librarians', 'Researcher'],
+        },
+        form: 'demoRdmp-1.0-draft',
+      },
+      starting: true,
+    },
+  },
   'pw-12-conflict-resolution': {
     draft: {
       config: {
@@ -194,52 +202,6 @@ export const workflow: WorkflowConfig = {
         form: 'pw-01-expression-chaining-1.0-draft',
       },
       starting: true,
-    },
-  },
-  researchActivity: {
-    draft: {
-      config: {
-        workflow: { stage: 'draft', stageLabel: 'Draft' },
-        authorization: {
-          viewRoles: ['Admin', 'Librarians', 'Researcher'],
-          editRoles: ['Admin', 'Librarians', 'Researcher'],
-        },
-        form: 'researchActivity-1.0-draft',
-      },
-      starting: true,
-    },
-  },
-  demoRdmp: {
-    draft: {
-      config: {
-        workflow: { stage: 'draft', stageLabel: 'Draft' },
-        authorization: {
-          viewRoles: ['Admin', 'Librarians', 'Researcher'],
-          editRoles: ['Admin', 'Librarians', 'Researcher'],
-        },
-        form: 'demoRdmp-1.0-draft',
-      },
-      starting: true,
-    },
-  },
-  'related-plan': {
-    draft: {
-      starting: true,
-      config: {
-        workflow: { stage: 'draft', stageLabel: 'Draft' },
-        authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin', 'Librarians'] },
-        form: 'related-plan-1.0-draft',
-      },
-    },
-  },
-  'related-activity': {
-    draft: {
-      starting: true,
-      config: {
-        workflow: { stage: 'draft', stageLabel: 'Draft' },
-        authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin', 'Librarians'] },
-        form: 'related-activity-1.0-draft',
-      },
     },
   },
   rdmp: {
@@ -447,6 +409,43 @@ export const workflow: WorkflowConfig = {
         },
       },
       starting: true,
+    },
+  },
+  'related-plan': {
+    draft: {
+      starting: true,
+      config: {
+        workflow: { stage: 'draft', stageLabel: 'Draft' },
+        authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin', 'Librarians'] },
+        form: 'related-plan-1.0-draft',
+      },
+    },
+  },
+  'related-activity': {
+    draft: {
+      starting: true,
+      config: {
+        workflow: { stage: 'draft', stageLabel: 'Draft' },
+        authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin', 'Librarians'] },
+        form: 'related-activity-1.0-draft',
+      },
+    },
+  },
+  'checkbox-details-demo': {
+    draft: {
+      starting: true,
+      config: {
+        workflow: { stage: 'draft', stageLabel: 'Draft' },
+        authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin', 'Librarians'] },
+        form: 'checkbox-details-1.0',
+      },
+    },
+    active: {
+      config: {
+        workflow: { stage: 'active', stageLabel: 'Active' },
+        authorization: { viewRoles: ['Admin', 'Librarians'], editRoles: ['Admin', 'Librarians'] },
+        form: 'checkbox-details-1.0',
+      },
     },
   },
 };

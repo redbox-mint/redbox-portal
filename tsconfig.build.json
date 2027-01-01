@@ -1,0 +1,38 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/agenda-sqs-backend"
+    },
+    {
+      "path": "./packages/raido"
+    },
+    {
+      "path": "./packages/rva-registry"
+    },
+    {
+      "path": "./packages/sails-ng-common/tsconfig.prod.json"
+    },
+    {
+      "path": "./packages/redbox-prisma-postgres"
+    },
+    {
+      "path": "./packages/redbox-core"
+    },
+    {
+      "path": "./packages/redbox-mcp"
+    },
+    {
+      "path": "./packages/redbox-dev-tools"
+    },
+    {
+      "path": "./packages/sails-hook-redbox-storage-mongo"
+    },
+    {
+      "path": "./packages/sails-hook-redbox-pdfgen"
+    },
+    {
+      "path": "./packages/redbox-hook-dev"
+    }
+  ]
+}

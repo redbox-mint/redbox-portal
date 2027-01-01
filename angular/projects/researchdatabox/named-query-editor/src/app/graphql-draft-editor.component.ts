@@ -1,5 +1,14 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, signal, Component, EventEmitter, Input, Output, OnChanges, SimpleChanges } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  signal,
+  Component,
+  EventEmitter,
+  Input,
+  Output,
+  OnChanges,
+  SimpleChanges,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { AdminTabsDirective, I18NextPipe } from '@researchdatabox/portal-ng-common';
 import { getOperationAST, parse, print } from 'graphql';
@@ -218,7 +227,7 @@ export class GraphqlDraftEditorComponent implements OnChanges {
       };
     else {
       delete this.operation.lookup;
-      for (const key of [...this.invalid]) if (key.startsWith('lookup:')) this.invalid.delete(key);
+      for (const key of this.invalid) if (key.startsWith('lookup:')) this.invalid.delete(key);
       this.validityChange.emit(!this.invalid.size);
     }
     this.draftChange.emit();

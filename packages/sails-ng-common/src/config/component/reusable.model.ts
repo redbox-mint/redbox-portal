@@ -1,74 +1,78 @@
-import {FieldComponentConfig, FieldComponentDefinition} from "../field-component.model";
-import {AvailableFormComponentDefinitionOutlines} from "../dictionary.outline";
-import {FormConfigVisitorOutline} from "../visitor/base.outline";
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { AvailableFormComponentDefinitionOutlines } from '../dictionary.outline.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
-    ReusableComponentName,
-    ReusableFieldComponentConfigOutline,
-    ReusableFieldComponentDefinitionOutline, ReusableFormComponentDefinitionOutline
-} from "./reusable.outline";
+  ReusableComponentName,
+  ReusableFieldComponentConfigOutline,
+  ReusableFieldComponentDefinitionOutline,
+  ReusableFormComponentDefinitionOutline,
+} from './reusable.outline.js';
 import {
-    FieldComponentConfigKind,
-    FieldComponentDefinitionKind,
-    FormComponentDefinitionKind
-} from "../shared.outline";
-import {FormComponentDefinition} from "../form-component.model";
+  FieldComponentConfigKind,
+  FieldComponentDefinitionKind,
+  FormComponentDefinitionKind,
+} from '../shared.outline.js';
+import { FormComponentDefinition } from '../form-component.model.js';
 
 /*
  * The Reusable classes are only used in the visitor that migrates v4 form config to v5 form config.
  * The reusable form config placeholder is replaced with the form config classes in the construct visitor.
  */
 
-
 /* Reusable Component */
 
 export class ReusableFieldComponentConfig extends FieldComponentConfig implements ReusableFieldComponentConfigOutline {
-    componentDefinitions: AvailableFormComponentDefinitionOutlines[];
+  componentDefinitions: AvailableFormComponentDefinitionOutlines[];
 
-    constructor() {
-        super();
-        this.componentDefinitions = [];
-    }
-
+  constructor() {
+    super();
+    this.componentDefinitions = [];
+  }
 }
 
+export class ReusableFieldComponentDefinition
+  extends FieldComponentDefinition
+  implements ReusableFieldComponentDefinitionOutline
+{
+  class = ReusableComponentName;
+  config?: ReusableFieldComponentConfigOutline;
 
-export class ReusableFieldComponentDefinition extends FieldComponentDefinition implements ReusableFieldComponentDefinitionOutline {
-    class = ReusableComponentName;
-    config?: ReusableFieldComponentConfigOutline;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitReusableFieldComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitReusableFieldComponentDefinition(this);
+  }
 }
 
 /* Reusable Form Component */
-export class ReusableFormComponentDefinition extends FormComponentDefinition implements ReusableFormComponentDefinitionOutline {
-    public component!: ReusableFieldComponentDefinitionOutline;
-    public model?: never;
-    public layout?: never;
+export class ReusableFormComponentDefinition
+  extends FormComponentDefinition
+  implements ReusableFormComponentDefinitionOutline
+{
+  public component!: ReusableFieldComponentDefinitionOutline;
+  public model?: never;
+  public layout?: never;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitReusableFormComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitReusableFormComponentDefinition(this);
+  }
 }
 
 export const ReusableMap = [
-    {kind: FieldComponentConfigKind, def: ReusableFieldComponentConfig},
-    {kind: FieldComponentDefinitionKind, def: ReusableFieldComponentDefinition, class: ReusableComponentName},
-    {kind: FormComponentDefinitionKind, def: ReusableFormComponentDefinition, class: ReusableComponentName},
+  { kind: FieldComponentConfigKind, def: ReusableFieldComponentConfig },
+  { kind: FieldComponentDefinitionKind, def: ReusableFieldComponentDefinition, class: ReusableComponentName },
+  { kind: FormComponentDefinitionKind, def: ReusableFormComponentDefinition, class: ReusableComponentName },
 ];
 export const ReusableDefaults = {
-    [FormComponentDefinitionKind]: {
-        [ReusableComponentName]: {
-            [FieldComponentDefinitionKind]: ReusableComponentName,
-        },
+  [FormComponentDefinitionKind]: {
+    [ReusableComponentName]: {
+      [FieldComponentDefinitionKind]: ReusableComponentName,
     },
+  },
 };

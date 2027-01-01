@@ -5,8 +5,8 @@ import {
   RedboxCanonicalJsonError,
   type RedboxCanonicalJsonErrorReason,
   serializeRedboxCanonicalJsonV1,
-} from '../../../src/record-contract/canonical-json';
-import type { ContractJsonObject } from '../../../src/record-contract/types';
+} from '../../../src/record-contract/canonical-json.js';
+import type { ContractJsonObject } from '../../../src/record-contract/types.js';
 
 function expectCanonicalRejection(value: unknown, reason: RedboxCanonicalJsonErrorReason): void {
   try {

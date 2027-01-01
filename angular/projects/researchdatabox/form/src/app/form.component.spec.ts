@@ -1,16 +1,19 @@
-import {fakeAsync, flushMicrotasks, TestBed, tick} from '@angular/core/testing';
-import {provideZonelessChangeDetection} from '@angular/core';
+import { fakeAsync, flushMicrotasks, TestBed, tick } from '@angular/core/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
 import { Location } from '@angular/common';
 import { filter, firstValueFrom, take, timeout } from 'rxjs';
 import { HttpErrorResponse } from '@angular/common/http';
 import { HttpTestingController } from '@angular/common/http/testing';
-import { TranslationService } from '@researchdatabox/portal-ng-common';
+import { ConfigService, TranslationService } from '@researchdatabox/portal-ng-common';
 import { FormControl, FormGroup, Validators } from '@angular/forms';
 import { Store } from '@ngrx/store';
 import { FormComponent } from './form.component';
 import { FormConfigFrame, FormStatus } from '@researchdatabox/sails-ng-common';
 import { RecordActionResult } from '@researchdatabox/portal-ng-common';
 import { SimpleInputComponent } from './component/simple-input.component';
+import { CheckboxInputComponent } from './component/checkbox-input.component';
+import { DropdownInputComponent } from './component/dropdown-input.component';
+import { RadioInputComponent } from './component/radio-input.component';
 import { GroupFieldComponent } from './component/group.component';
 import { DeleteButtonComponent } from './component/delete-button.component';
 import { SaveButtonComponent } from './component/save-button.component';
@@ -22,7 +25,7 @@ import {
   DynamicAssetOptions,
   ensureApplicationRefFormComponent,
   setUpDynamicAssets,
-} from "./helpers.spec";
+} from './helpers.spec';
 import * as FormActions from './form-state/state/form.actions';
 import { FormService } from './form.service';
 import { GenerationProvenanceStoreService } from './generation/generation-provenance-store.service';
@@ -31,6 +34,7 @@ import { CustomSetValueControl } from './form-state/custom-set-value.control';
 import {
   FormComponentEventBus,
   createFormDeleteRequestedEvent,
+  createFieldValueChangedEvent,
   createFormDeleteSuccessEvent,
   createFormSaveExecuteEvent,
   createFormSaveSuccessEvent,
@@ -87,9 +91,16 @@ function retryFailureResponse(outcome: 'not-saved' | 'unknown'): RecordActionRes
   result.outcome = outcome;
   result.requestId = '22222222-2222-4222-8222-222222222222';
   result.concurrencyOutcome = outcome === 'unknown' ? 'unknown' : 'none';
-  result.problems = outcome === 'unknown'
-    ? [{ kind: 'system', phase: 'response', issues: [{ code: 'save-outcome-unknown', message: 'Reload required.' }] }]
-    : [{ kind: 'validation', phase: 'pre-save', issues: [{ code: 'title-invalid', message: 'Fix title.', field: 'title' }] }];
+  result.problems =
+    outcome === 'unknown'
+      ? [{ kind: 'system', phase: 'response', issues: [{ code: 'save-outcome-unknown', message: 'Reload required.' }] }]
+      : [
+          {
+            kind: 'validation',
+            phase: 'pre-save',
+            issues: [{ code: 'title-invalid', message: 'Fix title.', field: 'title' }],
+          },
+        ];
   return result;
 }
 
@@ -136,7 +147,7 @@ async function createConcurrencyTestForm(
   includeDelete = false,
   serverSyncOnSave?: FormConfigFrame['serverSyncOnSave'],
   oid = 'oid-123',
-  extraComponents: FormConfigFrame['componentDefinitions'] = [],
+  extraComponents: FormConfigFrame['componentDefinitions'] = []
 ) {
   const result = await createFormAndWaitForReady(
     {
@@ -154,10 +165,14 @@ async function createConcurrencyTestForm(
           model: { class: 'SimpleInputModel', config: { value: 'Loaded notes' } },
           component: { class: 'SimpleInputComponent' },
         },
-        ...(includeDelete ? [{
-          name: 'delete',
-          component: { class: 'DeleteButtonComponent' as const, config: { label: 'Delete' } },
-        }] : []),
+        ...(includeDelete
+          ? [
+              {
+                name: 'delete',
+                component: { class: 'DeleteButtonComponent' as const, config: { label: 'Delete' } },
+              },
+            ]
+          : []),
         ...extraComponents,
       ],
     },
@@ -169,10 +184,16 @@ async function createConcurrencyTestForm(
       downloadAndCreateOnInit: false,
     },
     undefined,
-    { entries: [{
-      urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
-      callable: key => { throw new Error(`Unexpected compiled form key '${key}'`); },
-    }] },
+    {
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
+          callable: key => {
+            throw new Error(`Unexpected compiled form key '${key}'`);
+          },
+        },
+      ],
+    }
   );
   result.formComponent.formDefMap?.updateConcurrency({
     ...(oid ? { entityTag: `"rb-record-v1.4.${'a'.repeat(43)}"`, revision: 4 } : {}),
@@ -202,7 +223,11 @@ describe('FormComponent', () => {
     setWindowSearch(url.search);
   };
 
-  const ensureDebugPanelOpen = async (fixture: { nativeElement: HTMLElement; detectChanges: () => void; whenStable: () => Promise<any> }) => {
+  const ensureDebugPanelOpen = async (fixture: {
+    nativeElement: HTMLElement;
+    detectChanges: () => void;
+    whenStable: () => Promise<any>;
+  }) => {
     const launchButton = fixture.nativeElement.querySelector('.rb-form-debug-launch') as HTMLButtonElement | null;
     if (launchButton) {
       launchButton.click();
@@ -217,16 +242,15 @@ describe('FormComponent', () => {
 
   beforeEach(async () => {
     setWindowSearch('');
-    const { translationService } = await createTestbedModule(
-      {
-        declarations: {
-          "SimpleInputComponent": SimpleInputComponent,
-          "GroupFieldComponent": GroupFieldComponent,
-          DeleteButtonComponent,
-          SaveButtonComponent,
-          SaveStatusComponent,
-        }
-      });
+    const { translationService } = await createTestbedModule({
+      declarations: {
+        SimpleInputComponent: SimpleInputComponent,
+        GroupFieldComponent: GroupFieldComponent,
+        DeleteButtonComponent,
+        SaveButtonComponent,
+        SaveStatusComponent,
+      },
+    });
     Object.assign(translationService.translationMap, {
       '@dmpt-form-saving': english['@dmpt-form-saving'],
       '@dmpt-form-save-schema-warning': english['@dmpt-form-save-schema-warning'],
@@ -268,11 +292,160 @@ describe('FormComponent', () => {
     expect(app).toBeTruthy();
   });
 
+  for (const layout of ['DefaultLayout', 'InlineLayout'] as const) {
+    for (const editMode of [false, true]) {
+      it(`renders a blank Required input in ${layout} in ${editMode ? 'Edit' : 'View'} mode`, async () => {
+        const { fixture, formComponent } = await createFormAndWaitForReady(
+          {
+            name: 'explicit-mode-required',
+            componentDefinitions: [
+              {
+                name: 'answer',
+                constraints: { allowModes: ['edit', 'view'] },
+                layout: { class: layout, config: { label: 'Answer' } },
+                component: { class: 'SimpleInputComponent' },
+                model: { class: 'SimpleInputModel', config: { value: '', validators: [{ class: 'required' }] } },
+              },
+            ],
+          },
+          {
+            oid: 'separate-fixture',
+            recordType: 'rdmp',
+            editMode,
+            formName: 'explicit-mode-required',
+            downloadAndCreateOnInit: false,
+          }
+        );
+        const root = fixture.nativeElement as HTMLElement;
+        const input = root.querySelector('input[type=text]') as HTMLInputElement;
+        expect(input.readOnly).toBe(!editMode);
+        expect(input.hasAttribute('required')).toBe(editMode);
+        expect(input.hasAttribute('aria-required')).toBe(editMode);
+        expect(input.hasAttribute('aria-invalid')).toBe(editMode);
+        expect(input.hasAttribute('aria-describedby')).toBe(editMode);
+        expect(formComponent.form?.get('answer')?.hasError('required')).toBe(editMode);
+        if (editMode) {
+          input.dispatchEvent(new FocusEvent('blur'));
+          await fixture.whenStable();
+        }
+        expect(!!root.querySelector('redbox-field-error-summary [data-validation-error-message]')).toBe(editMode);
+        formComponent.form?.get('answer')?.setValue('Filled answer');
+        await fixture.whenStable();
+        expect(input.value).toBe('Filled answer');
+        expect(input.hasAttribute('aria-invalid')).toBeFalse();
+      });
+    }
+  }
+
+  it('prepares the preview answer before field help and reports confirmed programmatic focus', async () => {
+    const { fixture } = await createFormAndWaitForReady({
+      name: 'preview-focus',
+      componentDefinitions: [
+        {
+          name: 'title',
+          component: { class: 'SimpleInputComponent' },
+          model: { class: 'SimpleInputModel' },
+          layout: { class: 'DefaultLayout', config: { label: 'Title', helpText: 'Enter a title' } },
+        },
+      ],
+    });
+    const form = fixture.componentInstance;
+    Object.assign(form, { previewMode: true, previewToken: 'preview-fixture' });
+    const field = fixture.nativeElement.querySelector('[data-form-field="title"]') as HTMLElement;
+    const pointer = '/componentDefinitions/0';
+    field.dataset['formDefinitionPointer'] = pointer;
+    const help = field.querySelector('button')!;
+    const answer = field.querySelector('input')!;
+    const post = spyOn<any>(form, 'postPreviewMessage');
+    expect(help.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const send = (details: Record<string, unknown>) =>
+      form.receivePreviewMessage(
+        new MessageEvent('message', {
+          source: window.parent,
+          origin: window.location.origin,
+          data: { channel: 'redbox-form-preview', token: 'preview-fixture', ...details },
+        })
+      );
+    await send({ type: 'revealField', name: 'title', pointer, request: 0 });
+    expect(post).toHaveBeenCalledOnceWith('fieldSelected', { pointer });
+    expect(answer.hasAttribute('data-preview-focus-target')).toBeFalse();
+    expect(document.activeElement).not.toBe(answer);
+    post.calls.reset();
+    await send({ type: 'focusField', name: 'title', request: 1 });
+
+    expect(answer.dataset['previewFocusTarget']).toBe('1');
+    expect(help.hasAttribute('data-preview-focus-target')).toBeFalse();
+    expect(document.activeElement).not.toBe(answer);
+    post.calls.reset();
+    await send({ type: 'confirmFieldFocus', request: 1 });
+    expect(post).not.toHaveBeenCalled();
+
+    // A retained active element can be confirmed without a new focusin event.
+    spyOn(form, 'previewFieldFocused').and.stub();
+    answer.focus({ preventScroll: true });
+    await send({ type: 'confirmFieldFocus', request: 1 });
+    expect(post).not.toHaveBeenCalled();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(post).toHaveBeenCalledOnceWith('focusSettled', { pointer });
+    expect(document.activeElement).toBe(answer);
+  });
+
+  it('reports only the last preview field when keyboard focus moves quickly', async () => {
+    const { fixture } = await createFormAndWaitForReady({
+      name: 'preview-selection',
+      componentDefinitions: ['title', 'description'].map(name => ({
+        name,
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel' },
+      })),
+    });
+    const form = fixture.componentInstance;
+    Object.assign(form, { previewMode: true });
+    const post = spyOn<any>(form, 'postPreviewMessage');
+    const fields: NodeListOf<HTMLElement> = fixture.nativeElement.querySelectorAll('[data-form-field]');
+    const [title, description] = [...fields].map((field, index) => {
+      field.dataset['formDefinitionPointer'] = '/componentDefinitions/' + index;
+      return field.querySelector('input')!;
+    });
+
+    // An inactive headless window can change activeElement without delivering focusin.
+    const focusField = (input: HTMLInputElement) => {
+      input.focus();
+      expect(document.activeElement).toBe(input);
+      input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    };
+    focusField(title);
+    focusField(description);
+    expect(post).not.toHaveBeenCalled();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(post).toHaveBeenCalledOnceWith('focusSettled', { pointer: '/componentDefinitions/1' });
+    expect(document.activeElement).toBe(description);
+
+    post.calls.reset();
+    focusField(title);
+    title.blur();
+    await new Promise(resolve => setTimeout(resolve, 150));
+    expect(post).not.toHaveBeenCalled();
+  });
+
   for (const testCase of [
-    { error: new HttpErrorResponse({ status: 404, url: '/default/rdmp/record/form/auto/deleted-oid' }), message: 'missing-record' },
-    { error: new HttpErrorResponse({ status: 404, url: '/default/rdmp/record/metadata/deleted-oid' }), message: 'missing-record' },
-    { error: new HttpErrorResponse({ status: 500, url: '/default/rdmp/record/form/auto/oid-1' }), message: 'form-load-error' },
-    { error: new HttpErrorResponse({ status: 404, url: '/default/rdmp/dynamicAsset/formTemplates/rdmp' }), message: 'form-load-error' },
+    {
+      error: new HttpErrorResponse({ status: 404, url: '/default/rdmp/record/form/auto/deleted-oid' }),
+      message: 'missing-record',
+    },
+    {
+      error: new HttpErrorResponse({ status: 404, url: '/default/rdmp/record/metadata/deleted-oid' }),
+      message: 'missing-record',
+    },
+    {
+      error: new HttpErrorResponse({ status: 500, url: '/default/rdmp/record/form/auto/oid-1' }),
+      message: 'form-load-error',
+    },
+    {
+      error: new HttpErrorResponse({ status: 404, url: '/default/rdmp/dynamicAsset/formTemplates/rdmp' }),
+      message: 'form-load-error',
+    },
     { error: new HttpErrorResponse({ status: 404 }), message: 'form-load-error' },
     { error: new Error('Unable to initialize form components'), message: 'form-load-error' },
   ]) {
@@ -286,8 +459,9 @@ describe('FormComponent', () => {
       const element: HTMLElement = fixture.nativeElement;
       expect(element.querySelector('.rb-form-loading')).toBeNull();
       expect(element.querySelector('.rb-form-shell__main--loading')).toBeNull();
-      expect(element.querySelector('[role="alert"]')?.textContent)
-        .toContain(TestBed.inject(TranslationService).t(testCase.message));
+      expect(element.querySelector('[role="alert"]')?.textContent).toContain(
+        TestBed.inject(TranslationService).t(testCase.message)
+      );
       expect(fixture.componentInstance.componentsLoaded()).toBeFalse();
     });
   }
@@ -300,40 +474,80 @@ describe('FormComponent', () => {
     fixture.destroy();
 
     const loaded = await createFormAndWaitForReady({
-      name: 'legacy', componentDefinitions: [{
-        name: 'title', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' },
-      }],
+      name: 'legacy',
+      componentDefinitions: [
+        {
+          name: 'title',
+          component: { class: 'SimpleInputComponent' },
+          model: { class: 'SimpleInputModel' },
+        },
+      ],
     });
     expect(loaded.formComponent.componentsLoaded()).toBeTrue();
     expect(loaded.fixture.nativeElement.getAttribute('data-rb-related-state')).toBe('ready');
     loaded.fixture.destroy();
   });
 
+  it('rejects a record save when a failed check names a missing field and has no visible message', async () => {
+    const { formComponent } = await createFormAndWaitForReady({
+      name: 'missing_validation_target',
+      validators: [
+        {
+          class: 'different-values',
+          config: { controlNames: ['first', 'second'] },
+          targetField: { dataModel: ['removed'] },
+          message: 'Enter different answers.',
+        },
+      ],
+      componentDefinitions: ['first', 'second'].map(name => ({
+        name,
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel' },
+      })),
+    });
+    const form = formComponent.form!;
+    form.setValue({ first: 'same', second: 'same' });
+    form.markAsDirty();
+    expect(form.invalid).toBeTrue();
+    expect(JSON.stringify(formComponent.getValidationErrors())).not.toContain('Enter different answers.');
+    const dispatch = spyOn(formComponent['store'], 'dispatch').and.callThrough();
+    await formComponent.saveForm();
+    expect(
+      dispatch.calls
+        .allArgs()
+        .some(
+          ([action]) => Object.hasOwn(action, 'type') && Reflect.get(action, 'type') === '[Form] Submit Form Started'
+        )
+    ).toBeFalse();
+    form.get('second')!.setValue('different');
+    expect(form.valid).toBeTrue();
+  });
+
   it('should render basic form config', async () => {
-    TestBed.configureTestingModule({providers: [provideZonelessChangeDetection()]});
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection()] });
     const formConfig: FormConfigFrame = {
       name: 'testing',
       debugValue: true,
       defaultComponentConfig: {
         defaultComponentCssClasses: 'row',
       },
-      editCssClasses: "redbox-form form",
+      editCssClasses: 'redbox-form form',
       componentDefinitions: [
         {
           name: 'text_1_event',
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'hello world!'
-            }
+              value: 'hello world!',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
-    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig, {editMode: true} as any);
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig, { editMode: true } as any);
 
     // Now run your expectations
     const compiled = fixture.nativeElement as HTMLElement;
@@ -402,13 +616,11 @@ describe('FormComponent', () => {
 
     await formComponent.saveForm();
 
-    expect(updateSpy).toHaveBeenCalledOnceWith(
-      'oid-123',
-      { title: 'Local title' },
-      '',
-      undefined,
-      { entityTag: loadedTag, revision: 4, formFingerprint: 'sha256:form_1' }
-    );
+    expect(updateSpy).toHaveBeenCalledOnceWith('oid-123', { title: 'Local title' }, '', undefined, {
+      entityTag: loadedTag,
+      revision: 4,
+      formFingerprint: 'sha256:form_1',
+    });
     expect(formComponent.recordBaseline()).toEqual(
       jasmine.objectContaining({
         metadata: { title: 'Local title' },
@@ -480,10 +692,12 @@ describe('FormComponent', () => {
       })
     );
     expect(formComponent.recordBaseline()?.metadata).toEqual({ title: 'Loaded title' });
-    expect(publishSpy).toHaveBeenCalledWith(jasmine.objectContaining({
-      type: FormComponentEventType.FORM_SAVE_FAILURE,
-      error: '@form-conflict-stale-title',
-    }));
+    expect(publishSpy).toHaveBeenCalledWith(
+      jasmine.objectContaining({
+        type: FormComponentEventType.FORM_SAVE_FAILURE,
+        error: '@form-conflict-stale-title',
+      })
+    );
   });
 
   it('keeps conflict state component-scoped and never creates it for unknown outcomes', () => {
@@ -657,8 +871,12 @@ describe('FormComponent', () => {
 
       let finishOld!: (result: ServerSyncResult) => void;
       let finishNew!: (result: ServerSyncResult) => void;
-      const oldSync = new Promise<ServerSyncResult>(resolve => { finishOld = resolve; });
-      const newSync = new Promise<ServerSyncResult>(resolve => { finishNew = resolve; });
+      const oldSync = new Promise<ServerSyncResult>(resolve => {
+        finishOld = resolve;
+      });
+      const newSync = new Promise<ServerSyncResult>(resolve => {
+        finishNew = resolve;
+      });
       const sync = TestBed.inject(FormServerSyncService);
       const apply = sync.applyServerMetadata.bind(sync);
       let syncCalls = 0;
@@ -676,17 +894,27 @@ describe('FormComponent', () => {
       spyOn(formService, 'createFormComponentsMap').and.callFake(async (...args) => {
         const map = await createComponents(...args);
         map.updateConcurrency({
-          entityTag: `"rb-record-v1.4.${'a'.repeat(43)}"`, revision: 4, formFingerprint: 'sha256:form_1',
+          entityTag: `"rb-record-v1.4.${'a'.repeat(43)}"`,
+          revision: 4,
+          formFingerprint: 'sha256:form_1',
         });
         return map;
       });
       formComponent.oid.set(replacementOid);
       await formComponent.downloadAndCreateFormComponents({
-        name: 'concurrency-rebase', type: 'rdmp', componentDefinitions: [
-          { name: 'title', model: { class: 'SimpleInputModel', config: { value: 'New base title' } },
-            component: { class: 'SimpleInputComponent' } },
-          { name: 'notes', model: { class: 'SimpleInputModel', config: { value: 'New notes' } },
-            component: { class: 'SimpleInputComponent' } },
+        name: 'concurrency-rebase',
+        type: 'rdmp',
+        componentDefinitions: [
+          {
+            name: 'title',
+            model: { class: 'SimpleInputModel', config: { value: 'New base title' } },
+            component: { class: 'SimpleInputComponent' },
+          },
+          {
+            name: 'notes',
+            model: { class: 'SimpleInputModel', config: { value: 'New notes' } },
+            component: { class: 'SimpleInputComponent' },
+          },
         ],
       });
       expect(formComponent.manualConflictResolutionPending()).toBeFalse();
@@ -694,16 +922,32 @@ describe('FormComponent', () => {
 
       formComponent.form!.get('title')!.setValue('New local title');
       formComponent.form!.markAsDirty();
-      update.and.resolveTo(staleSaveResponse({
-        oid: replacementOid, metadata: { title: 'New latest title', notes: 'New notes' },
-      }));
+      update.and.resolveTo(
+        staleSaveResponse({
+          oid: replacementOid,
+          metadata: { title: 'New latest title', notes: 'New notes' },
+        })
+      );
       await formComponent.saveForm();
       formComponent.reviewConflictChanges();
       const newReview = formComponent.conflictReview()!;
-      update.and.resolveTo(RecordActionResult.fromResponse({ meta: {
-        oid: replacementOid, outcome: 'saved', metadata: { title: 'New local title', notes: 'New notes' },
-        concurrency: { revision: 6, entityTag: `"rb-record-v1.6.${'c'.repeat(43)}"`, formFingerprint: 'sha256:form_1' },
-      } }, 200));
+      update.and.resolveTo(
+        RecordActionResult.fromResponse(
+          {
+            meta: {
+              oid: replacementOid,
+              outcome: 'saved',
+              metadata: { title: 'New local title', notes: 'New notes' },
+              concurrency: {
+                revision: 6,
+                entityTag: `"rb-record-v1.6.${'c'.repeat(43)}"`,
+                formFingerprint: 'sha256:form_1',
+              },
+            },
+          },
+          200
+        )
+      );
       const newResolution = formComponent.submitManualConflictResolution({ [newReview.items[0].id]: 'mine' });
       const replacementConflict = formComponent.conflictState();
       expect(syncSpy).toHaveBeenCalledTimes(2);
@@ -739,19 +983,26 @@ describe('FormComponent', () => {
     formComponent.form?.get('notes')?.setValue('My local notes');
     formComponent.form?.get('notes')?.markAsDirty();
     let finishTitleWrite!: () => void;
-    const titleWrite = new Promise<void>(resolve => { finishTitleWrite = resolve; });
-    const setCustomValue = jasmine.createSpy<CustomSetValueControl<string>['setCustomValue']>('setCustomValue')
+    const titleWrite = new Promise<void>(resolve => {
+      finishTitleWrite = resolve;
+    });
+    const setCustomValue = jasmine
+      .createSpy<CustomSetValueControl<string>['setCustomValue']>('setCustomValue')
       .and.callFake(async (value, options) => {
         await titleWrite;
         title.setValue(value, options);
       });
     Object.assign(title, { setCustomValue });
     let completeRetry!: (response: RecordActionResult) => void;
-    const retry = new Promise<RecordActionResult>(resolve => { completeRetry = resolve; });
+    const retry = new Promise<RecordActionResult>(resolve => {
+      completeRetry = resolve;
+    });
     let notifyRetryStarted!: () => void;
-    const retryStarted = new Promise<void>(resolve => { notifyRetryStarted = resolve; });
+    const retryStarted = new Promise<void>(resolve => {
+      notifyRetryStarted = resolve;
+    });
     const updateSpy = spyOn(formComponent.recordService, 'update').and.resolveTo(
-      staleSaveResponse({ metadata: { title: 'Latest title', notes: 'Loaded notes' } }),
+      staleSaveResponse({ metadata: { title: 'Latest title', notes: 'Loaded notes' } })
     );
 
     TestBed.inject(Store).dispatch(FormActions.submitForm({}));
@@ -792,30 +1043,35 @@ describe('FormComponent', () => {
     expect(shell.querySelector('.rb-form-save-status.alert-info')?.textContent).toContain(english['@dmpt-form-saving']);
 
     const requestId = '22222222-2222-4222-8222-222222222222';
-    completeRetry(persistedSaveResponse({
-      oid: 'oid-123',
-      outcome: 'saved-with-warnings',
-      isComplete: () => false,
-      requestId,
-      metadata: { title: 'Latest title', notes: 'My local notes' },
-      concurrency: {
-        revision: 6,
-        entityTag: `"rb-record-v1.6.${'c'.repeat(43)}"`,
-        formFingerprint: 'sha256:form_1',
-        resolution: 'client-manually-resolved',
-        resolutionOfRequestId: '11111111-1111-4111-8111-111111111111',
-      },
-      problems: [
-        { kind: 'processing', phase: 'post-save', issues: [{ message: 'Indexing failed' }] },
-        { kind: 'validation', source: 'schema', phase: 'schema', issues: [{ message: 'Type mismatch' }] },
-        { kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'Consider a FoR code' }] },
-      ],
-    }));
+    completeRetry(
+      persistedSaveResponse({
+        oid: 'oid-123',
+        outcome: 'saved-with-warnings',
+        isComplete: () => false,
+        requestId,
+        metadata: { title: 'Latest title', notes: 'My local notes' },
+        concurrency: {
+          revision: 6,
+          entityTag: `"rb-record-v1.6.${'c'.repeat(43)}"`,
+          formFingerprint: 'sha256:form_1',
+          resolution: 'client-manually-resolved',
+          resolutionOfRequestId: '11111111-1111-4111-8111-111111111111',
+        },
+        problems: [
+          { kind: 'processing', phase: 'post-save', issues: [{ message: 'Indexing failed' }] },
+          { kind: 'validation', source: 'schema', phase: 'schema', issues: [{ message: 'Type mismatch' }] },
+          { kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'Consider a FoR code' }] },
+        ],
+      })
+    );
     expect(await resolveConflict.calls.mostRecent().returnValue).toBeTrue();
     await fixture.whenStable();
 
     expect(facade.isSaving()).toBeFalse();
-    const warnings = Array.from(shell.querySelectorAll('.rb-form-save-status.alert-warning'), warning => warning.textContent);
+    const warnings = Array.from(
+      shell.querySelectorAll('.rb-form-save-status.alert-warning'),
+      warning => warning.textContent
+    );
     expect(warnings).toEqual([
       jasmine.stringContaining('some follow-up processing could not be completed'),
       jasmine.stringContaining('schema check reported a problem'),
@@ -854,7 +1110,7 @@ describe('FormComponent', () => {
     title.setValue('Mine');
     title.markAsDirty();
     const updateSpy = spyOn(formComponent.recordService, 'update').and.resolveTo(
-      staleSaveResponse({ metadata: { title: 'Latest title', notes: 'Loaded notes' } }),
+      staleSaveResponse({ metadata: { title: 'Latest title', notes: 'Loaded notes' } })
     );
     TestBed.inject(Store).dispatch(FormActions.submitForm({}));
     await fixture.whenStable();
@@ -863,7 +1119,8 @@ describe('FormComponent', () => {
 
     formComponent.reviewConflictChanges();
     const item = formComponent.conflictReview()!.items[0];
-    const setCustomValue = jasmine.createSpy<CustomSetValueControl<string>['setCustomValue']>('setCustomValue')
+    const setCustomValue = jasmine
+      .createSpy<CustomSetValueControl<string>['setCustomValue']>('setCustomValue')
       .and.rejectWith(new Error('Title setter failed'));
     Object.assign(title, { setCustomValue });
 
@@ -876,14 +1133,20 @@ describe('FormComponent', () => {
     expect(facade.isSaving()).toBeFalse();
     expect(formComponent.manualConflictResolutionPending()).toBeFalse();
     expect(shell.querySelector('.rb-form-save-status.alert-info')).toBeNull();
-    expect(shell.querySelector('.rb-form-save-status.alert-danger')?.textContent)
-      .toContain(english['@form-conflict-reviewing-message']);
+    expect(shell.querySelector('.rb-form-save-status.alert-danger')?.textContent).toContain(
+      english['@form-conflict-reviewing-message']
+    );
     expect(shell.querySelector<HTMLButtonElement>('.rb-form-delete-button button')!.disabled).toBeFalse();
 
-    setCustomValue.and.callFake(async (value, options) => { title.setValue(value, options); });
-    updateSpy.and.resolveTo(persistedSaveResponse({
-      oid: 'oid-123', metadata: { title: 'Latest title', notes: 'Loaded notes' },
-    }));
+    setCustomValue.and.callFake(async (value, options) => {
+      title.setValue(value, options);
+    });
+    updateSpy.and.resolveTo(
+      persistedSaveResponse({
+        oid: 'oid-123',
+        metadata: { title: 'Latest title', notes: 'Loaded notes' },
+      })
+    );
     expect(await formComponent.submitManualConflictResolution({ [item.id]: 'latest' })).toBeTrue();
     expect(updateSpy).toHaveBeenCalledTimes(2);
     expect(facade.isSaving()).toBeFalse();
@@ -896,20 +1159,26 @@ describe('FormComponent', () => {
     title.setValue('Mine');
     title.markAsDirty();
     const saved = persistedSaveResponse({
-      oid: 'oid-123', metadata: { title: 'Latest title', notes: 'Loaded notes' },
+      oid: 'oid-123',
+      metadata: { title: 'Latest title', notes: 'Loaded notes' },
     });
     const followUpRequestId = '33333333-3333-4333-8333-333333333333';
     const update = spyOn(formComponent.recordService, 'update').and.returnValues(
       Promise.resolve(staleSaveResponse({ metadata: saved.metadata })),
       Promise.resolve(saved),
-      Promise.resolve({ ...saved, requestId: followUpRequestId }),
+      Promise.resolve({ ...saved, requestId: followUpRequestId })
     );
     await formComponent.saveForm();
     formComponent.reviewConflictChanges();
     const item = formComponent.conflictReview()!.items[0];
     const facade = TestBed.inject(FormStateFacade);
     const saved$ = TestBed.inject(FormComponentEventBus).select$(FormComponentEventType.FORM_SAVE_SUCCESS);
-    const followUp = firstValueFrom(saved$.pipe(filter(event => event.requestId === followUpRequestId), timeout(1000)));
+    const followUp = firstValueFrom(
+      saved$.pipe(
+        filter(event => event.requestId === followUpRequestId),
+        timeout(1000)
+      )
+    );
     saved$.pipe(take(1)).subscribe(() => facade.submit({ force: true }));
 
     expect(await formComponent.submitManualConflictResolution({ [item.id]: 'latest' })).toBeTrue();
@@ -928,7 +1197,7 @@ describe('FormComponent', () => {
     title.setValue('Mine');
     title.markAsDirty();
     const update = spyOn(formComponent.recordService, 'update').and.resolveTo(
-      staleSaveResponse({ metadata: { title: 'Latest title', notes: 'Loaded notes' } }),
+      staleSaveResponse({ metadata: { title: 'Latest title', notes: 'Loaded notes' } })
     );
     await formComponent.saveForm();
     formComponent.reviewConflictChanges();
@@ -946,10 +1215,12 @@ describe('FormComponent', () => {
     await fixture.whenStable();
 
     expect(update).toHaveBeenCalledTimes(1);
-    expect(publish).toHaveBeenCalledWith(jasmine.objectContaining({
-      type: FormComponentEventType.FORM_SAVE_FAILURE,
-      error: '@record-save-not-dispatched',
-    }));
+    expect(publish).toHaveBeenCalledWith(
+      jasmine.objectContaining({
+        type: FormComponentEventType.FORM_SAVE_FAILURE,
+        error: '@record-save-not-dispatched',
+      })
+    );
     expect(formComponent.manualConflictResolutionPending()).toBeFalse();
     expect(store.selectSignal(selectStatus)()).toBe(FormStatus.READY);
     expect(store.selectSignal(selectPending)()).not.toContain('submitForm');
@@ -1161,11 +1432,13 @@ describe('FormComponent', () => {
     expect(formComponent.form?.dirty).toBeTrue();
     expect(formComponent.saveResponse()?.outcome).toBe('not-saved');
     expect(fixture.nativeElement.textContent).toContain('Download my edits');
-    expect(publishSpy).toHaveBeenCalledWith(jasmine.objectContaining({
-      type: FormComponentEventType.FORM_SAVE_FAILURE,
-      error: failureResponse.message,
-      response: failureResponse,
-    }));
+    expect(publishSpy).toHaveBeenCalledWith(
+      jasmine.objectContaining({
+        type: FormComponentEventType.FORM_SAVE_FAILURE,
+        error: failureResponse.message,
+        response: failureResponse,
+      })
+    );
   });
 
   it('requires reload after an unknown automatic retry without leaving recovery disabled', async () => {
@@ -1192,10 +1465,12 @@ describe('FormComponent', () => {
     expect(formComponent.manualConflictMergeAllowed).toBeFalse();
     expect(fixture.nativeElement.textContent).toContain('Download my edits');
     expect(fixture.nativeElement.textContent).toContain('Load current form');
-    expect(publishSpy).toHaveBeenCalledWith(jasmine.objectContaining({
-      type: FormComponentEventType.FORM_SAVE_FAILURE,
-      error: '@dmpt-form-save-unknown-update',
-    }));
+    expect(publishSpy).toHaveBeenCalledWith(
+      jasmine.objectContaining({
+        type: FormComponentEventType.FORM_SAVE_FAILURE,
+        error: '@dmpt-form-save-unknown-update',
+      })
+    );
 
     const recoverySteps: string[] = [];
     spyOn(formComponent, 'exportConflictLocalValues').and.callFake(() => {
@@ -1312,16 +1587,20 @@ describe('FormComponent', () => {
 
       expect(successEvents).toEqual([]);
       expect(failureEvents).toHaveSize(1);
-      expect(failureEvents[0]).toEqual(jasmine.objectContaining({
-        kind: 'server-sync-review',
-        error: '@form-server-sync-review-message',
-        response,
-      }));
-      expect(formComponent.recordBaseline()).toEqual(jasmine.objectContaining({
-        revision: 5,
-        entityTag: response.concurrency.entityTag,
-        metadata: response.metadata,
-      }));
+      expect(failureEvents[0]).toEqual(
+        jasmine.objectContaining({
+          kind: 'server-sync-review',
+          error: '@form-server-sync-review-message',
+          response,
+        })
+      );
+      expect(formComponent.recordBaseline()).toEqual(
+        jasmine.objectContaining({
+          revision: 5,
+          entityTag: response.concurrency.entityTag,
+          metadata: response.metadata,
+        })
+      );
       expect(formComponent.form?.dirty).toBeTrue();
       expect(formComponent.saveResponse()).toBe(response);
 
@@ -1330,11 +1609,13 @@ describe('FormComponent', () => {
 
       expect(update).toHaveBeenCalledTimes(2);
       expect(update.calls.argsFor(1)[4]).toEqual(response.concurrency);
-      expect(formComponent.recordBaseline()).toEqual(jasmine.objectContaining({
-        revision: 6,
-        entityTag: retryResponse.concurrency.entityTag,
-        metadata: retryResponse.metadata,
-      }));
+      expect(formComponent.recordBaseline()).toEqual(
+        jasmine.objectContaining({
+          revision: 6,
+          entityTag: retryResponse.concurrency.entityTag,
+          metadata: retryResponse.metadata,
+        })
+      );
       expect(successEvents).toHaveSize(1);
       expect(failureEvents).toHaveSize(1);
     } finally {
@@ -1619,13 +1900,23 @@ describe('FormComponent', () => {
     const { fixture, formComponent } = await createConcurrencyTestForm();
     formComponent.form?.get('title')?.setValue('Unsaved title');
     formComponent.form?.get('title')?.markAsDirty();
-    const response = RecordActionResult.fromResponse({ meta: {
-      outcome: 'not-saved', oid: 'oid-123',
-      problems: [{
-        kind: 'authorization', phase: 'pre-save',
-        issues: [{ code: 'scu-rdmp-action-unauthorized', message: '@scu-rdmp-action-unauthorized' }],
-      }],
-    } }, 403, '44444444-4444-4444-8444-444444444444');
+    const response = RecordActionResult.fromResponse(
+      {
+        meta: {
+          outcome: 'not-saved',
+          oid: 'oid-123',
+          problems: [
+            {
+              kind: 'authorization',
+              phase: 'pre-save',
+              issues: [{ code: 'scu-rdmp-action-unauthorized', message: '@scu-rdmp-action-unauthorized' }],
+            },
+          ],
+        },
+      },
+      403,
+      '44444444-4444-4444-8444-444444444444'
+    );
     const updateSpy = spyOn(formComponent.recordService, 'update').and.resolveTo(response);
 
     await formComponent.saveForm({ targetStep: 'closed' });
@@ -1636,16 +1927,32 @@ describe('FormComponent', () => {
     expect(formComponent.conflictState()).toBeNull();
     expect(formComponent.form?.get('title')?.value).toBe('Unsaved title');
     expect(formComponent.form?.get('title')?.disabled).toBeFalse();
-    expect(formComponent.getValidationErrors()).toContain(jasmine.objectContaining({
-      message: '@validator-error-form-level',
-      errors: jasmine.arrayContaining([jasmine.objectContaining({ message: '@scu-rdmp-action-unauthorized' })]),
-    }));
+    expect(formComponent.getValidationErrors()).toContain(
+      jasmine.objectContaining({
+        message: '@validator-error-form-level',
+        errors: jasmine.arrayContaining([jasmine.objectContaining({ message: '@scu-rdmp-action-unauthorized' })]),
+      })
+    );
     expect(fixture.nativeElement.querySelector('.rb-form-conflict-review')).toBeNull();
 
-    updateSpy.and.resolveTo(RecordActionResult.fromResponse({ meta: {
-      outcome: 'saved', oid: 'oid-123', metadata: { title: 'Unsaved title', notes: 'Loaded notes' },
-      concurrency: { revision: 5, entityTag: `"rb-record-v1.5.${'b'.repeat(43)}"`, formFingerprint: 'sha256:form_1' },
-    } }, 200, '55555555-5555-4555-8555-555555555555'));
+    updateSpy.and.resolveTo(
+      RecordActionResult.fromResponse(
+        {
+          meta: {
+            outcome: 'saved',
+            oid: 'oid-123',
+            metadata: { title: 'Unsaved title', notes: 'Loaded notes' },
+            concurrency: {
+              revision: 5,
+              entityTag: `"rb-record-v1.5.${'b'.repeat(43)}"`,
+              formFingerprint: 'sha256:form_1',
+            },
+          },
+        },
+        200,
+        '55555555-5555-4555-8555-555555555555'
+      )
+    );
     await formComponent.saveForm();
 
     expect(updateSpy).toHaveBeenCalledTimes(2);
@@ -1659,12 +1966,28 @@ describe('FormComponent', () => {
       const { fixture, formComponent } = await createConcurrencyTestForm();
       formComponent.form?.get('title')?.setValue('Unsaved title');
       formComponent.form?.get('title')?.markAsDirty();
-      const response = RecordActionResult.fromResponse({ meta: {
-        outcome: 'not-saved', oid: 'oid-123',
-        problems: [{ kind: deleted ? 'conflict' : 'authorization', phase: 'pre-save', issues: [{
-          code: deleted ? 'record-deleted' : 'record-validation-edit-unauthorized', message: 'Edit access was removed.',
-        }] }],
-      } }, deleted ? 412 : 403, '44444444-4444-4444-8444-444444444444');
+      const response = RecordActionResult.fromResponse(
+        {
+          meta: {
+            outcome: 'not-saved',
+            oid: 'oid-123',
+            problems: [
+              {
+                kind: deleted ? 'conflict' : 'authorization',
+                phase: 'pre-save',
+                issues: [
+                  {
+                    code: deleted ? 'record-deleted' : 'record-validation-edit-unauthorized',
+                    message: 'Edit access was removed.',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        deleted ? 412 : 403,
+        '44444444-4444-4444-8444-444444444444'
+      );
       const update = spyOn(formComponent.recordService, 'update').and.resolveTo(response);
 
       await formComponent.saveForm({ targetStep: 'closed' });
@@ -1677,7 +2000,6 @@ describe('FormComponent', () => {
       expect(update).toHaveBeenCalledTimes(1);
       expect(formComponent.conflictState()?.status).toBe(deleted ? 'deleted' : 'permission-lost');
     });
-
   }
 
   it('keeps deleted and permission-lost outcomes authoritative and retains no returned latest state', async () => {
@@ -1758,10 +2080,12 @@ describe('FormComponent', () => {
   it('warns after a user edit and allows navigation once the edit is saved', async () => {
     const { fixture, formComponent } = await createConcurrencyTestForm();
     const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[type="text"]')!;
-    const update = spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse({
-      oid: 'oid-123',
-      metadata: { title: 'Saved title', notes: 'Loaded notes' },
-    }));
+    const update = spyOn(formComponent.recordService, 'update').and.resolveTo(
+      persistedSaveResponse({
+        oid: 'oid-123',
+        metadata: { title: 'Saved title', notes: 'Loaded notes' },
+      })
+    );
     expectNavigationWarning(formComponent, false);
 
     input.value = 'Unsaved title';
@@ -1778,31 +2102,42 @@ describe('FormComponent', () => {
 
   it('keeps an edited destination dirty when a pending metadata transfer replaces its value', fakeAsync(async () => {
     let completeLookup!: (title: string) => void;
-    const lookup = new Promise<string>(resolve => { completeLookup = resolve; });
-    const evaluateTransfer = jasmine.createSpy('evaluateTransfer').and.callFake(async () => [
-      { fieldPath: '/project_name', value: await lookup },
-    ]);
-    const { fixture, formComponent } = await createFormAndWaitForReady({
-      name: 'linked-data-record',
-      componentDefinitions: [
-        {
-          name: 'project_name',
-          model: { class: 'SimpleInputModel' },
-          component: { class: 'SimpleInputComponent' },
-        },
-      ],
-      behaviours: [{
-        name: 'transfer-linked-rdmp',
-        condition: '::form.definition.ready',
-        runOnFormReady: true,
-        actions: [{ type: 'runTemplate', config: { template: 'value', hasTemplate: true, applyResults: true } }],
-      }],
-    }, { editMode: true }, undefined, {
-      entries: [{
-        urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
-        callable: evaluateTransfer,
-      }],
+    const lookup = new Promise<string>(resolve => {
+      completeLookup = resolve;
     });
+    const evaluateTransfer = jasmine
+      .createSpy('evaluateTransfer')
+      .and.callFake(async () => [{ fieldPath: '/project_name', value: await lookup }]);
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'linked-data-record',
+        componentDefinitions: [
+          {
+            name: 'project_name',
+            model: { class: 'SimpleInputModel' },
+            component: { class: 'SimpleInputComponent' },
+          },
+        ],
+        behaviours: [
+          {
+            name: 'transfer-linked-rdmp',
+            condition: '::form.definition.ready',
+            runOnFormReady: true,
+            actions: [{ type: 'runTemplate', config: { template: 'value', hasTemplate: true, applyResults: true } }],
+          },
+        ],
+      },
+      { editMode: true },
+      undefined,
+      {
+        entries: [
+          {
+            urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
+            callable: evaluateTransfer,
+          },
+        ],
+      }
+    );
     flushMicrotasks();
     const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[type="text"]')!;
     const projectName = formComponent.form!.get('project_name')!;
@@ -1826,38 +2161,54 @@ describe('FormComponent', () => {
   for (const type of ['setValue', 'runTemplate'] as const) {
     it(`makes a ready-time ${type} write after Save dirty and saveable`, fakeAsync(async () => {
       let completeLookup!: (notes: string) => void;
-      const lookup = new Promise<string>(resolve => { completeLookup = resolve; });
+      const lookup = new Promise<string>(resolve => {
+        completeLookup = resolve;
+      });
       const evaluate = jasmine.createSpy('evaluate').and.callFake(async () => {
         const notes = await lookup;
         return type === 'setValue' ? notes : [{ fieldPath: '/notes', value: notes }];
       });
-      const { fixture, formComponent } = await createFormAndWaitForReady({
-        name: 'pending-prefill',
-        componentDefinitions: [
-          {
-            name: 'notes',
-            model: { class: 'SimpleInputModel', config: { value: 'Loaded notes' } },
-            component: { class: 'SimpleInputComponent' },
-          },
-          { name: 'save', component: { class: 'SaveButtonComponent' } },
-        ],
-        behaviours: [{
-          name: 'prefill-notes',
-          condition: '::form.definition.ready',
-          runOnFormReady: true,
-          actions: type === 'setValue'
-            ? [{ type, config: { fieldPath: '/notes', valueTemplate: 'value', hasValueTemplate: true } }]
-            : [{ type, config: { template: 'value', hasTemplate: true, applyResults: true } }],
-        }],
-      }, { editMode: true, oid: 'oid-123' }, undefined, {
-        entries: [{
-          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
-          callable: evaluate,
-        }],
-      });
+      const { fixture, formComponent } = await createFormAndWaitForReady(
+        {
+          name: 'pending-prefill',
+          componentDefinitions: [
+            {
+              name: 'notes',
+              model: { class: 'SimpleInputModel', config: { value: 'Loaded notes' } },
+              component: { class: 'SimpleInputComponent' },
+            },
+            { name: 'save', component: { class: 'SaveButtonComponent' } },
+          ],
+          behaviours: [
+            {
+              name: 'prefill-notes',
+              condition: '::form.definition.ready',
+              runOnFormReady: true,
+              actions:
+                type === 'setValue'
+                  ? [{ type, config: { fieldPath: '/notes', valueTemplate: 'value', hasValueTemplate: true } }]
+                  : [{ type, config: { template: 'value', hasTemplate: true, applyResults: true } }],
+            },
+          ],
+        },
+        { editMode: true, oid: 'oid-123' },
+        undefined,
+        {
+          entries: [
+            {
+              urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
+              callable: evaluate,
+            },
+          ],
+        }
+      );
       const notes = formComponent.form!.get('notes')!;
-      const saveButton = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('redbox-form-save-button button')!;
-      const update = spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse({ oid: 'oid-123' }));
+      const saveButton = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
+        'redbox-form-save-button button'
+      )!;
+      const update = spyOn(formComponent.recordService, 'update').and.resolveTo(
+        persistedSaveResponse({ oid: 'oid-123' })
+      );
       flushMicrotasks();
       expect(evaluate).toHaveBeenCalledTimes(1);
 
@@ -1885,39 +2236,65 @@ describe('FormComponent', () => {
 
   it('marks a metadata transfer dirty when its ready-time field expression completes after Save', fakeAsync(async () => {
     let completeLookup!: (title: string) => void;
-    const lookup = new Promise<string>(resolve => { completeLookup = resolve; });
-    const evaluate = jasmine.createSpy('evaluate').and.callFake(
-      async (_key: string, path: (string | number)[], context: { value?: string }) => {
+    const lookup = new Promise<string>(resolve => {
+      completeLookup = resolve;
+    });
+    const evaluate = jasmine
+      .createSpy('evaluate')
+      .and.callFake(async (_key: string, path: (string | number)[], context: { value?: string }) => {
         if (path.includes('expressions')) return lookup;
         return context.value ? [{ fieldPath: '/title', value: context.value }] : [];
+      });
+    const { formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'pending-field-expression',
+        componentDefinitions: [
+          {
+            name: 'seed',
+            model: { class: 'SimpleInputModel', config: { value: 'linked-record' } },
+            component: { class: 'SimpleInputComponent' },
+          },
+          {
+            name: 'resolvedTitle',
+            model: { class: 'SimpleInputModel' },
+            component: { class: 'SimpleInputComponent' },
+            expressions: [
+              {
+                name: 'lookup-title',
+                config: {
+                  condition: '/seed::field.value.changed',
+                  conditionKind: 'jsonpointer',
+                  runOnFormReady: true,
+                  target: 'model.value',
+                  hasTemplate: true,
+                  template: 'value',
+                },
+              },
+            ],
+          },
+          {
+            name: 'title',
+            model: { class: 'SimpleInputModel', config: { value: 'Loaded title' } },
+            component: { class: 'SimpleInputComponent' },
+          },
+        ],
+        behaviours: [
+          {
+            name: 'transfer-title',
+            condition: '/resolvedTitle::field.value.changed',
+            runOnFormReady: false,
+            actions: [{ type: 'runTemplate', config: { template: 'value', hasTemplate: true, applyResults: true } }],
+          },
+        ],
+      },
+      { editMode: true, oid: 'oid-123' },
+      undefined,
+      {
+        entries: [
+          { urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp', callable: evaluate },
+        ],
       }
     );
-    const { formComponent } = await createFormAndWaitForReady({
-      name: 'pending-field-expression',
-      componentDefinitions: [
-        {
-          name: 'seed', model: { class: 'SimpleInputModel', config: { value: 'linked-record' } },
-          component: { class: 'SimpleInputComponent' },
-        },
-        {
-          name: 'resolvedTitle', model: { class: 'SimpleInputModel' }, component: { class: 'SimpleInputComponent' },
-          expressions: [{ name: 'lookup-title', config: {
-            condition: '/seed::field.value.changed', conditionKind: 'jsonpointer',
-            runOnFormReady: true, target: 'model.value', hasTemplate: true, template: 'value',
-          } }],
-        },
-        {
-          name: 'title', model: { class: 'SimpleInputModel', config: { value: 'Loaded title' } },
-          component: { class: 'SimpleInputComponent' },
-        },
-      ],
-      behaviours: [{
-        name: 'transfer-title', condition: '/resolvedTitle::field.value.changed', runOnFormReady: false,
-        actions: [{ type: 'runTemplate', config: { template: 'value', hasTemplate: true, applyResults: true } }],
-      }],
-    }, { editMode: true, oid: 'oid-123' }, undefined, {
-      entries: [{ urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp', callable: evaluate }],
-    });
     const title = formComponent.form!.get('title')!;
     const update = spyOn(formComponent.recordService, 'update').and.resolveTo(
       RecordActionResult.fromResponse({ meta: { oid: 'oid-123', outcome: 'saved' } })
@@ -1946,7 +2323,9 @@ describe('FormComponent', () => {
     title.markAsDirty();
     let finishSave!: (response: RecordActionResult) => void;
     spyOn(formComponent.recordService, 'update').and.returnValue(
-      new Promise<RecordActionResult>(resolve => { finishSave = resolve; })
+      new Promise<RecordActionResult>(resolve => {
+        finishSave = resolve;
+      })
     );
 
     const saving = formComponent.saveForm();
@@ -1970,19 +2349,29 @@ describe('FormComponent', () => {
       const notes = formComponent.form!.get('notes')!;
       title.setValue('Saved title');
       title.markAsDirty();
-      const navigate = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref');
-      const response = RecordActionResult.fromResponse({ meta: {
-        outcome: 'saved', oid: 'oid-123',
-        metadata: { title: 'Normalised title', notes: 'Server notes' },
-        concurrency: { revision: 5, formFingerprint: 'sha256:form_1' },
-      } });
+      const navigate = spyOn(
+        formComponent as unknown as { changeLocationHref(url: string): void },
+        'changeLocationHref'
+      );
+      const response = RecordActionResult.fromResponse({
+        meta: {
+          outcome: 'saved',
+          oid: 'oid-123',
+          metadata: { title: 'Normalised title', notes: 'Server notes' },
+          concurrency: { revision: 5, formFingerprint: 'sha256:form_1' },
+        },
+      });
       let finishSave!: (result: RecordActionResult) => void;
       const update = spyOn(formComponent.recordService, 'update').and.returnValue(
-        new Promise<RecordActionResult>(resolve => { finishSave = resolve; })
+        new Promise<RecordActionResult>(resolve => {
+          finishSave = resolve;
+        })
       );
 
       const saving = formComponent.saveForm({
-        closeOnSave: true, redirectLocation: '/next', redirectDelaySeconds: 2,
+        closeOnSave: true,
+        redirectLocation: '/next',
+        redirectDelaySeconds: 2,
       });
       const editNotes = () => {
         notes.setValue('Later notes');
@@ -2004,11 +2393,16 @@ describe('FormComponent', () => {
       expect(notes.dirty).toBeTrue();
       expect(formComponent.recordBaseline()?.revision).toBe(5);
       expectNavigationWarning(formComponent, true);
-      update.and.resolveTo(RecordActionResult.fromResponse({ meta: {
-        outcome: 'saved', oid: 'oid-123',
-        metadata: { title: 'Normalised title', notes: 'Later notes' },
-        concurrency: { revision: 6, formFingerprint: 'sha256:form_1' },
-      } }));
+      update.and.resolveTo(
+        RecordActionResult.fromResponse({
+          meta: {
+            outcome: 'saved',
+            oid: 'oid-123',
+            metadata: { title: 'Normalised title', notes: 'Later notes' },
+            concurrency: { revision: 6, formFingerprint: 'sha256:form_1' },
+          },
+        })
+      );
       await formComponent.saveForm();
       expect(update).toHaveBeenCalledTimes(2);
       expect(update.calls.mostRecent().args[1]).toEqual({ title: 'Normalised title', notes: 'Later notes' });
@@ -2033,11 +2427,16 @@ describe('FormComponent', () => {
       const entityTag = `"rb-record-v1.${revision}.${'b'.repeat(43)}"`;
       const formFingerprint = 'sha256:form_1';
       const savedMetadata = { title: 'Normalised title', notes: 'Loaded notes' };
-      const navigate = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref');
+      const navigate = spyOn(
+        formComponent as unknown as { changeLocationHref(url: string): void },
+        'changeLocationHref'
+      );
       const publish = spyOn(TestBed.inject(FormComponentEventBus), 'publish').and.callThrough();
       const sync = spyOn(TestBed.inject(FormServerSyncService), 'applyServerMetadata').and.callThrough();
       let finishTitleWrite!: () => void;
-      const titleWrite = new Promise<void>(resolve => { finishTitleWrite = resolve; });
+      const titleWrite = new Promise<void>(resolve => {
+        finishTitleWrite = resolve;
+      });
       Object.assign(title, {
         async setCustomValue(value, options) {
           if (value === savedMetadata.title) {
@@ -2051,12 +2450,18 @@ describe('FormComponent', () => {
       title.markAsDirty();
 
       const saving = formComponent.saveForm({
-        closeOnSave: true, redirectLocation: '/next', redirectDelaySeconds: 1,
+        closeOnSave: true,
+        redirectLocation: '/next',
+        redirectDelaySeconds: 1,
       });
-      http.expectOne({ method: oid ? 'PUT' : 'POST', url: `${url}/recordmeta/${oid || 'rdmp'}` }).flush({ meta: {
-        outcome: 'saved', oid: savedOid, metadata: savedMetadata,
-        concurrency: { mode: 'strict', revision, entityTag, formFingerprint },
-      } });
+      http.expectOne({ method: oid ? 'PUT' : 'POST', url: `${url}/recordmeta/${oid || 'rdmp'}` }).flush({
+        meta: {
+          outcome: 'saved',
+          oid: savedOid,
+          metadata: savedMetadata,
+          concurrency: { mode: 'strict', revision, entityTag, formFingerprint },
+        },
+      });
       await saving;
       expect(formComponent.saveNavigationPending()).toBeTrue();
       expect(sync).not.toHaveBeenCalled();
@@ -2076,13 +2481,21 @@ describe('FormComponent', () => {
       expect(navigate).not.toHaveBeenCalled();
       expect(formComponent.saveNavigationPending()).toBeFalse();
       expect(formComponent.oid()).toBe(savedOid);
-      expect(formComponent.recordBaseline()).toEqual(jasmine.objectContaining({
-        oid: savedOid, revision, entityTag, metadata: savedMetadata, trusted: true,
-      }));
-      expect(publish).toHaveBeenCalledWith(jasmine.objectContaining({
-        type: FormComponentEventType.FORM_SAVE_FAILURE,
-        error: '@form-server-sync-review-message',
-      }));
+      expect(formComponent.recordBaseline()).toEqual(
+        jasmine.objectContaining({
+          oid: savedOid,
+          revision,
+          entityTag,
+          metadata: savedMetadata,
+          trusted: true,
+        })
+      );
+      expect(publish).toHaveBeenCalledWith(
+        jasmine.objectContaining({
+          type: FormComponentEventType.FORM_SAVE_FAILURE,
+          error: '@form-server-sync-review-message',
+        })
+      );
       expect(notes.dirty).toBeTrue();
       expect(title.dirty).toBeTrue();
       expectNavigationWarning(formComponent, true);
@@ -2097,13 +2510,19 @@ describe('FormComponent', () => {
       expect(update.calls.mostRecent().args[4]).toEqual({ revision, entityTag, formFingerprint });
       expect(request.request.headers.get('If-Match')).toBe(entityTag);
       expect(request.request.body).toEqual(editedMetadata);
-      request.flush({ meta: {
-        outcome: 'saved', oid: savedOid, metadata: editedMetadata,
-        concurrency: {
-          mode: 'strict', revision: revision + 1, entityTag: `"rb-record-v1.${revision + 1}.${'c'.repeat(43)}"`,
-          formFingerprint,
+      request.flush({
+        meta: {
+          outcome: 'saved',
+          oid: savedOid,
+          metadata: editedMetadata,
+          concurrency: {
+            mode: 'strict',
+            revision: revision + 1,
+            entityTag: `"rb-record-v1.${revision + 1}.${'c'.repeat(43)}"`,
+            formFingerprint,
+          },
         },
-      } });
+      });
       await retrying;
       expectNavigationWarning(formComponent, false);
     }));
@@ -2112,42 +2531,53 @@ describe('FormComponent', () => {
   for (const closeOnSave of [false, true]) {
     for (const lateEdit of ['outside the group', 'inside the group', 'after a group replacement'] as const) {
       it(`uses ordinary group sync for a late edit ${lateEdit} with closeOnSave=${closeOnSave}`, fakeAsync(async () => {
-        const { formComponent } = await createFormAndWaitForReady({
-          name: 'grouped-save',
-          componentDefinitions: [
-            {
-              name: 'contact',
-              model: { class: 'GroupModel' },
-              component: { class: 'GroupComponent', config: { componentDefinitions:
-                ['name', 'notes', 'obsolete'].map(name => ({
-                  name,
-                  model: { class: 'SimpleInputModel', config: { value: `Original ${name}` } },
-                  component: { class: 'SimpleInputComponent' },
-                })),
-              } },
-            },
-            ...['details', 'obsolete'].map(name => ({
-              name,
-              model: { class: 'SimpleInputModel' as const, config: { value: `Original ${name}` } },
-              component: { class: 'SimpleInputComponent' as const },
-            })),
-          ],
-        }, { oid: 'oid-123', editMode: true });
+        const { formComponent } = await createFormAndWaitForReady(
+          {
+            name: 'grouped-save',
+            componentDefinitions: [
+              {
+                name: 'contact',
+                model: { class: 'GroupModel' },
+                component: {
+                  class: 'GroupComponent',
+                  config: {
+                    componentDefinitions: ['name', 'notes', 'obsolete'].map(name => ({
+                      name,
+                      model: { class: 'SimpleInputModel', config: { value: `Original ${name}` } },
+                      component: { class: 'SimpleInputComponent' },
+                    })),
+                  },
+                },
+              },
+              ...['details', 'obsolete'].map(name => ({
+                name,
+                model: { class: 'SimpleInputModel' as const, config: { value: `Original ${name}` } },
+                component: { class: 'SimpleInputComponent' as const },
+              })),
+            ],
+          },
+          { oid: 'oid-123', editMode: true }
+        );
         const contact = formComponent.form!.get('contact')!;
         const name = contact.get('name')!;
         const notes = contact.get('notes')!;
         const details = formComponent.form!.get('details')!;
-        const navigate = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref');
+        const navigate = spyOn(
+          formComponent as unknown as { changeLocationHref(url: string): void },
+          'changeLocationHref'
+        );
         let finishSave!: (result: RecordActionResult) => void;
         const update = spyOn(formComponent.recordService, 'update').and.returnValue(
-          new Promise<RecordActionResult>(resolve => { finishSave = resolve; })
+          new Promise<RecordActionResult>(resolve => {
+            finishSave = resolve;
+          })
         );
         name.setValue('Sent name');
         name.markAsDirty();
 
-        const saving = formComponent.saveForm(closeOnSave
-          ? { closeOnSave, redirectLocation: '/next', redirectDelaySeconds: 1 }
-          : { closeOnSave });
+        const saving = formComponent.saveForm(
+          closeOnSave ? { closeOnSave, redirectLocation: '/next', redirectDelaySeconds: 1 } : { closeOnSave }
+        );
         expect(update).toHaveBeenCalledTimes(1);
         if (lateEdit === 'after a group replacement') {
           contact.setValue({ name: 'Behaviour name', notes: 'Behaviour notes', obsolete: 'Original obsolete' });
@@ -2158,14 +2588,20 @@ describe('FormComponent', () => {
         editedControl.setValue('Late edit');
         editedControl.markAsDirty();
 
-        finishSave(RecordActionResult.fromResponse({ meta: {
-          outcome: 'saved', oid: 'oid-123',
-          metadata: {
-            contact: lateEdit === 'inside the group'
-              ? { name: 'Normalised name', notes: 'Original notes' }
-              : { name: 'Normalised name', notes: 'Original notes', obsolete: null },
-          },
-        } }));
+        finishSave(
+          RecordActionResult.fromResponse({
+            meta: {
+              outcome: 'saved',
+              oid: 'oid-123',
+              metadata: {
+                contact:
+                  lateEdit === 'inside the group'
+                    ? { name: 'Normalised name', notes: 'Original notes' }
+                    : { name: 'Normalised name', notes: 'Original notes', obsolete: null },
+              },
+            },
+          })
+        );
         await saving;
         if (closeOnSave) {
           expect(formComponent.saveNavigationPending()).toBeTrue();
@@ -2176,8 +2612,12 @@ describe('FormComponent', () => {
         expect(formComponent.saveNavigationPending()).toBeFalse();
         const expected = {
           contact: {
-            name: lateEdit === 'outside the group' ? 'Normalised name'
-              : lateEdit === 'inside the group' ? 'Sent name' : 'Behaviour name',
+            name:
+              lateEdit === 'outside the group'
+                ? 'Normalised name'
+                : lateEdit === 'inside the group'
+                  ? 'Sent name'
+                  : 'Behaviour name',
             notes: lateEdit === 'outside the group' ? 'Original notes' : 'Late edit',
             obsolete: lateEdit === 'outside the group' ? null : 'Original obsolete',
           },
@@ -2188,9 +2628,11 @@ describe('FormComponent', () => {
         expect(editedControl.dirty).toBeTrue();
         expectNavigationWarning(formComponent, true);
 
-        update.and.resolveTo(RecordActionResult.fromResponse({
-          meta: { outcome: 'saved', oid: 'oid-123', metadata: expected },
-        }));
+        update.and.resolveTo(
+          RecordActionResult.fromResponse({
+            meta: { outcome: 'saved', oid: 'oid-123', metadata: expected },
+          })
+        );
         await formComponent.saveForm();
         expect(update).toHaveBeenCalledTimes(2);
         expect(update.calls.mostRecent().args[1]).toEqual(expected);
@@ -2256,22 +2698,25 @@ describe('FormComponent', () => {
   });
 
   it('sends the created record tag on the next strict Save after a never-sync close is cancelled', fakeAsync(async () => {
-    const { fixture, formComponent } = await createFormAndWaitForReady({
-      name: 'new-strict-record',
-      serverSyncOnSave: 'never',
-      componentDefinitions: [
-        {
-          name: 'title',
-          model: { class: 'SimpleInputModel', config: { value: 'Draft' } },
-          component: { class: 'SimpleInputComponent' },
-        },
-        {
-          name: 'notes',
-          model: { class: 'SimpleInputModel', config: { value: 'Submitted notes' } },
-          component: { class: 'SimpleInputComponent' },
-        },
-      ],
-    }, { oid: '', editMode: true });
+    const { fixture, formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'new-strict-record',
+        serverSyncOnSave: 'never',
+        componentDefinitions: [
+          {
+            name: 'title',
+            model: { class: 'SimpleInputModel', config: { value: 'Draft' } },
+            component: { class: 'SimpleInputComponent' },
+          },
+          {
+            name: 'notes',
+            model: { class: 'SimpleInputModel', config: { value: 'Submitted notes' } },
+            component: { class: 'SimpleInputComponent' },
+          },
+        ],
+      },
+      { oid: '', editMode: true }
+    );
     const location = fixture.debugElement.injector.get(Location);
     const replaceState = spyOn(location, 'replaceState');
     const navigate = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref');
@@ -2285,15 +2730,21 @@ describe('FormComponent', () => {
     title.markAsDirty();
 
     const creating = formComponent.saveForm({
-      closeOnSave: true, redirectLocation: '/next', redirectDelaySeconds: 1,
+      closeOnSave: true,
+      redirectLocation: '/next',
+      redirectDelaySeconds: 1,
     });
     const createRequest = http.expectOne({ method: 'POST', url: `${url}/recordmeta/rdmp` });
     expect(createRequest.request.headers.has('If-Match')).toBeFalse();
     expect(createRequest.request.body).toEqual({ title: 'Draft', notes: 'Submitted notes' });
-    createRequest.flush({ meta: {
-      outcome: 'saved', oid: 'oid-created', metadata: { title: 'Normalised draft', notes: 'Normalised notes' },
-      concurrency: { mode: 'strict', revision: 1, entityTag: createdTag, formFingerprint },
-    } });
+    createRequest.flush({
+      meta: {
+        outcome: 'saved',
+        oid: 'oid-created',
+        metadata: { title: 'Normalised draft', notes: 'Normalised notes' },
+        concurrency: { mode: 'strict', revision: 1, entityTag: createdTag, formFingerprint },
+      },
+    });
     await creating;
     expect(formComponent.saveNavigationPending()).toBeTrue();
     title.setValue('Edited after create');
@@ -2315,10 +2766,14 @@ describe('FormComponent', () => {
     expect(updateRequest.request.headers.get('If-Match')).toBe(createdTag);
     expect(updateRequest.request.headers.get('X-ReDBox-Form-Fingerprint')).toBe(formFingerprint);
     expect(updateRequest.request.body).toEqual({ title: 'Edited after create', notes: 'Submitted notes' });
-    updateRequest.flush({ meta: {
-      outcome: 'saved', oid: 'oid-created', metadata: { title: 'Edited after create', notes: 'Submitted notes' },
-      concurrency: { mode: 'strict', revision: 2, entityTag: updatedTag, formFingerprint },
-    } });
+    updateRequest.flush({
+      meta: {
+        outcome: 'saved',
+        oid: 'oid-created',
+        metadata: { title: 'Edited after create', notes: 'Submitted notes' },
+        concurrency: { mode: 'strict', revision: 2, entityTag: updatedTag, formFingerprint },
+      },
+    });
     await saving;
 
     expect(formComponent.saveResponse()?.isComplete()).toBeTrue();
@@ -2359,8 +2814,10 @@ describe('FormComponent', () => {
     title.setValue('Unsubmitted title');
     title.markAsDirty();
     const remove = spyOn(formComponent.recordService, 'delete').and.resolveTo(retryFailureResponse('unknown'));
-    const navigate = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref')
-      .and.callFake(() => expectNavigationWarning(formComponent, false));
+    const navigate = spyOn(
+      formComponent as unknown as { changeLocationHref(url: string): void },
+      'changeLocationHref'
+    ).and.callFake(() => expectNavigationWarning(formComponent, false));
     const options = { closeOnDelete: true, redirectLocation: '/dashboard', redirectDelaySeconds: 1 };
 
     await formComponent.deleteRecord(options);
@@ -2380,7 +2837,10 @@ describe('FormComponent', () => {
     it(`falls back to the dashboard for a same-document delete redirect to ${redirectLocation}`, fakeAsync(async () => {
       const { formComponent } = await createConcurrencyTestForm();
       formComponent.recordService.brandingAndPortalUrl = 'http://localhost/default/rdmp';
-      const navigate = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref');
+      const navigate = spyOn(
+        formComponent as unknown as { changeLocationHref(url: string): void },
+        'changeLocationHref'
+      );
       spyOn(formComponent.recordService, 'delete').and.resolveTo(
         RecordActionResult.fromResponse({ meta: { outcome: 'saved', oid: 'oid-123' } })
       );
@@ -2398,14 +2858,20 @@ describe('FormComponent', () => {
   for (const eventType of ['hashchange', 'popstate']) {
     it(`restores the warning if a delete redirect keeps the document alive and fires ${eventType}`, fakeAsync(async () => {
       const { formComponent } = await createConcurrencyTestForm();
-      const navigate = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref')
-        .and.callFake(() => window.dispatchEvent(new Event(eventType)));
+      const navigate = spyOn(
+        formComponent as unknown as { changeLocationHref(url: string): void },
+        'changeLocationHref'
+      ).and.callFake(() => window.dispatchEvent(new Event(eventType)));
       spyOn(formComponent.recordService, 'delete').and.resolveTo(
         RecordActionResult.fromResponse({ meta: { outcome: 'saved', oid: 'oid-123' } })
       );
       formComponent.form!.get('title')!.markAsDirty();
 
-      await formComponent.deleteRecord({ closeOnDelete: true, redirectLocation: '/dashboard', redirectDelaySeconds: 0 });
+      await formComponent.deleteRecord({
+        closeOnDelete: true,
+        redirectLocation: '/dashboard',
+        redirectDelaySeconds: 0,
+      });
       tick(0);
 
       expect(navigate).toHaveBeenCalledOnceWith('/dashboard');
@@ -2419,7 +2885,9 @@ describe('FormComponent', () => {
     const currentEntry = { index: 1, url: window.location.href };
     const previousEntry = { sameDocument: true, url: `${currentEntry.url}#notes` };
     spyOnProperty(window as { navigation?: unknown }, 'navigation', 'get').and.returnValue({
-      canGoBack: true, currentEntry, entries: () => [previousEntry, currentEntry],
+      canGoBack: true,
+      currentEntry,
+      entries: () => [previousEntry, currentEntry],
     });
     const back = spyOn(fixture.debugElement.injector.get(Location), 'historyGo');
     const navigate = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref');
@@ -2439,8 +2907,10 @@ describe('FormComponent', () => {
   it('opens the record type dashboard after deletion when this is the first history entry', fakeAsync(async () => {
     const { fixture, formComponent } = await createConcurrencyTestForm();
     formComponent.recordService.brandingAndPortalUrl = 'http://localhost/default/rdmp';
-    spyOnProperty(window as { navigation?: unknown }, 'navigation', 'get')
-      .and.returnValue({ canGoBack: false, currentEntry: null });
+    spyOnProperty(window as { navigation?: unknown }, 'navigation', 'get').and.returnValue({
+      canGoBack: false,
+      currentEntry: null,
+    });
     const back = spyOn(fixture.debugElement.injector.get(Location), 'historyGo');
     const navigate = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref');
     spyOn(formComponent.recordService, 'delete').and.resolveTo(
@@ -2487,19 +2957,26 @@ describe('FormComponent', () => {
       title.setValue('Saved title');
       title.markAsDirty();
       const nextFingerprint = navigation === 'workflow reload' ? 'sha256:destination_form' : 'sha256:form_1';
-      spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse({
-        oid: 'oid-123',
-        concurrency: { revision: 5, formFingerprint: nextFingerprint },
-      }));
-      const reload = spyOn(formComponent as unknown as { reloadWindow(): void }, 'reloadWindow')
-        .and.callFake(() => expectNavigationWarning(formComponent, false));
-      const redirect = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref')
-        .and.callFake(() => expectNavigationWarning(formComponent, false));
+      spyOn(formComponent.recordService, 'update').and.resolveTo(
+        persistedSaveResponse({
+          oid: 'oid-123',
+          concurrency: { revision: 5, formFingerprint: nextFingerprint },
+        })
+      );
+      const reload = spyOn(formComponent as unknown as { reloadWindow(): void }, 'reloadWindow').and.callFake(() =>
+        expectNavigationWarning(formComponent, false)
+      );
+      const redirect = spyOn(
+        formComponent as unknown as { changeLocationHref(url: string): void },
+        'changeLocationHref'
+      ).and.callFake(() => expectNavigationWarning(formComponent, false));
 
       expectNavigationWarning(formComponent, true);
-      await formComponent.saveForm(navigation === 'workflow reload'
-        ? { targetStep: 'active' }
-        : { closeOnSave: true, redirectLocation: '/next', redirectDelaySeconds: 0 });
+      await formComponent.saveForm(
+        navigation === 'workflow reload'
+          ? { targetStep: 'active' }
+          : { closeOnSave: true, redirectLocation: '/next', redirectDelaySeconds: 0 }
+      );
       tick(0);
 
       expect(reload).toHaveBeenCalledTimes(navigation === 'workflow reload' ? 1 : 0);
@@ -2559,7 +3036,7 @@ describe('FormComponent', () => {
       workspace: 'active',
       flag: true,
       multi: ['a', 'b'],
-      empty: ''
+      empty: '',
     });
     expect(formComponent.getRequestParam('focusTabId')).toBe('tab2');
     expect(formComponent.getRequestParam('missing')).toBeUndefined();
@@ -2578,7 +3055,7 @@ describe('FormComponent', () => {
     expect(formComponent.requestParams()).toEqual({
       flag: true,
       multi: ['one', 'two'],
-      empty: ''
+      empty: '',
     });
   });
 
@@ -2591,17 +3068,27 @@ describe('FormComponent', () => {
     it(`gates automatic generation provenance when ${scenario.name}`, async () => {
       const config: FormConfigFrame = {
         name: 'generation-provenance-gate',
-        componentDefinitions: [{
-          name: 'title', model: { class: 'SimpleInputModel', config: { value: 'Saved title' } },
-          component: { class: 'SimpleInputComponent' },
-        }],
+        componentDefinitions: [
+          {
+            name: 'title',
+            model: { class: 'SimpleInputModel', config: { value: 'Saved title' } },
+            component: { class: 'SimpleInputComponent' },
+          },
+        ],
       };
       const { fixture, formComponent } = await createFormAndWaitForReady(config, { oid: scenario.oid });
       const formService = TestBed.inject(FormService);
       const provenance = TestBed.inject(GenerationProvenanceStoreService);
-      const map = await formService.createFormComponentsMap(config, formService.buildLineagePaths({
-        angularComponents: [], dataModel: [], formConfig: ['componentDefinitions'], layout: [],
-      }), scenario.meta);
+      const map = await formService.createFormComponentsMap(
+        config,
+        formService.buildLineagePaths({
+          angularComponents: [],
+          dataModel: [],
+          formConfig: ['componentDefinitions'],
+          layout: [],
+        }),
+        scenario.meta
+      );
       spyOn(formService, 'downloadFormComponents').and.resolveTo(map);
       const load = spyOn(provenance, 'load').and.resolveTo();
       const clear = spyOn(provenance, 'clear');
@@ -2617,14 +3104,18 @@ describe('FormComponent', () => {
   }
 
   it('exposes server role names and the current oid independently of request parameters', async () => {
-    const { formComponent } = await createFormAndWaitForReady({ name: 'runtime-context', componentDefinitions: [
-      { name: 'title', model: { class: 'SimpleInputModel' }, component: { class: 'SimpleInputComponent' } },
-    ] });
+    const { formComponent } = await createFormAndWaitForReady({
+      name: 'runtime-context',
+      componentDefinitions: [
+        { name: 'title', model: { class: 'SimpleInputModel' }, component: { class: 'SimpleInputComponent' } },
+      ],
+    });
     formComponent.formDefMap!.formConfigMeta = { runtimeContext: { user: { roles: ['Admin', 'Researcher'] } } };
     formComponent.oid.set('saved-oid');
     formComponent.refreshRequestParamsFromUrl('http://localhost/?oid=spoofed&rdmpOid=source-oid');
     expect(formComponent.getExpressionRuntimeContext()).toEqual({
-      user: { roles: ['Admin', 'Researcher'] }, oid: 'saved-oid',
+      user: { roles: ['Admin', 'Researcher'] },
+      oid: 'saved-oid',
       requestParams: { oid: 'spoofed', rdmpOid: 'source-oid' },
     });
     expect(formComponent.getQuerySource()!.runtimeContext).toEqual(formComponent.getExpressionRuntimeContext());
@@ -2656,14 +3147,14 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'trigger save exec'
-            }
+              value: 'trigger save exec',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
@@ -2672,18 +3163,25 @@ describe('FormComponent', () => {
     const spy = spyOn(formComponent, 'saveForm').and.stub();
 
     // Publish execute command after subscription is in place
-    bus.publish(createFormSaveExecuteEvent({
-      force: true,
-      enabledValidationGroups: ["none"],
-      operation: 'submit',
-      targetStep: 'S1',
-    }));
+    bus.publish(
+      createFormSaveExecuteEvent({
+        force: true,
+        enabledValidationGroups: ['none'],
+        operation: 'submit',
+        targetStep: 'S1',
+      })
+    );
     fixture.detectChanges();
     await fixture.whenStable();
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy).toHaveBeenCalledWith({
-      force: true, operation: 'submit', targetStep: 'S1', enabledValidationGroups: ["none"],
-      closeOnSave: undefined, redirectLocation: undefined, redirectDelaySeconds: undefined,
+      force: true,
+      operation: 'submit',
+      targetStep: 'S1',
+      enabledValidationGroups: ['none'],
+      closeOnSave: undefined,
+      redirectLocation: undefined,
+      redirectDelaySeconds: undefined,
     });
   });
 
@@ -2701,14 +3199,14 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'status value'
-            }
+              value: 'status value',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
     const { formComponent } = await createFormAndWaitForReady(formConfig);
     const bus = TestBed.inject(FormComponentEventBus);
@@ -2745,7 +3243,8 @@ describe('FormComponent', () => {
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
     const bus = TestBed.inject(FormComponentEventBus);
     const broadcasts: FormValidationBroadcastEvent[] = [];
-    const sub = bus.select$(FormComponentEventType.FORM_VALIDATION_BROADCAST)
+    const sub = bus
+      .select$(FormComponentEventType.FORM_VALIDATION_BROADCAST)
       .subscribe(event => broadcasts.push(event));
     let validatorCalls = 0;
 
@@ -2788,7 +3287,7 @@ describe('FormComponent', () => {
       debugValue: false,
       validationGroups: {
         none: { description: '', initialMembership: 'none' },
-        tester: { description: '' }
+        tester: { description: '' },
       },
       enabledValidationGroups: ['none'],
       defaultComponentConfig: {
@@ -2802,16 +3301,14 @@ describe('FormComponent', () => {
             class: 'SimpleInputModel',
             config: {
               value: '',
-              validators: [
-                { class: 'required', groups: { include: ['tester'] } }
-              ]
-            }
+              validators: [{ class: 'required', groups: { include: ['tester'] } }],
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
     const bus = TestBed.inject(FormComponentEventBus);
@@ -2821,10 +3318,12 @@ describe('FormComponent', () => {
     try {
       expect(formComponent.form?.valid).toBeTrue();
 
-      bus.publish(createFormValidationGroupsChangeRequestEvent({
-        initial: 'current',
-        groups: { include: ['tester'] }
-      }));
+      bus.publish(
+        createFormValidationGroupsChangeRequestEvent({
+          initial: 'current',
+          groups: { include: ['tester'] },
+        })
+      );
       fixture.detectChanges();
       await fixture.whenStable();
 
@@ -2853,27 +3352,27 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'legacy value'
-            }
+              value: 'legacy value',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
     const { formComponent } = await createFormAndWaitForReady(formConfig);
     const submitSpy = spyOn(formComponent, 'saveForm').and.stub();
     await formComponent.saveForm({
       force: true,
-        targetStep: 'legacy-step',
-      enabledValidationGroups:  ['none'],
+      targetStep: 'legacy-step',
+      enabledValidationGroups: ['none'],
     });
     expect(submitSpy).toHaveBeenCalledWith({
       force: true,
       targetStep: 'legacy-step',
-      enabledValidationGroups:  ['none'],
+      enabledValidationGroups: ['none'],
     });
   });
 
@@ -2891,11 +3390,14 @@ describe('FormComponent', () => {
       }
       return new Promise<null>(() => undefined);
     };
-    formComponent.form = new FormGroup({
-      async_field: new FormControl('ready'),
-    }, {
-      asyncValidators: [asyncValidator],
-    });
+    formComponent.form = new FormGroup(
+      {
+        async_field: new FormControl('ready'),
+      },
+      {
+        asyncValidators: [asyncValidator],
+      }
+    );
     formComponent.oid.set('oid-123');
     formComponent.form.markAsDirty();
     const updateSpy = spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse());
@@ -2922,9 +3424,10 @@ describe('FormComponent', () => {
     const fixture = TestBed.createComponent(FormComponent);
     const formComponent = fixture.componentInstance;
     let resolveValidation: (() => void) | undefined;
-    const asyncValidator = () => new Promise<null>(resolve => {
-      resolveValidation = () => resolve(null);
-    });
+    const asyncValidator = () =>
+      new Promise<null>(resolve => {
+        resolveValidation = () => resolve(null);
+      });
     formComponent.form = new FormGroup({
       async_field: new FormControl('ready'),
     });
@@ -2971,7 +3474,7 @@ describe('FormComponent', () => {
     formComponent.oid.set('oid-123');
     const updateSpy = spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse());
 
-    await formComponent.saveForm({force: true, targetStep: 'review'});
+    await formComponent.saveForm({ force: true, targetStep: 'review' });
 
     expect(formComponent.form.invalid).toBeTrue();
     expect(updateSpy).not.toHaveBeenCalled();
@@ -2998,20 +3501,26 @@ describe('FormComponent', () => {
     (formComponent as any).clearServerSaveProblems();
     (formComponent as any).applyServerSaveProblems({
       requestId: 'request-1',
-      problems: [{
-        kind: 'validation',
-        phase: 'pre-save',
-        issues: [
-          { field: 'title', message: '@record-save-failed' },
-          { pointer: '/metadata/title', message: '@record-save-invalid-hook-configuration' },
-        ],
-      }],
+      problems: [
+        {
+          kind: 'validation',
+          phase: 'pre-save',
+          issues: [
+            { field: 'title', message: '@record-save-failed' },
+            { pointer: '/metadata/title', message: '@record-save-invalid-hook-configuration' },
+          ],
+        },
+      ],
     });
 
     expect(control.errors?.['required']).toBeTrue();
     expect(control.errors?.['server#old']).toBeUndefined();
     expect(control.errors?.['server#0']).toEqual({ class: 'server', message: '@record-save-failed', params: {} });
-    expect(control.errors?.['server#1']).toEqual({ class: 'server', message: '@record-save-invalid-hook-configuration', params: {} });
+    expect(control.errors?.['server#1']).toEqual({
+      class: 'server',
+      message: '@record-save-invalid-hook-configuration',
+      params: {},
+    });
   });
 
   it('clears rejected source field errors from display controls outside the saved form on retry', async () => {
@@ -3024,17 +3533,26 @@ describe('FormComponent', () => {
     formComponent.oid.set('oid-123');
     // Disabled/display-only fields can remain in component entries without
     // belonging to the persisted form tree. Server issues still target them.
-    formComponent.componentDefArr = [{
-      name: 'sourceCi', compConfigJson: { name: 'sourceCi' } as any,
-      formControlMap: { name: sourceName, email: sourceEmail },
-      lineagePaths: { angularComponents: ['sourceCi'], dataModel: ['sourceCi'] } as any,
-    }];
-    (formComponent as any).applyServerSaveProblems({ problems: [{
-      kind: 'validation', phase: 'pre-save', issues: [
-        { pointer: '/metadata/sourceCi/name', message: 'Name is required' },
-        { pointer: '/metadata/sourceCi/email', message: 'Email is required' },
+    formComponent.componentDefArr = [
+      {
+        name: 'sourceCi',
+        compConfigJson: { name: 'sourceCi' } as any,
+        formControlMap: { name: sourceName, email: sourceEmail },
+        lineagePaths: { angularComponents: ['sourceCi'], dataModel: ['sourceCi'] } as any,
+      },
+    ];
+    (formComponent as any).applyServerSaveProblems({
+      problems: [
+        {
+          kind: 'validation',
+          phase: 'pre-save',
+          issues: [
+            { pointer: '/metadata/sourceCi/name', message: 'Name is required' },
+            { pointer: '/metadata/sourceCi/email', message: 'Email is required' },
+          ],
+        },
       ],
-    }] });
+    });
     expect(sourceName.errors?.['server#0']).toBeDefined();
     expect(sourceEmail.errors?.['server#1']).toBeDefined();
     // Clearing save problems must retain unrelated client validation.
@@ -3056,16 +3574,28 @@ describe('FormComponent', () => {
     const second = new FormControl('two');
     formComponent.form = new FormGroup({ repeatable: new FormGroup({}) });
     formComponent.componentDefArr = [
-      { name: 'title', compConfigJson: {} as any, model: { formControl: first } as any, lineagePaths: { dataModel: ['repeatable', 0, 'title'] } as any },
-      { name: 'title', compConfigJson: {} as any, model: { formControl: second } as any, lineagePaths: { dataModel: ['repeatable', 1, 'title'] } as any },
+      {
+        name: 'title',
+        compConfigJson: {} as any,
+        model: { formControl: first } as any,
+        lineagePaths: { dataModel: ['repeatable', 0, 'title'] } as any,
+      },
+      {
+        name: 'title',
+        compConfigJson: {} as any,
+        model: { formControl: second } as any,
+        lineagePaths: { dataModel: ['repeatable', 1, 'title'] } as any,
+      },
     ];
 
     (formComponent as any).applyServerSaveProblems({
-      problems: [{
-        kind: 'validation',
-        phase: 'pre-save',
-        issues: [{ pointer: '/metadata/missing/title', message: '@record-save-failed' }],
-      }],
+      problems: [
+        {
+          kind: 'validation',
+          phase: 'pre-save',
+          issues: [{ pointer: '/metadata/missing/title', message: '@record-save-failed' }],
+        },
+      ],
     });
 
     expect(first.errors).toBeNull();
@@ -3114,18 +3644,22 @@ describe('FormComponent', () => {
     try {
       (formComponent as any).applyServerSaveProblems({
         requestId: 'request-target',
-        problems: [{
-          kind: 'validation',
-          phase: 'pre-save',
-          issues: [{
-            pointer: '/source',
-            message: '@validator-error-min-length',
-            class: 'minLength',
-            params: { requiredLength: 3, actualLength: 2 },
-            targetField: { formConfig: ['componentDefinitions', 1] },
-            lineagePaths: { angularComponents: ['source'] },
-          }],
-        }],
+        problems: [
+          {
+            kind: 'validation',
+            phase: 'pre-save',
+            issues: [
+              {
+                pointer: '/source',
+                message: '@validator-error-min-length',
+                class: 'minLength',
+                params: { requiredLength: 3, actualLength: 2 },
+                targetField: { formConfig: ['componentDefinitions', 1] },
+                lineagePaths: { angularComponents: ['source'] },
+              },
+            ],
+          },
+        ],
       });
 
       expect(source.errors).toBeNull();
@@ -3171,14 +3705,18 @@ describe('FormComponent', () => {
     ];
 
     (formComponent as any).applyServerSaveProblems({
-      problems: [{
-        kind: 'validation',
-        phase: 'pre-save',
-        issues: [{
-          message: '@validator-error-required',
-          lineagePaths: { dataModel: ['repeatable', 1, 'title'] },
-        }],
-      }],
+      problems: [
+        {
+          kind: 'validation',
+          phase: 'pre-save',
+          issues: [
+            {
+              message: '@validator-error-required',
+              lineagePaths: { dataModel: ['repeatable', 1, 'title'] },
+            },
+          ],
+        },
+      ],
     });
 
     expect(first.errors).toBeNull();
@@ -3237,12 +3775,14 @@ describe('FormComponent', () => {
     formComponent.form = new FormGroup({ title: new FormControl('changed') });
     formComponent.form.markAsDirty();
     formComponent.oid.set('oid-123');
-    spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse({
-      outcome: 'saved-with-warnings',
-      isComplete: () => false,
-      requestId: 'request-warning',
-      metadata: { postSaveSyncWarning: 'true' },
-    }));
+    spyOn(formComponent.recordService, 'update').and.resolveTo(
+      persistedSaveResponse({
+        outcome: 'saved-with-warnings',
+        isComplete: () => false,
+        requestId: 'request-warning',
+        metadata: { postSaveSyncWarning: 'true' },
+      })
+    );
     const bus = TestBed.inject(FormComponentEventBus);
     const successEvents: FormSaveSuccessEvent[] = [];
     const sub = bus.select$(FormComponentEventType.FORM_SAVE_SUCCESS).subscribe(event => successEvents.push(event));
@@ -3267,14 +3807,21 @@ describe('FormComponent', () => {
     formComponent.form = new FormGroup({ title: new FormControl('changed') });
     formComponent.form.markAsDirty();
     formComponent.oid.set('oid-123');
-    const response = RecordActionResult.fromResponse({ meta: {
-      outcome: 'saved-with-warnings', oid: 'oid-123',
-      problems: [
-        { kind: 'validation', source: 'schema', phase: 'schema', issues: [{ message: 'Type mismatch' }] },
-        { kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'Consider a FoR code' }] },
-      ],
-      completion: { attachments: { status: 'not-required', items: [] } },
-    } }, 200, '11111111-1111-4111-8111-111111111111');
+    const response = RecordActionResult.fromResponse(
+      {
+        meta: {
+          outcome: 'saved-with-warnings',
+          oid: 'oid-123',
+          problems: [
+            { kind: 'validation', source: 'schema', phase: 'schema', issues: [{ message: 'Type mismatch' }] },
+            { kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'Consider a FoR code' }] },
+          ],
+          completion: { attachments: { status: 'not-required', items: [] } },
+        },
+      },
+      200,
+      '11111111-1111-4111-8111-111111111111'
+    );
     spyOn(formComponent.recordService, 'update').and.resolveTo(response);
     const bus = TestBed.inject(FormComponentEventBus);
     const successEvents: FormSaveSuccessEvent[] = [];
@@ -3298,10 +3845,19 @@ describe('FormComponent', () => {
     formComponent.form = new FormGroup({ title: new FormControl('changed') });
     formComponent.form.markAsDirty();
     formComponent.oid.set('oid-123');
-    const response = RecordActionResult.fromResponse({ meta: {
-      outcome: 'saved', oid: 'oid-123',
-      problems: [{ kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'Consider a FoR code' }] }],
-    } }, 200, '11111111-1111-4111-8111-111111111111');
+    const response = RecordActionResult.fromResponse(
+      {
+        meta: {
+          outcome: 'saved',
+          oid: 'oid-123',
+          problems: [
+            { kind: 'validation', source: 'advisory', phase: 'pre-save', issues: [{ message: 'Consider a FoR code' }] },
+          ],
+        },
+      },
+      200,
+      '11111111-1111-4111-8111-111111111111'
+    );
     spyOn(formComponent.recordService, 'update').and.resolveTo(response);
     const bus = TestBed.inject(FormComponentEventBus);
     const successEvents: FormSaveSuccessEvent[] = [];
@@ -3322,7 +3878,8 @@ describe('FormComponent', () => {
     const undefinedComponent = undefinedFixture.componentInstance;
     const undefinedBus = TestBed.inject(FormComponentEventBus);
     const undefinedFailures: any[] = [];
-    const undefinedSub = undefinedBus.select$(FormComponentEventType.FORM_SAVE_FAILURE)
+    const undefinedSub = undefinedBus
+      .select$(FormComponentEventType.FORM_SAVE_FAILURE)
       .subscribe(event => undefinedFailures.push(event));
 
     await undefinedComponent.saveForm();
@@ -3335,7 +3892,8 @@ describe('FormComponent', () => {
     modifiedComponent.form = new FormGroup({ title: new FormControl('unchanged') });
     const modifiedBus = TestBed.inject(FormComponentEventBus);
     const modifiedFailures: any[] = [];
-    const modifiedSub = modifiedBus.select$(FormComponentEventType.FORM_SAVE_FAILURE)
+    const modifiedSub = modifiedBus
+      .select$(FormComponentEventType.FORM_SAVE_FAILURE)
       .subscribe(event => modifiedFailures.push(event));
 
     await modifiedComponent.saveForm();
@@ -3349,16 +3907,18 @@ describe('FormComponent', () => {
     const formComponent = fixture.componentInstance;
     const control = new FormControl('value');
     formComponent.form = new FormGroup({ title: control });
-    formComponent.componentDefArr = [{
-      name: 'title',
-      compConfigJson: {},
-      model: { formControl: control },
-      lineagePaths: {
-        angularComponents: ['section', 'title'],
-        angularComponentsJsonPointer: '/section/title',
-        dataModel: ['title'],
-      },
-    } as any];
+    formComponent.componentDefArr = [
+      {
+        name: 'title',
+        compConfigJson: {},
+        model: { formControl: control },
+        lineagePaths: {
+          angularComponents: ['section', 'title'],
+          angularComponentsJsonPointer: '/section/title',
+          dataModel: ['title'],
+        },
+      } as any,
+    ];
     const bus = TestBed.inject(FormComponentEventBus);
     const focusEvents: any[] = [];
     const sub = bus.select$(FormComponentEventType.FIELD_FOCUS_REQUEST).subscribe(event => focusEvents.push(event));
@@ -3366,11 +3926,13 @@ describe('FormComponent', () => {
     try {
       (formComponent as any).applyServerSaveProblems({
         requestId: 'request-focus',
-        problems: [{
-          kind: 'validation',
-          phase: 'pre-save',
-          issues: [{ pointer: '/section/title', message: '@record-save-failed' }],
-        }],
+        problems: [
+          {
+            kind: 'validation',
+            phase: 'pre-save',
+            issues: [{ pointer: '/section/title', message: '@record-save-failed' }],
+          },
+        ],
       });
 
       expect(control.errors?.['server#0']).toBeDefined();
@@ -3398,9 +3960,11 @@ describe('FormComponent', () => {
     const bus = TestBed.inject(FormComponentEventBus);
     const successEvents: FormSaveSuccessEvent[] = [];
     const failureEvents: any[] = [];
-    const successSub = bus.select$(FormComponentEventType.FORM_SAVE_SUCCESS)
+    const successSub = bus
+      .select$(FormComponentEventType.FORM_SAVE_SUCCESS)
       .subscribe(event => successEvents.push(event));
-    const failureSub = bus.select$(FormComponentEventType.FORM_SAVE_FAILURE)
+    const failureSub = bus
+      .select$(FormComponentEventType.FORM_SAVE_FAILURE)
       .subscribe(event => failureEvents.push(event));
 
     try {
@@ -3412,13 +3976,7 @@ describe('FormComponent', () => {
         closeOnSave: true,
       });
 
-      expect(updateSpy).toHaveBeenCalledOnceWith(
-        'oid-123',
-        { title: 'changed' },
-        'published',
-        'publish',
-        {}
-      );
+      expect(updateSpy).toHaveBeenCalledOnceWith('oid-123', { title: 'changed' }, 'published', 'publish', {});
       expect(successEvents.length).toBe(1);
       expect(successEvents[0].response?.outcome).toBe('saved-with-warnings');
       expect(successEvents[0].closeOnSave).toBeUndefined();
@@ -3433,11 +3991,14 @@ describe('FormComponent', () => {
     const fixture = TestBed.createComponent(FormComponent);
     const formComponent = fixture.componentInstance;
     (formComponent as any).pendingValidationTimeoutMs = 1;
-    formComponent.form = new FormGroup({
-      async_field: new FormControl('ready'),
-    }, {
-      asyncValidators: [() => new Promise<null>(() => undefined)],
-    });
+    formComponent.form = new FormGroup(
+      {
+        async_field: new FormControl('ready'),
+      },
+      {
+        asyncValidators: [() => new Promise<null>(() => undefined)],
+      }
+    );
     formComponent.oid.set('oid-123');
     formComponent.form.markAsDirty();
     const updateSpy = spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse());
@@ -3450,10 +4011,12 @@ describe('FormComponent', () => {
 
       expect(updateSpy).not.toHaveBeenCalled();
       expect(failureEvents.length).toBe(1);
-      expect(failureEvents[0]).toEqual(jasmine.objectContaining({
-        kind: 'client-validation',
-        error: '@dmpt-form-validation-timeout',
-      }));
+      expect(failureEvents[0]).toEqual(
+        jasmine.objectContaining({
+          kind: 'client-validation',
+          error: '@dmpt-form-validation-timeout',
+        })
+      );
     } finally {
       sub.unsubscribe();
     }
@@ -3467,16 +4030,20 @@ describe('FormComponent', () => {
         all: { description: '', initialMembership: 'all' },
         slow: { description: '', initialMembership: 'none' },
       },
-      validators: [{
-        class: 'jsonata-expression',
-        groups: { include: ['slow'], exclude: ['all'] },
-        config: { expression: 'true', evaluator: () => new Promise<boolean>(() => undefined) },
-      }],
-      componentDefinitions: [{
-        name: 'title',
-        component: { class: 'SimpleInputComponent' },
-        model: { class: 'SimpleInputModel', config: { value: 'Draft title' } },
-      }],
+      validators: [
+        {
+          class: 'jsonata-expression',
+          groups: { include: ['slow'], exclude: ['all'] },
+          config: { expression: 'true', evaluator: () => new Promise<boolean>(() => undefined) },
+        },
+      ],
+      componentDefinitions: [
+        {
+          name: 'title',
+          component: { class: 'SimpleInputComponent' },
+          model: { class: 'SimpleInputModel', config: { value: 'Draft title' } },
+        },
+      ],
     });
     (formComponent as any).pendingValidationTimeoutMs = 1;
     const update = spyOn(formComponent.recordService, 'update');
@@ -3487,19 +4054,25 @@ describe('FormComponent', () => {
     expect(update).not.toHaveBeenCalled();
     expect(formComponent.enabledValidationGroups).toEqual(['all']);
     expect(formComponent.form!.valid).toBeTrue();
-    expect(publish).toHaveBeenCalledWith(jasmine.objectContaining({
-      type: FormComponentEventType.FORM_SAVE_FAILURE, error: '@dmpt-form-validation-timeout',
-    }));
+    expect(publish).toHaveBeenCalledWith(
+      jasmine.objectContaining({
+        type: FormComponentEventType.FORM_SAVE_FAILURE,
+        error: '@dmpt-form-validation-timeout',
+      })
+    );
   });
 
   it('does not save when destroyed while async validation is pending', async () => {
     const fixture = TestBed.createComponent(FormComponent);
     const formComponent = fixture.componentInstance;
-    formComponent.form = new FormGroup({
-      async_field: new FormControl('ready'),
-    }, {
-      asyncValidators: [() => new Promise<null>(() => undefined)],
-    });
+    formComponent.form = new FormGroup(
+      {
+        async_field: new FormControl('ready'),
+      },
+      {
+        asyncValidators: [() => new Promise<null>(() => undefined)],
+      }
+    );
     formComponent.oid.set('oid-123');
     formComponent.form.markAsDirty();
     const updateSpy = spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse());
@@ -3540,7 +4113,9 @@ describe('FormComponent', () => {
     // re-trigger (including broadcastFormStatus -> updateValueAndValidity) awaits
     // the same promise, so the form stays pending until we explicitly release it.
     let releaseBarrier!: (value: null) => void;
-    const barrier = new Promise<null>(resolve => { releaseBarrier = resolve; });
+    const barrier = new Promise<null>(resolve => {
+      releaseBarrier = resolve;
+    });
     const asyncValidator = () => barrier;
 
     formComponent.form!.markAsDirty();
@@ -3558,7 +4133,8 @@ describe('FormComponent', () => {
     const validationBroadcasts: FormValidationBroadcastEvent[] = [];
     const successSub = bus.select$(FormComponentEventType.FORM_SAVE_SUCCESS).subscribe(evt => successEvents.push(evt));
     const failureSub = bus.select$(FormComponentEventType.FORM_SAVE_FAILURE).subscribe(evt => failureEvents.push(evt));
-    const broadcastEventSub = bus.select$(FormComponentEventType.FORM_VALIDATION_BROADCAST)
+    const broadcastEventSub = bus
+      .select$(FormComponentEventType.FORM_VALIDATION_BROADCAST)
       .subscribe(evt => validationBroadcasts.push(evt));
 
     try {
@@ -3697,13 +4273,16 @@ describe('FormComponent', () => {
         'draft-minimum': { description: '', initialMembership: 'none' },
         'interactive-extra': { description: '', initialMembership: 'none' },
       },
-      validators: [{
-        class: 'jsonata-expression',
-        config: { expression: 'left != right' },
-        targetField: { angularComponents: ['left'] },
-      }],
+      validators: [
+        {
+          class: 'jsonata-expression',
+          config: { expression: 'left != right' },
+          targetField: { angularComponents: ['left'] },
+        },
+      ],
       componentDefinitions: ['left', 'right'].map(name => ({
-        name, component: { class: 'SimpleInputComponent' },
+        name,
+        component: { class: 'SimpleInputComponent' },
         model: { class: 'SimpleInputModel', config: { value: 'same' } },
       })),
     };
@@ -3714,15 +4293,20 @@ describe('FormComponent', () => {
     const update = spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse());
 
     if (formComponent.dataStatus.pending) {
-      await firstValueFrom(form.statusChanges.pipe(
-        filter(() => !formComponent.dataStatus.pending), timeout({ first: 1000 }),
-      ));
+      await firstValueFrom(
+        form.statusChanges.pipe(
+          filter(() => !formComponent.dataStatus.pending),
+          timeout({ first: 1000 })
+        )
+      );
     }
     expect(form.hasError('jsonata-expression')).toBeTrue();
-    const settled = firstValueFrom(bus.select$(FormComponentEventType.FORM_VALIDATION_BROADCAST).pipe(
-      filter(event => event.status?.pending === false && form.hasError('jsonata-expression')),
-      timeout({ first: 1000 }),
-    ));
+    const settled = firstValueFrom(
+      bus.select$(FormComponentEventType.FORM_VALIDATION_BROADCAST).pipe(
+        filter(event => event.status?.pending === false && form.hasError('jsonata-expression')),
+        timeout({ first: 1000 })
+      )
+    );
     await formComponent.saveForm({ force: true, enabledValidationGroups: ['draft-minimum'] });
     expect(update).toHaveBeenCalledTimes(1);
     await settled;
@@ -3730,10 +4314,14 @@ describe('FormComponent', () => {
     expect(form.hasError('jsonata-expression')).toBeTrue();
     expect(formComponent.formGroupStatus().pending).toBeFalse();
 
-    bus.publish(createFormValidationGroupsChangeRequestEvent({ initial: 'none', groups: { include: ['draft-minimum'] } }));
+    bus.publish(
+      createFormValidationGroupsChangeRequestEvent({ initial: 'none', groups: { include: ['draft-minimum'] } })
+    );
     expect(form.hasError('jsonata-expression')).toBeFalse();
     const formElement: HTMLElement = fixture.nativeElement;
-    const [targetInput, currentInput] = Array.from(formElement.querySelectorAll<HTMLInputElement>('redbox-simpleinput input'));
+    const [targetInput, currentInput] = Array.from(
+      formElement.querySelectorAll<HTMLInputElement>('redbox-simpleinput input')
+    );
     const scroll = spyOn(targetInput, 'scrollIntoView');
     currentInput.focus({ preventScroll: true });
     expect(formElement.ownerDocument.activeElement).toBe(currentInput);
@@ -3750,14 +4338,18 @@ describe('FormComponent', () => {
     expect(form.hasError('jsonata-expression')).toBeFalse();
     expect(formComponent.getValidationErrors(true)[0]?.errors[0]?.class).toBe('jsonata-expression');
     expect(update).toHaveBeenCalledTimes(1);
-    expect(publish).toHaveBeenCalledWith(jasmine.objectContaining({
-      type: FormComponentEventType.FORM_SAVE_FAILURE,
-      kind: 'client-validation',
-      error: '@dmpt-form-invalid',
-    }));
-    expect(publish).not.toHaveBeenCalledWith(jasmine.objectContaining({
-      type: FormComponentEventType.FIELD_FOCUS_REQUEST,
-    }));
+    expect(publish).toHaveBeenCalledWith(
+      jasmine.objectContaining({
+        type: FormComponentEventType.FORM_SAVE_FAILURE,
+        kind: 'client-validation',
+        error: '@dmpt-form-invalid',
+      })
+    );
+    expect(publish).not.toHaveBeenCalledWith(
+      jasmine.objectContaining({
+        type: FormComponentEventType.FIELD_FOCUS_REQUEST,
+      })
+    );
     expect(formElement.ownerDocument.activeElement).toBe(currentInput);
     expect(scroll).not.toHaveBeenCalled();
   });
@@ -3823,7 +4415,10 @@ describe('FormComponent', () => {
     });
 
     expect(updateSpy).not.toHaveBeenCalled();
-    expect(formComponent.getValidationErrors(true)[0]?.lineagePaths.angularComponents).toEqual(['contributor_ci', 'name']);
+    expect(formComponent.getValidationErrors(true)[0]?.lineagePaths.angularComponents).toEqual([
+      'contributor_ci',
+      'name',
+    ]);
     expect(formComponent.enabledValidationGroups).toEqual(['none']);
     expect(formComponent.form?.get('contributor_ci.name')?.hasError('required')).toBeFalse();
     expect(formComponent.form?.get('contributor_ci')?.valid).toBeTrue();
@@ -3850,12 +4445,12 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'enabled value'
-            }
+              value: 'enabled value',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
+            class: 'SimpleInputComponent',
+          },
         },
         {
           name: 'disabled_group',
@@ -3863,18 +4458,18 @@ describe('FormComponent', () => {
             class: 'GroupModel',
             config: {
               disabled: true,
-              value: {}
-            }
+              value: {},
+            },
           },
           component: {
             class: 'GroupComponent',
             config: {
               disabled: true,
-              componentDefinitions: []
-            }
-          }
-        }
-      ]
+              componentDefinitions: [],
+            },
+          },
+        },
+      ],
     };
 
     const { formComponent } = await createFormAndWaitForReady(formConfig);
@@ -3894,14 +4489,14 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'create value'
-            }
+              value: 'create value',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig, {
@@ -3909,7 +4504,7 @@ describe('FormComponent', () => {
       recordType: 'rdmp',
       editMode: true,
       formName: 'default-1.0-draft',
-      downloadAndCreateOnInit: false
+      downloadAndCreateOnInit: false,
     });
     const bus = TestBed.inject(FormComponentEventBus);
     const events: FormSaveSuccessEvent[] = [];
@@ -3926,7 +4521,7 @@ describe('FormComponent', () => {
       spyOn(formComponent.recordService, 'create').and.resolveTo(persistedSaveResponse({ oid: 'oid-123' }));
 
       expect(formComponent.getQuerySource()?.runtimeContext?.['oid']).toBe('');
-      await formComponent.saveForm({force: true});
+      await formComponent.saveForm({ force: true });
 
       expect(formComponent.oid()).toBe('oid-123');
       expect(formComponent.getQuerySource()!.runtimeContext?.['oid']).toBe('oid-123');
@@ -3935,10 +4530,10 @@ describe('FormComponent', () => {
       expect(events.length).toBe(1);
       expect(eventContextOids).toEqual(['oid-123']);
       expect(events[0].type).toEqual(FormComponentEventType.FORM_SAVE_SUCCESS);
-      expect(events[0].savedData).toEqual({text_create: 'create value'});
+      expect(events[0].savedData).toEqual({ text_create: 'create value' });
       expect(events[0].oid).toEqual('oid-123');
       expect(events[0].response).toEqual(jasmine.objectContaining({ success: true, oid: 'oid-123', outcome: 'saved' }));
-      expect(events[0].modelSnapshot).toEqual({text_create: 'create value'});
+      expect(events[0].modelSnapshot).toEqual({ text_create: 'create value' });
       expect(events[0].closeOnSave).toEqual(undefined);
       expect(events[0].redirectLocation).toEqual(undefined);
       expect(events[0].redirectDelaySeconds).toEqual(undefined);
@@ -3952,10 +4547,12 @@ describe('FormComponent', () => {
       const { formComponent } = await createConcurrencyTestForm();
       const reload = spyOn<any>(formComponent, 'reloadWindow');
       const redirect = spyOn(formComponent, 'doRedirect');
-      const update = spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse({
-        oid: 'oid-123',
-        concurrency: { revision: 5, formFingerprint: 'sha256:destination_form' },
-      }));
+      const update = spyOn(formComponent.recordService, 'update').and.resolveTo(
+        persistedSaveResponse({
+          oid: 'oid-123',
+          concurrency: { revision: 5, formFingerprint: 'sha256:destination_form' },
+        })
+      );
       const remove = spyOn(formComponent.recordService, 'delete');
 
       await formComponent.saveForm({ force: true, targetStep: 'active', closeOnSave });
@@ -4001,10 +4598,12 @@ describe('FormComponent', () => {
       expect(update).toHaveBeenCalledTimes(1);
       expect(reload).not.toHaveBeenCalled();
       expect(redirect).not.toHaveBeenCalled();
-      expect(conflict).toEqual(jasmine.objectContaining({
-        status: 'form-changed',
-        local: { title: 'Added during save', notes: 'Loaded notes' },
-      }));
+      expect(conflict).toEqual(
+        jasmine.objectContaining({
+          status: 'form-changed',
+          local: { title: 'Added during save', notes: 'Loaded notes' },
+        })
+      );
       spyOn(HTMLAnchorElement.prototype, 'click');
       const exported = JSON.parse(formComponent.exportConflictLocalValues()!);
       expect(exported.unsavedValues.title).toBe('Added during save');
@@ -4016,13 +4615,19 @@ describe('FormComponent', () => {
   it('cancels a delayed transition close when an input changes after the save response', fakeAsync(async () => {
     const { fixture, formComponent } = await createConcurrencyTestForm();
     const navigate = spyOn<any>(formComponent, 'changeLocationHref');
-    spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse({
-      oid: 'oid-123',
-      concurrency: { revision: 5, formFingerprint: 'sha256:destination_form' },
-    }));
+    spyOn(formComponent.recordService, 'update').and.resolveTo(
+      persistedSaveResponse({
+        oid: 'oid-123',
+        concurrency: { revision: 5, formFingerprint: 'sha256:destination_form' },
+      })
+    );
 
     await formComponent.saveForm({
-      force: true, targetStep: 'active', closeOnSave: true, redirectLocation: '/next', redirectDelaySeconds: 2,
+      force: true,
+      targetStep: 'active',
+      closeOnSave: true,
+      redirectLocation: '/next',
+      redirectDelaySeconds: 2,
     });
     expect(formComponent.saveNavigationPending()).toBeTrue();
     tick(1000);
@@ -4043,13 +4648,19 @@ describe('FormComponent', () => {
     const locations = new FormControl<{ location: string; isc?: string }[]>([{ location: 'Research share' }]);
     formComponent.form!.addControl('dataLocations', locations);
     const navigate = spyOn<any>(formComponent, 'changeLocationHref');
-    spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse({
-      oid: 'oid-123',
-      concurrency: { revision: 5, formFingerprint: 'sha256:destination_form' },
-    }));
+    spyOn(formComponent.recordService, 'update').and.resolveTo(
+      persistedSaveResponse({
+        oid: 'oid-123',
+        concurrency: { revision: 5, formFingerprint: 'sha256:destination_form' },
+      })
+    );
 
     await formComponent.saveForm({
-      force: true, targetStep: 'archived', closeOnSave: true, redirectLocation: '/next', redirectDelaySeconds: 2,
+      force: true,
+      targetStep: 'archived',
+      closeOnSave: true,
+      redirectLocation: '/next',
+      redirectDelaySeconds: 2,
     });
     tick(1000);
     locations.setValue([{ location: 'Research share', isc: undefined }]);
@@ -4071,14 +4682,20 @@ describe('FormComponent', () => {
       const navigate = spyOn<any>(formComponent, 'changeLocationHref').and.callFake(checkUnload);
       const update = spyOn(formComponent.recordService, 'update').and.returnValues(
         Promise.resolve(staleSaveResponse({ metadata: { title: 'Loaded title', notes: 'Latest notes' } })),
-        Promise.resolve(persistedSaveResponse({
-          oid: 'oid-123',
-          concurrency: { revision: 6, formFingerprint: 'sha256:destination_form' },
-        }))
+        Promise.resolve(
+          persistedSaveResponse({
+            oid: 'oid-123',
+            concurrency: { revision: 6, formFingerprint: 'sha256:destination_form' },
+          })
+        )
       );
 
       const options = {
-        force: true, targetStep: 'active', closeOnSave, redirectLocation: '/next', redirectDelaySeconds: 1,
+        force: true,
+        targetStep: 'active',
+        closeOnSave,
+        redirectLocation: '/next',
+        redirectDelaySeconds: 1,
       };
       await formComponent.saveForm(options);
       expect(formComponent.conflictState()?.status).toBe('stale');
@@ -4100,13 +4717,18 @@ describe('FormComponent', () => {
       spyOnProperty(window.history, 'length', 'get').and.returnValue(1);
       const back = spyOn(fixture.debugElement.injector.get(Location), 'historyGo');
       const navigate = spyOn<any>(formComponent, 'changeLocationHref');
-      spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse({
-        oid: 'oid-123',
-        concurrency: { revision: 5, formFingerprint: transition ? 'sha256:destination_form' : 'sha256:form_1' },
-      }));
+      spyOn(formComponent.recordService, 'update').and.resolveTo(
+        persistedSaveResponse({
+          oid: 'oid-123',
+          concurrency: { revision: 5, formFingerprint: transition ? 'sha256:destination_form' : 'sha256:form_1' },
+        })
+      );
 
       await formComponent.saveForm({
-        force: true, targetStep: transition ? 'active' : '', closeOnSave: true, redirectDelaySeconds: 0,
+        force: true,
+        targetStep: transition ? 'active' : '',
+        closeOnSave: true,
+        redirectDelaySeconds: 0,
       });
       tick(0);
 
@@ -4157,9 +4779,12 @@ describe('FormComponent', () => {
 
       expect(reload).toHaveBeenCalledTimes(1);
       expect(formComponent.saveNavigationPending()).toBeTrue();
-      expect(formComponent.recordBaseline()).toEqual(jasmine.objectContaining({
-        revision: 4, formFingerprint: 'sha256:form_1',
-      }));
+      expect(formComponent.recordBaseline()).toEqual(
+        jasmine.objectContaining({
+          revision: 4,
+          formFingerprint: 'sha256:form_1',
+        })
+      );
       expect(update).toHaveBeenCalledTimes(1);
       expect(remove).not.toHaveBeenCalled();
     });
@@ -4192,9 +4817,12 @@ describe('FormComponent', () => {
       expect(formComponent.saveNavigationPending()).toBeFalse();
       expect(formComponent.formReloadRequired()).toBeFalse();
       expect(formComponent.conflictState()).toBeNull();
-      expect(formComponent.recordBaseline()).toEqual(jasmine.objectContaining({
-        revision: 5, formFingerprint: 'sha256:form_1',
-      }));
+      expect(formComponent.recordBaseline()).toEqual(
+        jasmine.objectContaining({
+          revision: 5,
+          formFingerprint: 'sha256:form_1',
+        })
+      );
 
       await formComponent.saveForm({ force: true });
       expect(update).toHaveBeenCalledTimes(2);
@@ -4210,7 +4838,11 @@ describe('FormComponent', () => {
     const reload = spyOn<any>(formComponent, 'reloadWindow');
     const response = RecordActionResult.fromResponse({
       data: { metaMetadata: { form: 'rdmp-finalise' }, workflow: { stage: 'finalised' } },
-      meta: { oid: 'oid-123', outcome: 'saved', concurrency: { revision: 5, formFingerprint: 'sha256:finalised_form' } },
+      meta: {
+        oid: 'oid-123',
+        outcome: 'saved',
+        concurrency: { revision: 5, formFingerprint: 'sha256:finalised_form' },
+      },
     });
     spyOn(formComponent.recordService, 'update').and.resolveTo(response);
 
@@ -4270,13 +4902,16 @@ describe('FormComponent', () => {
 
   it('keeps confirmed non-save wording for a genuine form-definition 409', async () => {
     const { formComponent } = await createConcurrencyTestForm();
-    const response = RecordActionResult.fromResponse({
-      meta: {
-        oid: 'oid-123',
-        outcome: 'not-saved',
-        problems: conflictSaveResponse('form-changed').problems,
+    const response = RecordActionResult.fromResponse(
+      {
+        meta: {
+          oid: 'oid-123',
+          outcome: 'not-saved',
+          problems: conflictSaveResponse('form-changed').problems,
+        },
       },
-    }, 409);
+      409
+    );
     const update = spyOn(formComponent.recordService, 'update').and.resolveTo(response);
     const bus = TestBed.inject(FormComponentEventBus);
     const failureEvents: FormSaveFailureEvent[] = [];
@@ -4296,6 +4931,279 @@ describe('FormComponent', () => {
     } finally {
       sub.unsubscribe();
     }
+  });
+
+  it('includes an answer made read-only by an opening behaviour in the save payload', async () => {
+    const { fixture, formComponent } = await createFormAndWaitForReady({
+      name: 'funding-checks',
+      componentDefinitions: [
+        {
+          name: 'scheme',
+          component: { class: 'SimpleInputComponent' },
+          model: { class: 'SimpleInputModel', config: { value: 'Stored scheme' } },
+        },
+        { name: 'unrelated', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' } },
+      ],
+      behaviours: [
+        {
+          name: 'Prepare funding checks',
+          condition: '::form.definition.ready',
+          conditionKind: 'jsonpointer',
+          runOnFormReady: true,
+          actions: [{ type: 'setUIProperty', config: { target: 'field.readonly', fieldPath: '/scheme', value: true } }],
+        },
+      ],
+    });
+    await fixture.whenStable();
+    const scheme = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>(
+      '[data-form-field="scheme"] input'
+    )!;
+    expect(scheme.readOnly).toBeTrue();
+    expect(formComponent.form!.get('scheme')!.enabled).toBeTrue();
+    const update = spyOn(formComponent.recordService, 'update').and.resolveTo(persistedSaveResponse());
+    formComponent.form!.get('unrelated')!.setValue('Edited after opening');
+    formComponent.form!.markAsDirty();
+    await formComponent.saveForm();
+
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.calls.mostRecent().args[1]).toEqual({ scheme: 'Stored scheme', unrelated: 'Edited after opening' });
+  });
+
+  for (const { editMode, previewMode } of [
+    { editMode: false, previewMode: false },
+    { editMode: false, previewMode: true },
+    { editMode: true, previewMode: false },
+  ]) {
+    it(`runs opening settings and ${editMode ? 'fills answers in Edit' : 'preserves the answer payload in ' + (previewMode ? 'Preview View' : 'ordinary View')}`, async () => {
+      const stored = {
+        single: 'Stored single',
+        plural: 'Stored plural',
+        formula: 'Stored formula',
+        property: 'Stored property',
+        fallback: 'Stored fallback',
+      };
+      const opening = {
+        condition: '::form.definition.ready',
+        conditionKind: 'jsonpointer',
+        runOnFormReady: true,
+      } as const;
+      const answer = (name: string, value: string, visible = true) => ({
+        name,
+        component: { class: 'SimpleInputComponent' as const, config: { visible } },
+        model: { class: 'SimpleInputModel' as const, config: { value } },
+        layout: { class: 'DefaultLayout' as const, config: { label: name } },
+      });
+      const config: FormConfigFrame = {
+        name: 'opening-view',
+        type: 'rdmp',
+        componentDefinitions: [
+          ...Object.entries(stored).map(([name, value]) => answer(name, value)),
+          answer('revealed', editMode ? 'Edit version' : 'View version', false),
+        ],
+        behaviours: [
+          {
+            ...opening,
+            name: 'Opening writers',
+            actions: [
+              { type: 'setValue', config: { fieldPath: '/single', hasValueTemplate: true } },
+              { type: 'setValues', config: { values: [{ fieldPath: '/plural', hasValueTemplate: true }] } },
+              {
+                type: 'setUIProperty',
+                config: { fieldPath: '/property', target: 'model.value', value: 'New property' },
+              },
+              { type: 'runTemplate', config: { hasTemplate: true, applyResults: true } },
+            ],
+          },
+          {
+            ...opening,
+            name: 'Opening fallback',
+            actions: [{ type: 'runTemplate', config: { hasTemplate: true } }],
+            onError: [
+              {
+                type: 'setUIProperties',
+                config: {
+                  properties: [
+                    { fieldPath: '/fallback', target: 'model.value', value: 'New fallback' },
+                    { fieldPath: '/revealed', target: 'field.readonly', value: true },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      };
+      const evaluate = jasmine.createSpy('evaluate').and.callFake((key: string) => {
+        if (key.startsWith('behaviours__1__')) throw new Error('Opening fallback fixture');
+        if (key.endsWith('__template'))
+          return [
+            { fieldPath: '/formula', value: 'New formula' },
+            { fieldPath: '/revealed', target: 'field.visible', value: true },
+          ];
+        return key.includes('__values__') ? 'New plural' : 'New single';
+      });
+      const fixture = TestBed.createComponent(FormComponent);
+      const form = fixture.componentInstance;
+      ensureApplicationRefFormComponent(fixture.componentRef);
+      form.oid.set('stored-opening-record');
+      form.recordType.set('rdmp');
+      form.editMode.set(editMode);
+      Object.assign(form, { previewMode, previewToken: 'a7507fff-0c40-465a-b06c-b1cf2c422506' });
+      const formService = TestBed.inject(FormService);
+      spyOn<any>(formService, 'getFormConfig').and.resolveTo({ data: config, meta: {} });
+      const sample = spyOn(formService, 'getModelData').and.resolveTo({ ...stored, revealed: 'View version' });
+      const postPreview = spyOn<any>(form, 'postPreviewMessage');
+      const update = spyOn(form.recordService, 'update').and.resolveTo(persistedSaveResponse());
+      setUpDynamicAssets({
+        entries: [
+          { urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/', callable: evaluate },
+          { urlKeyStart: 'http://localhost/default/rdmp/admin/form-config/draft-preview/', callable: evaluate },
+        ],
+      });
+      fixture.autoDetectChanges();
+      await fixture.whenStable();
+
+      const payload = editMode
+        ? {
+            single: 'New single',
+            plural: 'New plural',
+            formula: 'New formula',
+            property: 'New property',
+            fallback: 'New fallback',
+            revealed: 'Edit version',
+          }
+        : { ...stored, revealed: 'View version' };
+      const root: HTMLElement = fixture.nativeElement;
+      for (const [name, value] of Object.entries(payload)) {
+        const input = root.querySelector<HTMLInputElement>(`[data-form-field="${name}"] input`)!;
+        expect(input.value).withContext(name).toBe(value);
+        expect(input.readOnly)
+          .withContext(name)
+          .toBe(!editMode || name === 'revealed');
+        expect(input.getClientRects().length).withContext(name).toBeGreaterThan(0);
+      }
+      expect(form.getDebugFormValue()).toEqual(payload);
+      expect(evaluate).toHaveBeenCalled();
+      if (previewMode) {
+        expect(sample).toHaveBeenCalledTimes(1);
+        expect(form['readPreviewSample']()).toEqual(payload);
+        expect(postPreview).not.toHaveBeenCalledWith('sampleChanged', jasmine.anything());
+      }
+      if (editMode) {
+        await form.saveForm({ force: true });
+        expect(update.calls.mostRecent().args[1]).toEqual(payload);
+      } else {
+        expect(form.form?.pristine).toBeTrue();
+        expect(update).not.toHaveBeenCalled();
+      }
+    });
+  }
+
+  it('uses the debounced lookup result and fallback in a downstream rule on the record form', async () => {
+    const calc = jasmine.createSpy('evaluate').and.callFake((key: string, _parts: unknown[], context: any) => {
+      switch (key) {
+        case 'behaviours__0__processors__0__config__template':
+          return context.value.trim().replace(/\s+/g, ' ');
+        case 'behaviours__0__actions__0__config__template':
+          return context.value.title;
+        case 'behaviours__0__actions__1__config__valueTemplate':
+        case 'behaviours__0__actions__2__config__valueTemplate':
+          return context.recordTitle;
+        case 'behaviours__0__onError__0__config__valueTemplate':
+        case 'behaviours__0__onError__1__config__valueTemplate':
+          return 'Lookup failed';
+        case 'componentDefinitions__2__expressions__0__config__template':
+          return 'Reviewed: ' + context.formData.title;
+        default:
+          throw new Error('Unexpected compiled key: ' + key);
+      }
+    });
+    const { formComponent } = await createFormAndWaitForReady(
+      {
+        name: 'linked-funding-details',
+        componentDefinitions: [
+          { name: 'lookup', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' } },
+          { name: 'title', component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' } },
+          {
+            name: 'review',
+            component: { class: 'SimpleInputComponent' },
+            model: { class: 'SimpleInputModel' },
+            expressions: [
+              {
+                name: 'Summarise title',
+                config: {
+                  condition: '/title::field.value.changed',
+                  conditionKind: 'jsonpointer',
+                  target: 'model.value',
+                  template: '"Reviewed: " & formData.title',
+                  hasTemplate: true,
+                },
+              },
+            ],
+          },
+        ],
+        behaviours: [
+          {
+            name: 'Read linked title',
+            condition: '/lookup::field.value.changed',
+            conditionKind: 'jsonpointer',
+            runOnFormReady: false,
+            debounceMs: 500,
+            processors: [{ type: 'jsonataTransform', config: { hasTemplate: true } }, { type: 'fetchMetadata' }],
+            actions: [
+              { type: 'runTemplate', config: { hasTemplate: true, resultKey: 'recordTitle' } },
+              { type: 'setValue', config: { fieldPath: '/title', hasValueTemplate: true } },
+              {
+                type: 'emitEvent',
+                config: { fieldId: '/title', eventType: 'field.value.changed', sourceId: '*', hasValueTemplate: true },
+              },
+            ],
+            onError: [
+              { type: 'setValue', config: { fieldPath: '/title', hasValueTemplate: true } },
+              {
+                type: 'emitEvent',
+                config: { fieldId: '/title', eventType: 'field.value.changed', sourceId: '*', hasValueTemplate: true },
+              },
+            ],
+          },
+        ],
+      },
+      undefined,
+      undefined,
+      {
+        entries: [
+          {
+            urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
+            callable: calc,
+          },
+        ],
+      }
+    );
+    const lookup = spyOn(formComponent.recordService, 'getRecordMeta').and.resolveTo({ title: 'Linked title' });
+    const bus = TestBed.inject(FormComponentEventBus);
+    const changeLookup = (value: string) =>
+      bus.publish(createFieldValueChangedEvent({ fieldId: '/lookup', sourceId: '*', value }));
+
+    const settle = () => new Promise<void>(resolve => setTimeout(resolve, 550));
+    await settle(); // Let the form's initial answer events drain before changing the lookup.
+    lookup.calls.reset();
+    changeLookup('old');
+    changeLookup('  record-7  ');
+    await settle();
+    expect(lookup).toHaveBeenCalledOnceWith('record-7');
+    expect(formComponent.form!.value).toEqual(
+      jasmine.objectContaining({ title: 'Linked title', review: 'Reviewed: Linked title' })
+    );
+    await settle();
+    expect(lookup).toHaveBeenCalledTimes(1);
+
+    lookup.and.rejectWith(new Error('Lookup rejected'));
+    changeLookup('missing');
+    await settle();
+    expect(formComponent.form!.value).toEqual(
+      jasmine.objectContaining({ title: 'Lookup failed', review: 'Reviewed: Lookup failed' })
+    );
+    await settle();
+    expect(lookup.calls.allArgs()).toEqual([['record-7'], ['missing']]);
   });
 
   it('preserves edits made during a never-sync save and emits the current model snapshot', async () => {
@@ -4325,7 +5233,9 @@ describe('FormComponent', () => {
     const events: FormSaveSuccessEvent[] = [];
     const sub = bus.select$(FormComponentEventType.FORM_SAVE_SUCCESS).subscribe(event => events.push(event));
     let resolveUpdate!: (response: any) => void;
-    const updatePromise = new Promise<any>(resolve => { resolveUpdate = resolve; });
+    const updatePromise = new Promise<any>(resolve => {
+      resolveUpdate = resolve;
+    });
     const updateSpy = spyOn(formComponent.recordService, 'update').and.returnValue(updatePromise);
 
     try {
@@ -4338,21 +5248,85 @@ describe('FormComponent', () => {
       expect(updateSpy).toHaveBeenCalledOnceWith('oid-123', { text_never_sync: 'sent value' }, '', undefined, {});
       control.setValue('edited during save');
       control.markAsDirty();
-      resolveUpdate(persistedSaveResponse({
-        oid: 'oid-123',
-        metadata: { text_never_sync: 'server value' },
-      }));
+      resolveUpdate(
+        persistedSaveResponse({
+          oid: 'oid-123',
+          metadata: { text_never_sync: 'server value' },
+        })
+      );
       await savePromise;
 
       expect(control.value).toBe('edited during save');
       expectNavigationWarning(formComponent, true);
       expect(control.dirty).toBeTrue();
       expect(events.length).toBe(1);
-      expect(events[0].modelSnapshot).toEqual({text_never_sync: 'edited during save'});
+      expect(events[0].modelSnapshot).toEqual({ text_never_sync: 'edited during save' });
     } finally {
       sub.unsubscribe();
     }
   });
+
+  for (const mode of [undefined, 'preserveLocalEdits', 'always', 'never'] as const) {
+    it(`applies the ${mode ?? 'default'} save-response policy to an intercepted save`, async () => {
+      const formConfig: FormConfigFrame = {
+        name: 'save-never-sync',
+        debugValue: false,
+        ...(mode && { serverSyncOnSave: mode }),
+        componentDefinitions: [
+          {
+            name: 'text_never_sync',
+            model: {
+              class: 'SimpleInputModel',
+              config: { value: 'initial value' },
+            },
+            component: { class: 'SimpleInputComponent' },
+          },
+        ],
+      };
+      const { formComponent } = await createFormAndWaitForReady(formConfig, {
+        oid: 'oid-123',
+        recordType: 'rdmp',
+        editMode: true,
+        formName: 'save-never-sync',
+        downloadAndCreateOnInit: false,
+      });
+      const bus = TestBed.inject(FormComponentEventBus);
+      const events: FormSaveSuccessEvent[] = [];
+      const sub = bus.select$(FormComponentEventType.FORM_SAVE_SUCCESS).subscribe(event => events.push(event));
+      let resolveUpdate!: (response: any) => void;
+      const updatePromise = new Promise<any>(resolve => {
+        resolveUpdate = resolve;
+      });
+      const updateSpy = spyOn(formComponent.recordService, 'update').and.returnValue(updatePromise);
+
+      try {
+        const control = formComponent.form!.get('text_never_sync')!;
+        control.setValue('sent value');
+        control.markAsDirty();
+        formComponent.form!.markAsDirty();
+        const savePromise = formComponent.saveForm();
+
+        expect(updateSpy).toHaveBeenCalledOnceWith('oid-123', { text_never_sync: 'sent value' }, '', undefined, {});
+        control.setValue('edited during save');
+        control.markAsDirty();
+        resolveUpdate(
+          persistedSaveResponse({
+            oid: 'oid-123',
+            metadata: { text_never_sync: 'server value' },
+          })
+        );
+        await savePromise;
+
+        const expected = mode === 'always' ? 'server value' : 'edited during save';
+        expect(control.value).toBe(expected);
+        expect(control.dirty).toBe(mode !== 'always');
+        expect(events.length).toBe(1);
+        expect(events[0].modelSnapshot).toEqual({ text_never_sync: expected });
+      } finally {
+        sub.unsubscribe();
+      }
+    });
+  }
 
   it('renders the debug panel component when URL debug mode is enabled', async () => {
     const formConfig: FormConfigFrame = {
@@ -4364,14 +5338,14 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'value'
-            }
+              value: 'value',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
     const { fixture } = await createFormAndWaitForReady(formConfig, undefined, { formDebugParam: true });
@@ -4389,26 +5363,31 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'value'
-            }
+              value: 'value',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
     const { fixture } = await createFormAndWaitForReady(formConfig, undefined, { formDebugParam: true });
     await ensureDebugPanelOpen(fixture);
-    const configTabButton = Array.from(fixture.nativeElement.querySelectorAll('.rb-form-debug-tabs button') as NodeListOf<HTMLButtonElement>)
-      .find((button) => button.textContent?.trim() === 'Config');
+    const configTabButton = Array.from(
+      fixture.nativeElement.querySelectorAll('.rb-form-debug-tabs button') as NodeListOf<HTMLButtonElement>
+    ).find(button => button.textContent?.trim() === 'Config');
     configTabButton?.click();
     fixture.detectChanges();
     await fixture.whenStable();
-    const headings = Array.from(fixture.nativeElement.querySelectorAll('h4') as NodeListOf<HTMLHeadingElement>).map(item => item.textContent?.trim() ?? '');
+    const headings = Array.from(fixture.nativeElement.querySelectorAll('h4') as NodeListOf<HTMLHeadingElement>).map(
+      item => item.textContent?.trim() ?? ''
+    );
     expect(headings).toContain('Form Debug');
-    const subheadings = Array.from(fixture.nativeElement.querySelectorAll('h5') as NodeListOf<HTMLHeadingElement>).map(item => item.textContent?.trim() ?? '');
+    const subheadings = Array.from(fixture.nativeElement.querySelectorAll('h5') as NodeListOf<HTMLHeadingElement>).map(
+      item => item.textContent?.trim() ?? ''
+    );
     expect(subheadings).toContain('Translated Form Config Debug');
   });
 
@@ -4423,14 +5402,14 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'value'
-            }
+              value: 'value',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
     const { fixture } = await createFormAndWaitForReady(formConfig);
@@ -4446,13 +5425,13 @@ describe('FormComponent', () => {
           name: 'text_query_enabled',
           model: {
             class: 'SimpleInputModel',
-            config: { value: 'value' }
+            config: { value: 'value' },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
     const { fixture } = await createFormAndWaitForReady(formConfig, undefined, { formDebugParam: 'YES' });
@@ -4467,20 +5446,18 @@ describe('FormComponent', () => {
           name: 'text_query_disabled',
           model: {
             class: 'SimpleInputModel',
-            config: { value: 'value' }
+            config: { value: 'value' },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
-    const { fixture, formComponent } = await createFormAndWaitForReady(
-      formConfig,
-      undefined,
-      { formDebugParam: 'off' }
-    );
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig, undefined, {
+      formDebugParam: 'off',
+    });
     formComponent.debugState.isDebugEnabled.set(false);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -4496,6 +5473,29 @@ describe('FormComponent', () => {
 
     const loadingElement = fixture.nativeElement.querySelector('.rb-form-loading');
     expect(loadingElement).toBeTruthy();
+    const spinner: HTMLImageElement = loadingElement.querySelector('img.rb-form-loading__spinner');
+    expect(spinner.getAttribute('src')).toBe('/images/loading.svg');
+    await spinner.decode();
+    expect(spinner.naturalWidth).toBeGreaterThan(0);
+  });
+
+  it('loads the spinner under the /redbox context before components are loaded', async () => {
+    const configService = TestBed.inject(ConfigService);
+    const previousContext = configService.rootContext;
+    configService.rootContext = '/redbox';
+    try {
+      const fixture = TestBed.createComponent(FormComponent);
+      fixture.componentInstance.downloadAndCreateOnInit.set(false);
+      fixture.autoDetectChanges();
+      await fixture.whenStable();
+
+      const spinner: HTMLImageElement = fixture.nativeElement.querySelector('img.rb-form-loading__spinner');
+      expect(spinner.getAttribute('src')).toBe('/redbox/images/loading.svg');
+      await spinner.decode();
+      expect(spinner.naturalWidth).toBeGreaterThan(0);
+    } finally {
+      configService.rootContext = previousContext;
+    }
   });
 
   it('hides loading indicator after components are loaded', async () => {
@@ -4507,14 +5507,14 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'value'
-            }
+              value: 'value',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
     const fixture = TestBed.createComponent(FormComponent);
@@ -4543,20 +5543,22 @@ describe('FormComponent', () => {
           name: 'text_dirty_request',
           model: {
             class: 'SimpleInputModel',
-            config: { value: 'value' }
+            config: { value: 'value' },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
 
     const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
     const bus = TestBed.inject(FormComponentEventBus);
 
     expect(formComponent.form?.dirty).toBeFalse();
-    bus.publish(createFormStatusDirtyRequestEvent({ fieldId: 'text_dirty_request', sourceId: 'test-spec', reason: 'user-delete' }));
+    bus.publish(
+      createFormStatusDirtyRequestEvent({ fieldId: 'text_dirty_request', sourceId: 'test-spec', reason: 'user-delete' })
+    );
     fixture.detectChanges();
     await fixture.whenStable();
 
@@ -4570,53 +5572,59 @@ describe('FormComponent', () => {
       name: 'validation-groups-change-request-form',
       debugValue: true,
       validationGroups: {
-        "none": {description: "", initialMembership:"none"},
-        "tester": {description: ""}
+        none: { description: '', initialMembership: 'none' },
+        tester: { description: '' },
       },
-      enabledValidationGroups: ["none"],
+      enabledValidationGroups: ['none'],
       componentDefinitions: [
         {
           name: 'text_1',
           model: {
             class: 'SimpleInputModel',
-            config: { value: 'value', validators: [
-              {class: "minLength", config: { minLength: 3 }, groups:{include: ["tester"]}}
-              ]
-            }
+            config: {
+              value: 'value',
+              validators: [{ class: 'minLength', config: { minLength: 3 }, groups: { include: ['tester'] } }],
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
+            class: 'SimpleInputComponent',
           },
           expressions: [
             {
               name: 'text_1_set_validation_groups',
               config: {
                 template: '{"initial": "current", "groups": {"include":["tester"]}}',
-                condition: "/text_1::field.value.changed",
-                conditionKind: "jsonpointer",
+                condition: '/text_1::field.value.changed',
+                conditionKind: 'jsonpointer',
                 target: 'form.enabledValidationGroups',
                 hasTemplate: true,
               },
             },
-          ]
-        }
-      ]
+          ],
+        },
+      ],
     };
     const dynamicAssetOptions: DynamicAssetOptions = {
-      entries: [{
-        urlKeyStart: "http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp",
-        callable: function (keyStr: string, key: (string | number)[], context: any, extra?: any) {
-          switch (keyStr) {
-            case "componentDefinitions__0__expressions__0__config__template":
-              return {"initial": "current", "groups": {"include":["tester"]}};
-            default:
-              throw new Error(`Unknown key: ${keyStr}`);
-          }
-        }
-      }]
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp',
+          callable: function (keyStr: string, key: (string | number)[], context: any, extra?: any) {
+            switch (keyStr) {
+              case 'componentDefinitions__0__expressions__0__config__template':
+                return { initial: 'current', groups: { include: ['tester'] } };
+              default:
+                throw new Error(`Unknown key: ${keyStr}`);
+            }
+          },
+        },
+      ],
     };
     const { fixture, formComponent } = await createFormAndWaitForReady(
-      formConfig, undefined, undefined, dynamicAssetOptions);
+      formConfig,
+      undefined,
+      undefined,
+      dynamicAssetOptions
+    );
     const compiled = fixture.nativeElement as HTMLElement;
 
     const events: any[] = [];
@@ -4625,13 +5633,13 @@ describe('FormComponent', () => {
 
     try {
       const inputEl = compiled.querySelector<HTMLInputElement>('input');
-      if (!inputEl){
-        throw new Error("could not find inputEl");
+      if (!inputEl) {
+        throw new Error('could not find inputEl');
       }
 
-      expect(inputEl.value).toEqual("value");
+      expect(inputEl.value).toEqual('value');
 
-      inputEl.value = "new-value";
+      inputEl.value = 'new-value';
       inputEl.dispatchEvent(new Event('input'));
       fixture.detectChanges();
       await fixture.whenStable();
@@ -4648,16 +5656,16 @@ describe('FormComponent', () => {
 
       const event = validationChangeEvents[validationChangeEvents.length - 1];
       expect(event.type).toEqual(FormComponentEventType.FORM_VALIDATION_CHANGE_REQUEST);
-      expect(event.initial).toEqual("current");
-      expect(event.groups).toEqual({"include":["tester"]});
+      expect(event.initial).toEqual('current');
+      expect(event.groups).toEqual({ include: ['tester'] });
 
-      expect(formComponent.enabledValidationGroups).toEqual(["none", "tester"]);
+      expect(formComponent.enabledValidationGroups).toEqual(['none', 'tester']);
     } finally {
       sub?.unsubscribe();
     }
   });
 
-  it('should publish a redirect requested event and redirect on save success and closeOnSave is truthy', fakeAsync(async () => {
+  it('should publish a redirect requested event and redirect on save success and closeOnSave is truthy', async () => {
     const formConfig: FormConfigFrame = {
       name: 'save-exec-test',
       debugValue: false,
@@ -4671,38 +5679,34 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'trigger save exec'
-            }
+              value: 'trigger save exec',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
-    const {fixture, formComponent} = await createFormAndWaitForReady(formConfig);
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
     const bus = TestBed.inject(FormComponentEventBus);
     const events: FormRedirectRequestedEvent[] = [];
     const sub = bus.select$(FormComponentEventType.FORM_REDIRECT_REQUESTED).subscribe(event => events.push(event));
 
     try {
       const location = fixture.debugElement.injector.get(Location);
-      const changeLocationHrefSpy = spyOn<any>(formComponent, 'changeLocationHref').and.stub();
+      const changeLocationHrefSpy = spyOn<any>(formComponent, 'changeLocationHref');
+      const redirected = new Promise<void>(resolve => changeLocationHrefSpy.and.callFake(() => resolve()));
       const locationHistoryGoSpy = spyOn(location, 'historyGo').and.stub();
-      bus.publish(createFormSaveSuccessEvent({
-        closeOnSave: true,
-        redirectLocation: 'redirect-location/one',
-        redirectDelaySeconds: 2,
-      }));
+      bus.publish(
+        createFormSaveSuccessEvent({
+          closeOnSave: true,
+          redirectLocation: 'redirect-location/one',
+          redirectDelaySeconds: 2,
+        })
+      );
 
-      fixture.detectChanges();
-      await fixture.whenStable();
-
-      flushMicrotasks();
-      tick(2000);
-
-      fixture.detectChanges();
-      await fixture.whenStable();
+      await redirected;
 
       expect(changeLocationHrefSpy).toHaveBeenCalledWith('redirect-location/one');
       expect(locationHistoryGoSpy).not.toHaveBeenCalled();
@@ -4713,7 +5717,7 @@ describe('FormComponent', () => {
     } finally {
       sub?.unsubscribe();
     }
-  }));
+  });
   it('allows a delayed history traversal after a successful delete starts navigating', fakeAsync(async () => {
     const formConfig: FormConfigFrame = {
       name: 'save-exec-test',
@@ -4728,20 +5732,22 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'trigger save exec'
-            }
+              value: 'trigger save exec',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
-    const {fixture, formComponent} = await createFormAndWaitForReady(formConfig);
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
     spyOnProperty(window.history, 'length', 'get').and.returnValue(2);
     const currentEntry = { index: 1 };
     spyOnProperty(window as { navigation?: unknown }, 'navigation', 'get').and.returnValue({
-      canGoBack: true, currentEntry, entries: () => [{ sameDocument: false }, currentEntry],
+      canGoBack: true,
+      currentEntry,
+      entries: () => [{ sameDocument: false }, currentEntry],
     });
     formComponent.form!.get('text_exec')!.markAsDirty();
     const bus = TestBed.inject(FormComponentEventBus);
@@ -4750,14 +5756,19 @@ describe('FormComponent', () => {
 
     try {
       const location = fixture.debugElement.injector.get(Location);
-      const changeLocationHrefSpy = spyOn(formComponent as unknown as { changeLocationHref(url: string): void }, 'changeLocationHref');
+      const changeLocationHrefSpy = spyOn(
+        formComponent as unknown as { changeLocationHref(url: string): void },
+        'changeLocationHref'
+      );
       const locationHistoryGoSpy = spyOn(location, 'historyGo').and.callFake(() => {
         window.setTimeout(() => expectNavigationWarning(formComponent, false), 2000);
       });
-      bus.publish(createFormDeleteSuccessEvent({
-        closeOnDelete: true,
-        redirectDelaySeconds: 2,
-      }));
+      bus.publish(
+        createFormDeleteSuccessEvent({
+          closeOnDelete: true,
+          redirectDelaySeconds: 2,
+        })
+      );
 
       fixture.detectChanges();
       await fixture.whenStable();
@@ -4793,16 +5804,16 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'trigger save exec'
-            }
+              value: 'trigger save exec',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
-    const {fixture, formComponent} = await createFormAndWaitForReady(formConfig);
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
     const bus = TestBed.inject(FormComponentEventBus);
     const events: FormRedirectRequestedEvent[] = [];
     const sub = bus.select$(FormComponentEventType.FORM_REDIRECT_REQUESTED).subscribe(event => events.push(event));
@@ -4811,10 +5822,12 @@ describe('FormComponent', () => {
       const location = fixture.debugElement.injector.get(Location);
       const changeLocationHrefSpy = spyOn<any>(formComponent, 'changeLocationHref').and.stub();
       const locationHistoryGoSpy = spyOn(location, 'historyGo').and.stub();
-      bus.publish(createFormSaveSuccessEvent({
-        redirectLocation: 'redirect-location/two',
-        redirectDelaySeconds: 10,
-      }));
+      bus.publish(
+        createFormSaveSuccessEvent({
+          redirectLocation: 'redirect-location/two',
+          redirectDelaySeconds: 10,
+        })
+      );
       fixture.detectChanges();
       await fixture.whenStable();
 
@@ -4839,16 +5852,16 @@ describe('FormComponent', () => {
           model: {
             class: 'SimpleInputModel',
             config: {
-              value: 'trigger save exec'
-            }
+              value: 'trigger save exec',
+            },
           },
           component: {
-            class: 'SimpleInputComponent'
-          }
-        }
-      ]
+            class: 'SimpleInputComponent',
+          },
+        },
+      ],
     };
-    const {fixture, formComponent} = await createFormAndWaitForReady(formConfig);
+    const { fixture, formComponent } = await createFormAndWaitForReady(formConfig);
     const bus = TestBed.inject(FormComponentEventBus);
     const events: FormRedirectRequestedEvent[] = [];
     const sub = bus.select$(FormComponentEventType.FORM_REDIRECT_REQUESTED).subscribe(event => events.push(event));
@@ -4857,10 +5870,12 @@ describe('FormComponent', () => {
       const location = fixture.debugElement.injector.get(Location);
       const changeLocationHrefSpy = spyOn<any>(formComponent, 'changeLocationHref').and.stub();
       const locationHistoryGoSpy = spyOn(location, 'historyGo').and.stub();
-      bus.publish(createFormDeleteSuccessEvent({
-        closeOnDelete: false,
-        redirectDelaySeconds: 2,
-      }));
+      bus.publish(
+        createFormDeleteSuccessEvent({
+          closeOnDelete: false,
+          redirectDelaySeconds: 2,
+        })
+      );
 
       fixture.detectChanges();
       await fixture.whenStable();
@@ -4871,5 +5886,40 @@ describe('FormComponent', () => {
     } finally {
       sub?.unsubscribe();
     }
+  });
+});
+
+describe('Raw choice entries in the record form', () => {
+  it('renders unlabelled options from legacy strings in all three fixed choice controls', async () => {
+    await createTestbedModule({
+      declarations: { CheckboxInputComponent, DropdownInputComponent, RadioInputComponent },
+    });
+    const options = ['Yes', 'No'] as unknown as Array<{ label: string; value: string }>;
+    const { fixture } = await createFormAndWaitForReady({
+      name: 'unlabelled_choices',
+      componentDefinitions: [
+        {
+          name: 'radio',
+          component: { class: 'RadioInputComponent', config: { options } },
+          model: { class: 'RadioInputModel' },
+        },
+        {
+          name: 'checkbox',
+          component: { class: 'CheckboxInputComponent', config: { options } },
+          model: { class: 'CheckboxInputModel' },
+        },
+        {
+          name: 'dropdown',
+          component: { class: 'DropdownInputComponent', config: { options } },
+          model: { class: 'DropdownInputModel' },
+        },
+      ],
+    });
+    const page: HTMLElement = fixture.nativeElement;
+    const labels = (selector: string) =>
+      [...page.querySelectorAll(selector)].map(element => element.textContent?.trim());
+    expect(labels('redbox-radio label.form-check-label')).toEqual(['', '']);
+    expect(labels('redbox-checkbox label.form-check-label')).toEqual(['', '']);
+    expect(labels('redbox-dropdown option').slice(1)).toEqual(['', '']);
   });
 });

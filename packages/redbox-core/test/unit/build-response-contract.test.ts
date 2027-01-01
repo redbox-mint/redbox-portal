@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import type { BuildResponseType } from '../../src';
+import type { BuildResponseType } from '../../src/index.js';
 
 function assertRawResponseRestrictionsTypeCheck(): void {
   const unsupportedMedia = {
@@ -9,7 +9,7 @@ function assertRawResponseRestrictionsTypeCheck(): void {
     data: { type: 'object' },
   };
   // @ts-expect-error Raw responses allow only schema and Problem Details media types.
-  const invalidMediaResponse: BuildResponseType = unsupportedMedia;
+  const _invalidMediaResponse: BuildResponseType = unsupportedMedia;
 
   const stringBody = {
     format: 'raw-json' as const,
@@ -17,7 +17,7 @@ function assertRawResponseRestrictionsTypeCheck(): void {
     data: 'not-an-object',
   };
   // @ts-expect-error Raw responses require a JSON object body, not a string.
-  const invalidStringResponse: BuildResponseType = stringBody;
+  const _invalidStringResponse: BuildResponseType = stringBody;
 
   const envelopedRawResponse = {
     format: 'raw-json' as const,
@@ -26,9 +26,7 @@ function assertRawResponseRestrictionsTypeCheck(): void {
     meta: { page: 1 },
   };
   // @ts-expect-error Raw responses cannot opt back into API envelope fields.
-  const invalidEnvelopeResponse: BuildResponseType = envelopedRawResponse;
-
-  void [invalidMediaResponse, invalidStringResponse, invalidEnvelopeResponse];
+  const _invalidEnvelopeResponse: BuildResponseType = envelopedRawResponse;
 }
 
 describe('BuildResponse raw JSON contract', function () {

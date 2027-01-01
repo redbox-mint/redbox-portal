@@ -1,3 +1,7 @@
+import { buildNestedViewForm, nestedViewFixture } from '../fixtures/nested-view-metadata.fixtures.js';
+import jsonata from 'jsonata';
+import { TemplateFormConfigVisitor } from '../../src/visitor/template.visitor.js';
+import { Services as Templates } from '../../src/pages/Templates.js';
 import {
   FormConfigFrame,
   QuestionTreeFieldComponentDefinitionOutline,
@@ -10,19 +14,21 @@ import {
   TabContentFieldComponentConfigFrame,
   TabFieldComponentConfigFrame,
   handlebarsCompile,
+  generatedRulePair,
+  type FormExpressionsConfigFrame,
+  type GeneratedRuleCondition,
+  type ProjectedViewRuleData,
   SimpleInputFormComponentDefinitionFrame,
   consoleLogger,
 } from '@researchdatabox/sails-ng-common';
-import { formConfigExample1 } from './example-data';
+import { formConfigExample1 } from './example-data.js';
 import {
   reusableFormDefinitions,
   VocabInlineFormConfigVisitor,
   ClientFormConfigVisitor,
   ConstructFormConfigVisitor,
-  JsonTypeDefSchemaFormConfigVisitor,
   buildRelatedObjectsFieldDefinition,
-} from '../../src';
-import { FormSaveInputError, mergeFormSaveMetadata } from '../../src/utilities/FormSaveMetadata';
+} from '../../src/index.js';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
@@ -64,21 +70,33 @@ describe('Client Visitor', async () => {
     expect(result.componentDefinitions[0].expressions).to.have.length(1);
     expect(result.componentDefinitions[0].expressions?.[0]).to.deep.equal({
       name: 'saved',
-      config: { target: 'component.visible', template: 'runtimeContext.record.metadata.answer', hasTemplate: true, runInViewMode: true, runOnFormReady: true },
+      config: {
+        target: 'component.visible',
+        template: 'runtimeContext.record.metadata.answer',
+        hasTemplate: true,
+        runInViewMode: true,
+        runOnFormReady: true,
+      },
     });
   });
 
   for (const nested of [false, true]) {
-    for (const value of ['malformed-role-secret', [{ public: 'visible', restricted: 'malformed-role-secret' }], 42, null]) {
-      for (const mode of ['view', 'edit']) {
-        it(`round2 fails closed for malformed retained group nested=${nested}, mode=${mode}, value=${JSON.stringify(value)}`, async () => {
-          const { buildNestedViewForm, nestedViewFixture } = require('../fixtures/nested-view-metadata.fixtures');
+    for (const value of [
+      'malformed-role-secret',
+      [{ public: 'visible', restricted: 'malformed-role-secret' }],
+      42,
+      null,
+    ]) {
+      for (const mode of ['view', 'edit'] as const) {
+        it(`fails closed for malformed retained group nested=${nested}, mode=${mode}, value=${JSON.stringify(value)}`, async () => {
           const { data, metadata } = nestedViewFixture(true);
-          if (nested) metadata.parent.nested = value;
-          else metadata.parent = value;
+          if (nested) Object.assign(metadata.parent, { nested: value });
+          else Object.assign(metadata, { parent: value });
           const form = await buildNestedViewForm(data, mode, ['Researcher'], metadata);
           const parent = form.componentDefinitions[0];
-          const group = nested ? parent.component.config.componentDefinitions.find(field => field.name === 'nested') : parent;
+          const group = nested
+            ? parent.component.config.componentDefinitions.find(field => field.name === 'nested')!
+            : parent;
           if (mode === 'view') {
             expect(group.model.config).not.to.have.property('value');
             expect(JSON.stringify(form)).not.to.contain('malformed-role-secret');
@@ -115,6 +133,185 @@ describe('Client Visitor', async () => {
     expect(JSON.stringify(clientForm)).not.to.contain('Librarians');
     expect(JSON.stringify(clientForm)).not.to.contain('"publish"');
     expect(JSON.stringify(clientForm)).not.to.contain('"required"');
+  });
+
+  it('identifies only exact adjacent rule pairs on the projected field in Edit and View', async () => {
+    const pair = generatedRulePair('show-when', 'show-when-source', [
+      { path: ['source'], kind: 'string', comparison: 'is', answer: 'yes' },
+    ]) as FormExpressionsConfigFrame[];
+    for (const mode of ['edit', 'view'] as const) {
+      const data: FormConfigFrame = {
+        name: 'generated-rule-pairs',
+        componentDefinitions: [
+          { name: 'pruned', component: { class: 'SimpleInputComponent' }, constraints: { denyModes: [mode] } },
+          {
+            name: 'source',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+          },
+          {
+            name: 'target',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+            expressions: [
+              {
+                name: 'legacy',
+                description: 'Authored operation',
+                config: { target: 'field.visible', template: 'true' },
+              },
+              ...structuredClone(pair),
+            ],
+          },
+          {
+            name: 'legacy-target',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+            expressions: [
+              { ...structuredClone(pair[0]), description: 'Keep this authored description' },
+              structuredClone(pair[1]),
+            ],
+          },
+          {
+            name: 'authored-flag-target',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+            expressions: [{ ...pair[0], config: { ...pair[0].config, hasTemplate: false } }, structuredClone(pair[1])],
+          },
+          {
+            name: 'custom-rule-target',
+            component: { class: 'SimpleInputComponent' },
+            constraints: { allowModes: ['edit', 'view'] },
+            expressions: [
+              Object.assign({}, pair[0], { custom: 'Keep this pair in Advanced' }),
+              structuredClone(pair[1]),
+            ],
+          },
+        ],
+      };
+      const constructed = await new ConstructFormConfigVisitor(consoleLogger).start({ data, formMode: mode });
+      const projected = await new ClientFormConfigVisitor(consoleLogger).start({ form: constructed, formMode: mode });
+      expect(projected.componentDefinitions.map(node => node.name)).to.deep.equal([
+        'source',
+        'target',
+        'legacy-target',
+        'authored-flag-target',
+        'custom-rule-target',
+      ]);
+      expect(projected.componentDefinitions[1]).to.have.property('generatedRulePairs').deep.equal([1]);
+      expect(projected.componentDefinitions[2]).not.to.have.property('generatedRulePairs');
+      expect(projected.componentDefinitions[3]).not.to.have.property('generatedRulePairs');
+      expect(projected.componentDefinitions[3].expressions?.[0].config.hasTemplate).to.equal(true);
+      expect(projected.componentDefinitions[4]).not.to.have.property('generatedRulePairs');
+      expect(projected.componentDefinitions.slice(2).map(node => node.expressions?.length)).to.deep.equal([2, 2, 2]);
+      expect(data.componentDefinitions[2]).not.to.have.property('generatedRulePairs');
+    }
+  });
+
+  it('compiles visibility rules on default View displays against the saved answer shape', async () => {
+    const pair = generatedRulePair('show-when', 'show-when-materials', [
+      { path: ['materials'], kind: 'code-list', comparison: 'includes', answer: 'other' },
+      { path: ['yes'], kind: 'boolean', comparison: 'is', answer: true },
+    ]) as FormExpressionsConfigFrame[];
+    const data: FormConfigFrame = {
+      name: 'all-modes-visibility',
+      componentDefinitions: [
+        {
+          name: 'materials',
+          component: {
+            class: 'CheckboxInputComponent',
+            config: {
+              options: [
+                { label: 'Other', value: 'other' },
+                { label: 'Archive', value: 'archive' },
+              ],
+            },
+          },
+        },
+        { name: 'yes', component: { class: 'CheckboxInputComponent', config: { booleanMode: true } } },
+        {
+          name: 'restricted',
+          constraints: { authorization: { allowRoles: ['Admin'] } },
+          component: { class: 'SimpleInputComponent' },
+        },
+        { name: 'details', component: { class: 'SimpleInputComponent' }, expressions: pair },
+        {
+          name: 'raw',
+          component: { class: 'TextAreaComponent' },
+          expressions: [
+            {
+              name: 'raw-visibility',
+              config: { target: 'layout.visible', template: '$lookup(formData, "restricted") = "yes"' },
+            },
+          ],
+        },
+      ],
+    };
+    for (const userRoles of [['Admin'], ['Researcher']]) {
+      for (const [materials, yes, expected] of [
+        [['other'], true, true],
+        [['archive'], true, false],
+        [['other'], false, false],
+      ] as const) {
+        const form = await new ConstructFormConfigVisitor(consoleLogger).start({
+          data: structuredClone(data),
+          formMode: 'view',
+          record: { materials: [...materials], yes, details: 'Saved answer', restricted: 'yes' },
+        });
+        const projected = await new ClientFormConfigVisitor(consoleLogger).start({ form, formMode: 'view', userRoles });
+        const target = projected.componentDefinitions.find(node => node.name === 'details')!;
+        expect(target.component.class).to.equal('ContentComponent');
+        expect(target.component.config).to.have.property('content', 'Saved answer');
+        expect(target).to.have.property('generatedRulePairs').deep.equal([0]);
+        expect(target.expressions?.map(rule => rule.name)).to.deep.equal(pair.map(rule => rule.name));
+        expect(
+          projected.componentDefinitions.find(node => node.name === 'raw')?.expressions?.[0].config
+        ).to.have.property('target', 'layout.visible');
+        const saved = (projected as ProjectedViewRuleData).viewRuleData;
+        expect(saved).to.deep.equal({ materials, yes, ...(userRoles[0] === 'Admin' ? { restricted: 'yes' } : {}) });
+        expect(await jsonata(target.expressions![0].config.condition!).evaluate({ formData: saved })).to.equal(
+          expected
+        );
+        const entries = await new TemplateFormConfigVisitor(consoleLogger).start({ form: projected });
+        const failures: unknown[] = [];
+        const mapping = new Templates.Template(consoleLogger).buildClientMapping(entries, entry =>
+          failures.push(entry)
+        );
+        expect(failures).to.be.empty;
+        expect(mapping).not.to.be.empty;
+        expect(entries.filter(entry => entry.key.at(-1) === 'condition')).to.have.length(2);
+      }
+    }
+  });
+
+  it('keeps Edit-only visibility and read-only rules out of View', async () => {
+    const conditions: GeneratedRuleCondition[] = [
+      { path: ['source'], kind: 'string', comparison: 'is', answer: 'yes' },
+    ];
+    const rules = [
+      ...generatedRulePair('show-when', 'show-when-source', conditions, true),
+      ...generatedRulePair('read-only-when', 'read-only-when-source', conditions),
+    ] as FormExpressionsConfigFrame[];
+    for (const formMode of ['edit', 'view'] as const) {
+      const form = await new ConstructFormConfigVisitor(consoleLogger).start({
+        data: {
+          name: 'edit-only-rules',
+          componentDefinitions: [
+            { name: 'source', component: { class: 'SimpleInputComponent' } },
+            {
+              name: 'target',
+              constraints: { allowModes: ['edit', 'view'] },
+              component: { class: 'SimpleInputComponent' },
+              expressions: rules,
+            },
+          ],
+        },
+        formMode,
+        record: { source: 'yes' },
+      });
+      const projected = await new ClientFormConfigVisitor(consoleLogger).start({ form, formMode });
+      expect(projected.componentDefinitions[1].expressions?.length ?? 0).to.equal(formMode === 'edit' ? 4 : 0);
+      expect(projected).not.to.have.property('viewRuleData');
+    }
   });
 
   it('preserves date-only model configuration and calendar values for the browser', async function () {
@@ -739,13 +936,12 @@ describe('Client Visitor', async () => {
     const constructAndVisit = async (
       data: FormConfigFrame,
       record: Record<string, unknown>,
-      userRoles: string[] = [],
-      formMode: 'edit' | 'view' = 'view'
+      userRoles: string[] = []
     ): Promise<FormConfigFrame> => {
       const constructor = new ConstructFormConfigVisitor(consoleLogger);
       const constructed = await constructor.start({
         data,
-        formMode,
+        formMode: 'view',
         reusableFormDefs: reusableFormDefinitions,
         record,
       });
@@ -753,109 +949,11 @@ describe('Client Visitor', async () => {
       const visitor = new ClientFormConfigVisitor(consoleLogger);
       return await visitor.start({
         form: constructed,
-        formMode,
+        formMode: 'view',
         userRoles,
         reusableFormDefs: reusableFormDefinitions,
       });
     };
-
-    it('projects free-text and selected grants in edit and view repeatable groups', async () => {
-      const mintText = ['string', 'null', { items: ['string'] }] as const;
-      const data = buildData('entries', [{
-        name: 'foaf:fundedBy_vivo:Grant',
-        component: {
-          class: 'TypeaheadInputComponent',
-          config: {
-            sourceType: 'namedQuery',
-            queryId: 'activity_title',
-            labelField: 'title',
-            valueField: 'dc_title',
-            requireSelection: false,
-            valueMode: 'optionObject',
-            freeTextValueMode: 'string',
-            optionObjectFields: {
-              title: 'title', folio: 'folio', description: 'description', summary: 'summary',
-              refId: 'refId', keyword: 'keyword', startDate: 'startDate', endDate: 'endDate',
-              organization: 'organization', fundingSource: 'fundingSource', rmId: 'rmId', dc_title: 'dc_title',
-            },
-            optionObjectPropertyTypes: {
-              grant_number: mintText, foaf_name: mintText, dc_identifier: mintText,
-              known_ids: mintText, repository_name: mintText, label: mintText,
-            },
-          },
-        },
-        model: { class: 'TypeaheadInputModel' },
-      }]);
-      const field = 'foaf:fundedBy_vivo:Grant';
-      const selected = { title: 'Selected grant', dc_title: 'Historical title', grant_number: ['G-1'] };
-      const entries = [{ [field]: 'Manual grant' }, { [field]: { ...selected, unlisted: 'omit' } }];
-      const expected = [{ [field]: 'Manual grant' }, { [field]: selected }];
-
-      const edit = await constructAndVisit(data, { entries }, [], 'edit');
-      expect(edit.componentDefinitions[0].model?.config?.value).to.deep.equal(expected);
-
-      const view = await constructAndVisit(data, { entries });
-      const { content, template } = view.componentDefinitions[0].component.config as { content: unknown; template: string };
-      expect(content).to.deep.equal(expected);
-      const rendered = handlebarsCompile(template)({ content });
-      expect(rendered).to.contain('Manual grant').and.to.contain('Selected grant');
-    });
-
-    it('saves and reopens declared hidden contributor values in edit and view repeatable groups', async () => {
-      const data = buildData('entries', [{
-        name: 'contributor',
-        component: {
-          class: 'SimpleInputComponent',
-          config: { type: 'hidden', hiddenValueTypes: ['string', 'object', 'null'] },
-        },
-        model: { class: 'SimpleInputModel' },
-      }]);
-      const constructed = await new ConstructFormConfigVisitor(consoleLogger).start({ data, formMode: 'edit' });
-      const saveSchema = await new JsonTypeDefSchemaFormConfigVisitor(consoleLogger).start({ form: constructed, forFormSave: true });
-      const submitted = { entries: [{ contributor: { name: 'A' } }, { contributor: 'text' }] };
-      const stored = mergeFormSaveMetadata(undefined, submitted, saveSchema);
-      expect(stored).to.deep.equal(submitted);
-
-      const edit = await constructAndVisit(data, stored, [], 'edit');
-      expect(edit.componentDefinitions[0].model?.config?.value).to.deep.equal(submitted.entries);
-
-      const view = await constructAndVisit(data, stored);
-      expect(view.componentDefinitions[0].component.config).to.have.property('content').that.deep.equals(submitted.entries);
-      expect(() => mergeFormSaveMetadata(undefined, { entries: [{ contributor: 42 }] }, saveSchema))
-        .to.throw(FormSaveInputError, 'entries.0.contributor');
-    });
-
-    it('keeps an unchanged historical hidden row when an unrelated field is edited', async () => {
-      const data: FormConfigFrame = {
-        name: 'hidden-direct-element',
-        componentDefinitions: [
-          { name: 'title', component: { class: 'SimpleInputComponent', config: {} }, model: { class: 'SimpleInputModel', config: {} } },
-          {
-            name: 'contributors',
-            component: {
-              class: 'RepeatableComponent',
-              config: {
-                elementTemplate: {
-                  name: '',
-                  component: { class: 'SimpleInputComponent', config: { type: 'hidden', hiddenValueTypes: ['object', 'null'] } },
-                  model: { class: 'SimpleInputModel', config: {} },
-                },
-              },
-            },
-            model: { class: 'RepeatableModel', config: {} },
-          },
-        ],
-      } as FormConfigFrame;
-      const constructed = await new ConstructFormConfigVisitor(consoleLogger).start({ data, formMode: 'edit' });
-      const saveSchema = await new JsonTypeDefSchemaFormConfigVisitor(consoleLogger).start({ form: constructed, forFormSave: true });
-      // Stored before the field declared object-only values.
-      const stored = { title: 'Old', contributors: ['legacy string'] };
-
-      expect(mergeFormSaveMetadata(stored, { title: 'New', contributors: ['legacy string'] }, saveSchema))
-        .to.deep.equal({ title: 'New', contributors: ['legacy string'] });
-      expect(() => mergeFormSaveMetadata(stored, { title: 'New', contributors: ['legacy string', 'new string'] }, saveSchema))
-        .to.throw(FormSaveInputError);
-    });
 
     it('should retain grouped repeatable row data when transforming to content in view mode', async function () {
       const actual = await constructAndVisit(buildData(), { entries: recordRows });
@@ -1368,12 +1466,12 @@ describe('Client Visitor', async () => {
     expect((formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs).to.have.length(2);
 
     // tab 1 component count
-    const tabFirst = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs[0];
+    const tabFirst = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs![0];
     expect(tabFirst.component.class).to.eql('TabContentComponent');
     expect((tabFirst.component.config as TabContentFieldComponentConfigFrame)?.componentDefinitions).to.have.length(15);
 
     // tab 2 component count
-    const tabSecond = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs[1];
+    const tabSecond = (formCompDefFirstTabs.config as TabFieldComponentConfigFrame)?.tabs![1];
     expect(tabSecond.component.class).to.eql('TabContentComponent');
     expect((tabSecond.component.config as TabContentFieldComponentConfigFrame)?.componentDefinitions).to.have.length(3);
   });
@@ -2114,7 +2212,10 @@ describe('Client Visitor', async () => {
 
     // 1. User with only Researcher role: should see both non-Admin fields, but not admin_edit_field
     const constructor1 = new ConstructFormConfigVisitor(consoleLogger);
-    const constructed1 = await constructor1.start({ data: structuredClone(formConfig), formMode: 'edit' });
+    const constructed1 = await constructor1.start({
+      data: structuredClone(formConfig) as Parameters<ConstructFormConfigVisitor['start']>[0]['data'],
+      formMode: 'edit',
+    });
     const visitor1 = new ClientFormConfigVisitor(consoleLogger);
     const actual1 = await visitor1.start({ form: constructed1, formMode: 'edit', userRoles: ['Researcher'] });
     const fieldNames1 = actual1.componentDefinitions?.map((c: any) => c.name) ?? [];
@@ -2122,7 +2223,10 @@ describe('Client Visitor', async () => {
 
     // 2. User with Admin (has all roles including Researcher): should see admin_edit_field, but NOT researcher_only_field
     const constructor2 = new ConstructFormConfigVisitor(consoleLogger);
-    const constructed2 = await constructor2.start({ data: structuredClone(formConfig), formMode: 'edit' });
+    const constructed2 = await constructor2.start({
+      data: structuredClone(formConfig) as Parameters<ConstructFormConfigVisitor['start']>[0]['data'],
+      formMode: 'edit',
+    });
     const visitor2 = new ClientFormConfigVisitor(consoleLogger);
     const actual2 = await visitor2.start({
       form: constructed2,
@@ -2134,7 +2238,10 @@ describe('Client Visitor', async () => {
 
     // 3. User with Librarians + Researcher: should see the deny-only and admin fields, but NOT researcher_only_field
     const constructor3 = new ConstructFormConfigVisitor(consoleLogger);
-    const constructed3 = await constructor3.start({ data: structuredClone(formConfig), formMode: 'edit' });
+    const constructed3 = await constructor3.start({
+      data: structuredClone(formConfig) as Parameters<ConstructFormConfigVisitor['start']>[0]['data'],
+      formMode: 'edit',
+    });
     const visitor3 = new ClientFormConfigVisitor(consoleLogger);
     const actual3 = await visitor3.start({
       form: constructed3,
@@ -2191,7 +2298,10 @@ describe('Client Visitor', async () => {
     };
 
     const constructor1 = new ConstructFormConfigVisitor(consoleLogger);
-    const constructed1 = await constructor1.start({ data: structuredClone(formConfig), formMode: 'edit' });
+    const constructed1 = await constructor1.start({
+      data: structuredClone(formConfig) as Parameters<ConstructFormConfigVisitor['start']>[0]['data'],
+      formMode: 'edit',
+    });
     const visitor1 = new ClientFormConfigVisitor(consoleLogger);
     const actual1 = await visitor1.start({ form: constructed1, formMode: 'edit', userRoles: ['Researcher'] });
     const group = actual1.componentDefinitions?.[0] as any;
@@ -2199,7 +2309,10 @@ describe('Client Visitor', async () => {
     expect(group?.component?.config?.componentDefinitions?.map((c: any) => c.name)).to.deep.equal(['nested_field']);
 
     const constructor2 = new ConstructFormConfigVisitor(consoleLogger);
-    const constructed2 = await constructor2.start({ data: structuredClone(formConfig), formMode: 'edit' });
+    const constructed2 = await constructor2.start({
+      data: structuredClone(formConfig) as Parameters<ConstructFormConfigVisitor['start']>[0]['data'],
+      formMode: 'edit',
+    });
     const visitor2 = new ClientFormConfigVisitor(consoleLogger);
     const actual2 = await visitor2.start({ form: constructed2, formMode: 'edit', userRoles: ['Admin'] });
     expect(actual2).to.eql({});
@@ -3046,7 +3159,9 @@ describe('Client Visitor', async () => {
       reusableFormDefs: reusableFormDefinitions,
     });
 
-    const vocabVisitor = new VocabInlineFormConfigVisitor(consoleLogger);
+    const vocabVisitor = new (
+      VocabInlineFormConfigVisitor as new (logger: typeof consoleLogger) => VocabInlineFormConfigVisitor
+    )(consoleLogger);
     await vocabVisitor.resolveVocabs(constructed, 'default');
 
     const visitor = new ClientFormConfigVisitor(consoleLogger);

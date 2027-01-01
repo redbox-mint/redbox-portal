@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import { createRecordContractFixture } from '../fixtures/record-contract.fixtures';
+import { createRecordContractFixture } from '../fixtures/record-contract.fixtures.js';
 
 describe('record-contract shared fixtures', function () {
   it('builds detached deterministic fixtures with all phase-zero coverage categories', function () {

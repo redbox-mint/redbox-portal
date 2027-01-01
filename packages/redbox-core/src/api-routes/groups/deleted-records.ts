@@ -1,5 +1,5 @@
-import { defineApiRoute } from '../define';
-import { z } from '../zod-openapi';
+import { defineApiRoute } from '../define.js';
+import { z } from '../zod-openapi.js';
 import {
   apiErrorResponseSchema,
   responseField,
@@ -7,7 +7,7 @@ import {
   integerField,
   booleanField,
   stringField,
-} from '../schemas/common';
+} from '../schemas/common.js';
 
 export const deletionFiltersSchema = z.object({
   deletedWithin: z.enum(['', 'any', '7', '30']).optional(),
@@ -93,6 +93,8 @@ const deletedRecordSessionListResponse = z.object({
     z
       .object({
         oid: z.string(),
+        revision: z.number().int(),
+        dateDeleted: z.string().optional(),
         recordType: z.string(),
         recordTypeLabel: z.string().optional(),
         deletedBy: z.object({ id: z.string().optional(), username: z.string().optional() }).nullable(),

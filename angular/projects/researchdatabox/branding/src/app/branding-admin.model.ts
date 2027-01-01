@@ -34,7 +34,10 @@ export interface BrandingTypefaceState {
   faces: Partial<Record<BrandingTypefaceSlot, BrandingTypefaceFace>>;
 }
 
-export interface BrandingImages { logo: Record<string, unknown> | null; favicon: Record<string, unknown> | null; }
+export interface BrandingImages {
+  logo: Record<string, unknown> | null;
+  favicon: Record<string, unknown> | null;
+}
 
 export interface BrandingVersionEntry {
   id: string;

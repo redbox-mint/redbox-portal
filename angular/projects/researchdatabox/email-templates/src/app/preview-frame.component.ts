@@ -89,7 +89,9 @@ export function htmlToText(html: string): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  preformatted.forEach((text, i) => { result = result.replace(`${marker}${i}${marker}`, () => text); });
+  preformatted.forEach((text, i) => {
+    result = result.replace(`${marker}${i}${marker}`, () => text);
+  });
   return result;
 }
 
@@ -146,11 +148,12 @@ export class PreviewFrameComponent implements OnChanges {
       this.text = this.mode === 'text' ? htmlToText(this.html) : '';
       // Trust only the server-issued same-origin route, never HTML or a caller URL.
       const url = preview?.frameUrl;
-      this.frameSrc = url && /^\/(?:[^/?#]+\/)*app\/email-templates\/preview-frame\/[\w-]{43}$/.test(url)
-        ? this.sanitizer.bypassSecurityTrustResourceUrl(url) : null;
+      this.frameSrc =
+        url && /^\/(?:[^/?#]+\/)*app\/email-templates\/preview-frame\/[\w-]{43}$/.test(url)
+          ? this.sanitizer.bypassSecurityTrustResourceUrl(url)
+          : null;
     } else {
       this.text = preview?.text ?? '';
     }
   }
-
 }

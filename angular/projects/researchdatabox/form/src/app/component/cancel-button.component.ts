@@ -1,23 +1,28 @@
-import {Component, ChangeDetectionStrategy} from '@angular/core';
-import {CancelButtonComponentName, CancelButtonFieldComponentDefinitionOutline} from '@researchdatabox/sails-ng-common';
-import {ButtonBaseComponent} from "./button-base.component";
-import {createFormRedirectRequestedEvent} from "../form-state";
+import { Component, ChangeDetectionStrategy } from '@angular/core';
+import {
+  CancelButtonComponentName,
+  CancelButtonFieldComponentDefinitionOutline,
+} from '@researchdatabox/sails-ng-common';
+import { ButtonBaseComponent } from './button-base.component';
+import { createFormRedirectRequestedEvent } from '../form-state';
 
 @Component({
   selector: 'redbox-form-cancel-button',
   template: `
     @if (isVisible) {
-      <ng-container *ngTemplateOutlet="getTemplateRef('before')"/>
+      <ng-container *ngTemplateOutlet="getTemplateRef('before')" />
       <div class="rb-form-cancel-button">
         <button
+          #actionButton
+          data-preview-action
           type="button"
           [class]="buttonCssClasses"
-          (click)="cancel()"
+          (click)="cancel(actionButton)"
           [disabled]="isCancelDisabled"
           [innerHtml]="displayLabel"
         ></button>
       </div>
-      <ng-container *ngTemplateOutlet="getTemplateRef('after')"/>
+      <ng-container *ngTemplateOutlet="getTemplateRef('after')" />
     }
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -46,17 +51,17 @@ export class CancelButtonComponent extends ButtonBaseComponent {
     return this.formComponent.form?.dirty ?? false;
   }
 
-  public async cancel(): Promise<void> {
-    if (this.formIsDirty) {
-      const confirmed = await this.confirmCancel();
-      if (!confirmed) {
-        return;
-      }
+  public async cancel(button?: HTMLButtonElement): Promise<void> {
+    const preview = this.getFormComponent.previewMode;
+    if ((preview || this.formIsDirty) && !(await this.confirmCancel())) return;
+    if (preview) {
+      this.getFormComponent.showPreviewActionNotice(button);
+      return;
     }
 
     const redirectLocationRaw = String(this.componentDefinition?.config?.redirectLocation ?? '').trim();
     const redirectLocationRendered = await this.resolveRedirectLocation(redirectLocationRaw);
-    const oid = String(this.getFormComponent.trimmedParams.oid() ?? "").trim();
+    const oid = String(this.getFormComponent.trimmedParams.oid() ?? '').trim();
     const redirectLocationCandidate = String(redirectLocationRendered || redirectLocationRaw).trim();
     const redirectLocation = this.formComponent.resolveRedirectLocation(redirectLocationCandidate, oid).trim();
     this.eventBus.publish(

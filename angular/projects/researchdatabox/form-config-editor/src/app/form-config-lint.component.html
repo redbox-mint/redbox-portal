@@ -1,0 +1,67 @@
+<section class="fc-lint" aria-labelledby="fc-lint-title">
+  <div class="fc-lint-heading">
+    <span>{{
+      sourceError
+        ? 'Invalid JSON'
+        : checking
+          ? 'Checking…'
+          : groups.length
+            ? summary
+            : 'No findings'
+    }}</span>
+  </div>
+  @if (repairs.length > 1 && !sourceError) {
+    <button type="button" [disabled]="disabled" (click)="fixAll.emit(repairs)">Make all {{ repairs.length }} fields read-only instead</button>
+  }
+  @if (groups.length && !sourceError) {
+    <ul class="fc-lint-list" [attr.aria-busy]="checking">
+      @for (group of groups; track group.key) {
+        @let finding = group.findings[0];
+        @let count = group.findings.length;
+        @let location = group.location;
+        @let messageId = 'fc-lint-finding-' + $index;
+        <li [class.fc-error]="finding.severity === 'error'" [class.fc-warning]="finding.severity === 'warning'">
+          <div class="fc-lint-detail">
+            <strong>{{ location }}</strong>
+            <p [id]="messageId">{{ finding.severity === 'error' ? 'Error' : 'Warning' }}: {{ groupMessage(group.findings) }}</p>
+            @if (finding.help === 'shared-reference-modes') {
+              <p>Shared fields currently appear in both versions when you split a reference into Edit and View.</p>
+              <a class="fc-issue-link" href="https://github.com/redbox-mint/redbox-portal/issues/5504">See the shared-field limitation (#5504)</a>
+            }
+            @if (finding.pointer) {
+              <details>
+                <summary>{{ count }} {{ count === 1 ? 'source location' : 'source locations' }}</summary>
+                @for (source of group.findings; track source) {
+                  <p class="fc-muted">
+                    @if (source.message !== finding.message || finding.code === 'unknown-translation') {
+                      {{ message(source) }}<br>
+                    }
+                    <code>{{ source.pointer }}</code>
+                    @if (count > 1 && source.fix === 'enable-form-ready') {
+                      <button type="button" (click)="fix.emit(source)" [disabled]="disabled">Enable on form ready</button>
+                    }
+                  </p>
+                }
+              </details>
+            }
+          </div>
+          <button type="button" [attr.aria-describedby]="messageId" (click)="jump.emit(finding)">
+            Show location<span class="fc-sr-only"> for {{ location }}</span>
+          </button>
+          @if (finding.related) {
+            <button type="button" [attr.aria-describedby]="messageId" (click)="related.emit(finding)">
+              {{ finding.code === 'rule-answer-unavailable' ? 'Show answer field' : finding.code === 'behaviour-circular-trigger' ? 'Show related behaviour' : 'Show related rule' }}
+            </button>
+          }
+          @if (finding.fix === 'make-read-only' || finding.fix === 'label-string-choices' || (finding.fix && count === 1)) {
+            <button type="button" [attr.aria-describedby]="messageId" [attr.aria-label]="finding.fix === 'make-read-only' ? 'Make read-only instead for ' + location + ' (finding ' + ($index + 1) + ')' : null"
+              (click)="fix.emit(finding)" [disabled]="disabled">
+              {{ finding.fix === 'label-string-choices' ? 'Convert to labelled choices' : finding.fix === 'make-read-only'
+                ? 'Make read-only instead' : finding.fix === 'make-required-conditional' ? 'Make Required conditional on the same rule' : 'Enable on form ready' }}
+            </button>
+          }
+        </li>
+      }
+    </ul>
+  }
+</section>

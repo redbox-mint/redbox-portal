@@ -1,7 +1,12 @@
 import * as Logger from 'effect/Logger';
 import * as References from 'effect/References';
 
-export interface RaidLogSink { debug(message: unknown): void; info(message: unknown): void; warn(message: unknown): void; error(message: unknown): void }
+export interface RaidLogSink {
+  debug(message: unknown): void;
+  info(message: unknown): void;
+  warn(message: unknown): void;
+  error(message: unknown): void;
+}
 
 function sanitize(value: unknown): unknown {
   if (value == null || typeof value !== 'object') return value;

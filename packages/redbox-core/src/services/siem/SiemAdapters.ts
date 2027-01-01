@@ -1,9 +1,9 @@
-import axios from 'axios';
+import axios = require('axios');
 import { STATUS_CODES } from 'node:http';
 import * as Effect from 'effect/Effect';
-import type { SiemDestinationConfig } from '../../configmodels/SiemConfiguration';
-import type { SecurityEventAttributes } from '../../waterline-models/SecurityEvent';
-import type { SiemDeliveryResult, SiemPayload } from './SiemTypes';
+import type { SiemDestinationConfig } from '../../configmodels/SiemConfiguration.js';
+import type { SecurityEventRow as SecurityEventAttributes } from '../../persistence/siem/SiemRepository.js';
+import type { SiemDeliveryResult, SiemPayload } from './SiemTypes.js';
 
 export class SiemAdapterError extends Error {}
 export class SiemHttpError extends Error {

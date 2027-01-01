@@ -1,4 +1,6 @@
-import { RBValidationError } from '../../src';
+import type { FastifyRequest as Request } from 'fastify';
+import lodash from 'lodash';
+import { RBValidationError } from '../../src/index.js';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
@@ -11,8 +13,8 @@ import {
   sanitizeChronicleValue,
   toChronicleError,
   toChronicleLogRecord,
-} from '../../src/utilities/RequestChronicle';
-import { createSinonStubLogger } from '../logger.test';
+} from '../../src/utilities/RequestChronicle.js';
+import { createSinonStubLogger } from '../logger.test.js';
 
 type StubLogger = ReturnType<typeof createSinonStubLogger>;
 
@@ -22,24 +24,22 @@ describe('RequestChronicleHelper', () => {
 
   beforeEach(() => {
     logger = createSinonStubLogger(sinon);
-    (globalThis as any).sails = { config: {}, log: logger };
     clockMs = 1000;
   });
 
   afterEach(() => {
     sinon.restore();
-    delete (globalThis as any).sails;
   });
 
   function createHelper(options: RequestChronicleOptions = {}, req: Record<string, unknown> = {}) {
-    const request = { method: 'GET', path: '/default/rdmp/home', hostname: 'localhost', headers: {}, ...req };
-    const rc = RequestChronicleHelper.fromReq(logger, request as unknown as Sails.Req, {
+    const request = { method: 'GET', url: '/default/rdmp/home', hostname: 'localhost', headers: {}, ...req };
+    const rc = RequestChronicleHelper.fromReq(logger, request as unknown as Request, {
       now: () => clockMs,
       random: () => 0.99,
       generateRequestId: () => 'request-1',
       ...options,
     });
-    return { rc, req: request as unknown as Sails.Req };
+    return { rc, req: request as unknown as Request };
   }
 
   function startedHelper(options: RequestChronicleOptions = {}, req: Record<string, unknown> = {}) {
@@ -61,35 +61,28 @@ describe('RequestChronicleHelper', () => {
   }
 
   describe('lifecycle', () => {
-    it('stores one helper instance on the request, which survives the sails route options merge', () => {
-      const sailsLodash = require('@sailshq/lodash');
+    it('stores one helper instance on the request, which survives middleware route options merging', () => {
       const { rc, req } = createHelper();
 
       expect(RequestChronicleHelper.fromReq(logger, req)).to.equal(rc);
-      req.options = sailsLodash.merge({}, { action: 'user/info' }, req.options);
+      Reflect.set(req, 'options', lodash.merge({}, { action: 'user/info' }, Reflect.get(req, 'options')));
       expect(RequestChronicleHelper.existing(req)).to.equal(rc);
     });
 
-    it('recognises a helper created by another loaded copy of the module', () => {
+    it('recognises a helper created by another loaded copy of the module', async () => {
       const { rc, req } = startedHelper();
-      const moduleId = require.resolve('../../src/utilities/RequestChronicle');
-      const cached = require.cache[moduleId];
-      try {
-        delete require.cache[moduleId];
-        const second = require(moduleId) as typeof import('../../src/utilities/RequestChronicle');
-        expect(rc instanceof second.RequestChronicleHelper).to.equal(false);
-        expect(second.RequestChronicleHelper.existing(req)).to.equal(rc);
-        second.RequestChronicleHelper.existing(req)?.addInfo({ fromSecondModule: true });
-        expect(rc.data.fromSecondModule).to.equal(true);
-      } finally {
-        require.cache[moduleId] = cached;
-      }
+      const url = new URL('../../src/utilities/RequestChronicle.js?copy', import.meta.url);
+      const second: typeof import('../../src/utilities/RequestChronicle.js') = await import(url.href);
+      expect(rc instanceof second.RequestChronicleHelper).to.equal(false);
+      expect(second.RequestChronicleHelper.existing(req)).to.equal(rc);
+      second.RequestChronicleHelper.existing(req)?.addInfo({ fromSecondModule: true });
+      expect(rc.data.fromSecondModule).to.equal(true);
     });
 
     it('does not create a helper when looking up an existing helper', () => {
-      const req = {} as Sails.Req;
+      const req = {} as Request;
       expect(RequestChronicleHelper.existing(req)).to.equal(undefined);
-      expect(req.options).to.equal(undefined);
+      expect(Reflect.get(req, 'options')).to.equal(undefined);
     });
 
     it('records the request, a request id, and a monotonic duration', () => {
@@ -254,11 +247,12 @@ describe('RequestChronicleHelper', () => {
       expect(discarded.data.result?.classification).to.equal('discard');
     });
 
-    it('uses the default retention settings, and reads the sails config', () => {
+    it('uses default retention settings and explicit application settings', () => {
       expect(createHelper().rc.settings).to.include({ successSampleRate: 0.1, slowThresholdMs: 2000 });
 
-      (globalThis as any).sails.config.log = { requestChronicle: { successSampleRate: '1', slowThresholdMs: 'oops' } };
-      const settings = RequestChronicleHelper.fromReq(logger, {} as Sails.Req).settings;
+      const settings = RequestChronicleHelper.fromReq(logger, {} as Request, {
+        settings: { successSampleRate: '1', slowThresholdMs: 'oops' },
+      }).settings;
       expect(settings.successSampleRate).to.equal(1);
       expect(settings.slowThresholdMs).to.equal(2000);
     });
@@ -266,18 +260,18 @@ describe('RequestChronicleHelper', () => {
     it('can retain every request', () => {
       const { rc } = startedHelper(
         { settings: { successSampleRate: 1, successSampleExcludePattern: '' }, random: () => 0.999999 },
-        { path: '/default/rdmp/styles/style.css' }
+        { url: '/default/rdmp/styles/style.css' }
       );
       rc.finish(completed(200));
       expect(rc.data.result?.classification).to.equal('sample');
     });
 
     it('does not sample successful static asset requests by default', () => {
-      const { rc } = startedHelper({ settings: { successSampleRate: 1 } }, { path: '/default/rdmp/js/app.js' });
+      const { rc } = startedHelper({ settings: { successSampleRate: 1 } }, { url: '/default/rdmp/js/app.js' });
       rc.finish(completed(200));
       expect(rc.data.result?.classification).to.equal('discard');
 
-      const failed = startedHelper({ settings: { successSampleRate: 1 } }, { path: '/default/rdmp/js/missing.js' }).rc;
+      const failed = startedHelper({ settings: { successSampleRate: 1 } }, { url: '/default/rdmp/js/missing.js' }).rc;
       failed.finish(completed(404));
       expect(failed.data.result?.classification).to.equal('client-error');
     });
@@ -444,7 +438,7 @@ describe('RequestChronicleHelper', () => {
     });
 
     it('sanitises token-bearing request paths', () => {
-      const { rc } = startedHelper({}, { path: '/default/rdmp/preview/abc123def.css' });
+      const { rc } = startedHelper({}, { url: '/default/rdmp/preview/abc123def.css' });
       expect(rc.data.req?.path).to.equal('/default/rdmp/preview/REDACTED.css');
       expect(sanitizeChroniclePath('/a/b?token=t1&x=1')).to.equal('/a/b?token=REDACTED&x=1');
     });

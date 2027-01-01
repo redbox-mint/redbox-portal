@@ -1,7 +1,7 @@
 meta {
   name: AI Generation 5 - Execute
   type: http
-  seq: 64
+  seq: 66
 }
 
 post {
@@ -40,6 +40,7 @@ body:json {
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
+  await bruHelper.csrf({bru, req});
 }
 
 tests {

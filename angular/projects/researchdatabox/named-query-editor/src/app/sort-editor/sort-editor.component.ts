@@ -1,6 +1,13 @@
-import { Component, Input, Output, EventEmitter, OnChanges, SimpleChanges, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  Input,
+  Output,
+  EventEmitter,
+  OnChanges,
+  SimpleChanges,
+  ChangeDetectionStrategy,
+} from '@angular/core';
 import type { ContextSchemaField, EditorDiagnostic } from '@researchdatabox/sails-ng-common';
-
 
 interface SortEntry {
   id: number;

@@ -1,29 +1,17 @@
 import { createRemoteJWKSet, errors, jwtVerify, type JWTVerifyGetKey } from 'jose';
-import {
-  ReportingError,
-  assertReportingPrincipal,
-  resolveReportingPrincipal,
-  type ReportingPrincipal,
-} from '@researchdatabox/redbox-core';
-import type { McpConfig } from './config';
+import { ReportingError, assertReportingPrincipal, type ReportingPrincipal } from '@researchdatabox/redbox-core';
+import type { McpConfig } from './config.js';
 export class McpAuthError extends Error {
   constructor(public readonly code: 'invalid_token' | 'insufficient_scope') {
     super(code);
   }
 }
 export type McpIdentityResolver = (username: string, brandName: string) => Promise<ReportingPrincipal>;
-/** No provisioning, email matching, token passthrough, or roles from claims. */
-export const resolveOidcIdentity: McpIdentityResolver = async (username, brandName) => {
-  const stored = await User.findOne({ username, type: 'oidc' });
-  if (!stored || typeof stored !== 'object' || typeof Reflect.get(stored, 'id') !== 'string')
-    throw new McpAuthError('invalid_token');
-  return resolveReportingPrincipal(brandName, String(Reflect.get(stored, 'id')));
-};
 export class McpAuthenticator {
   private readonly keys: JWTVerifyGetKey;
   constructor(
     private readonly config: McpConfig,
-    private readonly resolve: McpIdentityResolver = resolveOidcIdentity,
+    private readonly resolve: McpIdentityResolver,
     keys?: JWTVerifyGetKey
   ) {
     this.keys =

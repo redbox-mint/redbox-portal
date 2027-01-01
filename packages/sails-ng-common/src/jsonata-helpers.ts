@@ -1,8 +1,8 @@
 import jsonata from 'jsonata';
-import { DateTime } from 'luxon';
-import { decodeBase64, encodeBase64 } from './html-helpers';
-import { normaliseVisual } from './config/names/naming-helpers';
-import { guessNameParts } from './translation-helpers';
+import { DateTime } from './internal/luxon.cjs';
+import { decodeBase64, encodeBase64 } from './html-helpers.js';
+import { normaliseVisual } from './config/names/naming-helpers.js';
+import { guessNameParts } from './translation-helpers.js';
 
 /**
  * A function that accepts a context and evaluates a previously compiled expression.

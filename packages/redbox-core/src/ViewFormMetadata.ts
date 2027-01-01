@@ -1,4 +1,4 @@
-import { FormConfigFrame, viewMetadataSource } from '@researchdatabox/sails-ng-common';
+import { type FormConfigFrame, viewMetadataSource } from '@researchdatabox/sails-ng-common';
 
 /** Project saved values through a client form whose role and mode checks have already run. */
 export function projectViewMetadata(
@@ -6,7 +6,7 @@ export function projectViewMetadata(
   viewForm: Pick<FormConfigFrame, 'componentDefinitions'>
 ): Record<string, unknown> {
   type ViewNode = {
-    name?: string;
+    name?: string | null;
     model?: unknown;
     [viewMetadataSource]?: ViewNode;
     component?: {
@@ -29,15 +29,22 @@ export function projectViewMetadata(
     return [...(config?.componentDefinitions ?? []), ...(config?.tabs ?? []), ...(config?.panels ?? [])];
   };
   const isDeepEmpty = (value: unknown): boolean =>
-    value === null || value === undefined || value === '' ||
+    value === null ||
+    value === undefined ||
+    value === '' ||
     (Array.isArray(value) ? value.every(isDeepEmpty) : isObject(value) && Object.values(value).every(isDeepEmpty));
   const sourceNode = (node: ViewNode): ViewNode => node[viewMetadataSource] ?? node;
   const isContainer = (node: ViewNode): boolean => {
     const source = sourceNode(node);
     const config = source.component?.config as ViewConfig | undefined;
-    return source.component?.class === 'GroupComponent' || source.component?.class === 'RepeatableComponent' ||
-      config?.componentDefinitions !== undefined || config?.elementTemplate !== undefined ||
-      config?.tabs !== undefined || config?.panels !== undefined;
+    return (
+      source.component?.class === 'GroupComponent' ||
+      source.component?.class === 'RepeatableComponent' ||
+      config?.componentDefinitions !== undefined ||
+      config?.elementTemplate !== undefined ||
+      config?.tabs !== undefined ||
+      config?.panels !== undefined
+    );
   };
   const fieldDefinition = (node: ViewNode, name: string): ViewNode | undefined => {
     for (const child of children(sourceNode(node))) {
@@ -59,15 +66,21 @@ export function projectViewMetadata(
     if (source.component?.class === 'QuestionTreeComponent') {
       // Question displays are label rows, not keyed answer objects. The source
       // children have already passed role and mode checks before transformation.
-      const questions = (config?.componentDefinitions ?? [])
-        .filter(child => config?.questions?.some(question => question.id === child.name));
+      const questions = (config?.componentDefinitions ?? []).filter(child =>
+        config?.questions?.some(question => question.id === child.name)
+      );
       return isObject(value) ? projectObject(value, questions) : undefined;
     }
     if (Array.isArray(value)) {
       if (!Array.isArray(content)) return undefined;
       const displayedRows = content.filter(entry => !isDeepEmpty(entry));
-      return value.filter(entry => !isDeepEmpty(entry))
-        .map((entry, index) => (Object.hasOwn(displayedRows, index) ? intersectContent(entry, displayedRows[index], config?.elementTemplate ?? {}) : undefined))
+      return value
+        .filter(entry => !isDeepEmpty(entry))
+        .map((entry, index) =>
+          Object.hasOwn(displayedRows, index)
+            ? intersectContent(entry, displayedRows[index], config?.elementTemplate ?? {})
+            : undefined
+        )
         .filter(entry => entry !== undefined);
     }
     if (isObject(value)) {

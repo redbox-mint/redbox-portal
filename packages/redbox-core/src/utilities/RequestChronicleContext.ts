@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type { RequestChronicleHelper } from './RequestChronicle';
+import type { RequestChronicleHelper } from './RequestChronicle.js';
 
 // Development can load both source and compiled copies of core. They must share
 // the same context, just as the helper on req.options shares its symbol brand.

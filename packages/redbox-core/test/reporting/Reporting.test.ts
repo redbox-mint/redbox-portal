@@ -1,27 +1,20 @@
+import { UserModel } from '../../src/model/storage/UserModel.js';
+import { RoleModel } from '../../src/model/storage/RoleModel.js';
+import { BrandingModel } from '../../src/model/storage/BrandingModel.js';
 import { expect } from 'chai';
-import * as sinon from 'sinon';
+import sinon from 'sinon';
 import {
   recordHasAccess,
   recordRoleNames,
   recordSolrAuthorization,
   reportingMongoAuthorization,
-} from '../../src/reporting/authorization';
-import { ReportingError } from '../../src/reporting/types';
-import { validateReportingQuery, resolveReportingRegistry, reportingDate } from '../../src/reporting/registry';
-import { compileReportingPipeline } from '../../src/reporting/mongo';
-import { reportingSearchInput } from '../../src/reporting/query';
-import { Services } from '../../src/services/ReportingService';
-import {
-  principal,
-  brand,
-  user,
-  role,
-  registry,
-  storedRecord,
-  configuration,
-  recordTypes,
-  installReportingTestSails,
-} from './fixtures';
+} from '../../src/reporting/authorization.js';
+import { ReportingError } from '../../src/reporting/types.js';
+import { validateReportingQuery, resolveReportingRegistry, reportingDate } from '../../src/reporting/registry.js';
+import { compileReportingPipeline } from '../../src/reporting/mongo.js';
+import { reportingSearchInput } from '../../src/reporting/query.js';
+import { Reporting } from '../../src/services/ReportingService.js';
+import { principal, brand, user, role, registry, storedRecord, configuration, recordTypes } from './fixtures.js';
 
 const bad = async (action: () => unknown, code = 'INVALID_QUERY') => {
   try {
@@ -63,7 +56,9 @@ describe('Reporting authorization and validation', () => {
     );
     expect(recordSolrAuthorization(brand, 'alice', [role])).to.include('authorization_viewRoles:("Reporter")');
     expect(recordRoleNames(brand, [{ id: 'foreign-role', name: 'Reporter' }])).to.deep.equal([]);
-    const duplicate = { ...brand, roles: [role, { ...role, id: 'duplicate-reporter' }] };
+    const duplicate = Object.assign(new BrandingModel(), brand, {
+      roles: [role, Object.assign(new RoleModel(), role, { id: 'duplicate-reporter' })],
+    });
     expect(recordRoleNames(duplicate, [{ id: 'duplicate-reporter', name: 'Reporter' }])).to.deep.equal([]);
   });
   it('requires a valid principal at the pipeline boundary and puts branding/record authorization first', async () => {
@@ -81,10 +76,17 @@ describe('Reporting authorization and validation', () => {
         ),
       'AUTHENTICATION_REQUIRED'
     );
-    await bad(() => registry({ ...principal, user: { ...user, loginDisabled: true } }), 'AUTHENTICATION_REQUIRED');
+    await bad(
+      () => registry({ ...principal, user: Object.assign(new UserModel(), user, { loginDisabled: true }) }),
+      'AUTHENTICATION_REQUIRED'
+    );
     await bad(() => registry({ ...principal, roles: [brand.roles[1]] }), 'AUTHENTICATION_REQUIRED');
     await bad(
-      () => registry({ ...principal, user: { ...user, username: { $ne: null } } } as unknown as typeof principal),
+      () =>
+        registry({
+          ...principal,
+          user: Object.assign(new UserModel(), user, { username: { $ne: null } }),
+        } as unknown as typeof principal),
       'AUTHENTICATION_REQUIRED'
     );
   });
@@ -132,7 +134,7 @@ describe('Reporting authorization and validation', () => {
         { operation: 'count', recordType: 'rdmp', filters: [{ field: 'faculty', operator: 'eq', value: '$where' }] },
         fields
       )
-    ).to.be.ok;
+    ).to.have.property('operation', 'count');
   });
   it('rejects invalid/reversed/overlong dates and supports explicit timezone instants', async () => {
     const fields = await registry();
@@ -180,8 +182,8 @@ describe('Reporting authorization and validation', () => {
 });
 
 describe('ReportingService safety and independent use', () => {
-  let service: Services.Reporting;
-  let restoreSails: () => void;
+  let service: Reporting;
+  const info = sinon.spy();
   const record = storedRecord();
   const getMeta = sinon.stub();
   const project = sinon.stub();
@@ -189,7 +191,7 @@ describe('ReportingService safety and independent use', () => {
   const executeReporting = sinon.stub();
   const resolveRegistry = sinon.stub();
   beforeEach(() => {
-    restoreSails = installReportingTestSails();
+    info.resetHistory();
     getMeta.reset();
     project.reset();
     search.reset();
@@ -200,7 +202,8 @@ describe('ReportingService safety and independent use', () => {
     project.resolves({ faculty: 'A' });
     search.resolves(['record-1']);
     executeReporting.resolves({ count: 10 });
-    service = new Services.Reporting({
+    service = new Reporting({
+      log: { info },
       registry: resolveRegistry,
       provider: () => ({ executeReporting }),
       records: {
@@ -219,7 +222,6 @@ describe('ReportingService safety and independent use', () => {
   });
   afterEach(() => {
     sinon.restore();
-    restoreSails();
   });
   it('executes directly without MCP and emits bounded schemas without paths', async () => {
     expect(await service.count(principal, { recordType: 'rdmp' })).to.deep.equal({ count: 10 });
@@ -310,14 +312,7 @@ describe('ReportingService safety and independent use', () => {
     expect(project.called).to.equal(false);
   });
   it('rejects excessive output and audits safe metadata without record values or search text', async () => {
-    const info = sinon.spy();
-    const originalInfo = sails.log.info;
-    sails.log.info = info;
-    try {
-      await service.search(principal, { recordType: 'rdmp', text: 'never log this phrase' });
-    } finally {
-      sails.log.info = originalInfo;
-    }
+    await service.search(principal, { recordType: 'rdmp', text: 'never log this phrase' });
     const event = info.lastCall.args[0];
     expect(event).to.include({
       userId: 'alice-id',

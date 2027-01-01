@@ -41,7 +41,7 @@ export const DASHBOARD_SYSTEM_FIELDS: DashboardFieldInfo[] = [
   { path: 'metaMetadata.type', label: 'Record type', type: 'string', repeated: false, source: 'system' },
   { path: 'metaMetadata.packageType', label: 'Package type', type: 'string', repeated: false, source: 'system' },
   { path: 'workflow.stage', label: 'Workflow stage', type: 'string', repeated: false, source: 'system' },
-  { path: 'workflow.stageLabel', label: 'Workflow stage label', type: 'string', repeated: false, source: 'system' }
+  { path: 'workflow.stageLabel', label: 'Workflow stage label', type: 'string', repeated: false, source: 'system' },
 ];
 
 /** Top-level record areas maintained by ReDBox; paths below them are not checked against the form schema. */
@@ -57,12 +57,15 @@ function isObject(value: unknown): value is JsonSchemaNode {
 }
 
 function humanise(segment: string): string {
-  const words = segment.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim();
+  const words = segment
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim();
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : segment;
 }
 
 export function labelForFieldPath(path: string): string {
-  const segments = path.split('.').filter((s) => s && s !== 'metadata');
+  const segments = path.split('.').filter(s => s && s !== 'metadata');
   return segments.map(humanise).join(' › ') || path;
 }
 
@@ -78,7 +81,10 @@ function schemaTypes(node: JsonSchemaNode): string[] {
  * Flatten a record JSON Schema (draft 2020-12) into leaf field paths under the
  * given root (`metadata` for record metadata).
  */
-export function flattenRecordJsonSchema(document: unknown, root = 'metadata'): { fields: DashboardFieldInfo[]; openPrefixes: string[] } {
+export function flattenRecordJsonSchema(
+  document: unknown,
+  root = 'metadata'
+): { fields: DashboardFieldInfo[]; openPrefixes: string[] } {
   const fields = new Map<string, DashboardFieldInfo>();
   const openPrefixes = new Set<string>();
   const defs = isObject(document) && isObject(document['$defs']) ? (document['$defs'] as Record<string, unknown>) : {};
@@ -95,7 +101,13 @@ export function flattenRecordJsonSchema(document: unknown, root = 'metadata'): {
     }
     const nextSeen = new Set(seen);
     nextSeen.add(key);
-    return { node: { ...(defs[key] as JsonSchemaNode), ...Object.fromEntries(Object.entries(node).filter(([k]) => k !== '$ref')) }, seen: nextSeen };
+    return {
+      node: {
+        ...(defs[key] as JsonSchemaNode),
+        ...Object.fromEntries(Object.entries(node).filter(([k]) => k !== '$ref')),
+      },
+      seen: nextSeen,
+    };
   };
 
   const addLeaf = (path: string, type: DashboardFieldType, repeated: boolean, node: JsonSchemaNode) => {
@@ -104,7 +116,9 @@ export function flattenRecordJsonSchema(document: unknown, root = 'metadata'): {
     }
     const info: DashboardFieldInfo = { path, label: labelForFieldPath(path), type, repeated, source: 'schema' };
     if (Array.isArray(node['enum'])) {
-      info.enum = (node['enum'] as unknown[]).filter((v): v is string | number | boolean => ['string', 'number', 'boolean'].includes(typeof v));
+      info.enum = (node['enum'] as unknown[]).filter((v): v is string | number | boolean =>
+        ['string', 'number', 'boolean'].includes(typeof v)
+      );
     }
     if (typeof node['description'] === 'string') {
       info.description = node['description'];
@@ -123,7 +137,7 @@ export function flattenRecordJsonSchema(document: unknown, root = 'metadata'): {
     const { node, seen: childSeen } = resolved;
     for (const combinator of ['allOf', 'anyOf', 'oneOf']) {
       if (Array.isArray(node[combinator])) {
-        (node[combinator] as unknown[]).forEach((branch) => walk(branch, path, repeated, depth + 1, childSeen));
+        (node[combinator] as unknown[]).forEach(branch => walk(branch, path, repeated, depth + 1, childSeen));
       }
     }
     for (const conditional of ['then', 'else']) {
@@ -141,25 +155,44 @@ export function flattenRecordJsonSchema(document: unknown, root = 'metadata'): {
       return;
     }
     if (types.includes('array') || node['items'] !== undefined) {
-      if (isObject(node['items']) && (isObject((node['items'] as JsonSchemaNode)['properties']) || schemaTypes(node['items'] as JsonSchemaNode).includes('object') || typeof (node['items'] as JsonSchemaNode)['$ref'] === 'string')) {
+      if (
+        isObject(node['items']) &&
+        (isObject((node['items'] as JsonSchemaNode)['properties']) ||
+          schemaTypes(node['items'] as JsonSchemaNode).includes('object') ||
+          typeof (node['items'] as JsonSchemaNode)['$ref'] === 'string')
+      ) {
         walk(node['items'], path, true, depth + 1, childSeen);
       } else {
         const itemTypes = isObject(node['items']) ? schemaTypes(node['items'] as JsonSchemaNode) : [];
-        addLeaf(path, (itemTypes.find((t) => t !== 'null') as DashboardFieldType) ?? 'array', true, isObject(node['items']) ? (node['items'] as JsonSchemaNode) : node);
+        addLeaf(
+          path,
+          (itemTypes.find(t => t !== 'null') as DashboardFieldType) ?? 'array',
+          true,
+          isObject(node['items']) ? (node['items'] as JsonSchemaNode) : node
+        );
       }
       return;
     }
-    const scalar = types.find((t) => t !== 'null');
+    const scalar = types.find(t => t !== 'null');
     if (scalar) {
       addLeaf(path, scalar as DashboardFieldType, repeated, node);
-    } else if (path && !Array.isArray(node['allOf']) && !Array.isArray(node['anyOf']) && !Array.isArray(node['oneOf']) && node['then'] === undefined) {
+    } else if (
+      path &&
+      !Array.isArray(node['allOf']) &&
+      !Array.isArray(node['anyOf']) &&
+      !Array.isArray(node['oneOf']) &&
+      node['then'] === undefined
+    ) {
       // No type information: an unsupported or permissive region.
       openPrefixes.add(path);
     }
   };
 
   walk(document, root, false, 0, new Set());
-  return { fields: Array.from(fields.values()).sort((a, b) => a.path.localeCompare(b.path)), openPrefixes: Array.from(openPrefixes).filter((p) => p !== root || fields.size === 0) };
+  return {
+    fields: Array.from(fields.values()).sort((a, b) => a.path.localeCompare(b.path)),
+    openPrefixes: Array.from(openPrefixes).filter(p => p !== root || fields.size === 0),
+  };
 }
 
 /** True when the catalogue knows the path, a parent of it, or cannot say. */
@@ -168,13 +201,13 @@ export function isKnownFieldPath(catalogue: DashboardFieldCatalogue, path: strin
     return true;
   }
   const trimmed = path.trim();
-  if (SYSTEM_ROOTS.some((root) => trimmed === root || trimmed.startsWith(`${root}.`))) {
+  if (SYSTEM_ROOTS.some(root => trimmed === root || trimmed.startsWith(`${root}.`))) {
     return true;
   }
-  if (catalogue.fields.some((f) => f.path === trimmed || f.path.startsWith(`${trimmed}.`))) {
+  if (catalogue.fields.some(f => f.path === trimmed || f.path.startsWith(`${trimmed}.`))) {
     return true;
   }
-  return catalogue.openPrefixes.some((prefix) => trimmed === prefix || trimmed.startsWith(`${prefix}.`));
+  return catalogue.openPrefixes.some(prefix => trimmed === prefix || trimmed.startsWith(`${prefix}.`));
 }
 
 /** Record field paths used by settings, with the settings location that uses each. */
@@ -204,7 +237,9 @@ export function collectSettingsFieldPaths(settings: {
   add('tableConfig.formatRules.filterBy.filterField', formatRules.filterBy?.['filterField']);
   for (const [key, filters] of Object.entries(formatRules.queryFilters ?? {})) {
     (Array.isArray(filters) ? filters : []).forEach((filter, i) =>
-      (filter?.filterFields ?? []).forEach((field, j) => add(`tableConfig.formatRules.queryFilters.${key}[${i}].filterFields[${j}].path`, field?.path))
+      (filter?.filterFields ?? []).forEach((field, j) =>
+        add(`tableConfig.formatRules.queryFilters.${key}[${i}].filterFields[${j}].path`, field?.path)
+      )
     );
   }
   if (typeof formatRules.sortBy === 'string') {

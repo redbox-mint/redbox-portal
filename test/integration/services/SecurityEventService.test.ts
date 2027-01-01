@@ -1,7 +1,9 @@
+const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
+import { fixtureRemove, fixtureRow, fixturePatch, fixtureCount } from '../../helpers/persistenceFixtures';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import type { SiemConfigDto } from '../../../packages/redbox-core/src/configmodels/SiemConfiguration';
-import type { Services } from '../../../packages/redbox-core/src/services/SecurityEventService';
+import type { SiemConfigDto } from '../../../packages/redbox-core/dist/configmodels/SiemConfiguration';
+import type { Services } from '../../../packages/redbox-core/dist/services/SecurityEventService';
 
 interface QueuedJob {
   name: string;
@@ -15,9 +17,14 @@ describe('The SecurityEventService', function () {
   let securityEventService: Services.SecurityEventService;
   let brandId: string;
   const sandbox = sinon.createSandbox();
-  let queue: sinon.SinonStub<Parameters<typeof AgendaQueueService.now>, ReturnType<typeof AgendaQueueService.now>>;
+  let queue: sinon.SinonStub<
+    Parameters<typeof fixture.services.AgendaQueueService.now>,
+    ReturnType<typeof fixture.services.AgendaQueueService.now>
+  >;
   const createdEventIds: string[] = [];
-  let configuration: ReturnType<typeof AppConfigService.getAppConfigurationForBrand> & { siem: SiemConfigDto };
+  let configuration: ReturnType<typeof fixture.services.AppConfigService.getAppConfigurationForBrand> & {
+    siem: SiemConfigDto;
+  };
 
   function queuedJobs(): QueuedJob[] {
     return queue.getCalls().map(call => {
@@ -25,17 +32,25 @@ describe('The SecurityEventService', function () {
       if (!isRecord(data)) throw new Error('Expected structured queue data');
       const event = data.event;
       if (event !== undefined && !isRecord(event)) throw new Error('Expected structured security event');
-      return { name, data: { event, brandId: typeof data.brandId === 'string' ? data.brandId : undefined } };
+      return {
+        name: name as string,
+        data: {
+          event: event as Record<string, unknown> | undefined,
+          brandId: typeof data.brandId === 'string' ? data.brandId : undefined,
+        },
+      };
     });
   }
 
   before(function () {
-    securityEventService = SecurityEventService;
-    brandId = BrandingService.getDefault().id;
+    securityEventService = fixture.services.SecurityEventService;
+    brandId = fixture.services.BrandingService.getDefault().id;
   });
 
   beforeEach(function () {
-    const original = AppConfigService.getAppConfigurationForBrand(BrandingService.getDefault().name);
+    const original = fixture.services.AppConfigService.getAppConfigurationForBrand(
+      fixture.services.BrandingService.getDefault().name
+    );
     configuration = {
       ...original,
       siem: {
@@ -69,14 +84,14 @@ describe('The SecurityEventService', function () {
         },
       },
     };
-    sandbox.stub(AppConfigService, 'getAppConfigurationForBrand').returns(configuration);
-    queue = sandbox.stub(AgendaQueueService, 'now').resolves();
+    sandbox.stub(fixture.services.AppConfigService, 'getAppConfigurationForBrand').returns(configuration);
+    queue = sandbox.stub(fixture.services.AgendaQueueService, 'now').resolves();
   });
 
   afterEach(async function () {
     sandbox.restore();
     if (createdEventIds.length > 0) {
-      await SecurityEvent.destroy({ eventId: createdEventIds.splice(0, createdEventIds.length) });
+      await fixtureRemove('SecurityEvent', { eventId: createdEventIds.splice(0, createdEventIds.length) });
     }
   });
 
@@ -103,16 +118,16 @@ describe('The SecurityEventService', function () {
     expect(queuedJobs()[1].name).to.equal('SiemForwardingService-ForwardSecurityEvents');
     expect(queuedJobs()[1].data.brandId).to.equal(brandId);
 
-    const stored = await SecurityEvent.findOne({ eventId: event.eventId });
+    const stored = await fixtureRow('SecurityEvent', { eventId: event.eventId });
     expect(stored).to.not.equal(undefined);
     expect(stored.deliveryState).to.equal('pending');
     expect(stored.payload).to.have.property('safe', 'visible');
 
     // A replay after persistence must not duplicate or reset delivery progress.
-    await SecurityEvent.update({ eventId: event.eventId }).set({ deliveryState: 'delivered' });
+    await fixturePatch('SecurityEvent', { eventId: event.eventId }, { deliveryState: 'delivered' });
     await securityEventService.storeSecurityEvent({ attrs: { data: { event } } });
-    expect(await SecurityEvent.count({ eventId: event.eventId })).to.equal(1);
-    expect((await SecurityEvent.findOne({ eventId: event.eventId })).deliveryState).to.equal('delivered');
+    expect(await fixtureCount('SecurityEvent', { eventId: event.eventId })).to.equal(1);
+    expect((await fixtureRow('SecurityEvent', { eventId: event.eventId })).deliveryState).to.equal('delivered');
     expect(queuedJobs()[2].name).to.equal('SiemForwardingService-ForwardSecurityEvents');
 
     const result = await securityEventService.queryEvents({
@@ -132,7 +147,7 @@ describe('The SecurityEventService', function () {
   });
 
   it('captures and stores minimized record-worker identity without research metadata', async function () {
-    const records = sails.services.recordsservice;
+    const records = fixture.services.RecordsService;
     const originalStorage = Reflect.get(records, 'storageService');
     Reflect.set(records, 'storageService', { createRecordAudit: async () => ({ isSuccessful: () => true }) });
     try {
@@ -172,7 +187,7 @@ describe('The SecurityEventService', function () {
       expect(event.payload).to.deep.equal({ concurrency: { revision: 7, resolution: 'direct' } });
       createdEventIds.push(event.eventId);
       await securityEventService.storeSecurityEvent({ attrs: { data: { event } } });
-      const stored = await SecurityEvent.findOne({ eventId: event.eventId });
+      const stored = await fixtureRow('SecurityEvent', { eventId: event.eventId });
       expect(stored.resource).to.deep.equal(event.resource);
       expect(stored.actor).to.deep.equal(event.actor);
       expect(stored.payload).to.deep.equal(event.payload);

@@ -683,7 +683,7 @@ export class NamedQueryEditorComponent extends BaseComponent implements OnDestro
     ];
   }
   cell(row: unknown, key: string): string {
-    const value = (row as Record<string, unknown>)?.[key];
+    const value = (row as Record<string, NamedQueryJson>)?.[key];
     return value !== null && typeof value === 'object' ? JSON.stringify(value, null, 1) : String(value ?? '');
   }
   isStructured(row: unknown, key: string): boolean {
@@ -821,8 +821,8 @@ export class NamedQueryEditorComponent extends BaseComponent implements OnDestro
     this.relatedGuidance = {};
     this.foreignFields = {};
     this.invalidateAssistance();
-    await this.refreshFields();
     this.draftChanged();
+    await this.refreshFields();
   }
 
   async refreshFields(): Promise<void> {
@@ -1403,7 +1403,6 @@ export class NamedQueryEditorComponent extends BaseComponent implements OnDestro
   private emptyGraphqlDraft(): GraphqlNamedQueryDefinition {
     return { name: '', source: 'graphql', graphql: { document: '', variables: {}, resultPath: [], mappings: {} } };
   }
-
 
   private setMessage(text: string, durationMs = 5000): void {
     this.message = text;

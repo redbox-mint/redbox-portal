@@ -1,11 +1,11 @@
 import Handlebars from 'handlebars';
-import { normaliseVisual } from './config/names/naming-helpers';
-import { handlebarsInstance as runtimeInstance } from './handlebars-runtime';
+import { normaliseVisual } from './config/names/naming-helpers.js';
+import { handlebarsInstance as runtimeInstance } from './handlebars-runtime.js';
 
 // Compatibility for the full compiler API in both environments.
 // Browser production callers use the runtime exports, allowing this module and
 // its compiler/source-map dependencies to be removed by the bundler.
-export function handlebarsInstance() {
+export function handlebarsInstance(): typeof Handlebars {
   const runtime = runtimeInstance();
   // Keep additions made through a hook's direct Handlebars import before its
   // first package compiler request, as well as explicit runtime overrides.

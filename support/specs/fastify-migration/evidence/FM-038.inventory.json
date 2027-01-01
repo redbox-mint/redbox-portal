@@ -1,0 +1,464 @@
+{
+  "baseline": "52c67fe732f45ea83916e8bf652cbb5a2b2e6bf2",
+  "packages": [
+    {
+      "package": "@researchdatabox/agenda-sqs-backend",
+      "directory": "agenda-sqs-backend",
+      "extension": false
+    },
+    {
+      "package": "@researchdatabox/raido-openapi-generated-node",
+      "directory": "raido",
+      "extension": false
+    },
+    {
+      "package": "@researchdatabox/redbox-core",
+      "directory": "redbox-core",
+      "extension": false
+    },
+    {
+      "package": "@researchdatabox/redbox-dev-tools",
+      "directory": "redbox-dev-tools",
+      "extension": false
+    },
+    {
+      "package": "redbox-hook-dev",
+      "directory": "redbox-hook-dev",
+      "extension": true,
+      "source": "packages/redbox-hook-dev/src/extension.ts",
+      "apiVersion": {
+        "before": 1,
+        "after": 2
+      },
+      "http": {
+        "controllers": {
+          "before": [],
+          "after": []
+        },
+        "handlers": {
+          "before": [],
+          "after": []
+        },
+        "routes": {
+          "before": [],
+          "after": []
+        },
+        "middleware": {
+          "before": [],
+          "after": []
+        },
+        "integrations": {
+          "before": [],
+          "after": []
+        },
+        "hooks": {
+          "before": [],
+          "after": []
+        },
+        "fallbacks": {
+          "before": [],
+          "after": []
+        }
+      },
+      "before": {
+        "config": {
+          "entries": [
+            "auth",
+            "brandingConfigurationDefaults",
+            "dashboardtype",
+            "dashboardview",
+            "jsonld",
+            "namedQuery",
+            "page",
+            "record",
+            "recordtype",
+            "workflow",
+            "workspacetype"
+          ],
+          "sha256": "f4db9596249ba08c66fab937dcbaf09b212969221c3f3806508d44539c3be5b6"
+        },
+        "forms": {
+          "entries": [
+            "checkbox-details-1.0",
+            "dataPublication-1.0-draft",
+            "dataPublication-1.0-embargoed",
+            "dataPublication-1.0-published",
+            "dataPublication-1.0-queued",
+            "dataPublication-1.0-retired",
+            "dataRecord-1.0-draft",
+            "default-1.0-draft",
+            "demoRdmp-1.0-draft",
+            "existing-locations-1.0-draft",
+            "pw-01-expression-chaining-1.0-draft",
+            "pw-02-calculations-1.0-draft",
+            "pw-02-nested-1.0-draft",
+            "pw-02-validation-1.0-draft",
+            "pw-03-logical-row-1.0-draft",
+            "pw-03-source-1.0-draft",
+            "pw-04-early-lookup-1.0-draft",
+            "pw-05-nested-focus-1.0-draft",
+            "pw-05-validation-focus-1.0-draft",
+            "pw-06-accordion-1.0-draft",
+            "pw-07-date-control-1.0-draft",
+            "pw-07-date-writeback-1.0-draft",
+            "pw-08-save-busy-1.0-draft",
+            "pw-09-rapid-save-retry-1.0-draft",
+            "pw-10-save-completions-1.0-draft",
+            "pw-11-transport-validation-1.0-draft",
+            "pw-12-conflict-resolution-1.0-draft",
+            "pw-13-empty-1.0-draft",
+            "pw-13-omitted-1.0-draft",
+            "pw-13-other-1.0-draft",
+            "pw-14-columns-1.0-draft",
+            "pw-19-search-1.0-draft",
+            "pw-22-integrations-1.0-draft",
+            "related-activity-1.0-draft",
+            "related-plan-1.0-draft",
+            "researchActivity-1.0-draft"
+          ],
+          "sha256": "13d2fe0e88fd3393ed7c19671ecc35f8eb8deca2bb7d18f16368f4f3ee78332c"
+        },
+        "workflows": {
+          "entries": [
+            "checkbox-details-demo",
+            "concurrencyTest",
+            "dataPublication",
+            "dataRecord",
+            "demoRdmp",
+            "existing-locations",
+            "party",
+            "pw-01-expression-chaining",
+            "pw-02-calculations",
+            "pw-02-nested",
+            "pw-02-validation",
+            "pw-03-logical-row",
+            "pw-03-source",
+            "pw-04-early-lookup",
+            "pw-05-nested-focus",
+            "pw-05-validation-focus",
+            "pw-06-accordion",
+            "pw-07-date-control",
+            "pw-07-date-writeback",
+            "pw-08-save-busy",
+            "pw-09-rapid-save-retry",
+            "pw-10-save-completions",
+            "pw-11-transport-validation",
+            "pw-12-conflict-resolution",
+            "pw-13-empty",
+            "pw-13-omitted",
+            "pw-13-other",
+            "pw-14-columns",
+            "pw-19-search",
+            "pw-22-integrations",
+            "rdmp",
+            "related-activity",
+            "related-plan",
+            "researchActivity"
+          ],
+          "sha256": "b5bc4ce81e40f80ee00024f325a63da30bb2571ef6a091de5b995f02c87194fe"
+        }
+      },
+      "after": {
+        "config": {
+          "entries": [
+            "auth",
+            "brandingConfigurationDefaults",
+            "dashboardtype",
+            "dashboardview",
+            "jsonld",
+            "namedQuery",
+            "page",
+            "record",
+            "recordtype",
+            "workflow",
+            "workspacetype"
+          ],
+          "sha256": "f4db9596249ba08c66fab937dcbaf09b212969221c3f3806508d44539c3be5b6"
+        },
+        "forms": {
+          "entries": [
+            "checkbox-details-1.0",
+            "dataPublication-1.0-draft",
+            "dataPublication-1.0-embargoed",
+            "dataPublication-1.0-published",
+            "dataPublication-1.0-queued",
+            "dataPublication-1.0-retired",
+            "dataRecord-1.0-draft",
+            "default-1.0-draft",
+            "demoRdmp-1.0-draft",
+            "existing-locations-1.0-draft",
+            "pw-01-expression-chaining-1.0-draft",
+            "pw-02-calculations-1.0-draft",
+            "pw-02-nested-1.0-draft",
+            "pw-02-validation-1.0-draft",
+            "pw-03-logical-row-1.0-draft",
+            "pw-03-source-1.0-draft",
+            "pw-04-early-lookup-1.0-draft",
+            "pw-05-nested-focus-1.0-draft",
+            "pw-05-validation-focus-1.0-draft",
+            "pw-06-accordion-1.0-draft",
+            "pw-07-date-control-1.0-draft",
+            "pw-07-date-writeback-1.0-draft",
+            "pw-08-save-busy-1.0-draft",
+            "pw-09-rapid-save-retry-1.0-draft",
+            "pw-10-save-completions-1.0-draft",
+            "pw-11-transport-validation-1.0-draft",
+            "pw-12-conflict-resolution-1.0-draft",
+            "pw-13-empty-1.0-draft",
+            "pw-13-omitted-1.0-draft",
+            "pw-13-other-1.0-draft",
+            "pw-14-columns-1.0-draft",
+            "pw-19-search-1.0-draft",
+            "pw-22-integrations-1.0-draft",
+            "related-activity-1.0-draft",
+            "related-plan-1.0-draft",
+            "researchActivity-1.0-draft"
+          ],
+          "sha256": "13d2fe0e88fd3393ed7c19671ecc35f8eb8deca2bb7d18f16368f4f3ee78332c"
+        },
+        "workflows": {
+          "entries": [
+            "checkbox-details-demo",
+            "concurrencyTest",
+            "dataPublication",
+            "dataRecord",
+            "demoRdmp",
+            "existing-locations",
+            "party",
+            "pw-01-expression-chaining",
+            "pw-02-calculations",
+            "pw-02-nested",
+            "pw-02-validation",
+            "pw-03-logical-row",
+            "pw-03-source",
+            "pw-04-early-lookup",
+            "pw-05-nested-focus",
+            "pw-05-validation-focus",
+            "pw-06-accordion",
+            "pw-07-date-control",
+            "pw-07-date-writeback",
+            "pw-08-save-busy",
+            "pw-09-rapid-save-retry",
+            "pw-10-save-completions",
+            "pw-11-transport-validation",
+            "pw-12-conflict-resolution",
+            "pw-13-empty",
+            "pw-13-omitted",
+            "pw-13-other",
+            "pw-14-columns",
+            "pw-19-search",
+            "pw-22-integrations",
+            "rdmp",
+            "related-activity",
+            "related-plan",
+            "researchActivity"
+          ],
+          "sha256": "b5bc4ce81e40f80ee00024f325a63da30bb2571ef6a091de5b995f02c87194fe"
+        }
+      }
+    },
+    {
+      "package": "@researchdatabox/redbox-mcp",
+      "directory": "redbox-mcp",
+      "extension": false
+    },
+    {
+      "package": "@researchdatabox/redbox-prisma-postgres",
+      "directory": "redbox-prisma-postgres",
+      "extension": false
+    },
+    {
+      "package": "@researchdatabox/rva-registry-openapi-generated-node",
+      "directory": "rva-registry",
+      "extension": false
+    },
+    {
+      "package": "@researchdatabox/sails-hook-redbox-pdfgen",
+      "directory": "sails-hook-redbox-pdfgen",
+      "extension": true,
+      "source": "packages/sails-hook-redbox-pdfgen/src/extension.ts",
+      "apiVersion": {
+        "before": 1,
+        "after": 2
+      },
+      "http": {
+        "controllers": {
+          "before": [],
+          "after": []
+        },
+        "handlers": {
+          "before": [],
+          "after": []
+        },
+        "routes": {
+          "before": [],
+          "after": []
+        },
+        "middleware": {
+          "before": [],
+          "after": []
+        },
+        "integrations": {
+          "before": [],
+          "after": []
+        },
+        "hooks": {
+          "before": [],
+          "after": []
+        },
+        "fallbacks": {
+          "before": [],
+          "after": []
+        }
+      },
+      "before": {
+        "config": {
+          "entries": [
+            "pdfgen"
+          ],
+          "sha256": "f8d9d34bf5dbc3783c2a95f7930fb7ed2aba78257b206e67db7ccb2302cee67c"
+        },
+        "configModels": {
+          "entries": [
+            "pdfgen"
+          ],
+          "sha256": "884ff95a601aeaf60d29f8678c921b00fef8e395438920c5ead6ad3a35f748b1"
+        },
+        "modules": {
+          "entries": [
+            "pdf"
+          ],
+          "sha256": "1fe966322194d9db05ab1c75bc94ef268caecde34fe11f158419fb5c96909c3f"
+        },
+        "jobs": {
+          "entries": [
+            "PDFService-CreatePDF",
+            "PDFService-ProcessSavedRenditions"
+          ],
+          "sha256": "33ab2f04cf05c807b4476b2c54edd53be135b3773e3c21948aca5d03036b4d9a"
+        }
+      },
+      "after": {
+        "config": {
+          "entries": [
+            "pdfgen"
+          ],
+          "sha256": "f8d9d34bf5dbc3783c2a95f7930fb7ed2aba78257b206e67db7ccb2302cee67c"
+        },
+        "configModels": {
+          "entries": [
+            "pdfgen"
+          ],
+          "sha256": "884ff95a601aeaf60d29f8678c921b00fef8e395438920c5ead6ad3a35f748b1"
+        },
+        "modules": {
+          "entries": [
+            "pdf"
+          ],
+          "sha256": "1fe966322194d9db05ab1c75bc94ef268caecde34fe11f158419fb5c96909c3f"
+        },
+        "jobs": {
+          "entries": [
+            "PDFService-CreatePDF",
+            "PDFService-ProcessSavedRenditions"
+          ],
+          "sha256": "33ab2f04cf05c807b4476b2c54edd53be135b3773e3c21948aca5d03036b4d9a"
+        }
+      }
+    },
+    {
+      "package": "@researchdatabox/sails-hook-redbox-storage-mongo",
+      "directory": "sails-hook-redbox-storage-mongo",
+      "extension": true,
+      "source": "packages/sails-hook-redbox-storage-mongo/src/extension.ts",
+      "apiVersion": {
+        "before": 1,
+        "after": 2
+      },
+      "http": {
+        "controllers": {
+          "before": [],
+          "after": []
+        },
+        "handlers": {
+          "before": [],
+          "after": []
+        },
+        "routes": {
+          "before": [],
+          "after": []
+        },
+        "middleware": {
+          "before": [],
+          "after": []
+        },
+        "integrations": {
+          "before": [],
+          "after": []
+        },
+        "hooks": {
+          "before": [],
+          "after": []
+        },
+        "fallbacks": {
+          "before": [],
+          "after": []
+        }
+      },
+      "before": {
+        "config": {
+          "entries": [
+            "record",
+            "storage"
+          ],
+          "sha256": "6d4b7a22b4347c09a26782d7ddb05bd697edd03f2d17d421fd47b2df0142af1e"
+        },
+        "modules": {
+          "entries": [
+            "storage"
+          ],
+          "sha256": "5fcdda377b520a5926b7572e4edc99934bb237c0ac83577b492998add82fc620"
+        },
+        "migrations": {
+          "entries": [
+            "@researchdatabox/sails-hook-redbox-storage-mongo:20260823T000000-backfill-record-revisions"
+          ],
+          "sha256": "c3d1773d4a41da8ea21e4ab9f0d7352d2f5fc3c3ecf1644f54ecc038ce0d8fbd"
+        }
+      },
+      "after": {
+        "config": {
+          "entries": [
+            "record",
+            "storage"
+          ],
+          "sha256": "6d4b7a22b4347c09a26782d7ddb05bd697edd03f2d17d421fd47b2df0142af1e"
+        },
+        "modules": {
+          "entries": [
+            "storage"
+          ],
+          "sha256": "5fcdda377b520a5926b7572e4edc99934bb237c0ac83577b492998add82fc620"
+        },
+        "migrations": {
+          "entries": [
+            "@researchdatabox/sails-hook-redbox-storage-mongo:20260823T000000-backfill-record-revisions"
+          ],
+          "sha256": "c3d1773d4a41da8ea21e4ab9f0d7352d2f5fc3c3ecf1644f54ecc038ce0d8fbd"
+        }
+      }
+    },
+    {
+      "package": "@researchdatabox/sails-ng-common",
+      "directory": "sails-ng-common",
+      "extension": false
+    }
+  ],
+  "registrations": [
+    "packages/redbox-hook-dev/src/extension.ts",
+    "packages/sails-hook-redbox-pdfgen/src/extension.ts",
+    "packages/sails-hook-redbox-storage-mongo/src/extension.ts"
+  ],
+  "httpRoutePolicyChanges": [],
+  "nonHttpParity": true
+}

@@ -1,8 +1,12 @@
-import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model';
-import { FormComponentDefinition } from '../form-component.model';
-import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline';
-import { FormConfigVisitorOutline } from '../visitor/base.outline';
-import { FieldComponentConfigKind, FieldComponentDefinitionKind, FormComponentDefinitionKind } from '../shared.outline';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
+import {
+  FieldComponentConfigKind,
+  FieldComponentDefinitionKind,
+  FormComponentDefinitionKind,
+} from '../shared.outline.js';
 import {
   WorkspaceSelectorComponentName,
   WorkspaceDisplayType,
@@ -10,7 +14,7 @@ import {
   WorkspaceFieldComponentDefinitionOutline,
   WorkspaceFormComponentDefinitionOutline,
   WorkspaceTypeDefinition,
-} from './workspace.outline';
+} from './workspace.outline.js';
 
 export class WorkspaceFieldComponentConfig
   extends FieldComponentConfig

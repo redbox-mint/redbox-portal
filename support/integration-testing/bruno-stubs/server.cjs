@@ -22,10 +22,13 @@ function createServer() {
     if (req.method === 'GET' && url.pathname === '/health') {
       status = 200;
       body = { ok: true };
-    } else if (req.method === 'GET' && url.pathname === '/dois' &&
+    } else if (
+      req.method === 'GET' &&
+      url.pathname === '/dois' &&
       req.headers.accept === 'application/vnd.api+json' &&
       url.searchParams.size === Object.keys(expectedParams).length &&
-      Object.entries(expectedParams).every(([key, value]) => url.searchParams.get(key) === value)) {
+      Object.entries(expectedParams).every(([key, value]) => url.searchParams.get(key) === value)
+    ) {
       status = 200;
       body = datacite;
     }

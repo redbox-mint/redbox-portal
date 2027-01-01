@@ -4,15 +4,24 @@ import { ResponseGate } from '../helpers/response-gate';
 import { field, saveAndReload, saveForm } from '../helpers/forms';
 import { trackRecord } from '../helpers/records';
 
-test('A13 create and update a form through its configured save action', async ({ adminPage, adminCsrfToken, resources }) => {
+test('A13 create and update a form through its configured save action', async ({
+  adminPage,
+  adminCsrfToken,
+  resources,
+}) => {
   await openScenario(adminPage, 'initialisation-modes');
   const title = field(adminPage, 'Title');
   await title.fill('Created in the browser');
-  const body = await saveAndReload(adminPage, adminPage.getByRole('button', { name: 'Save', exact: true }),
-    'POST', /\/recordmeta\/e2e-initialisation-modes(?:\?|$)/, title);
+  const body = await saveAndReload(
+    adminPage,
+    adminPage.getByRole('button', { name: 'Save', exact: true }),
+    'POST',
+    /\/recordmeta\/e2e-initialisation-modes(?:\?|$)/,
+    title,
+    oid => trackRecord(adminPage.context().request, adminCsrfToken, resources, oid)
+  );
   const oid = body.meta.oid;
   expect(oid).toEqual(expect.any(String));
-  trackRecord(adminPage.context().request, adminCsrfToken, resources, oid);
   await expect(adminPage).toHaveURL(new RegExp(`/record/edit/${oid}$`));
   await expect(title).toHaveValue('Created in the browser');
   await title.fill('Updated in the browser');
@@ -22,12 +31,18 @@ test('A13 create and update a form through its configured save action', async ({
   await expect(field(adminPage, 'Calculated description')).toHaveValue('Updated in the browser / calculated');
 });
 
-test('F01 initialisation modes hydrate defaults, stored values and a read-only form', async ({ adminPage, records }) => {
+test('F01 initialisation modes hydrate defaults, stored values and a read-only form', async ({
+  adminPage,
+  records,
+}) => {
   await openScenario(adminPage, 'initialisation-modes');
   await expect(field(adminPage, 'Title')).toHaveValue('Initial title');
   await expect(field(adminPage, 'Calculated description')).toHaveValue('Initial title / calculated');
   await expect(field(adminPage, 'RDMP')).toHaveValue('Translated field');
-  const owned = await records.create('e2e-initialisation-modes', { title: 'Stored title', translated: 'Stored translated field' });
+  const owned = await records.create('e2e-initialisation-modes', {
+    title: 'Stored title',
+    translated: 'Stored translated field',
+  });
   // The fields become visible before provenance finishes loading. Let each
   // document finish its own request before reloading or switching modes.
   const loadRecord = async (navigate: () => Promise<unknown>) => {
@@ -65,12 +80,20 @@ for (const [dependency, url] of [
       const gate = new ResponseGate(adminPage, { url, method: 'GET' });
       await gate.install();
       try {
-        const navigation = reload ? adminPage.reload({ waitUntil: 'domcontentloaded' }) : adminPage.goto('/default/rdmp/record/e2e-initialisation-dependencies/edit', { waitUntil: 'domcontentloaded' });
+        const navigation = reload
+          ? adminPage.reload({ waitUntil: 'domcontentloaded' })
+          : adminPage.goto('/default/rdmp/record/e2e-initialisation-dependencies/edit', {
+              waitUntil: 'domcontentloaded',
+            });
         const response = await gate.waitForCapture();
         expect(response.ok()).toBeTruthy();
         const calculated = field(adminPage, 'Calculated description');
-        await expect.poll(async () => (await calculated.count()) > 0 &&
-          (await calculated.inputValue()) === 'Initial title / calculated').toBe(false);
+        await expect
+          .poll(
+            async () =>
+              (await calculated.count()) > 0 && (await calculated.inputValue()) === 'Initial title / calculated'
+          )
+          .toBe(false);
         await gate.release();
         await navigation;
         await expect(field(adminPage, 'RDMP')).toHaveValue('Translated field');

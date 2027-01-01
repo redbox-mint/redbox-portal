@@ -1,5 +1,9 @@
-import { apiRoute } from '../route-factory';
+import { defineApiRoute } from '../define.js';
+import { z } from '../zod-openapi.js';
+import { figshareSourceUpdateInput } from '../../vocabulary/FigshareSourceUpdate.js';
+import { apiRoute } from '../route-factory.js';
 import {
+  apiErrorResponseSchema,
   anyField,
   arrayField,
   booleanField,
@@ -8,7 +12,7 @@ import {
   objectField,
   responseField,
   stringField,
-} from '../schemas/common';
+} from '../schemas/common.js';
 
 const taxonomySummarySchema = objectField(
   {
@@ -217,6 +221,31 @@ export const getFigshareSourceRoute = apiRoute(
   }
 );
 
+export const updateFigshareSourceRoute = defineApiRoute({
+  method: 'put',
+  path: '/:branding/:portal/api/figshare-vocabularies/sources/:sourceId',
+  controller: 'webservice/FigshareVocabularyController',
+  action: 'updateSource',
+  csrf: true,
+  extensions: { 'x-redbox-roles': ['Admin'] },
+  tags: ['Figshare Vocabulary'],
+  summary: 'Edit source metadata and automatic mirror sync schedule',
+  description:
+    'Requires a brand Admin session and CSRF token. Supply the existing scope and settingsRevision as expectedRevision (0 for legacy sources). Manual or archived sources have no nextSyncAt. Daily and weekly mirrors run after 24 hours and seven days respectively, checked every five minutes. Scheduled sync never approves crosswalk mappings.',
+  request: {
+    params: z.object({ sourceId: z.string().min(1).max(100) }),
+    body: { required: true, content: { 'application/json': { schema: figshareSourceUpdateInput } } },
+  },
+  responses: {
+    200: responseField(figshareSourceSchema, 'Updated source and schedule'),
+    400: responseField(apiErrorResponseSchema, 'Invalid metadata or schedule'),
+    403: responseField(apiErrorResponseSchema, 'Brand Admin session or CSRF token missing'),
+    404: responseField(apiErrorResponseSchema, 'Source not found in this brand'),
+    409: responseField(apiErrorResponseSchema, 'Concurrent edit or source busy'),
+    422: responseField(apiErrorResponseSchema, 'Scope identifies the source. Discover a new source to change scope.'),
+  },
+});
+
 export const listFigshareSourceCategoriesRoute = apiRoute(
   'get',
   '/:branding/:portal/api/figshare-vocabularies/sources/:sourceId/categories',
@@ -284,10 +313,11 @@ export const cloneFigshareSourceRoute = apiRoute(
     summary: 'Create an editable local clone of a Figshare mirror',
     responses: {
       201: responseField(
-        objectField(
-          { localVocabularyId: stringField(), crosswalkId: stringField(), entries: integerField() },
-          ['localVocabularyId', 'crosswalkId', 'entries']
-        ),
+        objectField({ localVocabularyId: stringField(), crosswalkId: stringField(), entries: integerField() }, [
+          'localVocabularyId',
+          'crosswalkId',
+          'entries',
+        ]),
         'Editable clone created'
       ),
     },
@@ -371,6 +401,7 @@ export const figshareVocabularyApiRoutes = [
   listFigshareCataloguesRoute,
   listFigshareSourcesRoute,
   getFigshareSourceRoute,
+  updateFigshareSourceRoute,
   listFigshareSourceCategoriesRoute,
   createFigshareSourcePreviewRoute,
   cloneFigshareSourceRoute,

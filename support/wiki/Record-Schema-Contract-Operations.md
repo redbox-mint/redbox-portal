@@ -1,5 +1,11 @@
 # Operating Record Schema Contracts
 
+V6 configuration is explicit: put these section values in a deployment-owned data
+module, select its absolute filename with `REDBOX_APPLICATION_CONFIG`, or return
+them in a neutral extension declaration's `config`. See the [Configuration Guide](Configuration-Guide.md).
+Section fragments below are merged into that object; files are never discovered
+by their name or directory.
+
 ReDBox can compile the authoritative form selected for a create or update into
 an immutable JSON Schema artifact, validate the submitted metadata against that
 artifact, and retain the artifact while a grant, successful save, or configured
@@ -9,7 +15,7 @@ observing, enforcing, retaining, and troubleshooting that feature.
 The feature is **disabled by default**. Its default unknown-property policy is
 **`allow`**, preserving metadata properties that the form contract does not
 declare. Enabling schema generation does not itself enable rejection: the
-existing [`recordValidation`](Server-Side-Form-Validation-Operations) rollout
+existing [`recordValidation`](Server-Side-Form-Validation-Operations.md) rollout
 policy supplies the effective `shadow` or `enforce` mode for each record type
 and validation operation.
 
@@ -35,11 +41,11 @@ recordSchema: {
 }
 ```
 
-Override `recordSchema` through the normal Sails configuration layers described
-in the [Configuration Guide](Configuration-Guide). All numeric values must be
-positive integers. Environment-backed string values `"true"` and `"false"` are
-normalized for `recordSchema.enabled`; do not rely on string coercion for other
-values.
+Override `recordSchema` through the explicit v6 configuration layers described
+in the [Configuration Guide](Configuration-Guide.md). All numeric values must be
+positive integers. `recordSchema.enabled` must be a JavaScript boolean. If an
+institution-owned environment variable supplies it, convert the string in the
+selected data module before returning configuration; startup does not coerce it.
 
 | Key | Default | Meaning |
 |---|---:|---|
@@ -57,7 +63,7 @@ values.
 A record type may override only the unknown-property policy:
 
 ```javascript
-// Within one config/recordtype.js definition
+// Within one recordtype section definition
 recordSchema: {
   unknownProperties: 'declared'
 }
@@ -144,7 +150,7 @@ Before enforcing any operation:
 
 1. Run `npm run test:record-contracts` and resolve all coverage, deterministic
    output, meta-schema, and configured-limit failures.
-2. Lift one representative environment with `recordSchema.enabled: true` and
+2. Start one representative environment with `recordSchema.enabled: true` and
    global `recordValidation.mode: 'shadow'`. Confirm the startup lifecycle and
    integration-pin checks pass.
 3. Exercise representative create, partial update, and workflow-transition
@@ -180,7 +186,7 @@ For example, leave the deployment and record type in shadow while enabling one
 reviewed operation:
 
 ```javascript
-// Within one config/recordtype.js definition
+// Within one recordtype section definition
 recordValidation: {
   mode: 'shadow',
   operations: {
@@ -274,6 +280,7 @@ operation with no public route.
 Use a stable operator-supplied `now` so repeated runs are comparable. Scan
 storage-owned pages:
 
+<!-- docs-example:skip partial: Internal operator excerpt; obtain the application-owned RecordSchemaService instance first. -->
 ```typescript
 await RecordSchemaService.reportRetention({
   mode: 'paginated',
@@ -285,6 +292,7 @@ await RecordSchemaService.reportRetention({
 
 Or inspect a known set of at most 100 digests:
 
+<!-- docs-example:skip partial: Internal operator excerpt; obtain the application-owned RecordSchemaService instance first. -->
 ```typescript
 await RecordSchemaService.reportRetention({
   mode: 'targeted',
@@ -317,13 +325,13 @@ age/reference recheck.
 
 When disabled, `RecordSchemaService` reports the lifecycle as `disabled` and
 does not inspect storage or contributors. When enabled, the complete gate runs
-after the configured storage provider is ready and before Sails reports
+after the configured storage provider is ready and before the host reports
 application readiness. It aggregates deterministic findings, compiles every
 configured form, then materializes pins.
 
 Hook authors should resolve contributor findings against the registration,
 ownership, output, and failure rules in
-[Record Schema Contract Contributors](Record-Schema-Contract-Contributors).
+[Record Schema Contract Contributors](Record-Schema-Contract-Contributors.md).
 
 An aggregated gate failure is a `RecordSchemaLifecycleError` with top-level
 code `record-schema.lifecycle-failed` and sorted `findings`:
@@ -491,9 +499,9 @@ state and rerun the same bounded page with the same `now`.
 
 ## See also
 
-- [Record Schema Contract API](Record-Schema-Contract-API)
-- [Operating Authoritative Server-Side Form Validation](Server-Side-Form-Validation-Operations)
-- [Configuration and Customisation Guide](Configuration-Guide)
-- [Configuring Record Forms](Configuring-Record-Forms)
-- [Generated Reference Documentation](Generated-Reference-Documentation)
-- [ReDBox Automated Tests](ReDBox-Automated-Tests)
+- [Record Schema Contract API](Record-Schema-Contract-API.md)
+- [Operating Authoritative Server-Side Form Validation](Server-Side-Form-Validation-Operations.md)
+- [Configuration and Customisation Guide](Configuration-Guide.md)
+- [Configuring Record Forms](Configuring-Record-Forms.md)
+- [Generated Reference Documentation](Generated-Reference-Documentation.md)
+- [ReDBox Automated Tests](ReDBox-Automated-Tests.md)

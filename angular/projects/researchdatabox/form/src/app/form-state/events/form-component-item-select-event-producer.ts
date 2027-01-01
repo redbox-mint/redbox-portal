@@ -54,7 +54,7 @@ export class FormComponentItemSelectEventProducer extends FormComponentEventBase
         // The signal bridge can emit during Angular's render effect. Sibling
         // autofill must finish after that render, rather than changing a row's
         // validation errors after its layout has already been checked.
-        observeOn(asapScheduler),
+        observeOn(asapScheduler)
       )
       .subscribe(selectedItem => {
         // Hydration invalidates queued interactions; only publish the current

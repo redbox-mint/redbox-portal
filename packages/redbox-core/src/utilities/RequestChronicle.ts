@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { isSpanContextValid, trace } from '@opentelemetry/api';
-import { Request } from 'express';
-import { ILogger } from '@researchdatabox/sails-ng-common';
-import { redactSecret } from './RedactionUtils';
-import { RequestChronicleSettings, resolveRequestChronicleSettings } from './RequestChronicleSettings';
+import type { FastifyRequest } from 'fastify';
+import { requestPathname } from '../http/fastify/router.js';
+import type { ILogger } from '@researchdatabox/sails-ng-common';
+import { redactSecret } from './RedactionUtils.js';
+import { type RequestChronicleSettings, resolveRequestChronicleSettings } from './RequestChronicleSettings.js';
 
-export { defaultRequestChronicleSettings, type RequestChronicleSettings } from './RequestChronicleSettings';
+export { defaultRequestChronicleSettings, type RequestChronicleSettings } from './RequestChronicleSettings.js';
 
 /**
  * What happened to the request.
@@ -108,8 +109,13 @@ export interface RequestChronicle {
   [key: string]: unknown;
 }
 
+export interface ChronicleRequestOptions {
+  requestChronicleHelper?: RequestChronicleHelper;
+  [key: string]: unknown;
+}
+
 export interface RequestChronicleOptions {
-  /** Retention settings. Defaults to `sails.config.log.requestChronicle`. */
+  /** Retention settings supplied by the application; omitted values use the documented defaults. */
   settings?: Partial<Record<keyof RequestChronicleSettings, unknown>>;
   /** Random number source between 0 and 1, used for sampling. */
   random?: () => number;
@@ -536,8 +542,7 @@ export class RequestChronicleHelper {
     private logger: ILogger,
     options: RequestChronicleOptions = {}
   ) {
-    const configured = typeof sails !== 'undefined' ? sails?.config?.log?.requestChronicle : undefined;
-    this.#settings = resolveRequestChronicleSettings(options.settings ?? configured);
+    this.#settings = resolveRequestChronicleSettings(options.settings);
     this.#random = options.random ?? Math.random;
     this.#now = options.now ?? (() => performance.now());
     this.#generateRequestId = options.generateRequestId ?? randomUUID;
@@ -556,10 +561,10 @@ export class RequestChronicleHelper {
    */
   public static fromReq(
     logger: ILogger,
-    req: Sails.Req | Request,
+    req: FastifyRequest,
     options?: RequestChronicleOptions
   ): RequestChronicleHelper {
-    const request = req as { options?: Sails.ReqOptions };
+    const request = req as { options?: ChronicleRequestOptions };
     if (request.options === undefined || request.options === null) {
       request.options = {};
     }
@@ -576,9 +581,9 @@ export class RequestChronicleHelper {
    * Get the request chronicle helper for a request, without creating it.
    * Requests that did not pass through the HTTP middleware (e.g. socket and virtual requests) have no helper.
    */
-  public static existing(req: Sails.Req | Request | undefined | null): RequestChronicleHelper | undefined {
+  public static existing(req: object | undefined | null): RequestChronicleHelper | undefined {
     try {
-      const helper = (req as { options?: Sails.ReqOptions } | undefined | null)?.options?.requestChronicleHelper;
+      const helper = (req as { options?: ChronicleRequestOptions } | undefined | null)?.options?.requestChronicleHelper;
       return helper?.[helperBrand] === true ? helper : undefined;
     } catch {
       return undefined;
@@ -628,7 +633,7 @@ export class RequestChronicleHelper {
     });
   }
 
-  updateReq(req: Sails.Req | Request): void {
+  updateReq(req: FastifyRequest): void {
     this.#safely('updateReq', () => {
       if (!this.isRunning || this.#data.req !== undefined) {
         this.logger.warn(
@@ -636,7 +641,7 @@ export class RequestChronicleHelper {
         );
         return;
       }
-      const path = req.path ?? req.url?.split('?')[0];
+      const path = requestPathname(req.url);
       const upstreamRequestId = req.headers?.['x-request-id'];
       this.#data.req = {
         method:

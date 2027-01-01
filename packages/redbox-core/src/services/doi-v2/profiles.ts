@@ -1,11 +1,8 @@
 import _ from 'lodash';
-import type { ResolvedDoiProfile } from './types';
-import type { DoiPublishing } from './types';
+import type { ResolvedDoiProfile } from './types.js';
+import type { DoiPublishing } from './types.js';
 
-export function resolveProfileName(
-  config: DoiPublishing,
-  options: Record<string, unknown> = {}
-): string {
+export function resolveProfileName(config: DoiPublishing, options: Record<string, unknown> = {}): string {
   const explicit = String(options.profile ?? '').trim();
   if (!_.isEmpty(explicit)) {
     return explicit;
@@ -17,10 +14,7 @@ export function resolveProfileName(
   throw new Error('DOI publishing profile was not provided and no default profile is configured');
 }
 
-export function resolveProfile(
-  config: DoiPublishing,
-  options: Record<string, unknown> = {}
-): ResolvedDoiProfile {
+export function resolveProfile(config: DoiPublishing, options: Record<string, unknown> = {}): ResolvedDoiProfile {
   const name = resolveProfileName(config, options);
   const profile = config.profiles[name];
   if (profile == null) {

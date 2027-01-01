@@ -24,31 +24,76 @@ describe('Date bounds through nested field expressions', () => {
       name: 'nested-date-range',
       validationGroups: { none: { description: '', initialMembership: 'none' }, dateRequired: { description: '' } },
       enabledValidationGroups: ['none'],
-      componentDefinitions: [{ name: 'mainTab', component: { class: 'TabComponent', config: { tabs: [{
-        name: 'coverage', layout: { class: 'TabContentLayout', config: { buttonLabel: 'Coverage' } },
-        component: { class: 'TabContentComponent', config: { selected: true, componentDefinitions: [
-          { name: 'startDate', model: { class: 'DateInputModel', config: { dateOnly: true, value: startDate } },
-            component: { class: 'DateInputComponent', config: { dateFormat: 'YYYY/MM/DD' } } },
-          { name: 'endDate', model: { class: 'DateInputModel', config: { dateOnly: true, value: endDate,
-              validators: [{ class: 'required', groups: { include: ['dateRequired'] } }] } },
-            component: { class: 'DateInputComponent', config: { dateFormat: 'YYYY/MM/DD' } },
-            expressions: [{ name: 'endDate-start-bound', config: {
-              conditionKind: 'jsonpointer', condition: '/mainTab/coverage/startDate::field.value.changed',
-              target: `component.bsFullConfig.${bound}`, hasTemplate: true,
-              template: startBoundTemplate, runOnFormReady: true,
-            } }] },
-        ] } },
-      }] } }, layout: { class: 'TabLayout' } }],
+      componentDefinitions: [
+        {
+          name: 'mainTab',
+          component: {
+            class: 'TabComponent',
+            config: {
+              tabs: [
+                {
+                  name: 'coverage',
+                  layout: { class: 'TabContentLayout', config: { buttonLabel: 'Coverage' } },
+                  component: {
+                    class: 'TabContentComponent',
+                    config: {
+                      selected: true,
+                      componentDefinitions: [
+                        {
+                          name: 'startDate',
+                          model: { class: 'DateInputModel', config: { dateOnly: true, value: startDate } },
+                          component: { class: 'DateInputComponent', config: { dateFormat: 'YYYY/MM/DD' } },
+                        },
+                        {
+                          name: 'endDate',
+                          model: {
+                            class: 'DateInputModel',
+                            config: {
+                              dateOnly: true,
+                              value: endDate,
+                              validators: [{ class: 'required', groups: { include: ['dateRequired'] } }],
+                            },
+                          },
+                          component: { class: 'DateInputComponent', config: { dateFormat: 'YYYY/MM/DD' } },
+                          expressions: [
+                            {
+                              name: 'endDate-start-bound',
+                              config: {
+                                conditionKind: 'jsonpointer',
+                                condition: '/mainTab/coverage/startDate::field.value.changed',
+                                target: `component.bsFullConfig.${bound}`,
+                                hasTemplate: true,
+                                template: startBoundTemplate,
+                                runOnFormReady: true,
+                              },
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          layout: { class: 'TabLayout' },
+        },
+      ],
     };
-    const result = await createFormAndWaitForReady(config, undefined, undefined, { entries: [{
-      urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/',
-      callable: (_keyString, key, context) => {
-        expect(key.at(-1)).toBe('template');
-        contexts.push(structuredClone(context));
-        return evaluate(context);
-      },
-    }] });
-    const dates = result.fixture.debugElement.queryAll(By.directive(DateInputComponent))
+    const result = await createFormAndWaitForReady(config, undefined, undefined, {
+      entries: [
+        {
+          urlKeyStart: 'http://localhost/default/rdmp/dynamicAsset/formCompiledItems/rdmp/',
+          callable: (_keyString, key, context) => {
+            expect(key.at(-1)).toBe('template');
+            contexts.push(structuredClone(context));
+            return evaluate(context);
+          },
+        },
+      ],
+    });
+    const dates = result.fixture.debugElement
+      .queryAll(By.directive(DateInputComponent))
       .map(element => element.componentInstance as DateInputComponent);
     const inputs = Array.from((result.fixture.nativeElement as HTMLElement).querySelectorAll('input'));
     async function settle() {
@@ -67,16 +112,26 @@ describe('Date bounds through nested field expressions', () => {
   }
 
   it('dispatches native Start changes to the End picker and rejects typed reverse dates', async () => {
-    const { dates: [start, end], fixture, formComponent, type, settle, contexts } = await createRange(null, '2026-01-11');
+    const {
+      dates: [start, end],
+      fixture,
+      formComponent,
+      type,
+      settle,
+      contexts,
+    } = await createRange(null, '2026-01-11');
     expect(end.datepicker.minDate).toBeUndefined();
     await type(0, '2026/01/10');
     expect(start.formControl.value).toBe('2026-01-10');
     expect(end.datepicker.minDate).toEqual(new Date(2026, 0, 10));
-    expect(contexts).toContain(jasmine.objectContaining({ formData: { startDate: '2026-01-10', endDate: '2026-01-11' } }));
+    expect(contexts).toContain(
+      jasmine.objectContaining({ formData: { startDate: '2026-01-10', endDate: '2026-01-11' } })
+    );
     end.datepicker.show();
     await settle();
-    const ninth = Array.from(document.querySelectorAll('bs-datepicker-container .bs-datepicker-body span'))
-      .find(element => element.textContent?.trim() === '9' && element.classList.contains('disabled'));
+    const ninth = Array.from(document.querySelectorAll('bs-datepicker-container .bs-datepicker-body span')).find(
+      element => element.textContent?.trim() === '9' && element.classList.contains('disabled')
+    );
     expect(ninth).toBeDefined();
     end.datepicker.hide();
     await type(1, '2026/01/09');
@@ -89,13 +144,19 @@ describe('Date bounds through nested field expressions', () => {
   });
 
   it('validates saved reverse dates on ready, then revalidates and clears bounds from Start events', async () => {
-    const { dates: [start, end], formComponent, type } = await createRange('2026-01-10', '2026-01-09');
+    const {
+      dates: [start, end],
+      formComponent,
+      type,
+    } = await createRange('2026-01-10', '2026-01-09');
     expect(end.formControl.value).toBe('2026-01-09');
     expect(end.formControl.hasError('dateMin')).toBeTrue();
     expect(formComponent.form?.invalid).toBeTrue();
     expect(start.formControl.pristine && end.formControl.pristine).toBeTrue();
     const bus = TestBed.inject(FormComponentEventBus);
-    bus.publish(createFormValidationGroupsChangeRequestEvent({ initial: 'current', groups: { include: ['dateRequired'] } }));
+    bus.publish(
+      createFormValidationGroupsChangeRequestEvent({ initial: 'current', groups: { include: ['dateRequired'] } })
+    );
     await new Promise<void>(resolve => setTimeout(resolve, 0));
     expect(formComponent.enabledValidationGroups).toContain('dateRequired');
     expect(end.formControl.hasError('dateMin')).toBeTrue();
@@ -112,7 +173,10 @@ describe('Date bounds through nested field expressions', () => {
     expect(end.formControl.pristine).toBeTrue();
   });
   it('updates expression-driven maximum bounds on ready, changes, and clearing', async () => {
-    const { dates: [, end], type } = await createRange('2026-01-10', '2026-01-11', 'maxDate');
+    const {
+      dates: [, end],
+      type,
+    } = await createRange('2026-01-10', '2026-01-11', 'maxDate');
     expect(end.datepicker.maxDate).toEqual(new Date(2026, 0, 10));
     expect(end.formControl.hasError('dateMax')).toBeTrue();
     await type(0, '2026/01/12');
@@ -127,7 +191,13 @@ describe('Date bounds through nested field expressions', () => {
   });
 
   it('notifies nested status subscribers after expression bounds settle without changing End or retriggering expressions', async () => {
-    const { dates: [, end], formComponent, type, contexts, settle } = await createRange('2026-01-08', '2026-01-09');
+    const {
+      dates: [, end],
+      formComponent,
+      type,
+      contexts,
+      settle,
+    } = await createRange('2026-01-08', '2026-01-09');
     const statuses: string[] = [];
     const nestedStatuses: string[] = [];
     const formStatuses: string[] = [];
@@ -136,8 +206,12 @@ describe('Date bounds through nested field expressions', () => {
       end.formControl.parent!.statusChanges.subscribe(status => nestedStatuses.push(status)),
       formComponent.form!.statusChanges.subscribe(status => formStatuses.push(status)),
     ];
-    for (const [text, status] of [['2026/01/10', 'INVALID'], ['2026/01/08', 'VALID'],
-      ['2026/01/12', 'INVALID'], ['', 'VALID']]) {
+    for (const [text, status] of [
+      ['2026/01/10', 'INVALID'],
+      ['2026/01/08', 'VALID'],
+      ['2026/01/12', 'INVALID'],
+      ['', 'VALID'],
+    ]) {
       await type(0, text);
       expect(statuses.at(-1)).toBe(status);
       expect(nestedStatuses.at(-1)).toBe(status);
@@ -151,5 +225,4 @@ describe('Date bounds through nested field expressions', () => {
     expect(statuses).toEqual(['INVALID', 'VALID', 'INVALID', 'VALID']);
     subscriptions.forEach(subscription => subscription.unsubscribe());
   });
-
 });

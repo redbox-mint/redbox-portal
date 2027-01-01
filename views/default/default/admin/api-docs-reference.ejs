@@ -1,10 +1,10 @@
 <%
-  const brandPortalPath = BrandingService.getBrandAndPortalPath(req);
-  const rootContext = BrandingService.getRootContext();
+  const brandPortalPath = page.base;
+  const rootContext = page.root;
   const headingKey = 'admin-api-docs-heading';
   const loadingKey = 'admin-api-docs-loading';
-  const headingText = TranslationService.t(headingKey) === headingKey ? 'API Documentation' : TranslationService.t(headingKey);
-  const loadingText = TranslationService.t(loadingKey) === loadingKey ? 'Loading API documentation' : TranslationService.t(loadingKey);
+  const headingText = page.t(headingKey) === headingKey ? 'API Documentation' : page.t(headingKey);
+  const loadingText = page.t(loadingKey) === loadingKey ? 'Loading API documentation' : page.t(loadingKey);
 %>
 <!doctype html>
 <html lang="en">
@@ -13,16 +13,15 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><%= headingText %></title>
     <link rel="stylesheet" href="<%= brandPortalPath %>/styles/theme.css">
-    <% const defaultTypeface = BrandingService.getActiveTypefaceFontInfo(BrandingService.getBrandNameFromReq(req)); %>
+    <% const defaultTypeface = page.typeface; %>
     <% if (defaultTypeface) { %>
     <link rel="preload" href="<%= defaultTypeface.regularUrl %>" as="font" type="font/woff2" crossorigin>
-    <% } else { %><%- include('../layout/default-fonts.ejs', { fontPath: brandPortalPath + '/fonts/google' }) %><% } %>
+    <% } else { %><%- include('../layout/default-fonts.ejs') %><% } %>
     <% if (!defaultTypeface) { %>
     <link rel="preload" href="<%= brandPortalPath %>/fonts/google/titillium-web-600-latin-de7b46000b9b.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="<%= brandPortalPath %>/fonts/google/titillium-web-700-latin-902aff22a868.woff2" as="font" type="font/woff2" crossorigin>
     <% } %>
     <link rel="preload" href="<%= brandPortalPath %>/admin/api-docs/openapi.json" as="fetch" crossorigin="anonymous">
-    <link rel="stylesheet" href="<%= brandPortalPath %>/styles/default-fonts.css">
     <style nonce="<%= typeof contentSecurityPolicyNonce !== 'undefined' ? contentSecurityPolicyNonce : '' %>">
       html { overflow-y: hidden; }
       html,

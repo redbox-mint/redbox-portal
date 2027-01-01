@@ -1,9 +1,17 @@
+import { createRequire } from 'node:module';
+import { sourceDirectory } from '../support/source-paths.js';
+const require = createRequire(import.meta.url);
+
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import fs from 'fs';
 import path from 'path';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
-import type { BrandingTypefaceFace, BrandingTypefaceState } from '../../src/model/BrandingTypeface';
+import { normalizeBrandingVariables } from '../../src/persistence/branding/normalization.js';
+import { brandingThemeAllowedVariableNames } from '../../src/services/BrandingThemeTokens.js';
+import { createDomainFixture } from './testHelper.js';
+import type { BrandingTypefaceFace, BrandingTypefaceState } from '../../src/model/BrandingTypeface.js';
+import { Services as SassCompilerServices } from '../../src/services/SassCompilerService.js';
+import { Services as BrandingThemeServices } from '../../src/services/BrandingThemeCssService.js';
 
 const FACE_SHA = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
@@ -29,14 +37,27 @@ function customState(
   return { mode: 'custom', faces };
 }
 
-describe('BrandingThemeCssService', function () {
-  beforeEach(function () {
-    setupServiceTestGlobals();
-  });
+describe('SassCompiler compatibility', () => {
+  it('exports the existing utility methods in order and binds them to the service', () => {
+    const service = new SassCompilerServices.SassCompiler(new BrandingThemeServices.BrandingThemeCss());
+    const exports = service.exports();
 
-  afterEach(function () {
-    cleanupServiceTestGlobals();
+    expect(Object.keys(exports)).to.deep.equal([
+      'convertToType',
+      'getAllowedVariableKeys',
+      'normalizeHex',
+      'validateVariables',
+      'compile',
+    ]);
+    expect(exports.normalizeHex).to.be.a('function');
+    expect((exports.normalizeHex as (hex: string) => string)('#ABC')).to.equal('#aabbcc');
   });
+});
+
+describe('BrandingThemeCssService', function () {
+  beforeEach(function () {});
+
+  afterEach(function () {});
 
   it('generates default runtime css and hash', function () {
     const { Services } = require('../../src/services/BrandingThemeCssService');
@@ -60,10 +81,7 @@ describe('BrandingThemeCssService', function () {
 
   for (const key of ['primary', 'secondary', 'success', 'info', 'warning', 'danger', 'light', 'dark']) {
     it(`configures ${key} button text with Bootstrap-compatible defaults and aliases`, function () {
-      const { Services } = require('../../src/services/BrandingThemeCssService');
-      const { brandingThemeAllowedVariableNames } = require('../../src/services/BrandingThemeTokens');
-      const { BrandingConfigWLDef } = require('../../src/waterline-models/BrandingConfig');
-      const service = new Services.BrandingThemeCss();
+      const service = new BrandingThemeServices.BrandingThemeCss();
       const token = `${key}-text-color`;
       const bootstrap = fs.readFileSync(require.resolve('bootstrap/dist/css/bootstrap.css'), 'utf8');
       const block = bootstrap.split(`.btn-${key} {`)[1].split('}')[0];
@@ -73,8 +91,9 @@ describe('BrandingThemeCssService', function () {
       expect(service.generate(legacy).css).to.contain(`--rb-${token}: ${defaultColour};`);
       expect(service.getAllowedVariableKeys()).to.include(token);
       expect(brandingThemeAllowedVariableNames).to.include(`${key}-text-colour`);
-      expect(BrandingConfigWLDef.attributes.variables.custom({ [token]: '#fff' })).to.equal(true);
-      expect(BrandingConfigWLDef.attributes.variables.custom({ [`$${key}-text-colour`]: '#fff' })).to.equal(true);
+      const draft = { variables: { [token]: '#fff', [`$${key}-text-colour`]: '#fff' } };
+      normalizeBrandingVariables(draft);
+      expect(draft.variables).to.deep.equal({ [token]: '#fff', [`${key}-text-colour`]: '#fff' });
       const normalized = service.validateVariables({ [`$${key}-text-colour`]: '#ABC' });
       expect(normalized).to.deep.equal({ [token]: '#aabbcc' });
       expect(() => service.validateVariables({ [token]: 'white' })).to.throw(/Invalid variable value/);
@@ -133,7 +152,6 @@ describe('BrandingThemeCssService', function () {
     it(`exposes ${key} with its existing default and colour alias`, function () {
       const { Services } = require('../../src/services/BrandingThemeCssService');
       const { brandingThemeAllowedVariableNames } = require('../../src/services/BrandingThemeTokens');
-      const { BrandingConfigWLDef } = require('../../src/waterline-models/BrandingConfig');
       const service = new Services.BrandingThemeCss();
       const alias = key.replace('color', 'colour');
       const declaration = `--rb-${key}:`;
@@ -142,7 +160,6 @@ describe('BrandingThemeCssService', function () {
       expect(brandingThemeAllowedVariableNames).to.include(alias);
       expect(service.generate({}).css).to.contain(`${declaration} ${defaultValue};`);
       for (const name of [key, alias, `$${alias}`]) {
-        expect(BrandingConfigWLDef.attributes.variables.custom({ [name]: customValue.toUpperCase() })).to.equal(true);
         const normalized = service.validateVariables({ [name]: customValue.toUpperCase() });
         expect(normalized).to.deep.equal({ [key]: customValue });
         const result = service.generate(normalized);
@@ -333,7 +350,16 @@ describe('BrandingThemeCssService', function () {
   });
 
   it('wires text roles through the brand variable while keeping icon and code families', function () {
-    const themePath = path.join(__dirname, '..', '..', '..', '..', 'assets', 'styles', 'default-theme.scss');
+    const themePath = path.join(
+      sourceDirectory(import.meta.dirname),
+      '..',
+      '..',
+      '..',
+      '..',
+      'assets',
+      'styles',
+      'default-theme.scss'
+    );
     const theme = fs.readFileSync(themePath, 'utf8');
     expect(theme).to.contain('font-family: var(--rb-brand-font-family, $body-font-family)');
     expect(theme).to.contain('font-family: var(--rb-brand-font-family, $main-menu-branding-font-family)');
@@ -342,14 +368,32 @@ describe('BrandingThemeCssService', function () {
     expect(theme).to.contain('font-family: "Glyphicons Halflings"');
     expect(theme).to.contain('font-family: monospace,monospace;');
     expect(theme).to.contain(`font-family: Menlo,Monaco,Consolas,"Courier New",monospace`);
-    const iconPath = path.join(__dirname, '..', '..', '..', '..', 'assets', 'styles', 'redbox-font.scss');
+    const iconPath = path.join(
+      sourceDirectory(import.meta.dirname),
+      '..',
+      '..',
+      '..',
+      '..',
+      'assets',
+      'styles',
+      'redbox-font.scss'
+    );
     const icon = fs.readFileSync(iconPath, 'utf8');
     expect(icon).to.contain(`font-family: 'redboxresearchdata'`);
     expect(icon).to.not.contain('--rb-brand-font-family');
   });
 
   it('routes print output through the brand variable', function () {
-    const printPath = path.join(__dirname, '..', '..', '..', '..', 'assets', 'styles', 'print.scss');
+    const printPath = path.join(
+      sourceDirectory(import.meta.dirname),
+      '..',
+      '..',
+      '..',
+      '..',
+      'assets',
+      'styles',
+      'print.scss'
+    );
     const print = fs.readFileSync(printPath, 'utf8');
     expect(print).to.contain('--rb-print-font-family: var(--rb-brand-font-family,');
   });

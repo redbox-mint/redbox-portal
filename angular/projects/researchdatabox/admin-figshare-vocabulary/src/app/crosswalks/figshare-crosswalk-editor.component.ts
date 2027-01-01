@@ -1,8 +1,5 @@
 import { Component, EventEmitter, Input, Output, ChangeDetectionStrategy } from '@angular/core';
-import {
-  FigshareCrosswalkMapping,
-  FigshareCrosswalkSummary
-} from '../services/figshare-vocabulary-api.service';
+import { FigshareCrosswalkMapping, FigshareCrosswalkSummary } from '../services/figshare-vocabulary-api.service';
 import { MappingPickerLocalTerm, MappingPickerSelection } from './figshare-mapping-picker.component';
 
 export interface MappingSearchState {
@@ -25,7 +22,7 @@ export interface MappingChangeRequest {
   selector: 'figshare-crosswalk-editor',
   templateUrl: './figshare-crosswalk-editor.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  standalone: false
+  standalone: false,
 })
 export class FigshareCrosswalkEditorComponent {
   @Input() crosswalk: FigshareCrosswalkSummary | null = null;
@@ -81,7 +78,7 @@ export class FigshareCrosswalkEditorComponent {
   /** Add a further Figshare target to a term that is already mapped. */
   openAddTarget(mapping: FigshareCrosswalkMapping): void {
     this.picker = {
-      localTerm: { id: mapping.localEntryId, label: mapping.localLabel, value: mapping.localValue }
+      localTerm: { id: mapping.localEntryId, label: mapping.localLabel, value: mapping.localValue },
     };
   }
 
@@ -94,7 +91,7 @@ export class FigshareCrosswalkEditorComponent {
     this.mappingAdded.emit({
       op: 'add',
       localEntryId: selection.localEntryId,
-      figshareCategoryId: selection.figshareCategoryId
+      figshareCategoryId: selection.figshareCategoryId,
     });
   }
 
@@ -102,7 +99,7 @@ export class FigshareCrosswalkEditorComponent {
     this.mappingRemoved.emit({
       op: 'remove',
       localEntryId: mapping.localEntryId,
-      figshareCategoryId: mapping.figshareCategoryId
+      figshareCategoryId: mapping.figshareCategoryId,
     });
   }
 

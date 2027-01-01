@@ -3,7 +3,8 @@ import {
   ComponentRef,
   ViewChild,
   ViewContainerRef,
-  isDevMode, ChangeDetectionStrategy,
+  isDevMode,
+  ChangeDetectionStrategy,
 } from '@angular/core';
 import { FormFieldBaseComponent, FormFieldCompMapEntry } from '@researchdatabox/portal-ng-common';
 import {
@@ -69,7 +70,10 @@ export class ActionRowLayoutComponent<ValueType> extends FormFieldBaseComponent<
     }
 
     this.wrapperComponentRef = this.componentContainer.createComponent(FormBaseWrapperComponent<ValueType>);
-    const wrapperComponent = await this.wrapperComponentRef.instance.initWrapperComponent(this.formFieldCompMapEntry, true);
+    const wrapperComponent = await this.wrapperComponentRef.instance.initWrapperComponent(
+      this.formFieldCompMapEntry,
+      true
+    );
     if (wrapperComponent !== null) {
       this.formFieldCompMapEntry.component = wrapperComponent;
     }
@@ -113,7 +117,7 @@ export class ActionRowLayoutComponent<ValueType> extends FormFieldBaseComponent<
     }
 
     const slotCssClass = this.resolvedSlotCssClass;
-    wrapperComponent.formFieldCompMapEntries.forEach((entry) => {
+    wrapperComponent.formFieldCompMapEntries.forEach(entry => {
       const wrapperRef = entry.componentRef;
       const wrapperInstance = wrapperRef?.instance;
       if (!wrapperInstance) {
@@ -134,7 +138,7 @@ export class ActionRowLayoutComponent<ValueType> extends FormFieldBaseComponent<
     }
 
     const slotCssClass = this.resolvedSlotCssClass;
-    wrapperComponent.formFieldCompMapEntries.forEach((entry) => {
+    wrapperComponent.formFieldCompMapEntries.forEach(entry => {
       const resolvedClasses = `${entry.componentRef?.instance?.hostBindingCssClasses ?? ''}`;
       const hasLegacyRow = /(^|\s)row(\s|$)/.test(resolvedClasses);
       const hasSlotClass = this.hasCssClass(resolvedClasses, slotCssClass);
@@ -151,7 +155,10 @@ export class ActionRowLayoutComponent<ValueType> extends FormFieldBaseComponent<
   }
 
   private hasCssClass(cssClasses: string, targetClass: string): boolean {
-    const classNames = cssClasses.split(/\s+/).map((cssClass) => cssClass.trim()).filter(Boolean);
+    const classNames = cssClasses
+      .split(/\s+/)
+      .map(cssClass => cssClass.trim())
+      .filter(Boolean);
     return classNames.includes(targetClass);
   }
 
@@ -159,7 +166,7 @@ export class ActionRowLayoutComponent<ValueType> extends FormFieldBaseComponent<
     const classSet = new Set(
       `${existingCssClasses} ${appendCssClass}`
         .split(/\s+/)
-        .map((cssClass) => cssClass.trim())
+        .map(cssClass => cssClass.trim())
         .filter(Boolean)
     );
     return Array.from(classSet).join(' ');

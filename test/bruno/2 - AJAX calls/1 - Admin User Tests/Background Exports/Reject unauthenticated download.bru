@@ -20,7 +20,8 @@ script:pre-request {
 
 tests {
   test("Downloads require an authenticated export user", function () {
-    expect(res.getStatus()).to.equal(403);
+    expect(res.getStatus()).to.equal(401);
+    expect(res.getHeader("www-authenticate")).to.equal("Bearer");
     expect(res.getHeader("content-disposition")).to.equal(undefined);
   });
 }

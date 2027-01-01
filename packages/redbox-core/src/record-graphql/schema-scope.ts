@@ -1,5 +1,5 @@
-import type { ReadContractCandidate } from './read-contract';
-import { GRID_LIMITS } from './grid-types';
+import type { ReadContractCandidate } from './read-contract.js';
+import { GRID_LIMITS } from './grid-types.js';
 
 /** Editor discovery scope; execution and named-query validation still use the complete schema. */
 export interface ReadSchemaScope {

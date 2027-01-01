@@ -1,6 +1,6 @@
-import type { ContractNode, RecordContract } from '../record-contract';
-import { formatRecordGridFingerprint } from '../RecordFormFingerprint';
-import { fromTree, type ReadShape } from './read-shape';
+import type { ContractNode, RecordContract } from '../record-contract/index.js';
+import { formatRecordGridFingerprint } from '../RecordFormFingerprint.js';
+import { fromTree, type ReadShape } from './read-shape.js';
 import type {
   CatalogueCardinality,
   CatalogueChoice,
@@ -9,7 +9,7 @@ import type {
   ConditionalReason,
   SharedCatalogueField,
   SharedFieldCatalogue,
-} from './types';
+} from './types.js';
 
 export const READ_CATALOGUE_FIELD_LIMIT = 1_000;
 export class ReadCatalogueLimitError extends Error {}

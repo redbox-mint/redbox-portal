@@ -5,5 +5,7 @@ export function hydratedName(row: Record<string, unknown>): unknown {
 }
 
 export function selectionPropertyNames(row: Record<string, unknown>, properties: string[]): string[] {
-  return typeof row.label === 'string' && typeof row.value === 'string' ? [...properties, 'label', 'value'] : properties;
+  return typeof row.label === 'string' && typeof row.value === 'string'
+    ? [...properties, 'label', 'value']
+    : properties;
 }

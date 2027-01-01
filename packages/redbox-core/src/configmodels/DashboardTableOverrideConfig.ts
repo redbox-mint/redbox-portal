@@ -1,5 +1,5 @@
-import { AppConfig } from './AppConfig.interface';
-import type { DashboardFormatRules, DashboardTableConfig } from '../config/workflow.config';
+import { AppConfig } from './AppConfig.interface.js';
+import type { DashboardFormatRules, DashboardTableConfig } from '../config/workflow.config.js';
 
 export interface WorkflowStateDashboardConfig {
   dashboardType: string;
@@ -47,7 +47,7 @@ export class DashboardTableOverrideConfig extends AppConfig {
 
 export const DEFAULT_DASHBOARD_TABLE_OVERRIDE_CONFIG: DashboardTableOverrideConfigData = {
   recordTypes: {},
-  views: {}
+  views: {},
 };
 
 const dashboardRowConfigSchema = {
@@ -58,10 +58,10 @@ const dashboardRowConfigSchema = {
     template: { type: 'string' },
     initialSort: { type: 'string', enum: ['asc', 'desc'] },
     defaultSort: { type: 'boolean' },
-    secondarySort: { type: 'string' }
+    secondarySort: { type: 'string' },
   },
   required: ['title', 'variable', 'template'],
-  additionalProperties: true
+  additionalProperties: true,
 };
 
 const dashboardRowRuleSchema = {
@@ -71,10 +71,10 @@ const dashboardRowRuleSchema = {
     action: { type: 'string', enum: ['show', 'hide'] },
     mode: { type: 'string', enum: ['all', 'alo'] },
     renderItemTemplate: { type: 'string' },
-    evaluateRulesTemplate: { type: 'string' }
+    evaluateRulesTemplate: { type: 'string' },
   },
   required: ['name', 'action', 'renderItemTemplate'],
-  additionalProperties: true
+  additionalProperties: true,
 };
 
 const dashboardRuleSetSchema = {
@@ -87,11 +87,11 @@ const dashboardRuleSetSchema = {
     mode: { type: 'string', enum: ['all', 'alo'] },
     rules: {
       type: 'array',
-      items: dashboardRowRuleSchema
-    }
+      items: dashboardRowRuleSchema,
+    },
   },
   required: ['ruleSetName', 'applyRuleSet', 'rules'],
-  additionalProperties: true
+  additionalProperties: true,
 };
 
 const dashboardFormatRulesSchema = {
@@ -111,14 +111,14 @@ const dashboardFormatRulesSchema = {
           rowLevel: { type: 'number' },
           compareFieldValue: { type: 'string' },
           compareField: { type: 'string' },
-          relatedTo: { type: 'string' }
+          relatedTo: { type: 'string' },
         },
-        additionalProperties: true
-      }
+        additionalProperties: true,
+      },
     },
-    hideWorkflowStepTitleForRecordType: { type: 'array', items: { type: 'string' } }
+    hideWorkflowStepTitleForRecordType: { type: 'array', items: { type: 'string' } },
   },
-  additionalProperties: true
+  additionalProperties: true,
 };
 
 const dashboardTableConfigSchema = {
@@ -128,19 +128,19 @@ const dashboardTableConfigSchema = {
     formatRules: dashboardFormatRulesSchema,
     rowRulesConfig: { type: 'array', items: dashboardRuleSetSchema },
     groupRowConfig: { type: 'array', items: dashboardRowConfigSchema },
-    groupRowRulesConfig: { type: 'array', items: dashboardRuleSetSchema }
+    groupRowRulesConfig: { type: 'array', items: dashboardRuleSetSchema },
   },
-  additionalProperties: true
+  additionalProperties: true,
 };
 
 const workflowStateDashboardConfigSchema = {
   type: 'object',
   properties: {
     dashboardType: { type: 'string' },
-    tableConfig: dashboardTableConfigSchema
+    tableConfig: dashboardTableConfigSchema,
   },
   required: ['dashboardType'],
-  additionalProperties: false
+  additionalProperties: false,
 };
 
 export const DASHBOARD_TABLE_OVERRIDE_CONFIG_SCHEMA = {
@@ -154,11 +154,11 @@ export const DASHBOARD_TABLE_OVERRIDE_CONFIG_SCHEMA = {
           default: workflowStateDashboardConfigSchema,
           steps: {
             type: 'object',
-            additionalProperties: workflowStateDashboardConfigSchema
-          }
+            additionalProperties: workflowStateDashboardConfigSchema,
+          },
         },
-        additionalProperties: false
-      }
+        additionalProperties: false,
+      },
     },
     views: {
       type: 'object',
@@ -168,12 +168,12 @@ export const DASHBOARD_TABLE_OVERRIDE_CONFIG_SCHEMA = {
           default: workflowStateDashboardConfigSchema,
           steps: {
             type: 'object',
-            additionalProperties: workflowStateDashboardConfigSchema
-          }
+            additionalProperties: workflowStateDashboardConfigSchema,
+          },
         },
-        additionalProperties: false
-      }
-    }
+        additionalProperties: false,
+      },
+    },
   },
-  additionalProperties: false
+  additionalProperties: false,
 };

@@ -13,22 +13,17 @@ import type {
   ContractScalarNode,
   RecordContractDiagnostic,
   RecordContractPointer,
-} from './types';
+} from './types.js';
 import type {
   RecordContractComponentContribution,
   RecordContractComponentContributor,
   RecordContractContributorCompileContext,
   RecordContractContributorNullability,
-} from './contributor-registry';
-import { joinRecordContractPointer } from './json-pointer';
+} from './contributor-registry.js';
+import { joinRecordContractPointer } from './json-pointer.js';
 
 export type CoreRecordContractComponentClassification =
-  | 'scalar'
-  | 'object'
-  | 'array'
-  | 'specialized'
-  | 'container'
-  | 'non-persisting';
+  'scalar' | 'object' | 'array' | 'specialized' | 'container' | 'non-persisting';
 
 /** Closed inventory used by startup/CI coverage checks. */
 export const CORE_RECORD_CONTRACT_COMPONENT_INVENTORY = {
@@ -214,7 +209,8 @@ function configuredValueTypes(value: unknown): ContractNode {
       alternatives.push(scalar(type, false));
     } else if (Array.isArray(asRecord(type).items)) {
       const items = asRecord(type).items as unknown[];
-      if (items.some(item => typeof item !== 'string')) throw new Error('Stored array items must use scalar or object types.');
+      if (items.some(item => typeof item !== 'string'))
+        throw new Error('Stored array items must use scalar or object types.');
       alternatives.push(array(configuredValueTypes(items)));
     } else {
       throw new Error('Unsupported stored value type.');
@@ -254,7 +250,9 @@ function choiceContribution(
   return { kind: 'node', node: scalar('string', nullable, values) };
 }
 
-function checkboxWithDetailsContribution(context: RecordContractContributorCompileContext): RecordContractComponentContribution {
+function checkboxWithDetailsContribution(
+  context: RecordContractContributorCompileContext
+): RecordContractComponentContribution {
   const config = componentConfig(context.component) as CheckboxWithDetailsFieldComponentConfigFrame;
   const fields = [...(config.detailFields ?? []), ...Object.values(config.detailFieldsByValue ?? {}).flat()];
   const fieldTypes = Object.fromEntries(fields.map(field => [field.name, scalar('string', true)]));
@@ -268,18 +266,25 @@ function checkboxWithDetailsContribution(context: RecordContractContributorCompi
     kind: 'node',
     node: {
       ...array({
-        ...object({
-          value: scalar('string', false),
-          // Archived selections can carry details from older form definitions.
-          details: object(fieldTypes, context, false, 'allow'),
-        }, context, false, 'declared'),
+        ...object(
+          {
+            value: scalar('string', false),
+            // Archived selections can carry details from older form definitions.
+            details: object(fieldTypes, context, false, 'allow'),
+          },
+          context,
+          false,
+          'declared'
+        ),
         required: ['value', 'details'],
       }),
       annotations: {
         extensions: {
           'x-redbox-checkbox-details': {
             shared: typesFor(config.detailFields ?? []),
-            byValue: Object.fromEntries([...options].map(value => [value, typesFor(checkboxDetailFields(config, value))])),
+            byValue: Object.fromEntries(
+              [...options].map(value => [value, typesFor(checkboxDetailFields(config, value))])
+            ),
           },
         },
       },
@@ -433,17 +438,20 @@ function typeaheadContribution(context: RecordContractContributorCompileContext)
   const names = configuredFields.length ? configuredFields : ['label', 'sourceType', 'value'];
   const propertyTypes = asRecord(config.optionObjectPropertyTypes);
   const properties = Object.fromEntries(
-    [...new Set([...names, ...Object.keys(propertyTypes)])].sort().map(name => [
-      name,
-      Object.hasOwn(propertyTypes, name) ? configuredValueTypes(propertyTypes[name]) : scalar('string', true),
-    ])
+    [...new Set([...names, ...Object.keys(propertyTypes)])]
+      .sort()
+      .map(name => [
+        name,
+        Object.hasOwn(propertyTypes, name) ? configuredValueTypes(propertyTypes[name]) : scalar('string', true),
+      ])
   );
   const selection = object(properties, context, true);
   return {
     kind: 'node',
-    node: config.freeTextValueMode === 'string'
-      ? { kind: 'union', nullable: true, alternatives: [scalar('string', false), { ...selection, nullable: false }] }
-      : selection,
+    node:
+      config.freeTextValueMode === 'string'
+        ? { kind: 'union', nullable: true, alternatives: [scalar('string', false), { ...selection, nullable: false }] }
+        : selection,
   };
 }
 

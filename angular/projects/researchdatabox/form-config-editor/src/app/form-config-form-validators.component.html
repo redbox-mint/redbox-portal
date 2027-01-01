@@ -1,0 +1,62 @@
+<section class="fc-card" aria-labelledby="fc-form-validators">
+  <h2 id="fc-form-validators" tabindex="-1">Form-level validators</h2>
+  @if (editor.structureUndo?.kind === 'JSON change') {
+    <button type="button" (click)="editor.undoStructure()">Undo JSON change</button>
+  }
+  @if (editor.structureUndo?.kind === 'form validator change') {
+    <button type="button" (click)="editor.undoStructure()">Undo form validator change</button>
+  }
+  @if (editing === undefined && (isList || validators == null)) {
+    <button type="button" id="fc-form-validator-add" (click)="editing = 'new'">Add form validator</button>
+  }
+  @if (editing === 'new') {
+    <form-config-validator-edit [editor]="editor" controlId="fc-form-validator-settings" (closed)="editing = undefined" />
+  }
+  @for (entry of list; track entry.index) {
+    <details class="fc-inspection-version">
+      <summary [id]="'fc-form-validator-' + entry.index">{{ entry.heading }}@if (entry.errors) {
+          <span class="fc-validator-count fc-error">{{ entry.errors }} {{ entry.errors === 1 ? 'error' : 'errors' }}</span>
+        }@if (entry.warnings) {
+          <span class="fc-validator-count fc-warning">{{ entry.warnings }} {{ entry.warnings === 1 ? 'warning' : 'warnings' }}</span>
+        }
+      </summary>
+      @for (problem of entry.problems; track $index) {
+        <div class="fc-guidance">
+          <p [id]="'fc-validator-guidance-' + entry.index + '-' + $index">{{ problem.message }}</p>
+          <button type="button" class="fc-link" [attr.aria-describedby]="'fc-validator-guidance-' + entry.index + '-' + $index"
+            (click)="raw.showFinding(problem.pointer)">Show location<span class="fc-sr-only"> for {{ entry.heading }}</span></button>
+        </div>
+      }
+      @if (entry.advanced) {
+        <p class="fc-muted">View the original settings for this check in Advanced.</p>
+      }
+      <dl class="fc-inspection-values">
+        @if (entry.fieldLabels.length) {
+          <div>
+            <dt>Fields checked</dt>
+            <dd><ul>@for (label of entry.fieldLabels; track $index) { <li>{{ label }}</li> }</ul></dd>
+          </div>
+        }
+        <div><dt>Message</dt><dd>{{ message(entry.rule) }}</dd></div>
+        <div><dt>Error location</dt><dd>{{ entry.targetLabel }}</dd></div>
+      </dl>
+      @for (label of entry.sharedAnswers; track $index) {
+        <p class="fc-muted">Reads the answer shared by the Edit and View versions of {{ label }}.</p>
+      }
+      @if (editing === entry.index) {
+        <form-config-validator-edit [editor]="editor" [index]="entry.index" controlId="fc-form-validator-settings" (closed)="editing = undefined" />
+      } @else if (editing === undefined && editable(entry.rule)) {
+        <button type="button" [id]="'fc-form-validator-edit-' + entry.index" (click)="editing = entry.index">Edit check</button>
+      }
+      <form-config-inspection-raw #raw [editor]="editor" [draftVersion]="editor.draftGeneration" [pointer]="'/validators/' + entry.index"
+        [label]="'Validator ' + (entry.index + 1) + ' JSON'" [controlId]="'fc-form-validator-json-' + entry.index" />
+    </details>
+  } @empty {
+    @if (validators == null || isList) { <p class="fc-muted">This form has no form-level validators.</p> }
+    @else { <p class="fc-muted">View the saved validator list in Advanced.</p> }
+  }
+  @if (validators !== undefined) {
+    <form-config-inspection-raw [editor]="editor" [draftVersion]="editor.draftGeneration" pointer="/validators"
+      summary="Advanced / All form-level validators as JSON" label="Form-level validators JSON" controlId="fc-form-validators-json" />
+  }
+</section>

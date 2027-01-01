@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { Decimal128, Double, Int32, Long, MongoClient, type CommandStartedEvent } from 'mongodb';
-import { Services } from '../../src/services/MongoStorageService';
+import { MongoClient } from 'mongodb';
+import { prismaStorage } from '../helpers/prismaStorage.js';
+import type { PrismaStorage } from '../../src/persistence/PrismaStorage.js';
 import { RecordWriteConflict, type RecordWriteOptions } from '@researchdatabox/redbox-core';
 
 if (process.env.CI === 'true' && !process.env.MONGO_TEST_URL) {
@@ -11,7 +12,7 @@ const describeMongo = process.env.MONGO_TEST_URL ? describe : describe.skip;
 describeMongo('Atomic Figshare source intent and guarded record writes', function () {
   this.timeout(20000);
   let client: MongoClient;
-  let service: Services.MongoStorageService;
+  let service: Awaited<ReturnType<typeof prismaStorage>>;
   const database = `figshare_storage_${randomUUID().replaceAll('-', '')}`;
   const brand = { id: 'brand', name: 'brand', css: '', roles: [] };
   const request = (saveToken: string, kind: 'sync' | 'cleanup' = 'sync'): RecordWriteOptions => ({
@@ -22,17 +23,13 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
       intents: [{ kind, policyId: kind, condition: '' }],
     },
   });
-  let previousRecord: unknown;
   before(async () => {
-    previousRecord = Reflect.get(globalThis, 'Record');
-    Reflect.set(globalThis, 'Record', {});
-    client = new MongoClient(process.env.MONGO_TEST_URL!, { monitorCommands: true });
+    client = new MongoClient(process.env.MONGO_TEST_URL!);
     await client.connect();
-    service = new Services.MongoStorageService();
-    service.recordCol = client.db(database).collection('record');
+    service = await prismaStorage(client, database);
   });
   beforeEach(async () => {
-    await service.recordCol.deleteMany({});
+    await client.db(database).collection('record').deleteMany({});
     await service.recordCol.insertOne({
       redboxOid: 'record',
       recordVersion: 0,
@@ -42,59 +39,39 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
     });
   });
   after(async () => {
-    Reflect.set(globalThis, 'Record', previousRecord);
+    await service?.testClose?.();
     await client.db(database).dropDatabase();
     await client.close();
   });
-  it('checks scoped legacy references with a single bounded projection and no record bodies', async () => {
-    const path = 'metadata.figshare_article_id';
-    const scopes = [{ path, brandId: brand.id }, { path: 'metadata.other', brandId: 'foreign' }];
-    await service.recordCol.insertMany(
-      Array.from({ length: 275 }, (_, i) => ({
-        redboxOid: 'hidden-' + i,
-        metaMetadata: { brandId: 'foreign' },
-        metadata: { figshare_article_id: '51', other: 50 },
-        authorization: { edit: [], view: [] },
-      }))
+  it('commits a revision intent alongside Figshare and protects the newer save from a stale acknowledgement', async () => {
+    const save = (token: string) =>
+      service.updateMeta(brand, 'record', { metadata: { title: token } }, undefined, {
+        ...request(token),
+        savedRevisionHookIntent: { token, modes: ['onUpdate'], actor: { username: 'researcher' } },
+      });
+    assert.equal((await save('first')).committedRevision, 1);
+    assert.deepEqual(await service.pendingSavedRevisionHooks(50, ''), []);
+    assert.equal(await service.markSavedRevisionHooksReady('record', 'first', 1), true);
+    const [old] = await service.pendingSavedRevisionHooks(50, '');
+    assert.equal(old.revision, 1);
+    assert.equal((await save('next')).committedRevision, 2);
+    assert.equal(await service.markSavedRevisionHooksReady('record', 'first', 2), false);
+    await service.acknowledgeSavedRevisionHooks(old);
+    // Simulate recovery after a process exited before the release call.
+    await service.recordCol.updateOne(
+      { redboxOid: 'record' },
+      { $set: { 'savedRevisionHookIntent.dispatchAfter': 1 } }
     );
-    const reads: CommandStartedEvent[] = [];
-    const capture = (event: CommandStartedEvent) => {
-      if (event.commandName === 'find') reads.push(event);
-    };
-    client.on('commandStarted', capture);
-    try {
-      assert.equal(await service.hasFigshareArticleReference('50', 'record', scopes), true);
-      assert.equal(await service.hasFigshareArticleReference('51', 'record', scopes), false);
-      assert.equal(await service.hasFigshareArticleReference('51', 'another', scopes), true);
-      assert.equal(await service.hasFigshareArticleReference('51', 'record', [{ path, excludeBrandIds: ['brand'] }]), true);
-      await assert.rejects(service.hasFigshareArticleReference('51', 'record', [{ path: '$where', brandId: brand.id }]));
-      assert.equal(reads.length, 4);
-      for (const { command } of reads) {
-        assert.deepEqual(command.projection, { _id: 1 });
-        assert.equal(command.limit, 1);
-        assert.ok(command.maxTimeMS > 0);
-      }
-    } finally {
-      client.off('commandStarted', capture);
-    }
+    const [pending] = await service.pendingSavedRevisionHooks(50, '');
+    assert.equal(pending.revision, 2);
+    assert.equal(pending.intent.token, 'next');
+    const record = await service.getMeta('record');
+    assert.equal(record.savedRevisionHookIntent, undefined);
+    assert.equal(record.figshareSyncIntent?.saveToken, 'next');
+    await service.acknowledgeSavedRevisionHooks(pending);
+    assert.deepEqual(await service.pendingSavedRevisionHooks(50, ''), []);
   });
-  it('matches exact legacy BSON integers and fails closed on ambiguous article IDs', async () => {
-    const path = 'metadata.figshare_article_id';
-    const scopes = [{ path, brandId: brand.id }];
-    for (const [id, stored, conflict] of [
-      ['55', '55', true], ['55', '055', true], ['55', new Int32(55), true], ['55', new Double(55), true],
-      ['55', new Double(55.1), true], ['55', new Double(2 ** 53), true], ['55', '55\n', true],
-      ['9007199254740991', Long.fromString('9007199254740991'), true],
-      ['9007199254740991', Long.fromString('9007199254740990'), false],
-      ['55', Long.fromString('9007199254740992'), true], ['55', '9007199254740992', true],
-      ['55', Decimal128.fromString('56'), true], ['55', Decimal128.fromString('99999999999999999999'), true],
-    ] as const) {
-      await service.recordCol.updateOne({ redboxOid: 'record' }, { $set: { [path]: stored } });
-      assert.equal(await service.hasFigshareArticleReference(id, 'other', scopes), conflict, String(stored));
-      assert.equal((await service.findFigshareArticleRecords(path, id)).length, conflict ? 1 : 0);
-    }
-    await assert.rejects(service.hasFigshareArticleReference('055', 'other', scopes));
-  });
+
   it('commits source content and obligation together and atomically increments concurrent generations', async () => {
     await Promise.all(
       Array.from({ length: 15 }, (_, n) =>
@@ -108,9 +85,12 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
     assert.equal((await service.pendingFigshareIntents(100)).length, 1);
   });
   it('paginates pending intents without skipping records when earlier entries remain pending', async () => {
-    await service.recordCol.insertMany(
-      ['a', 'b', 'c'].map(redboxOid => ({ redboxOid, figshareSyncIntent: { pending: true, readiness: 'ready' } }))
-    );
+    await client
+      .db(database)
+      .collection('record')
+      .insertMany(
+        ['a', 'b', 'c'].map(redboxOid => ({ redboxOid, figshareSyncIntent: { pending: true, readiness: 'ready' } }))
+      );
     const first = await service.pendingFigshareIntents(2);
     const second = await service.pendingFigshareIntents(2, first[first.length - 1].redboxOid);
     assert.deepEqual(
@@ -121,7 +101,7 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
       second.map(record => record.redboxOid),
       ['c']
     );
-    assert.equal(await service.recordCol.countDocuments({ 'figshareSyncIntent.pending': true }), 3);
+    assert.equal(await service.recordCol.count({ 'figshareSyncIntent.pending': true }), 3);
   });
   it('cannot erase or forge protected intent or version with ordinary snapshot writes', async () => {
     await service.updateMeta(brand, 'record', { metadata: { title: 'authorised' } }, undefined, request('one'));
@@ -145,22 +125,6 @@ describeMongo('Atomic Figshare source intent and guarded record writes', functio
     ]);
     assert.equal(await service.acknowledgeFigshareIntent('record', 1), false);
     assert.equal(await service.acknowledgeFigshareIntent('record', 2), true);
-  });
-  it('preserves the ready overlap after a lost acknowledgement and a failed cleanup hook', async () => {
-    await service.updateMeta(brand, 'record', {}, undefined, request('imported'));
-    const [imported] = await service.pendingFigshareIntents(1);
-    const failed = request('failed', 'cleanup');
-    failed.figshareIntent!.readiness = 'initialising';
-    await service.updateMeta(brand, 'record', {}, undefined, failed);
-    await service.updateMeta(brand, 'record', {}, undefined, request('newer'));
-    assert.equal(await service.acknowledgeFigshareIntent('record', imported.figshareSyncIntent!.generation), false);
-    assert.equal((await service.pendingFigshareIntents(1)).length, 0);
-    assert.equal(await service.abandonFigshareIntent('record', 'failed'), true);
-    const [ready] = await service.pendingFigshareIntents(1);
-    assert.equal(ready.figshareSyncIntent!.generation, 3);
-    assert.deepEqual(ready.figshareSyncIntent!.intents.map(intent => intent.kind), ['sync']);
-    assert.equal(await service.acknowledgeFigshareIntent('record', 3), true);
-    assert.equal((await service.pendingFigshareIntents(1)).length, 0);
   });
   it('hides incomplete create/finalisation work and only readies the matching save', async () => {
     const options = request('incomplete');

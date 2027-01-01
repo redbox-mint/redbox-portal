@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import { parseRecordJsonSchemaEtag } from '../../../src/record-contract/record-json-schema-etag';
+import { parseRecordJsonSchemaEtag } from '../../../src/record-contract/record-json-schema-etag.js';
 
 const DIGEST = 'a'.repeat(64);
 const ETAG = `"sha256:${DIGEST}"`;

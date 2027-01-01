@@ -1,4 +1,4 @@
-import { ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
+import type { ReusableFormDefinitions } from '@researchdatabox/sails-ng-common';
 
 export const reusableContributorFormDefinitions: ReusableFormDefinitions = {
   /**

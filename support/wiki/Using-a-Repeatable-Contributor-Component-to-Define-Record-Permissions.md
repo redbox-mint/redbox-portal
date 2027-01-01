@@ -1,9 +1,24 @@
 ## Using a Repeatable Contributor Component to Define Record Permissions
 
+V6 configuration is explicit. The first exported array below is a field fragment:
+adapt it into a form's `componentDefinitions` (see the legacy note below) and declare that form under the neutral
+extension's `forms` contribution. The later `module.exports.recordtype` sample
+contributes to the selected deployment module's `recordtype` section. A field
+array is not a complete module for `REDBOX_APPLICATION_CONFIG`. Files are never
+discovered by their name or directory.
+See [Configuring Record Forms](Configuring-Record-Forms.md).
+
 Here is an example code block that will create a Repeatable Contributor component 
 that will allow the user to define what permissions the defined user has to the record.
 
-The component is [defined in in the shared form Angular module](https://github.com/redbox-mint/redbox-portal/blob/master/angular-legacy/shared/form/field-repeatable.component.ts#L472).
+> **Legacy example.** The `RepeatableContributorComponent` example below uses the
+> pre-v5 form format. Current forms should reuse the built-in
+> `contributor-permissions` reusable definition in
+> `packages/redbox-core/src/config/reusableContributorFormDefinitions.config.ts`,
+> which builds contributor lookup and View/Edit permission selection from
+> `RepeatableComponent` component definitions. Its `syncSources` entries have
+> blank field names, so copying the CI's details into the list requires
+> configuring the source field or adding a form expression.
 
 Included in the example is a subscription that will copy the CI's details into the list when it's entered.
 
@@ -159,7 +174,7 @@ module.exports.recordtype = {
         hooks: {
             onUpdate: {
                 pre: [{
-                    function: 'sails.services.rdmpservice.complexAssignPermissions',
+                    function: 'record.complexAssignPermissions',
                     options: {
                         "emailProperty": "email",
                         "userProperties": [
@@ -181,6 +196,7 @@ module.exports.recordtype = {
 Use the core `contributor-permissions` reusable component and rename its nested
 repeatable to the metadata property:
 
+<!-- docs-example:skip partial: Reusable field override excerpt; insert into the containing form. -->
 ```ts
 {
   name: 'contributors_dmp_permissions',
@@ -212,6 +228,7 @@ one permission row.
 
 Listen only for the aggregate source event:
 
+<!-- docs-example:skip partial: Expression configuration excerpt; insert into the containing field expressions array. -->
 ```ts
 {
   name: 'sync-contributors-dmp-permissions',
@@ -267,4 +284,3 @@ than call `$contains`, which is a string function:
 ```jsonata
 $count(event.value[$ = "security"]) > 0
 ```
-

@@ -1,54 +1,54 @@
 let expect: Chai.ExpectStatic;
-import('chai').then(mod => expect = mod.expect);
-import type { FormConfigFrame} from '@researchdatabox/sails-ng-common';
+import('chai').then(mod => (expect = mod.expect));
+import type { FormConfigFrame } from '@researchdatabox/sails-ng-common';
 import { consoleLogger as testLogger } from '@researchdatabox/sails-ng-common';
-import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor';
-import { ContextVariablesFormConfigVisitor } from '../../src/visitor/context-variables.visitor';
+import { ConstructFormConfigVisitor } from '../../src/visitor/construct.visitor.js';
+import { ContextVariablesFormConfigVisitor } from '../../src/visitor/context-variables.visitor.js';
 
 describe('ContextVariablesFormConfigVisitor', () => {
-
-
   it('replaces tokens only in scoped fields and supports overlapping keys', async () => {
     const input: FormConfigFrame = {
       name: 'test',
-      expressions: [{
-        name: 'unchanged',
-        config: {
-          template: '@user_name should stay here'
-        }
-      }],
+      expressions: [
+        {
+          name: 'unchanged',
+          config: {
+            template: '@user_name should stay here',
+          },
+        },
+      ],
       componentDefinitions: [
         {
           name: 'content_1',
           component: {
             class: 'ContentComponent',
             config: {
-              content: 'Hello @user_name / @user'
-            }
-          }
+              content: 'Hello @user_name / @user',
+            },
+          },
         },
         {
           name: 'input_1',
           component: {
             class: 'SimpleInputComponent',
             config: {
-              label: '@user_name label should not change'
-            }
+              label: '@user_name label should not change',
+            },
           },
           model: {
             class: 'SimpleInputModel',
             config: {
-              defaultValue: '@user_name|@user'
-            }
-          }
+              defaultValue: '@user_name|@user',
+            },
+          },
         },
         {
           name: 'group_default_object',
           component: {
             class: 'GroupComponent',
             config: {
-              componentDefinitions: []
-            }
+              componentDefinitions: [],
+            },
           },
           model: {
             class: 'GroupModel',
@@ -57,11 +57,11 @@ describe('ContextVariablesFormConfigVisitor', () => {
                 name: '@user_name',
                 email: '@user_email',
                 nested: {
-                  text_full_name: '@user_name'
-                }
-              }
-            }
-          }
+                  text_full_name: '@user_name',
+                },
+              },
+            },
+          },
         },
         {
           name: 'group_1',
@@ -75,19 +75,19 @@ describe('ContextVariablesFormConfigVisitor', () => {
                     class: 'TextAreaComponent',
                     config: {
                       rows: 3,
-                      cols: 40
-                    }
+                      cols: 40,
+                    },
                   },
                   model: {
                     class: 'TextAreaModel',
                     config: {
-                      defaultValue: 'Nested @user_name'
-                    }
-                  }
-                }
-              ]
-            }
-          }
+                      defaultValue: 'Nested @user_name',
+                    },
+                  },
+                },
+              ],
+            },
+          },
         },
         {
           name: 'related_data',
@@ -97,18 +97,22 @@ describe('ContextVariablesFormConfigVisitor', () => {
               template: 'Owner: @user_name',
               content: 'Selected by @user',
               dataPath: 'metadata.@user',
-              relatedFields: ['metadata.@user_name', '@user_email']
-            }
-          }
-        }
-      ]
+              relatedFields: ['metadata.@user_name', '@user_email'],
+            },
+          },
+        },
+      ],
     };
 
     const constructor = new ConstructFormConfigVisitor(testLogger);
     const constructed = await constructor.start({ data: input, formMode: 'edit' });
 
     const visitor = new ContextVariablesFormConfigVisitor(testLogger);
-    await visitor.applyContextVariables(constructed, { '@user': 'U', '@user_name': 'User Name', '@user_email': 'user@example.com' });
+    await visitor.applyContextVariables(constructed, {
+      '@user': 'U',
+      '@user_name': 'User Name',
+      '@user_email': 'user@example.com',
+    });
 
     const content = constructed.componentDefinitions?.[0]?.component?.config as { content?: string };
     const inputComponent = constructed.componentDefinitions?.[1] as {
@@ -122,10 +126,10 @@ describe('ContextVariablesFormConfigVisitor', () => {
       component?: {
         config?: {
           componentDefinitions?: Array<{
-            model?: { config?: { value?: string } }
-          }>
-        }
-      }
+            model?: { config?: { value?: string } };
+          }>;
+        };
+      };
     };
     const nestedComponent = (objectGroupComponent.component?.config?.componentDefinitions ?? [])[0];
     const relatedComponent = constructed.componentDefinitions?.[4]?.component?.config as {

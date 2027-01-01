@@ -1,9 +1,8 @@
 import _ from 'lodash';
 import { handlebarsCompile, jsonataCompileAndEvaluate } from '@researchdatabox/sails-ng-common';
-import type { ValueBinding } from '../../configmodels/DoiPublishing';
-import type { DoiBindingContext, DoiBindingIterationContext } from './types';
-import { validateSafeHandlebarsTemplate } from '../integration-v2/bindings';
-
+import type { ValueBinding } from '../../configmodels/DoiPublishing.js';
+import type { DoiBindingContext, DoiBindingIterationContext } from './types.js';
+import { validateSafeHandlebarsTemplate } from '../integration-v2/bindings.js';
 
 export function validateHandlebarsTemplate(template: string): void {
   validateSafeHandlebarsTemplate(template, 'DOI');

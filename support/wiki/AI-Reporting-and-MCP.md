@@ -1,6 +1,6 @@
 # AI reporting and MCP
 
-ReDBox provides a typed, permission-aware ReportingService in `packages/redbox-core`. Direct application callers, the REST API and the optional `@researchdatabox/redbox-mcp` hook use the same engine. MongoDB supplies structured analytics; existing Solr infrastructure supplies literal full-text discovery. No model-generated database query is executed.
+ReDBox provides a typed, permission-aware ReportingService in `packages/redbox-core`. Direct application callers, the REST API and the optional `@researchdatabox/redbox-mcp` adapter use the same engine. The portal uses the active record store (MongoDB or PostgreSQL) for structured analytics and Solr for literal full-text discovery. No model-generated database query is executed.
 
 ```mermaid
 flowchart TD
@@ -9,31 +9,33 @@ flowchart TD
     Direct[Direct service caller] --> Service[ReportingService]
     MCP --> Service
     REST --> Service
-    Service --> Mongo[Mongo reporting provider]
+    Service --> Storage[Reporting provider]
     Service --> Search[Existing Solr search]
-    Mongo --> DB[(MongoDB)]
+    Storage --> DB[(MongoDB or PostgreSQL)]
     Search --> Index[(Solr)]
 ```
 
-The first milestone supplies schema discovery, counts, up to three grouping dimensions, UTC date histograms, filters, numeric opt-in metrics, literal phrase search and authorized record drilldown. It does not require a particular AI provider. Full-text queries combined with Mongo analytics, exports, and an embedded model interface are future work.
+The first milestone supplies schema discovery, counts, up to three grouping dimensions, UTC date histograms, filters, numeric opt-in metrics, literal phrase search and authorized record drilldown. It does not require a particular AI provider. Full-text queries combined with structured analytics, exports, and an embedded model interface are future work.
 
 ## Enable reporting
 
-Both reporting and external MCP default to off. Install/build the MCP hook only for deployments that need it; it is already included in this repository's dependency graph and Docker build. Customer hooks register configuration and forms with `defineRedboxHook`. Do not edit generated Sails shims.
+Both reporting and external MCP default to off. The v6 Fastify portal loads the ESM adapter on demand. Build it after core. Supply configuration through the [v6 configuration inputs](Configuration-Guide.md) and register forms through an API2 extension.
 
-`REDBOX_MCP_ENABLED=true` is the authoritative deployment switch for external MCP and the connection page. Unset, empty, false, and unrecognized values leave them disabled, even if a customer hook sets `mcp.enabled: true`. Values are trimmed and compared case-insensitively with `true`. The hook resolves this environment value into global `mcp.enabled` for navigation at startup and checks the environment again before serving protocol or setup requests. The brand’s own `mcp.enabled` must also be true. Configure the variable on the portal process/container and restart every portal instance after changing it. Existing authenticated REST reporting remains controlled independently by `reporting.enabled`.
+`REDBOX_MCP_ENABLED=true` is the authoritative deployment switch for external MCP and the connection page. Unset, empty, false, and unrecognized values leave them disabled, even if an extension sets `mcp.enabled: true`. Values are trimmed and compared case-insensitively with `true`. At startup, the portal resolves the environment value into `mcp.enabled`. Both navigation and the HTTP endpoints use this deployment setting. The brand’s own `mcp.enabled` must also be true. Configure the variable on the portal process/container and restart every portal instance after changing it. Existing authenticated REST reporting remains controlled independently by `reporting.enabled`.
 
 While disabled, `/:branding/mcp`, protected-resource discovery and connection-page routes return 404, and the admin sidebar entry **Integrations → Connect your AI assistant** (`/:branding/:portal/admin/mcp`, Admin and Librarians only) is hidden. When enabled, invalid OAuth configuration or disabled reporting also keeps the remote endpoint unavailable.
 
 1. Enable `reporting.enabled` and retain or reduce its configured limits.
 2. Add an enabled `reporting` block to the existing record type. Supply `allowedRoles`, explicit form coverage, and explicitly enabled semantic fields.
 3. Confirm that each metadata path belongs to the caller's effective **view** metadata contract in every covered form. Test schema discovery with each reporting role.
-4. For external clients, configure institution OAuth as described below, then set `REDBOX_MCP_ENABLED=true` and restart the portal. Setting `mcp.enabled` in a hook alone does not enable external MCP.
+4. For external clients, configure institution OAuth as described below, then set `REDBOX_MCP_ENABLED=true` and restart the portal. Setting `mcp.enabled` in configuration alone does not enable external MCP.
 
-See [the typed example](../../packages/redbox-mcp/examples/reporting-config.ts). A typical block is:
+Adapt [the typed example](../../packages/redbox-mcp/examples/reporting-config.ts) to the record type and workflow.
 
 ```ts
-reporting: {
+import type { RecordTypeReportingConfig } from '@researchdatabox/redbox-core';
+
+export const reporting: RecordTypeReportingConfig = {
   enabled: true,
   allowedRoles: ['Researcher', 'Librarians', 'Admin'],
   forms: ['rdmp-reporting-view'],
@@ -49,14 +51,14 @@ reporting: {
     { id: 'workflowStage', label: 'Workflow stage',
       path: 'workflow.stage', type: 'category', operations: ['filter', 'group', 'read'] },
   ]
-}
+};
 ```
 
 The example form is illustrative: align its paths, form name and workflow coverage with the customer's authoritative RDMP forms. Existing RDMPs may store faculty elsewhere. Nested scalar paths work; arrays of category strings support grouping and filtering. Arrays of objects and multiple array grouping dimensions are outside this milestone.
 
 Metadata is never automatically enabled by a form or Solr schema. Forms supply a visibility check for explicitly registered fields, not a list of all fields to publish. `enabled: false` disables a field; `allowedRoles` can further restrict it. Descriptions and labels are administrator-controlled semantic guidance. Paths, role restrictions and disabled fields are absent from public schema responses. Authorization, audit, integration and other internal paths cannot be registered. The only permitted paths outside `metadata` are `metaMetadata.createdOn` and `workflow.stage`.
 
-Some view components transform into display-only content with no metadata model. Those paths are conservatively excluded from reporting, even if a rendered HTML component displays them. The example retains model-bearing view fields explicitly. Schema discovery uses the static, role-pruned view contract. Forms containing record-dependent question trees (including reusable definitions) are conservatively excluded from metadata reporting in this milestone; date and workflow-stage reports remain available. Other template-only fields have no reportable metadata model. Record retrieval builds the effective form for the actual record. Missing/unusable forms fail closed. There is no raw metadata fallback.
+With explicit field registration, some view components transform into display-only content with no metadata model. Those paths are conservatively excluded from reporting, even if a rendered HTML component displays them. The example retains model-bearing view fields explicitly. Schema discovery uses the static, role-pruned view contract. For form-derived reporting, see [catalogue allowlists and conditional fields](../../packages/redbox-mcp/README.md#form-derived-reporting-fields). Other template-only fields have no reportable metadata model. Record retrieval builds the effective form for the actual record. Missing/unusable forms fail closed. There is no raw metadata fallback.
 
 A metadata filter, dimension or metric restricts its aggregate to records whose `metaMetadata.form` is in the configured coverage. Therefore an unfiltered count of visible records can exceed a faculty breakdown if older records use uncovered forms. Schema discovery reports `metadataFormCoverage`; choose complete, compatible coverage or document the subset. System date/stage reports do not require metadata coverage.
 
@@ -64,11 +66,11 @@ A metadata filter, dimension or metric restricts its aggregate to records whose 
 
 Every provider requires a ReportingPrincipal containing a brand, persisted effective user and populated persisted roles. Public clients cannot supply any part of it. REST refreshes the session/API-authenticated user ID. MCP maps a verified institution access-token identity to an existing OIDC user, refreshes linked-account identity and roles, and uses the URL brand's validated configuration. Disabled users and unresolved linked aliases cannot report.
 
-All Mongo pipelines match tenant, record type and current record ACLs before filtering or grouping. Record visibility follows RecordsService: either view **or edit** username permission, or either view **or edit** role permission. Role names resolve through the active brand's canonical roles; membership uses role IDs. There is no implicit administrator bypass. Pending invitations do not grant access. Record-type and field reporting roles are additional requirements. REST access also passes through `auth.rules` in `auth.config.ts`: the default reporting paths admit Researcher and Librarians, with Admin admitted by the generic API rule. If `reporting.allowedRoles` includes a custom role such as Reviewer, add an equivalent reporting-path rule for that role in the deployment configuration; changing `allowedRoles` alone does not grant REST route access. MCP uses its own verified-token boundary.
+All reporting providers match tenant, record type and current record ACLs before filtering or grouping. RecordsService grants visibility through either view **or edit** username permission, or either view **or edit** role permission. Role names resolve through the active brand's canonical roles; membership uses role IDs. There is no implicit administrator bypass. Pending invitations do not grant access. Record-type and field reporting roles are additional requirements. REST access also passes through `auth.rules` in `auth.config.ts`: the default reporting paths admit Researcher and Librarians, with Admin admitted by the generic API rule. If `reporting.allowedRoles` includes a custom role such as Reviewer, add an equivalent reporting-path rule for that role in the deployment configuration; changing `allowedRoles` alone does not grant REST route access. MCP uses its own verified-token boundary.
 
-Consequently, ten visible Faculty A records and five inaccessible Faculty A records produce **Faculty A = 10**. Cross-brand records never contribute. Aggregate permissions come from authoritative Mongo records, not index facets. `get_record` and drilldown call RecordsService's view authorization before applying the existing form projection and returning registered `read` fields only. No raw record, permission list or metadata subtree is returned. Reporting's view projection can be stricter than the editable browser form.
+Consequently, ten visible Faculty A records and five inaccessible Faculty A records produce **Faculty A = 10**. Cross-brand records never contribute. Aggregate permissions come from the current record store. `get_record` and drilldown call RecordsService's view authorization before applying the existing form projection and returning registered `read` fields only. No raw record, permission list or metadata subtree is returned. Reporting's view projection can be stricter than the editable browser form.
 
-Solr discovery applies tenant/type/ACL filters and quotes user text as a literal phrase. Current RecordsService permissions are rechecked for every hit, including the lookahead used to determine truncation. Index totals are omitted (`total: null`) because stale index permissions cannot safely establish an authoritative count. Pages can be short when stale/deleted hits are discarded; offsets refer to index candidates. `truncated` is true when an additional authorized hit is found, otherwise null because completeness is unknown. No inaccessible hit count or presence flag is exposed. Full-text discovery follows the deployment's existing `full_text` indexing semantics. A match can therefore confirm text from any indexed field on an accessible record, including fields absent from the caller's view form. Reporting field allowlists constrain structured filters and returned values, not full-text matches. Search is disabled by default. To enable it, explicitly set `searchCore` and `searchFullTextVisibleToAllReportingRoles: true` on the record type only after verifying the core excludes every field that any allowed reporting role must not search. Changing allowed roles or view contracts requires rechecking that assertion. Without both settings, search fails with `FORBIDDEN` before contacting Solr. Structured Mongo reporting does not use the full-text index.
+Solr discovery applies tenant/type/ACL filters and quotes user text as a literal phrase. Current RecordsService permissions are rechecked for every hit, including the lookahead used to determine truncation. Index totals are omitted (`total: null`) because stale index permissions cannot safely establish an authoritative count. Pages can be short when stale/deleted hits are discarded; offsets refer to index candidates. `truncated` is true when an additional authorized hit is found, otherwise null because completeness is unknown. No inaccessible hit count or presence flag is exposed. Full-text discovery follows the deployment's existing `full_text` indexing semantics. A match can therefore confirm text from any indexed field on an accessible record, including fields absent from the caller's view form. Reporting field allowlists constrain structured filters and returned values, not full-text matches. Search is disabled by default. To enable it, explicitly set `searchCore` and `searchFullTextVisibleToAllReportingRoles: true` on the record type only after verifying the core excludes every field that any allowed reporting role must not search. Changing allowed roles or view contracts requires rechecking that assertion. Without both settings, search fails with `FORBIDDEN` before contacting Solr. Structured reporting does not use the full-text index.
 
 ## Queries and drilldown
 
@@ -100,17 +102,31 @@ Results include `total`, `returned`, `offset`, and `truncated` for paging. Group
 
 ## Direct and REST access
 
-Direct callers use server-owned authentication context, not an object supplied by a client:
+Inside the portal, the application’s [reporting binding](../../packages/redbox-core/src/application/portal/reporting.ts) supplies the service and resolves the authenticated identity. The following example uses the same public identity resolver with the server’s trusted identity source.
 
 ```ts
-const principal = await resolveReportingPrincipal(authenticatedBrandName, authenticatedUserId);
-const count = await ReportingService.count(principal, {
-  recordType: 'rdmp',
-  filters: [{field:'created',operator:'between',start:'2026-01-01',end:'2027-01-01'}]
-});
+import {
+  resolveReportingIdentity,
+  type ReportingIdentitySource,
+  type ReportingApi,
+} from '@researchdatabox/redbox-core';
+
+export async function countPlans(
+  reporting: ReportingApi,
+  identities: ReportingIdentitySource,
+  authenticatedBrandName: string,
+  authenticatedUserId: string
+) {
+  const principal = await resolveReportingIdentity(identities, authenticatedBrandName, { id: authenticatedUserId });
+  return reporting.execute(principal, {
+    operation: 'count',
+    recordType: 'rdmp',
+    filters: [{ field: 'created', operator: 'between', start: '2026-01-01', end: '2027-01-01' }]
+  });
+}
 ```
 
-Registered REST contracts are:
+The authenticated REST API exposes two routes.
 
 - `GET /:branding/:portal/api/reporting/schema/:recordType`
 - `POST /:branding/:portal/api/reporting/query`
@@ -125,10 +141,10 @@ The page checks deployment configuration, reporting enablement, the refreshed ef
 
 Choose Claude Code, Codex CLI, ChatGPT desktop, Claude (one guide for web and desktop), ChatGPT web, or generic MCP instructions. Copyable commands/configuration use the configured public resource URL. The verification prompt calls `get_reporting_schema` for an authorized record type without retrieving records. A successful call from the assistant confirms the actual connection; the portal does not claim to know the assistant's authentication state.
 
-Optional **public** OAuth client registration details may be supplied in the brand's `mcpSetup` AppConfig (`branded-config/<brand>/override/mcpSetup.js` in a customer hook):
+Supply only **public** OAuth client registration details in the brand’s `mcpSetup` AppConfig. For example, a single-brand application configuration can include the following object under `brandingConfigurationDefaults.mcpSetup`.
 
 ```js
-module.exports = {
+const mcpSetup = {
   clients: {
     codex: {
       clientId: 'redbox-local-assistants',
@@ -151,11 +167,11 @@ Instruction sources, checked November 2026: [OpenAI MCP setup](https://learn.cha
 
 ## Institution OAuth and remote MCP
 
-The MCP hook exposes `/:branding/mcp` through stateless Streamable HTTP and `GET /.well-known/oauth-protected-resource/:branding/mcp` for protected-resource discovery. It is a resource server; it does not operate an authorization server or central customer service.
+The MCP adapter exposes `/:branding/mcp` through stateless Streamable HTTP and `GET /.well-known/oauth-protected-resource/:branding/mcp` for protected-resource discovery. It is a resource server; it does not operate an authorization server or central customer service.
 
 Configure the institution authorization server for authorization-code flows with PKCE S256, client registration suitable for the chosen MCP clients, appropriate consent, the `redbox.reporting` scope, and an access-token audience of **exactly** the brand's endpoint, for example `https://redbox.customer.edu.au/default/mcp`. Publish OAuth/OIDC authorization-server discovery and JWKS. Existing customer OIDC issuer/claim mappings can be reused if that issuer supports this resource/audience and clients. Browser OIDC login configuration alone does not create those capabilities.
 
-ReDBox configuration requires:
+Configure the following values for each brand.
 
 - HTTPS `resourceUrl` equal to `https://<host>[:port]/<brand>/mcp`, exact `issuer`, and trusted `jwksUrl`.
 - `enabled: true` and an explicit existing `brand` matching the URL brand, required `scope`, and an `identityClaim` matching the existing OIDC username convention (for example `preferred_username`), including the same lowercase setting if used.
@@ -168,7 +184,7 @@ Unauthenticated calls receive a Bearer challenge pointing to that brand's protec
 
 ### Brand isolation
 
-The URL selects an existing brand before OAuth configuration is read. MCP reads only that brand's `mcp` and `mcpSetup` through `sails.config.brandingAware(brandName)`; it does not fall back to global `sails.config.mcp` OAuth settings or look up the default brand. Store complete settings in the hook's `branded-config/<brand>/override/mcp.js`. The default configuration is disabled. A single-brand deployment can also provide `brandingConfigurationDefaults: { mcp: { ...settings, enabled: true, brand: 'default' }, mcpSetup: { clients: {} } }`; the explicit brand binding prevents these inherited MCP settings from enabling another brand.
+The URL selects an existing brand. The portal reads that brand’s `mcp` and `mcpSetup` from AppConfig. It never selects another brand based on a token claim or tool argument. A single-brand deployment can use `brandingConfigurationDefaults: { mcp: { ...settings, enabled: true, brand: 'default' }, mcpSetup: { clients: {} } }`. Supply the complete [MCP settings](../../packages/redbox-mcp/examples/reporting-config.ts), including the verified identity bindings. Inherited settings apply only to the named brand.
 
 The deployment switch `REDBOX_MCP_ENABLED=true` and the brand's `mcp.enabled: true` are both required. Unknown, unconfigured, disabled, and incorrectly bound brands return 404, including their setup pages; enabled brands with invalid OAuth configuration return 503 from MCP and show configuration readiness guidance to signed-in users. Disabling a brand takes effect on the next request, including after its HTTP handler was cached. Other enabled brands continue operating.
 
@@ -186,20 +202,35 @@ Defaults: page size 100, groups 100, offset 10,000, filters 20, dimensions 3, da
 
 ReportingService emits structured `reporting` events with user/brand IDs, source channel, MCP tool, record type, semantic fields, operation, elapsed time, returned/count result size and success/error code. Authentication failures emit safe `mcp-auth` events. SDK input-validation failures also emit reporting failure events; malformed/oversized HTTP bodies emit `mcp-request` events without their contents. Do not enable request middleware that logs bearer headers or returned metadata. Service logs omit prompts, search phrases, filter values, record contents and backend error messages. Use the deployment's existing namespaced logging/retention configuration.
 
-Mongo storage adds one compound `reporting_brand_type_created` index on tenant/type/creation. Existing OID and single-field indexes remain useful. Date filters use `$convert` because deployed records can mix ISO strings, offset timestamps and BSON dates: the tenant/type prefix can narrow the scan, but the converted date predicate will not generally use the date range part of that index. Inspect representative data rather than assuming date index coverage.
+For MongoDB, evaluate a compound index on tenant, type and creation time. Existing OID and single-field indexes remain useful. Date filters use `$convert` because deployed records can mix ISO strings, offset timestamps and BSON dates: the tenant/type prefix can narrow the scan, but the converted date predicate will not generally use the date range part of that index. Inspect representative data rather than assuming date index coverage.
 
 An administrator can use `explain('executionStats')` against a pipeline produced by `compileReportingPipeline` in trusted development code. The pipeline must include an actual authenticated test principal; no public explain or pipeline tool is exposed. Compare documents/keys examined and execution time for realistic authorized users and covered forms. Consider compound tenant/type/form/dimension indexes for frequently configured scalar reports and ACL indexes for the deployment's username/role branches. Avoid compound indexes containing multiple array fields (parallel-array multikey restrictions), and do not automatically create customer-specific dimension indexes. Test size/timeout settings under realistic load before enabling reporting.
 
 ## Verification
 
-For a ready-to-run Tailscale environment with a local Keycloak OAuth realm, fictional RDMPs and ChatGPT Work connection instructions, see [the reporting demo guide](../development/mcp-reporting/README.md).
-
-Compile server packages with `npm run compile:server` (or core, MCP and storage independently). `npm run test:reporting` runs isolated Mongo and the core/MCP conformance suites using the built test image. Build that image from the current checkout with `docker build --target test -t redbox-portal:test .`, then run `RBPORTAL_IMAGE=redbox-portal:test npm run test:reporting`. Rebuild it after implementation changes: the suite mounts checkout tests, while implementation and compiled packages come from the image. `RBPORTAL_IMAGE` is required and Compose never pulls the reporting test image, preventing an implicit fallback to the published `develop` image. CI already supplies `RBPORTAL_IMAGE=redbox-portal:test` and runs this target in the existing Mocha job.
-
-For an already available isolated Mongo endpoint:
+From the repository root, install the workspace dependencies and compile the
+server and tests after source changes. Then run the
+[local reporting checks](../integration-testing/verify-reporting.sh).
 
 ```bash
-REDBOX_REPORTING_MONGO_URL=mongodb://127.0.0.1:27017 npm run test:reporting:local
+npm run compile:server
+npm --workspace packages/redbox-core run test:compile
+bash support/integration-testing/verify-reporting.sh
 ```
 
-Tests cover current ACLs, cross-brand isolation, the 10-visible/5-hidden faculty case, query injection and validation, actual Mongo aggregates/dates/arrays/pagination, real view-form projection, refreshed identity, REST adaptation, literal Solr queries, official MCP discovery/tools/HTTP, JWT validation, safe errors and output limits. Each Mongo suite creates and removes only its own UUID-named database. No database is seeded or mutated by enabling reporting.
+The last command starts MongoDB on a random loopback port with Docker and
+removes the container and its data on exit. To use an existing disposable
+MongoDB server, set `REDBOX_REPORTING_MONGO_URL` before running it. The tests
+create and remove their own UUID-named databases.
+
+The [core reporting tests](../../packages/redbox-core/test/reporting) exercise
+Fastify REST routes, configuration gates, permissions and MongoDB aggregation.
+The MCP tests use the official client, signed local test tokens, loopback HTTP
+and in-memory transports. The checks run without enabling MCP on a portal.
+The [PostgreSQL runner](../../packages/redbox-core/test/persistence/postgresql-jobs.sh)
+covers the PostgreSQL provider separately.
+
+For the MCP package alone, run `npm --workspace packages/redbox-mcp test`.
+That command skips the MongoDB case unless `REDBOX_REPORTING_MONGO_URL` is set.
+Before deployment, verify OAuth registration, role grants, schema discovery
+and representative queries against your own forms.

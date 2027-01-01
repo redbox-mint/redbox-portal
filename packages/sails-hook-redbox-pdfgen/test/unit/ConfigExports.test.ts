@@ -1,19 +1,20 @@
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url);
+
 const { expect } = require('@researchdatabox/redbox-dev-tools/testing');
-const { PDFGenConfig, PDFGEN_CONFIG_MODEL, PDFGEN_CONFIG_SCHEMA } = require('../../dist/api/configmodels/PDFGenConfig');
-const { agendaQueue, mergeAgendaQueueJobs } = require('../../dist/config/agendaQueue');
-const hookFactory = require('../../dist/index.js');
-const { pdfgen } = require('../../dist/config/pdfgen');
-const packageJson = require('../../package.json');
+const {
+  PDFGenConfig,
+  PDFGEN_CONFIG_MODEL,
+  PDFGEN_CONFIG_SCHEMA,
+} = require('../../../dist/api/configmodels/PDFGenConfig');
+const { agendaQueue, mergeAgendaQueueJobs } = require('../../../dist/config/agendaQueue');
+const { registerRedboxExtension } = require('../../../dist/index.js');
+const { pdfgen } = require('../../../dist/config/pdfgen');
+const packageJson = require('../../../package.json');
 
 describe('Config exports', () => {
   it('registers the PDF creation queue job', () => {
     expect(agendaQueue.jobs).to.deep.include({
-      'PDFService-ProcessSavedRenditions': {
-        fnName: 'pdfservice.processSavedVersionPdf',
-        backend: 'mongodb',
-        options: { lockLifetime: 120000, lockLimit: 1, concurrency: 1 },
-        schedule: { method: 'every', intervalOrSchedule: '15 seconds' },
-      },
       'PDFService-CreatePDF': {
         fnName: 'rdmpservice.queuedTriggerSubscriptionHandler',
         options: {
@@ -33,7 +34,11 @@ describe('Config exports', () => {
     };
     const mergedJobs = mergeAgendaQueueJobs(existingJobs, agendaQueue.jobs);
 
-    expect(Object.keys(mergedJobs)).to.deep.equal(['SolrSearchService-CreateOrUpdateIndex', 'PDFService-ProcessSavedRenditions', 'PDFService-CreatePDF']);
+    expect(Object.keys(mergedJobs)).to.deep.equal([
+      'SolrSearchService-CreateOrUpdateIndex',
+      'PDFService-ProcessSavedRenditions',
+      'PDFService-CreatePDF',
+    ]);
   });
 
   it('merges duplicate agenda jobs without discarding application-only settings', () => {
@@ -80,11 +85,19 @@ describe('Config exports', () => {
     expect(PDFGEN_CONFIG_MODEL.secretFields).to.deep.equal(['token']);
   });
 
+  it('registers the compiled form schema in the extension declaration', () => {
+    const [{ name, definition }] = registerRedboxExtension().configModels;
+    expect(name).to.equal('pdfgen');
+    expect(definition.schema).to.equal(PDFGEN_CONFIG_SCHEMA);
+    expect(definition).not.to.have.property('tsGlob');
+  });
+
   it('declares redbox-core as its runtime compatibility peer', () => {
+    const { version } = require('@researchdatabox/redbox-core/package.json');
     expect(packageJson.peerDependencies).to.deep.equal({
-      '@researchdatabox/redbox-core': 'file:../redbox-core',
+      '@researchdatabox/redbox-core': version,
     });
-    expect(packageJson.devDependencies['@researchdatabox/redbox-core']).to.equal('file:../redbox-core');
+    expect(packageJson.devDependencies['@researchdatabox/redbox-core']).to.equal(version);
     expect(packageJson.peerDependencies).to.not.have.property('@researchdatabox/redbox-core-types');
   });
 
@@ -98,50 +111,25 @@ describe('Config exports', () => {
     expect(PDFGEN_CONFIG_SCHEMA.properties.sourceUrlBase).to.not.have.property('default');
   });
 
-  it('registers the PDF status route and controller', () => {
-    expect(hookFactory.registerRedboxConfig()).to.deep.equal({
+  it('exports PDF options as neutral non-array configuration', () => {
+    expect(registerRedboxExtension().config).to.deep.equal({
       pdfgen,
-      routes: {
-        'get /:branding/:portal/record/pdfStatus/:oid': 'PdfStatusController.status',
-      },
     });
-    expect(hookFactory.registerRedboxControllers().PdfStatusController.status).to.be.a('function');
   });
 
-  it('adds the PDF queue job during runtime initialization without replacing existing jobs', async () => {
+  it('adds the declared PDF queue job without replacing existing jobs', () => {
     const existingJobs = {
-      'SolrSearchService-CreateOrUpdateIndex': {
-        fnName: 'solrsearchservice.createOrUpdateIndex',
-      },
+      'SolrSearchService-CreateOrUpdateIndex': { fnName: 'solrsearchservice.createOrUpdateIndex' },
     };
-    const sails = {
-      config: {
-        agendaQueue: {
-          options: {
-            backend: 'mongodb',
-          },
-          jobs: existingJobs,
-        },
-      },
-      services: {
-        configservice: {
-          mergeHookConfig: () => {},
-        },
-      },
-      after: () => {},
-      log: {
-        warn: () => {},
-        error: () => {},
-      },
-    };
-
-    await hookFactory(sails).initialize();
-
-    expect(Object.keys(sails.config.agendaQueue.jobs)).to.deep.equal([
+    const extension = registerRedboxExtension();
+    expect(extension.apiVersion).to.equal(2);
+    expect(Object.keys(mergeAgendaQueueJobs(existingJobs, extension.jobs))).to.deep.equal([
       'SolrSearchService-CreateOrUpdateIndex',
       'PDFService-ProcessSavedRenditions',
       'PDFService-CreatePDF',
     ]);
+    expect(extension.modules[0].name).to.equal('pdf');
+    expect(extension.modules[0].requires).to.deep.equal(['storage']);
   });
 
   it('defines renderable nested controls for Puppeteer PDF options', () => {

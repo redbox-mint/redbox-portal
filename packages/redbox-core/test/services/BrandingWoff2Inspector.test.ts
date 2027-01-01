@@ -1,12 +1,15 @@
+import { sourceDirectory } from '../support/source-paths.js';
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { inspectWoff2Buffer, Woff2InspectError } from '../../src/services/BrandingWoff2Inspector';
+import { inspectWoff2Buffer, Woff2InspectError } from '../../src/services/BrandingWoff2Inspector.js';
 
 function fixture(name = 'regular'): Buffer {
-  return fs.readFileSync(path.resolve(__dirname, '../../../../test/resources/fonts/test-font-' + name + '.woff2'));
+  return fs.readFileSync(
+    path.resolve(sourceDirectory(import.meta.dirname), '../../../../test/resources/fonts/test-font-' + name + '.woff2')
+  );
 }
 async function rejects(bytes: Buffer): Promise<void> {
   let error: unknown;

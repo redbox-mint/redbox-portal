@@ -4,16 +4,15 @@
  */
 
 export interface StaticAssetsConfig {
-    logoName: string;
-    imageType: string;
-    faviconName: string;
-    faviconType: string;
+  logoName: string;
+  imageType: string;
+  faviconName: string;
+  faviconType: string;
 }
 
 export const static_assets: StaticAssetsConfig = {
-    // Outlined vector artwork from RedBox_Logo_Text.eps; retain logo.png for existing URLs.
-    logoName: 'logo.svg',
-    imageType: 'image/svg+xml',
-    faviconName: 'favicon-32x32.png',
-    faviconType: 'image/png'
+  logoName: 'logo.svg',
+  imageType: 'image/svg+xml',
+  faviconName: 'favicon-32x32.png',
+  faviconType: 'image/png',
 };

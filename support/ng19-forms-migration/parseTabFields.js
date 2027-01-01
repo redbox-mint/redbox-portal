@@ -7,9 +7,16 @@ function parseFields(fields) {
     let mapper;
 
     // Step 1: Decide which mapper to use
-    if ((field.class === 'Container' || field.class === 'RepeatableContributor' || field.class === 'SelectionField' ||
-         field.class === 'RepeatableContainer' || field.class === 'RepeatableVocab' || field.class === 'NotInFormField' ||
-         field.class === 'WorkspaceSelectorField') && field.compClass) {
+    if (
+      (field.class === 'Container' ||
+        field.class === 'RepeatableContributor' ||
+        field.class === 'SelectionField' ||
+        field.class === 'RepeatableContainer' ||
+        field.class === 'RepeatableVocab' ||
+        field.class === 'NotInFormField' ||
+        field.class === 'WorkspaceSelectorField') &&
+      field.compClass
+    ) {
       mapper = fieldComponentMap[field.compClass];
     } else {
       mapper = fieldComponentMap[field.class];
@@ -22,7 +29,7 @@ function parseFields(fields) {
       if (!config.settings.skipUnparsablefields) {
         parsedField = {
           class: 'Unparsable Component: ' + field.class,
-          originalField: field
+          originalField: field,
         };
       } else {
         parsedField = { class: 'Unparsable Component: ' + field.class };
@@ -42,11 +49,11 @@ function parseFields(fields) {
 function parseTabFields(tabs) {
   return tabs.map(tab => ({
     ...tab,
-    componentDefinitions: parseFields(tab.componentDefinitions)
+    componentDefinitions: parseFields(tab.componentDefinitions),
   }));
 }
 
 module.exports = {
   parseTabFields,
-  parseFields
+  parseFields,
 };

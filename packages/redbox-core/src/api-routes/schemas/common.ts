@@ -1,7 +1,7 @@
-import { z } from '../zod-openapi';
-import type { ZodRawShape, ZodType } from 'zod';
+import { z } from '../zod-openapi.js';
+import type { ZodRawShape, ZodType } from 'zod' with { 'resolution-mode': 'require' };
 
-import { ApiSchemaField } from '../types';
+import type { ApiSchemaField } from '../types.js';
 import {
   RECORD_ENTITY_TAG_MAX_LENGTH,
   RECORD_ENTITY_TAG_PATTERN,
@@ -10,7 +10,7 @@ import {
   VALIDATION_OPERATION_NAME_PATTERN,
 } from '@researchdatabox/sails-ng-common';
 
-export * from './responses';
+export * from './responses.js';
 
 function withOpenApi<T extends ZodType>(schema: T, metadata: Record<string, unknown>): T {
   return (schema as unknown as { openapi: (metadata: Record<string, unknown>) => T }).openapi(metadata);

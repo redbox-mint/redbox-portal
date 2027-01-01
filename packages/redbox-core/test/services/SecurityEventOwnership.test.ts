@@ -1,37 +1,34 @@
+import { securityCaptureInput, siemForwardingInput } from '../helpers/siemInputs.js';
+const collaborators: any = {};
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { installSiemRepositoryStub } from './siemRepositoryStub.js';
+import { ObjectId } from 'mongodb';
 import { expect } from 'chai';
-import * as lodash from 'lodash';
+import lodash = require('lodash');
 import * as sinon from 'sinon';
 import { createServer } from 'node:http';
-import { Services as Capture } from '../../src/services/SecurityEventService';
-import { Services as Forwarding } from '../../src/services/SiemForwardingService';
-import { DEFAULT_SIEM_REDACTION } from '../../src/configmodels/SiemConfiguration';
-import { redactForSiem } from '../../src/services/siem/SiemPayloadRedactor';
-import type { SecurityEventAttributes } from '../../src/waterline-models/SecurityEvent';
-import { createMockSails } from './testHelper';
+import { Services as Capture } from '../../src/services/SecurityEventService.js';
+import { Services as Forwarding } from '../../src/services/SiemForwardingService.js';
+import { DEFAULT_SIEM_REDACTION } from '../../src/configmodels/SiemConfiguration.js';
+import { redactForSiem } from '../../src/services/siem/SiemPayloadRedactor.js';
+import type { SecurityEventAttributes } from '../../src/persistence/rows/index.js';
+import { createDomainFixture } from './testHelper.js';
 
 describe('SIEM ownership and primitive privacy boundaries', () => {
   const originals = new Map<string, unknown>();
-  const keys = [
-    '_',
-    'sails',
-    'BrandingService',
-    'AppConfigService',
-    'AgendaQueueService',
-    'Record',
-    'SecurityEvent',
-    'SiemDeliveryAttempt',
-  ];
+  const keys = ['_', 'sails', 'BrandingService', 'AppConfigService', 'AgendaQueueService', 'RecordsService'];
   let capture: Capture.SecurityEventService;
   let queued: Array<{ event: SecurityEventAttributes }>;
   let lookup: sinon.SinonStub;
   beforeEach(() => {
-    keys.forEach(key => originals.set(key, Reflect.get(globalThis, key)));
+    installSiemRepositoryStub();
+    keys.forEach(key => originals.set(key, Reflect.get(collaborators, key)));
     queued = [];
-    capture = new Capture.SecurityEventService();
+    capture = new Capture.SecurityEventService(securityCaptureInput(collaborators));
     lookup = sinon.stub().returns({ siem: { enabled: true } });
-    Object.assign(globalThis, {
+    Object.assign(collaborators, {
       _: lodash,
-      sails: createMockSails(),
+      environment: createDomainFixture(),
       BrandingService: {
         getBrandById: (id: string) => (id === 'other-id' ? { id, name: 'other' } : undefined),
         getBrand: (name: string) => (name === 'other' ? { id: 'other-id', name } : undefined),
@@ -42,13 +39,14 @@ describe('SIEM ownership and primitive privacy boundaries', () => {
           queued.push(data);
         },
       },
-      Record: { findOne: async () => undefined },
+      RecordsService: { getMeta: async () => undefined },
     });
   });
   afterEach(() => {
     originals.forEach((value, key) =>
-      value === undefined ? Reflect.deleteProperty(globalThis, key) : Reflect.set(globalThis, key, value)
+      value === undefined ? Reflect.deleteProperty(collaborators, key) : Reflect.set(collaborators, key, value)
     );
+    delete repositoryFixtures.siem;
     sinon.restore();
   });
   it('rejects unresolved ownership at every public capture entry before default config lookup', async () => {
@@ -99,6 +97,14 @@ describe('SIEM ownership and primitive privacy boundaries', () => {
     });
     expect(redactForSiem(value, { ...DEFAULT_SIEM_REDACTION, includeActorEmail: true })).to.deep.equal(value);
   });
+  it('resolves record ownership through the configured record service seam', async () => {
+    const getMeta = sinon.stub().resolves({ metaMetadata: { brandId: 'other-id' } });
+    Reflect.set(collaborators, 'RecordsService', { getMeta });
+    await capture.emitFromAttachmentAudit({ redboxOid: 'stored-record', action: 'download', status: 'success' });
+    expect(getMeta.calledOnceWithExactly('stored-record')).to.equal(true);
+    expect(queued).to.have.length(1);
+    expect(queued[0].event.brandId).to.equal('other-id');
+  });
   it('never sends a stored unknown-brand event to the inherited default collector', async () => {
     let requests = 0;
     const server = createServer((_req, res) => {
@@ -123,7 +129,9 @@ describe('SIEM ownership and primitive privacy boundaries', () => {
           ],
         },
       });
-      const stored: SecurityEventAttributes = {
+      const physicalId = new ObjectId();
+      const stored: SecurityEventAttributes & { _id: ObjectId } = {
+        _id: physicalId,
         id: 'stored',
         eventId: 'event-unknown',
         brandId: 'unknown',
@@ -134,29 +142,18 @@ describe('SIEM ownership and primitive privacy boundaries', () => {
         source: 'RecordsService',
         deliveryState: 'pending',
       };
-      const collection = {
-        createIndex: async () => 'index',
-        find: (filter: { deliveryState?: string }) => ({
-          sort: () => ({
-            limit: () => ({ toArray: async () => (filter.deliveryState === 'deadLetter' ? [] : [stored]) }),
-          }),
-        }),
-        updateOne: async (_filter: object, update: { $set: Partial<SecurityEventAttributes> }) => {
-          Object.assign(stored, update.$set);
-          return { matchedCount: 1 };
+      repositoryFixtures.siem = {
+        readyEvents: async () => [stored],
+        claimDelivery: async () => stored,
+        saveDelivery: async (_event: unknown, values: object) => {
+          Object.assign(stored, values);
+          return true;
         },
-        findOne: async () => stored,
-        deleteMany: async () => ({}),
+        cleanupDeadLetters: async () => {},
       };
-      Reflect.set(globalThis, 'SecurityEvent', {
-        tableName: 'securityevent',
-        getDatastore: () => ({ manager: { collection: () => collection } }),
+      await new Forwarding.SiemForwardingService(siemForwardingInput(collaborators)).forwardSecurityEvents({
+        attrs: { data: { brandId: 'unknown' } },
       });
-      Reflect.set(globalThis, 'SiemDeliveryAttempt', {
-        tableName: 'siemdeliveryattempt',
-        getDatastore: () => ({ manager: { collection: () => ({ createIndex: async () => 'index' }) } }),
-      });
-      await new Forwarding.SiemForwardingService().forwardSecurityEvents({ attrs: { data: { brandId: 'unknown' } } });
       expect(lookup.called).to.equal(false);
       expect(requests).to.equal(0);
       expect(stored.deliveryState).to.equal('ignored');

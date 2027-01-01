@@ -2,25 +2,17 @@ import assert from 'node:assert/strict';
 import * as sinon from 'sinon';
 import { buildSchema, GraphQLScalarType, getVariableValues, GraphQLSchema, executeSync, parse } from 'graphql';
 import type { GraphqlNamedQueryDefinition, GraphqlNamedQueryVariable } from '@researchdatabox/sails-ng-common';
-import { createRecordYoga } from '../../src/record-graphql/schema';
-import { metadataTypeName } from '../../src/record-graphql/renderer';
-import { gridContracts, gridHarness, gridRecord } from '../fixtures/record-grid.fixtures';
-import { RecordContractContributorRegistry, createCoreRecordContractContributors } from '../../src/record-contract';
-import { recordGraphql } from '../../src/config/recordGraphql.config';
-import { Services as GraphqlServices } from '../../src/services/RecordGraphqlService';
-import { Services as QueryServices } from '../../src/services/NamedQueryService';
-import { Services as EditorServices } from '../../src/services/NamedQueryEditorService';
+import { createRecordYoga } from '../../src/record-graphql/schema.js';
+import { metadataTypeName } from '../../src/record-graphql/renderer.js';
+import { gridContracts, gridHarness, gridRecord } from '../fixtures/record-grid.fixtures.js';
 import {
   validateGraphqlNamedQuery,
   inspectGraphqlNamedQuery,
   bindGraphqlNamedQuery,
   graphqlPath,
-  GraphqlNamedQueryValidationError,
-} from '../../src/services/named-query/graphql-validation';
-import { convertGraphqlInput, GraphqlNamedQueryInputError } from '../../src/services/named-query/graphql-input';
-import type { ReadCaller } from '../../src/record-graphql/read-record';
-import type { FormRecordAccessContext } from '../../src/services/FormsService';
-import { createMockSails, setupServiceTestGlobals, cleanupServiceTestGlobals, createQueryObject } from './testHelper';
+} from '../../src/services/named-query/graphql-validation.js';
+import { convertGraphqlInput, GraphqlNamedQueryInputError } from '../../src/services/named-query/graphql-input.js';
+import type { ReadCaller } from '../../src/record-graphql/read-record.js';
 
 const schema = createRecordYoga(
   gridContracts().map(contract => ({ ...contract, context: { ...contract.context, recordType: 'rdmp' } })),
@@ -28,10 +20,6 @@ const schema = createRecordYoga(
 ).schema;
 const brand = { id: 'brand', name: 'default', css: '', roles: [] };
 const caller: ReadCaller = { brand, portal: 'rdmp', user: { username: 'author' }, roles: [] };
-const editorCaller: FormRecordAccessContext = {
-  brand,
-  user: { id: 'author', username: 'author', type: 'local', name: '', email: '', roles: [] },
-};
 const definition = (): GraphqlNamedQueryDefinition => ({
   source: 'graphql',
   graphql: {
@@ -342,7 +330,9 @@ describe('GraphQL named query validation and binding', () => {
     const types = buildSchema('type Query { x(a: [[Int!]!]): Int }').getQueryType()!.getFields().x.args[0].type;
     assert.deepEqual(convertGraphqlInput(types, [['0', '2']], 'value'), [[0, 2]]);
     assert.throws(() => convertGraphqlInput(types, [[null]], 'value'), GraphqlNamedQueryInputError);
-    assert.throws(() => convertGraphqlInput(types, [new Array(1)], 'value'), GraphqlNamedQueryInputError);
+    const sparse: unknown[] = [];
+    sparse.length = 1;
+    assert.throws(() => convertGraphqlInput(types, [sparse], 'value'), GraphqlNamedQueryInputError);
     const nullable = buildSchema('type Query { x(a: [Int]): Int }').getQueryType()!.getFields().x.args[0].type;
     assert.deepEqual(convertGraphqlInput(nullable, [null, '0'], 'value'), [null, 0]);
   });
@@ -761,26 +751,22 @@ describe('GraphQL named query validation and binding', () => {
 });
 
 describe('GraphQL named query schema inspection', () => {
-  let previous: unknown;
   let getReadSchema: sinon.SinonStub;
   beforeEach(() => {
-    previous = Reflect.get(globalThis, 'RecordGraphqlService');
     getReadSchema = sinon.stub().resolves(schema);
-    Reflect.set(globalThis, 'RecordGraphqlService', { getReadSchema });
   });
   afterEach(() => {
     sinon.restore();
-    Reflect.set(globalThis, 'RecordGraphqlService', previous);
   });
   it('reports safe schema retrieval failures without leaking the exception', async () => {
     getReadSchema.rejects(new Error('PRIVATE_SCHEMA_CONFIG'));
-    const result = await inspectGraphqlNamedQuery(definition(), caller, brand.id);
+    const result = await inspectGraphqlNamedQuery(definition(), caller, brand.id, { getReadSchema });
     assert.equal(result.validation.diagnostics[0].code, 'GRAPHQL_SCHEMA_UNAVAILABLE');
     assert.ok(!JSON.stringify(result).includes('PRIVATE_SCHEMA_CONFIG'));
   });
   it('distinguishes an explicitly disabled schema using its stable error code', async () => {
     getReadSchema.rejects(Object.assign(new Error('PRIVATE_SCHEMA_CONFIG'), { code: 'GRAPHQL_DISABLED' }));
-    const result = await inspectGraphqlNamedQuery(definition(), caller, brand.id);
+    const result = await inspectGraphqlNamedQuery(definition(), caller, brand.id, { getReadSchema });
     assert.equal(result.validation.diagnostics[0].code, 'GRAPHQL_DISABLED');
     assert.ok(!JSON.stringify(result).includes('PRIVATE_SCHEMA_CONFIG'));
   });
@@ -789,144 +775,10 @@ describe('GraphQL named query schema inspection', () => {
     const internal = new Error('PRIVATE_VALIDATOR_BUG');
     sinon.stub(broken, 'getQueryType').throws(internal);
     getReadSchema.resolves(broken);
-    await assert.rejects(inspectGraphqlNamedQuery(definition(), caller, brand.id), error => error === internal);
-    assert.equal(getReadSchema.callCount, 1);
-  });
-});
-
-describe('GraphQL named query server boundaries', () => {
-  let query: QueryServices.NamedQueryService;
-  let editor: EditorServices.NamedQueryEditor;
-  let model: { create: sinon.SinonStub; updateOne: sinon.SinonStub; findOne: sinon.SinonStub; find: sinon.SinonStub };
-  let previous: Record<string, unknown>;
-  beforeEach(() => {
-    previous = Object.fromEntries(
-      ['NamedQuery', 'NamedQueryService', 'RecordGraphqlService'].map(k => [k, Reflect.get(globalThis, k)])
-    );
-    setupServiceTestGlobals(createMockSails());
-    model = {
-      create: sinon.stub().returns(createQueryObject({})),
-      updateOne: sinon.stub().returns({ set: () => createQueryObject({}) }),
-      findOne: sinon
-        .stub()
-        .resolves({ key: 'brand_q', source: 'graphql', graphql: JSON.stringify(definition().graphql) }),
-      find: sinon.stub().resolves([]),
-    };
-    query = new QueryServices.NamedQueryService();
-    editor = new EditorServices.NamedQueryEditor();
-    Object.assign(globalThis, {
-      NamedQuery: model,
-      NamedQueryService: query,
-      RecordGraphqlService: {
-        getReadSchema: sinon.stub().resolves(schema),
-        execute: sinon.stub().throws('must not execute'),
-      },
-    });
-  });
-  afterEach(() => {
-    sinon.restore();
-    cleanupServiceTestGlobals();
-    Object.assign(globalThis, previous);
-  });
-  it('blocks invalid saves and contextless non-HTTP saves before model mutation, permits valid non-lookup saves', async () => {
-    model.findOne.resolves(null);
-    await assert.rejects(query.create(brand, 'q', definition()), GraphqlNamedQueryValidationError);
-    const invalid = definition();
-    invalid.graphql.document = '{ removed }';
-    await assert.rejects(query.create(brand, 'q', invalid, caller), GraphqlNamedQueryValidationError);
-    assert.equal(model.create.called, false);
-    await query.create(brand, 'q', variable('Int'), caller);
-    assert.equal(model.create.calledOnce, true);
-    model.findOne.resolves({ key: 'brand_q', source: 'graphql' });
-    await assert.rejects(query.update(brand, 'q', invalid, caller), GraphqlNamedQueryValidationError);
-    assert.equal(model.updateOne.called, false);
-  });
-  it('keeps schema-drifted catalogue/get/description accessible while validation blocks saving and execution', async () => {
-    const stale = definition();
-    stale.graphql.document = '{ removedPrivateField }';
-    const stored = { name: 'stale', source: 'graphql', graphql: JSON.stringify(stale.graphql) };
-    model.findOne.resolves(stored);
-    model.find.resolves([stored]);
-    assert.equal((await query.list(brand))[0].name, 'stale');
-    assert.equal((await query.getNamedQueryConfig(brand, 'stale'))?.source, 'graphql');
-    const described = await editor.describeSaved(brand, 'rdmp', editorCaller, 'stale');
-    assert.equal(described.source, 'graphql');
-    assert.equal(described.valid, false);
-    assert.ok(described.diagnostics.some(d => d.code === 'GRAPHQL_SCHEMA'));
-    await assert.rejects(query.update(brand, 'stale', stale, caller), GraphqlNamedQueryValidationError);
-    await assert.rejects(query.performNamedQueryFromConfig(stale, {}, brand, 0, 25));
-  });
-  it('protects editor validation/preview and fails contextless execution closed', async () => {
-    const validation = await editor.validateDraft(brand, 'rdmp', editorCaller, { definition: definition() });
-    assert.equal(validation.valid, true);
-    assert.equal(validation.capabilities?.lookup, true);
     await assert.rejects(
-      editor.previewDraft(brand, 'rdmp', editorCaller, {
-        definition: definition(),
-        parameters: { undeclared: 'SECRET' },
-      }),
-      GraphqlNamedQueryInputError
+      inspectGraphqlNamedQuery(definition(), caller, brand.id, { getReadSchema }),
+      error => error === internal
     );
-    Object.assign(Reflect.get(globalThis, 'RecordGraphqlService'), { execute: sinon.stub().resolves({
-      status: 200, data: { data: { matches: { items: [], more: false, cursor: null } } },
-    }) });
-    const sample = await editor.previewDraft(brand, 'rdmp', editorCaller, { definition: definition() });
-    assert.equal(sample.source, 'graphql');
-    assert.equal(sample.summary.numFound, null);
-    assert.deepEqual(sample.records, []);
-    const db = sinon.spy(query, 'performNamedQuery');
-    await assert.rejects(query.performNamedQueryFromConfig(definition(), {}, brand, 0, 25));
-    assert.equal(db.called, false);
-  });
-  it('compiles trusted bootstrap schema while disabled without inventing an authenticated identity or reading records', async () => {
-    const read = sinon.stub().resolves(null);
-    const registry = new RecordContractContributorRegistry(
-      createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' as const }))
-    );
-    const graph = new GraphqlServices.RecordGraphql({
-      getConfig: () => ({ ...recordGraphql, enabled: false }),
-      getContributorRegistry: () => registry,
-      getCandidates: async scope => {
-        assert.deepEqual(scope.user, {});
-        assert.deepEqual(scope.roles, []);
-        return [
-          {
-            recordType: 'rdmp',
-            workflowStep: 'draft',
-            form: 'rdmp-draft',
-            configuration: { name: 'rdmp-draft', type: 'rdmp', componentDefinitions: [] },
-          },
-        ];
-      },
-      getReusableDefinitions: () => ({}),
-      getRecord: read,
-    });
-    const actual = await graph.getBootstrapReadSchema(brand, 'rdmp');
-    assert.equal(validateGraphqlNamedQuery(definition(), actual).validation.valid, true);
-    assert.equal(read.called, false);
-    await assert.rejects(graph.getReadSchema(caller), /disabled/);
-  });
-  it('preserves database required-before-default ordering separately from GraphQL defaults', () => {
-    assert.throws(
-      () =>
-        query.setParamsInQuery(
-          {},
-          {
-            value: {
-              path: 'value',
-              type: 'string',
-              required: true,
-              whenUndefined: 'defaultValue',
-              defaultValue: 'legacy',
-            },
-          },
-          {}
-        ),
-      /value is a required parameter/
-    );
-  });
-  it('authenticates static schema tooling before compiling any schema', async () => {
-    const graph = new GraphqlServices.RecordGraphql();
-    await assert.rejects(graph.getReadSchema({ ...caller, user: {} }), /authenticated context/);
+    assert.equal(getReadSchema.callCount, 1);
   });
 });

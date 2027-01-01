@@ -7,7 +7,7 @@ import { FieldValueChangedEvent, FormComponentEventType } from './form-component
 import { ExpressionsConditionKind, FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import { Subject } from 'rxjs';
 import { CustomSetValueControl } from '../custom-set-value.control';
-import {createSetup} from "./spec-helper";
+import { createSetup } from './spec-helper';
 
 describe('FormComponentSyncSourceEventConsumer', () => {
   // These tests pin the intent from the implementation plan:
@@ -22,9 +22,7 @@ describe('FormComponentSyncSourceEventConsumer', () => {
     loggerService = jasmine.createSpyObj<LoggerService>('LoggerService', ['debug', 'warn', 'error']);
 
     TestBed.configureTestingModule({
-      providers: [
-        { provide: LoggerService, useValue: loggerService }
-      ]
+      providers: [{ provide: LoggerService, useValue: loggerService }],
     });
 
     eventStream$ = new Subject();
@@ -46,8 +44,8 @@ describe('FormComponentSyncSourceEventConsumer', () => {
         condition: 'otherField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
         hasTemplate: true,
-        template: ''
-      }
+        template: '',
+      },
     };
     const { definition, component } = createSetup([expr]);
 
@@ -64,8 +62,8 @@ describe('FormComponentSyncSourceEventConsumer', () => {
         hasTemplate: true,
         condition: 'otherField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
-        template: ''
-      }
+        template: '',
+      },
     };
     const { control, definition, component } = createSetup([expr]);
     control.setValue(['existing row']);
@@ -81,7 +79,7 @@ describe('FormComponentSyncSourceEventConsumer', () => {
       fieldId: 'otherField',
       sourceId: 'otherField',
       value: { name: 'typing...', email: null },
-      timestamp: Date.now()
+      timestamp: Date.now(),
     };
 
     eventStream$.next(event);
@@ -100,8 +98,8 @@ describe('FormComponentSyncSourceEventConsumer', () => {
         hasTemplate: true,
         condition: 'otherField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
-        template: ''
-      }
+        template: '',
+      },
     };
     const control = new FormControl<unknown>(['existing']) as FormControl & CustomSetValueControl<unknown>;
     const customSetter = jasmine.createSpy('customSetter').and.resolveTo(undefined);
@@ -112,11 +110,11 @@ describe('FormComponentSyncSourceEventConsumer', () => {
       expressions: [expr],
       lineagePaths: { formConfig: ['root'] },
       layout: { componentDefinition: { config: {} } },
-      component: { componentDefinition: { config: {} } }
+      component: { componentDefinition: { config: {} } },
     } as unknown as FormFieldCompMapEntry;
     const component = {
       formFieldConfigName: () => 'test-field',
-      model: { formControl: control }
+      model: { formControl: control },
     } as unknown as FormFieldBaseComponent<unknown>;
 
     spyOn<any>(consumer, 'getMatchedExpressions').and.returnValue(Promise.resolve([expr]));
@@ -129,7 +127,7 @@ describe('FormComponentSyncSourceEventConsumer', () => {
       fieldId: 'otherField',
       sourceId: 'otherField',
       value: 'irrelevant',
-      timestamp: Date.now()
+      timestamp: Date.now(),
     };
 
     eventStream$.next(event);
@@ -146,8 +144,8 @@ describe('FormComponentSyncSourceEventConsumer', () => {
         hasTemplate: true,
         condition: 'otherField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
-        template: ''
-      }
+        template: '',
+      },
     };
     const { control, definition, component } = createSetup([expr]);
     control.setValue('existing');
@@ -164,7 +162,7 @@ describe('FormComponentSyncSourceEventConsumer', () => {
       fieldId: 'otherField',
       sourceId: 'otherField',
       value: 'ignored',
-      timestamp: Date.now()
+      timestamp: Date.now(),
     });
     tick();
 
@@ -181,8 +179,8 @@ describe('FormComponentSyncSourceEventConsumer', () => {
         hasTemplate: true,
         condition: 'otherField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
-        template: ''
-      }
+        template: '',
+      },
     };
     const { control, definition, component } = createSetup([expr]);
     control.setValue(['existing']);
@@ -197,7 +195,7 @@ describe('FormComponentSyncSourceEventConsumer', () => {
       fieldId: 'otherField',
       sourceId: 'otherField',
       value: 'ignored',
-      timestamp: Date.now()
+      timestamp: Date.now(),
     });
     tick();
 
@@ -212,15 +210,15 @@ describe('FormComponentSyncSourceEventConsumer', () => {
         hasTemplate: true,
         condition: 'otherField',
         conditionKind: ExpressionsConditionKind.JSONPointer,
-        template: ''
-      }
+        template: '',
+      },
     };
     const { control, definition } = createSetup([expr]);
     const syncDisplayFromModel = jasmine.createSpy('syncDisplayFromModel').and.resolveTo(undefined);
     const component = {
       formFieldConfigName: () => 'test-field',
       model: { formControl: control },
-      syncDisplayFromModel
+      syncDisplayFromModel,
     } as unknown as FormFieldBaseComponent<unknown>;
     const targetValue = [{ email: 'person@example.com', role: ['View&Edit'] }];
 
@@ -234,7 +232,7 @@ describe('FormComponentSyncSourceEventConsumer', () => {
       fieldId: 'otherField',
       sourceId: 'otherField',
       value: { email: 'person@example.com' },
-      timestamp: Date.now()
+      timestamp: Date.now(),
     });
     tick();
 

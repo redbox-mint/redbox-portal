@@ -3,27 +3,27 @@ import {
   FieldLayoutConfigOutline,
   FieldLayoutDefinitionFrame,
   FieldLayoutDefinitionOutline,
-} from '../field-layout.outline';
-import { ActionRowFieldLayoutConfigFrame, ActionRowFieldLayoutConfigOutline } from './action-row-layout.outline';
+} from '../field-layout.outline.js';
+import { ActionRowFieldLayoutConfigFrame, ActionRowFieldLayoutConfigOutline } from './action-row-layout.outline.js';
 import {
   AvailableFieldLayoutDefinitionFrames,
   AvailableFieldLayoutDefinitionOutlines,
   AvailableFormComponentDefinitionFrames,
   AvailableFormComponentDefinitionOutlines,
-} from '../dictionary.outline';
-import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline';
+} from '../dictionary.outline.js';
+import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '../form-component.outline.js';
 import {
   FieldModelConfigFrame,
   FieldModelConfigOutline,
   FieldModelDefinitionFrame,
   FieldModelDefinitionOutline,
-} from '../field-model.outline';
+} from '../field-model.outline.js';
 import {
   FieldComponentConfigFrame,
   FieldComponentConfigOutline,
   FieldComponentDefinitionFrame,
   FieldComponentDefinitionOutline,
-} from '../field-component.outline';
+} from '../field-component.outline.js';
 import {
   FieldComponentConfigFrameKindType,
   FieldComponentConfigKindType,
@@ -39,7 +39,7 @@ import {
   FieldModelDefinitionKindType,
   FormComponentDefinitionFrameKindType,
   FormComponentDefinitionKindType,
-} from '../shared.outline';
+} from '../shared.outline.js';
 
 /* Repeatable Component */
 

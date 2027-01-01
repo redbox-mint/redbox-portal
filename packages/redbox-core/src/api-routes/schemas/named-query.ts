@@ -1,6 +1,9 @@
-import { z } from '../zod-openapi';
-import { DATABASE_NAMED_QUERY_FIELDS, graphqlNamedQueryOperationSchema } from '../../services/named-query/definition';
-import { listApiSummarySchema, namedQueryResponseRecordSchema } from './responses';
+import { z } from '../zod-openapi.js';
+import {
+  DATABASE_NAMED_QUERY_FIELDS,
+  graphqlNamedQueryOperationSchema,
+} from '../../services/named-query/definition.js';
+import { listApiSummarySchema, namedQueryResponseRecordSchema } from './responses.js';
 
 /** Database field values retain their existing service-level validation/coercion. */
 const databaseDefinition = z

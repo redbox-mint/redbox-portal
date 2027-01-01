@@ -13,7 +13,7 @@ export class TranslationStub {
     }
     const params = Object.entries(options)
       .filter(([name]) => name !== 'interpolation')
-      .map(([name, value]) => `${name}=${value}`);
+      .map(([name, value]) => `${name}=${String(value)}`);
     return params.length ? `${key} ${params.join(' ')}` : key;
   }
   isInitializing(): boolean {
@@ -35,7 +35,7 @@ export class LoggerStub {
 
 export type ServiceStub = { [K in keyof EmailTemplateAdminService]?: jasmine.Spy };
 
-export function serviceStub(): Record<string, jasmine.Spy | unknown> & Record<string, any> {
+export function serviceStub(): Record<string, any> {
   const stub: Record<string, any> = {
     brandName: 'default',
     schemaSelections: new Map(),

@@ -1,18 +1,53 @@
 // Web projections from redbox-core/services/figshare-v2/admin-panel.
 // Provider objects and local sync documents never enter the client contract.
-export type FigshareAdminAction = 'inspect' | 'reconcile' | 'resume' | 'confirm-publication-return' |
-  'confirm-metadata-settlement' | 'link' | 'relink' | 'bind-file' | 'resume-upload';
-export type FigshareBlock = 'configuration_unavailable' | 'lease_active' | 'no_unresolved_create' |
-  'account_mismatch' | 'owner_mismatch' | 'evidence_unmet' | 'missing_sync_policy' | 'no_publication' |
-  'metadata_mismatch' | 'unresolved_create' | 'relink_required' | 'no_binding' | 'pending_metadata' |
-  'uncertain_publication' | 'active_receipts_block_relink' | 'receipt_mismatch' | 'pending_file_delete' |
-  'file_identity_unknown' | 'uncertain_legacy_create';
-export type FigshareWaitingReason = 'eligibility' | 'cleanup_eligibility' | 'workflow_eligibility' |
-  'replacement_access' | 'uploads' | 'curation' | 'newer_save' | 'newer_sync' | 'configuration_changed' |
-  'record_changed' | 'review' | 'manual_publication' | 'publication_confirmation' |
-  'uncertain_legacy_create' | 'duplicate_binding';
-export type FigshareWorkerStatus = 'queued' | 'running' | 'waiting' | 'retrying' | 'synced' | 'failed' |
-  'repair_required' | 'cancelled';
+export type FigshareAdminAction =
+  | 'inspect'
+  | 'reconcile'
+  | 'resume'
+  | 'confirm-publication-return'
+  | 'confirm-metadata-settlement'
+  | 'link'
+  | 'relink'
+  | 'bind-file'
+  | 'resume-upload';
+export type FigshareBlock =
+  | 'configuration_unavailable'
+  | 'lease_active'
+  | 'no_unresolved_create'
+  | 'account_mismatch'
+  | 'owner_mismatch'
+  | 'evidence_unmet'
+  | 'missing_sync_policy'
+  | 'no_publication'
+  | 'metadata_mismatch'
+  | 'unresolved_create'
+  | 'relink_required'
+  | 'no_binding'
+  | 'pending_metadata'
+  | 'uncertain_publication'
+  | 'active_receipts_block_relink'
+  | 'receipt_mismatch'
+  | 'pending_file_delete'
+  | 'file_identity_unknown'
+  | 'uncertain_legacy_create';
+export type FigshareWaitingReason =
+  | 'eligibility'
+  | 'cleanup_eligibility'
+  | 'workflow_eligibility'
+  | 'replacement_access'
+  | 'uploads'
+  | 'curation'
+  | 'newer_save'
+  | 'newer_sync'
+  | 'configuration_changed'
+  | 'record_changed'
+  | 'review'
+  | 'manual_publication'
+  | 'publication_confirmation'
+  | 'uncertain_legacy_create'
+  | 'duplicate_binding';
+export type FigshareWorkerStatus =
+  'queued' | 'running' | 'waiting' | 'retrying' | 'synced' | 'failed' | 'repair_required' | 'cancelled';
 
 export interface FigshareAdminRecordSummary {
   oid: string;
@@ -31,8 +66,15 @@ export interface FigshareAdminRecordSummary {
   leaseUntil: string | null;
   sourceIntent: 'none' | 'initialising' | 'queued' | 'imported';
   sourceGeneration: number | null;
-  blockingReason: FigshareBlock | FigshareWaitingReason | 'no_row' | 'interrupted_upload' |
-    'source_pending' | 'failed' | 'repair_required' | null;
+  blockingReason:
+    | FigshareBlock
+    | FigshareWaitingReason
+    | 'no_row'
+    | 'interrupted_upload'
+    | 'source_pending'
+    | 'failed'
+    | 'repair_required'
+    | null;
   nextAction: FigshareAdminAction;
 }
 
@@ -86,11 +128,13 @@ export interface FigshareInspection {
   };
 }
 
-export type DraftReconciliation = { outcome: 'none' } | { outcome: 'unique'; articleId: string } |
-  { outcome: 'ambiguous'; count: number };
+export type DraftReconciliation =
+  { outcome: 'none' } | { outcome: 'unique'; articleId: string } | { outcome: 'ambiguous'; count: number };
 
-export interface FigshareQueueRow extends Pick<FigshareAdminRecordSummary,
-  'oid' | 'title' | 'hasSyncRow' | 'status' | 'articleId' | 'publication' | 'observedAt'> {
+export interface FigshareQueueRow extends Pick<
+  FigshareAdminRecordSummary,
+  'oid' | 'title' | 'hasSyncRow' | 'status' | 'articleId' | 'publication' | 'observedAt'
+> {
   blockingReason: FigshareAdminRecordSummary['blockingReason'] | 'rejected';
   operation: 'publication' | 'metadata' | 'files' | 'binding' | null;
   errorCategory: 'repair' | 'configuration' | 'provider' | 'permissions' | null;
@@ -114,8 +158,8 @@ export interface FigshareQueuePage {
 
 export type FigshareCorrection = Exclude<FigshareAdminAction, 'inspect' | 'reconcile'>;
 export type FigshareArgument = 'articleId' | 'ownerId' | 'receiptRef' | 'fileId';
-export type FigshareAcknowledgement = 'permanentReturn' | 'workerStopped' | 'providerConfirmed' |
-  'changeBinding' | 'uploaderStopped';
+export type FigshareAcknowledgement =
+  'permanentReturn' | 'workerStopped' | 'providerConfirmed' | 'changeBinding' | 'uploaderStopped';
 
 export interface FigsharePreviewInput {
   snapshot: string;
@@ -167,5 +211,5 @@ export interface FigshareApplied {
   refresh: true;
 }
 
-export type FigshareOutcome = FigshareApplied | { state: 'pending' | 'unresolved' | 'expired' } |
-  { state: 'rejected'; code: string };
+export type FigshareOutcome =
+  FigshareApplied | { state: 'pending' | 'unresolved' | 'expired' } | { state: 'rejected'; code: string };

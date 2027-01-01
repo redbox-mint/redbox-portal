@@ -1,105 +1,114 @@
-import {FieldComponentConfig, FieldComponentDefinition} from "../field-component.model";
-import {FieldModelConfig, FieldModelDefinition} from "../field-model.model";
-import {FormComponentDefinition,} from "../form-component.model";
-import {FormConfigVisitorOutline} from "../visitor/base.outline";
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { FieldModelConfig, FieldModelDefinition } from '../field-model.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
-    FieldComponentConfigKind,
-    FieldComponentDefinitionKind,
-    FieldModelConfigKind,
-    FieldModelDefinitionKind,
-    FormComponentDefinitionKind
-} from "../shared.outline";
+  FieldComponentConfigKind,
+  FieldComponentDefinitionKind,
+  FieldModelConfigKind,
+  FieldModelDefinitionKind,
+  FormComponentDefinitionKind,
+} from '../shared.outline.js';
 import {
-    GroupFieldComponentConfigOutline,
-    GroupFieldComponentDefinitionOutline,
-    GroupFieldComponentName,
-    GroupFieldModelConfigOutline,
-    GroupFieldModelDefinitionOutline,
-    GroupFieldModelName,
-    GroupFieldModelValueType,
-    GroupFormComponentDefinitionOutline,
-} from "./group.outline";
+  GroupFieldComponentConfigOutline,
+  GroupFieldComponentDefinitionOutline,
+  GroupFieldComponentName,
+  GroupFieldModelConfigOutline,
+  GroupFieldModelDefinitionOutline,
+  GroupFieldModelName,
+  GroupFieldModelValueType,
+  GroupFormComponentDefinitionOutline,
+} from './group.outline.js';
 import {
-    AvailableFieldLayoutDefinitionOutlines, AvailableFormComponentDefinitionOutlines
-} from "../dictionary.outline";
-
+  AvailableFieldLayoutDefinitionOutlines,
+  AvailableFormComponentDefinitionOutlines,
+} from '../dictionary.outline.js';
 
 /* Group Component */
 
 export class GroupFieldComponentConfig extends FieldComponentConfig implements GroupFieldComponentConfigOutline {
-    componentDefinitions: AvailableFormComponentDefinitionOutlines[];
+  componentDefinitions: AvailableFormComponentDefinitionOutlines[];
 
-    constructor() {
-        super();
-        this.componentDefinitions = [];
-    }
+  constructor() {
+    super();
+    this.componentDefinitions = [];
+  }
 }
 
+export class GroupFieldComponentDefinition
+  extends FieldComponentDefinition
+  implements GroupFieldComponentDefinitionOutline
+{
+  class = GroupFieldComponentName;
+  config?: GroupFieldComponentConfigOutline;
 
-export class GroupFieldComponentDefinition extends FieldComponentDefinition implements GroupFieldComponentDefinitionOutline {
-    class = GroupFieldComponentName;
-    config?: GroupFieldComponentConfigOutline;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitGroupFieldComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitGroupFieldComponentDefinition(this);
+  }
 }
-
 
 /* Group Model */
 
-export class GroupFieldModelConfig extends FieldModelConfig<GroupFieldModelValueType> implements GroupFieldModelConfigOutline {
-    constructor() {
-        super();
-    }
+export class GroupFieldModelConfig
+  extends FieldModelConfig<GroupFieldModelValueType>
+  implements GroupFieldModelConfigOutline
+{
+  constructor() {
+    super();
+  }
 }
 
+export class GroupFieldModelDefinition
+  extends FieldModelDefinition<GroupFieldModelValueType>
+  implements GroupFieldModelDefinitionOutline
+{
+  class = GroupFieldModelName;
+  config?: GroupFieldModelConfigOutline;
 
-export class GroupFieldModelDefinition extends FieldModelDefinition<GroupFieldModelValueType> implements GroupFieldModelDefinitionOutline {
-    class = GroupFieldModelName;
-    config?: GroupFieldModelConfigOutline;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitGroupFieldModelDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitGroupFieldModelDefinition(this);
+  }
 }
 
 /* Group Form Component */
 
-export class GroupFormComponentDefinition extends FormComponentDefinition implements GroupFormComponentDefinitionOutline {
-    public component!: GroupFieldComponentDefinitionOutline;
-    public model?: GroupFieldModelDefinitionOutline;
-    public layout?: AvailableFieldLayoutDefinitionOutlines;
+export class GroupFormComponentDefinition
+  extends FormComponentDefinition
+  implements GroupFormComponentDefinitionOutline
+{
+  public component!: GroupFieldComponentDefinitionOutline;
+  public model?: GroupFieldModelDefinitionOutline;
+  public layout?: AvailableFieldLayoutDefinitionOutlines;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitGroupFormComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitGroupFormComponentDefinition(this);
+  }
 }
 
 export const GroupMap = [
-    {kind: FieldComponentConfigKind, def: GroupFieldComponentConfig},
-    {kind: FieldComponentDefinitionKind, def: GroupFieldComponentDefinition, class: GroupFieldComponentName},
-    {kind: FieldModelConfigKind, def: GroupFieldModelConfig},
-    {kind: FieldModelDefinitionKind, def: GroupFieldModelDefinition, class: GroupFieldModelName},
-    {kind: FormComponentDefinitionKind, def: GroupFormComponentDefinition, class: GroupFieldComponentName},
+  { kind: FieldComponentConfigKind, def: GroupFieldComponentConfig },
+  { kind: FieldComponentDefinitionKind, def: GroupFieldComponentDefinition, class: GroupFieldComponentName },
+  { kind: FieldModelConfigKind, def: GroupFieldModelConfig },
+  { kind: FieldModelDefinitionKind, def: GroupFieldModelDefinition, class: GroupFieldModelName },
+  { kind: FormComponentDefinitionKind, def: GroupFormComponentDefinition, class: GroupFieldComponentName },
 ];
 export const GroupDefaults = {
-    [FormComponentDefinitionKind]: {
-        [GroupFieldComponentName]: {
-            [FieldComponentDefinitionKind]: GroupFieldComponentName,
-            [FieldModelDefinitionKind]: GroupFieldModelName,
-        },
+  [FormComponentDefinitionKind]: {
+    [GroupFieldComponentName]: {
+      [FieldComponentDefinitionKind]: GroupFieldComponentName,
+      [FieldModelDefinitionKind]: GroupFieldModelName,
     },
+  },
 };

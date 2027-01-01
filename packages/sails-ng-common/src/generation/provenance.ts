@@ -1,4 +1,4 @@
-import { GenerationEvidenceSummary, GenerationGroundingState } from './candidate-patch';
+import { GenerationEvidenceSummary, GenerationGroundingState } from './candidate-patch.js';
 
 export const GENERATION_PROVENANCE_DISPLAY_STATES = ['generated', 'edited', 'removed'] as const;
 export type GenerationProvenanceDisplayState = (typeof GENERATION_PROVENANCE_DISPLAY_STATES)[number];

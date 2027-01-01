@@ -4,8 +4,8 @@ import {
   jsonataCompileAndEvaluate,
   jsonataEvaluate,
   jsonataEvaluateFunc,
-} from '../../src';
-import { jsonataParityFixtures } from '../../src/testing';
+} from '../../src/index.js';
+import { jsonataParityFixtures } from '../../src/testing.js';
 
 describe('JSONata helpers', function () {
   let expect: Chai.ExpectStatic;
@@ -19,7 +19,7 @@ describe('JSONata helpers', function () {
     if ('message' in (error as Record<string, unknown>) && expected instanceof Error) {
       expect((error as Record<string, unknown>).message).to.eql(expected.message);
     } else {
-      expect.fail(`Threw unexpected error ${JSON.stringify({error, type: typeof error})}`);
+      expect.fail(`Threw unexpected error ${JSON.stringify({ error, type: typeof error })}`);
     }
   }
 
@@ -60,7 +60,7 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '$sum(example.value)',
-        input: {example: [{value: 4}, {value: 7}, {value: 13}]},
+        input: { example: [{ value: 4 }, { value: 7 }, { value: 13 }] },
         bindings: undefined,
       },
       expected: 24,
@@ -69,14 +69,14 @@ describe('JSONata helpers', function () {
       args: {
         expression: '$a + $b()',
         input: {},
-        bindings: {a: 4, b: () => 78},
+        bindings: { a: 4, b: () => 78 },
       },
       expected: 82,
     },
     {
       args: {
         expression: '$.name',
-        input: {name: 'testing'},
+        input: { name: 'testing' },
         bindings: undefined,
       },
       expected: 'testing',
@@ -84,7 +84,7 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '{{{{invalid',
-        input: {name: 'testing'},
+        input: { name: 'testing' },
         bindings: undefined,
       },
       expected: new Error('Expected ":" before end of expression'),
@@ -92,7 +92,7 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '$luxonFormatDate(date, "yyyy")',
-        input: {date: null},
+        input: { date: null },
         bindings: undefined,
       },
       expected: '',
@@ -100,7 +100,7 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '$luxonFormatDate(date, "yyyy")',
-        input: {date: undefined},
+        input: { date: undefined },
         bindings: undefined,
       },
       expected: '',
@@ -108,7 +108,7 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '$luxonFormatDate(date, format)',
-        input: {date: undefined, format: undefined},
+        input: { date: undefined, format: undefined },
         bindings: undefined,
       },
       expected: '',
@@ -117,7 +117,7 @@ describe('JSONata helpers', function () {
       // unparsable date
       args: {
         expression: '$luxonFormatDate(date, "yyyy")',
-        input: {date: 'abc'},
+        input: { date: 'abc' },
         bindings: undefined,
       },
       expected: '',
@@ -125,7 +125,7 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '$luxonFormatDate(date, "yyyy-MM")',
-        input: {date: 1781092138000},
+        input: { date: 1781092138000 },
         bindings: undefined,
       },
       expected: '2026-06',
@@ -135,7 +135,7 @@ describe('JSONata helpers', function () {
         expression: '$luxonFormatDate(date, "yyyy/MM")',
         // We want to use local timezones in the browser.
         // Use Z timezone to try to avoid rolling over to next or previous day.
-        input: {date: new Date('2025-08-10T10:00:00Z')},
+        input: { date: new Date('2025-08-10T10:00:00Z') },
         bindings: undefined,
       },
       expected: '2025/08',
@@ -143,7 +143,7 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '$luxonFormatDate(date, "yyyy")',
-        input: {date: '2026/06/10'},
+        input: { date: '2026/06/10' },
         bindings: undefined,
       },
       expected: '2026',
@@ -151,7 +151,7 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '$luxonFormatDate(date, "yyyy/MM/dd", "MM/dd/yyyy")',
-        input: {date: '06/10/2026'},
+        input: { date: '06/10/2026' },
         bindings: undefined,
       },
       expected: '2026/06/10',
@@ -159,7 +159,7 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '$luxonFormatDate(date, "yyyy")',
-        input: {date: '2026-06-10'},
+        input: { date: '2026-06-10' },
         bindings: undefined,
       },
       expected: '2026',
@@ -170,7 +170,7 @@ describe('JSONata helpers', function () {
         // We want to use local timezones in the browser.
         // Use a timezone near midday UTC to try to avoid rolling over to next or previous day.
         // should format RFC 2822 date string values with luxon JSONata helper
-        input: {date: 'Wed, 10 Jun 2026 11:00:00 +0030'},
+        input: { date: 'Wed, 10 Jun 2026 11:00:00 +0030' },
         bindings: undefined,
       },
       expected: '2026',
@@ -178,10 +178,10 @@ describe('JSONata helpers', function () {
     {
       args: {
         expression: '$luxonFormatDate(date, "yyyy")',
-        input: {date: ['Wed, 10 Jun 2026 11:00:00 +0030']},
+        input: { date: ['Wed, 10 Jun 2026 11:00:00 +0030'] },
         bindings: undefined,
       },
-      expected: new Error("Argument 1 of function \"luxonFormatDate\" does not match function signature"),
+      expected: new Error('Argument 1 of function "luxonFormatDate" does not match function signature'),
     },
     {
       args: {
@@ -216,23 +216,23 @@ describe('JSONata helpers', function () {
         input: null,
         bindings: undefined,
       },
-      expected: {full: "my Name is", first: "my", last: "Name is"},
+      expected: { full: 'my Name is', first: 'my', last: 'Name is' },
     },
     {
       args: {
         expression: '$guessNameParts(value)',
-        input: {value: undefined},
+        input: { value: undefined },
         bindings: undefined,
       },
-      expected: {full: "", first: "", last: ""},
+      expected: { full: '', first: '', last: '' },
     },
     {
       args: {
         expression: '$guessNameParts(value)',
-        input: {value: "\tHELLO  "},
+        input: { value: '\tHELLO  ' },
         bindings: undefined,
       },
-      expected: {full: "HELLO", first: "", last: "HELLO"},
+      expected: { full: 'HELLO', first: '', last: 'HELLO' },
     },
     {
       args: {
@@ -240,10 +240,10 @@ describe('JSONata helpers', function () {
         input: null,
         bindings: undefined,
       },
-      expected: new Error("Argument 1 of function \"guessNameParts\" does not match function signature"),
+      expected: new Error('Argument 1 of function "guessNameParts" does not match function signature'),
     },
   ];
-  cases.forEach(({args, expected}) => {
+  cases.forEach(({ args, expected }) => {
     it(`should have expected result using args "${JSON.stringify(args)}" expected "${JSON.stringify(expected)}"`, async function () {
       try {
         const compiled = jsonataCompile(args.expression);

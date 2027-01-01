@@ -13,8 +13,8 @@ const componentConfig = {
   name: 'integration_status',
   component: {
     class: 'IntegrationStatusComponent' as const,
-    config: { integrationNames: ['doi'], pollIntervalMs: 100, maxPollAttempts: 60 }
-  }
+    config: { integrationNames: ['doi'], pollIntervalMs: 100, maxPollAttempts: 60 },
+  },
 };
 
 let formConfig: FormConfigFrame;
@@ -35,20 +35,32 @@ describe('IntegrationStatusComponent', () => {
     mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({ integrations: [] }));
 
     admin = {
-      inspect: jasmine.createSpy('inspect').and.returnValue(of({
-        snapshot: 'snapshot', summary: { oid: 'stored', title: 'Saved title', status: 'repair_required',
-          blockingReason: 'unresolved_create', nextAction: 'reconcile', publication: 'unknown', sourceIntent: 'imported' },
-        actionBlocks: { reconcile: null, resume: null }, availableActions: ['reconcile', 'resume'],
-        receipts: [], history: { corrections: [], limit: 50, workerObservation: null }
-      })),
+      inspect: jasmine.createSpy('inspect').and.returnValue(
+        of({
+          snapshot: 'snapshot',
+          summary: {
+            oid: 'stored',
+            title: 'Saved title',
+            status: 'repair_required',
+            blockingReason: 'unresolved_create',
+            nextAction: 'reconcile',
+            publication: 'unknown',
+            sourceIntent: 'imported',
+          },
+          actionBlocks: { reconcile: null, resume: null },
+          availableActions: ['reconcile', 'resume'],
+          receipts: [],
+          history: { corrections: [], limit: 50, workerObservation: null },
+        })
+      ),
       preview: jasmine.createSpy('preview'),
       apply: jasmine.createSpy('apply'),
-      reconcile: jasmine.createSpy('reconcile').and.returnValue(of({ outcome: 'unique', articleId: '123' }))
+      reconcile: jasmine.createSpy('reconcile').and.returnValue(of({ outcome: 'unique', articleId: '123' })),
     };
     await createTestbedModule({
       imports: { IntegrationStatusComponent },
       declarations: {
-        "SimpleInputComponent": SimpleInputComponent,
+        SimpleInputComponent: SimpleInputComponent,
       },
       providers: [
         { provide: RecordService, useValue: mockRecordService },
@@ -59,8 +71,8 @@ describe('IntegrationStatusComponent', () => {
             waitForInit: () => Promise.resolve(),
             getInfo: () => Promise.resolve({ user: { roles: [{ name: 'Admin', branding: 'other-brand' }] } }),
           },
-        }
-      ]
+        },
+      ],
     });
     formConfig = {
       name: 'testing',
@@ -76,30 +88,53 @@ describe('IntegrationStatusComponent', () => {
           name: 'text_1_event',
           model: {
             class: 'SimpleInputModel',
-            config: { value: 'hello world default!' }
+            config: { value: 'hello world default!' },
           },
-          component: { class: 'SimpleInputComponent' }
+          component: { class: 'SimpleInputComponent' },
         },
-        componentConfig
-      ]
+        componentConfig,
+      ],
     };
   });
 
-  async function loadAdminForm(options: {
-    grant?: boolean; names?: string[]; visible?: boolean; duplicate?: boolean; oid?: string; roles?: string[];
-  } = {}) {
+  async function loadAdminForm(
+    options: {
+      grant?: boolean;
+      names?: string[];
+      visible?: boolean;
+      duplicate?: boolean;
+      oid?: string;
+      roles?: string[];
+    } = {}
+  ) {
     formHost.and.callThrough();
     const service = TestBed.inject(FormService);
     const createMap = service.createFormComponentsMap.bind(service);
     const oid = options.oid ?? 'stored';
     spyOn(service, 'createFormComponentsMap').and.callFake((config, paths, meta, mode, concurrency) =>
-      createMap(config, paths, { ...meta, oid, figshareAdministration: options.grant ?? true,
-        runtimeContext: { user: { roles: options.roles ?? ['Admin'] } } }, mode, concurrency));
+      createMap(
+        config,
+        paths,
+        {
+          ...meta,
+          oid,
+          figshareAdministration: options.grant ?? true,
+          runtimeContext: { user: { roles: options.roles ?? ['Admin'] } },
+        },
+        mode,
+        concurrency
+      )
+    );
     const field = {
       ...componentConfig,
-      component: { ...componentConfig.component, config: {
-        integrationNames: options.names, visible: options.visible ?? true, hideWhenInactive: true
-      } }
+      component: {
+        ...componentConfig.component,
+        config: {
+          integrationNames: options.names,
+          visible: options.visible ?? true,
+          hideWhenInactive: true,
+        },
+      },
     };
     formConfig.componentDefinitions![1] = field;
     if (options.duplicate) formConfig.componentDefinitions!.push({ ...field, name: 'second_status' });
@@ -123,7 +158,10 @@ describe('IntegrationStatusComponent', () => {
     root.before(container);
     container.appendChild(root);
     const submit = jasmine.createSpy('submit');
-    container.addEventListener('submit', event => { event.preventDefault(); submit(); });
+    container.addEventListener('submit', event => {
+      event.preventDefault();
+      submit();
+    });
     try {
       disclosure.click();
       fixture.detectChanges();
@@ -155,11 +193,24 @@ describe('IntegrationStatusComponent', () => {
   });
 
   it('keeps binding IDs and their native validation outside record submission and blocks dirty previews', async () => {
-    admin.inspect.and.returnValue(of({
-      snapshot: 'snapshot', summary: { oid: 'stored', articleId: null, ownerIdRequiredForLink: true,
-        status: 'no_row', publication: 'unknown', nextAction: 'link', sourceIntent: 'none' },
-      actionBlocks: { link: null }, availableActions: ['link'], receipts: [], history: { corrections: [], limit: 50 }
-    }));
+    admin.inspect.and.returnValue(
+      of({
+        snapshot: 'snapshot',
+        summary: {
+          oid: 'stored',
+          articleId: null,
+          ownerIdRequiredForLink: true,
+          status: 'no_row',
+          publication: 'unknown',
+          nextAction: 'link',
+          sourceIntent: 'none',
+        },
+        actionBlocks: { link: null },
+        availableActions: ['link'],
+        receipts: [],
+        history: { corrections: [], limit: 50 },
+      })
+    );
     const { fixture, formComponent } = await loadAdminForm();
     const root: HTMLElement = fixture.nativeElement;
     const panel = root.querySelector('rb-figshare-admin-panel')!;
@@ -168,7 +219,10 @@ describe('IntegrationStatusComponent', () => {
     form.appendChild(root);
     const values = formComponent.getDebugFormValue();
     const submit = jasmine.createSpy('submit');
-    form.addEventListener('submit', event => { event.preventDefault(); submit(); });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      submit();
+    });
     try {
       for (const selector of ['button', '.card-body > button.btn-primary']) {
         panel.querySelector<HTMLButtonElement>(selector)!.click();
@@ -182,7 +236,9 @@ describe('IntegrationStatusComponent', () => {
         fixture.detectChanges();
         expect(field.form).toBeNull();
         expect(field.validity.patternMismatch).toBeTrue();
-        expect(field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))).toBeFalse();
+        expect(
+          field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+        ).toBeFalse();
       });
       expect(submit).not.toHaveBeenCalled();
       form.requestSubmit();
@@ -229,12 +285,21 @@ describe('IntegrationStatusComponent', () => {
     reason.dispatchEvent(new Event('input', { bubbles: true }));
     collapseAndReopen();
     expect(root.querySelector('textarea')?.value).toBe('Support 23');
-    admin.preview.and.returnValue(of({
-      previewId: 'review', action: 'resume', expiresAt: new Date(Date.now() + 600000).toISOString(),
-      actor: 'Operator', target: { oid: 'stored', title: 'Saved title', articleId: null },
-      before: { status: 'repair_required' }, after: { status: 'queued' }, checks: [], warnings: [],
-      work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker'
-    }));
+    admin.preview.and.returnValue(
+      of({
+        previewId: 'review',
+        action: 'resume',
+        expiresAt: new Date(Date.now() + 600000).toISOString(),
+        actor: 'Operator',
+        target: { oid: 'stored', title: 'Saved title', articleId: null },
+        before: { status: 'repair_required' },
+        after: { status: 'queued' },
+        checks: [],
+        warnings: [],
+        work: { kind: 'sync', increment: 1 },
+        nextStep: 'await_worker',
+      })
+    );
     click('.actions .btn-primary');
     const diff = root.querySelector('.rb-fs-diff');
     expect(diff).toBeTruthy();
@@ -250,21 +315,39 @@ describe('IntegrationStatusComponent', () => {
     const { fixture, formComponent } = await loadAdminForm();
     const panel = fixture.nativeElement.querySelector('rb-figshare-admin-panel') as HTMLElement;
     const button = (selector: string) => panel.querySelector<HTMLButtonElement>(selector)!;
-    const click = (selector: string) => { button(selector).click(); fixture.detectChanges(); };
+    const click = (selector: string) => {
+      button(selector).click();
+      fixture.detectChanges();
+    };
     const primary = '.actions .btn-primary';
     const form = formComponent.form!;
     const values = formComponent.getDebugFormValue();
     const controls = Object.keys(form.controls);
     const submit = jasmine.createSpy('submit');
     fixture.nativeElement.addEventListener('submit', submit);
-    const before = { status: 'repair_required', syncRequested: 0, pendingCreation: true,
-      pendingMetadata: false, pendingPublication: false, fileReceipts: 0 };
-    admin.preview.and.returnValue(of({
-      previewId: 'review', action: 'resume', expiresAt: new Date(Date.now() + 600000).toISOString(),
-      actor: 'Operator', target: { oid: 'stored', title: 'Saved title', articleId: null },
-      before, after: { ...before, status: 'queued', syncRequested: 1 }, checks: [], warnings: [],
-      work: { kind: 'sync', increment: 1 }, nextStep: 'await_worker'
-    }));
+    const before = {
+      status: 'repair_required',
+      syncRequested: 0,
+      pendingCreation: true,
+      pendingMetadata: false,
+      pendingPublication: false,
+      fileReceipts: 0,
+    };
+    admin.preview.and.returnValue(
+      of({
+        previewId: 'review',
+        action: 'resume',
+        expiresAt: new Date(Date.now() + 600000).toISOString(),
+        actor: 'Operator',
+        target: { oid: 'stored', title: 'Saved title', articleId: null },
+        before,
+        after: { ...before, status: 'queued', syncRequested: 1 },
+        checks: [],
+        warnings: [],
+        work: { kind: 'sync', increment: 1 },
+        nextStep: 'await_worker',
+      })
+    );
     form.markAsDirty();
     click('button');
     const resume = '.card-body > button.btn-outline-secondary';
@@ -289,8 +372,12 @@ describe('IntegrationStatusComponent', () => {
     form.markAsPristine();
     fixture.detectChanges();
     click(primary);
-    expect(admin.preview).toHaveBeenCalledOnceWith('stored', jasmine.objectContaining({ action: 'resume' }), { arguments: {},
-      acknowledgements: {}, reason: 'Support 23', snapshot: 'snapshot' });
+    expect(admin.preview).toHaveBeenCalledOnceWith('stored', jasmine.objectContaining({ action: 'resume' }), {
+      arguments: {},
+      acknowledgements: {},
+      reason: 'Support 23',
+      snapshot: 'snapshot',
+    });
     expect(form.pristine).toBeTrue();
     expect(panel.querySelector('.rb-fs-diff')).toBeTruthy();
     expect(button(primary).hasAttribute('aria-describedby')).toBeFalse();
@@ -311,18 +398,37 @@ describe('IntegrationStatusComponent', () => {
   });
 
   for (const grant of [true, false]) {
-    it('distinguishes the last Figshare report from current status only with administration access (' + grant + ')', async () => {
-      mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [{
-        integrationName: 'figshare', status: 'failed', traceId: 'audit', startedAt: '',
-        outcome: { state: 'error', severity: 'error', labelKey: 'report-error', helpKey: '@integration-status-outcome-figshare-error-help' }
-      }] });
-      const { fixture } = await loadAdminForm({ names: ['figshare'], grant, roles: grant ? ['Admin'] : ['Researcher'] });
-      const root: HTMLElement = fixture.nativeElement;
-      expect(root.textContent).toContain('report-error');
-      expect(root.textContent?.includes('figshare-admin-last-report')).toBe(grant);
-      expect(root.textContent?.includes('figshare-admin-panel-current')).toBe(grant);
-      expect(root.textContent?.includes('@integration-status-outcome-figshare-error-help')).toBe(!grant);
-    });
+    it(
+      'distinguishes the last Figshare report from current status only with administration access (' + grant + ')',
+      async () => {
+        mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+          integrations: [
+            {
+              integrationName: 'figshare',
+              status: 'failed',
+              traceId: 'audit',
+              startedAt: '',
+              outcome: {
+                state: 'error',
+                severity: 'error',
+                labelKey: 'report-error',
+                helpKey: '@integration-status-outcome-figshare-error-help',
+              },
+            },
+          ],
+        });
+        const { fixture } = await loadAdminForm({
+          names: ['figshare'],
+          grant,
+          roles: grant ? ['Admin'] : ['Researcher'],
+        });
+        const root: HTMLElement = fixture.nativeElement;
+        expect(root.textContent).toContain('report-error');
+        expect(root.textContent?.includes('figshare-admin-last-report')).toBe(grant);
+        expect(root.textContent?.includes('figshare-admin-panel-current')).toBe(grant);
+        expect(root.textContent?.includes('@integration-status-outcome-figshare-error-help')).toBe(!grant);
+      }
+    );
   }
 
   for (const state of ['publication_rejected', 'publication_confirmation', 'curation']) {
@@ -333,11 +439,16 @@ describe('IntegrationStatusComponent', () => {
       component['oid'].set('stored');
       fixture.detectChanges();
       await fixture.whenStable();
-      component['integrations'].set([{
-        integrationName: 'figshare', status: 'pending', traceId: 'live', startedAt: '',
-        outcome: { state, severity: 'pending', labelKey: '@figshare-live-' + state },
-        keyResult: { articleId: '700110', publication: 'pending' }
-      }]);
+      component['integrations'].set([
+        {
+          integrationName: 'figshare',
+          status: 'pending',
+          traceId: 'live',
+          startedAt: '',
+          outcome: { state, severity: 'pending', labelKey: '@figshare-live-' + state },
+          keyResult: { articleId: '700110', publication: 'pending' },
+        },
+      ]);
       fixture.detectChanges();
       const root: HTMLElement = fixture.nativeElement;
       expect(root.querySelector('.rb-int-badge')?.textContent).toContain('@figshare-live-' + state);
@@ -357,10 +468,18 @@ describe('IntegrationStatusComponent', () => {
 
   for (const state of ['repair_required', 'failed']) {
     it('hides only the matching report badge when the panel shows Needs repair, report ' + state, async () => {
-      mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [{
-        integrationName: 'figshare', status: 'failed', traceId: 'live', startedAt: '', message: 'Check the binding',
-        outcome: { state, severity: 'error', labelKey: '@figshare-live-' + state }
-      }] });
+      mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+        integrations: [
+          {
+            integrationName: 'figshare',
+            status: 'failed',
+            traceId: 'live',
+            startedAt: '',
+            message: 'Check the binding',
+            outcome: { state, severity: 'error', labelKey: '@figshare-live-' + state },
+          },
+        ],
+      });
       const { fixture } = await loadAdminForm({ names: ['figshare'] });
       const root: HTMLElement = fixture.nativeElement;
       expect(root.querySelector('.rb-int-badge')).toBeTruthy();
@@ -383,9 +502,15 @@ describe('IntegrationStatusComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     component['integrations'].set([
-      { integrationName: 'figshare', status: 'started', traceId: 'live', startedAt: '',
-        outcome: { state: 'running', severity: 'in-progress', labelKey: '@figshare-live-running' }, keyResult: { articleId: '42' } },
-      { integrationName: 'other', status: 'success', traceId: 'other', startedAt: '' }
+      {
+        integrationName: 'figshare',
+        status: 'started',
+        traceId: 'live',
+        startedAt: '',
+        outcome: { state: 'running', severity: 'in-progress', labelKey: '@figshare-live-running' },
+        keyResult: { articleId: '42' },
+      },
+      { integrationName: 'other', status: 'success', traceId: 'other', startedAt: '' },
     ]);
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
@@ -403,13 +528,27 @@ describe('IntegrationStatusComponent', () => {
   });
 
   it('uses categories supplied by each Figshare report and preserves different historical article IDs', async () => {
-    const live = { integrationName: 'figshare', status: 'failed', traceId: 'live', startedAt: '', message: 'Check the binding',
+    const live = {
+      integrationName: 'figshare',
+      status: 'failed',
+      traceId: 'live',
+      startedAt: '',
+      message: 'Check the binding',
       outcome: { state: 'repair_required', severity: 'error' as const, labelKey: '@figshare-live-repair_required' },
-      keyResult: { articleId: '42' } };
-    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
-      live, { ...live, traceId: 'prior', keyResult: { articleId: '41' }, message: 'Missing configuration',
-        outcome: { state: 'configuration_error', severity: 'error', labelKey: '@figshare-live-configuration_error' } }
-    ] });
+      keyResult: { articleId: '42' },
+    };
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+      integrations: [
+        live,
+        {
+          ...live,
+          traceId: 'prior',
+          keyResult: { articleId: '41' },
+          message: 'Missing configuration',
+          outcome: { state: 'configuration_error', severity: 'error', labelKey: '@figshare-live-configuration_error' },
+        },
+      ],
+    });
     const { fixture } = await loadAdminForm({ names: ['figshare'] });
     const root: HTMLElement = fixture.nativeElement;
     root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
@@ -424,17 +563,42 @@ describe('IntegrationStatusComponent', () => {
 
   for (const observedAt of [null, '2026-10-01T10:00:00.000Z']) {
     it('does not attach a later transport error to a 403 report sharing observation ' + observedAt, async () => {
-      mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [{
-        integrationName: 'figshare', status: 'failed', traceId: 'previous', startedAt: '', message: 'HTTP 403 Forbidden',
-        outcome: { state: 'failed', severity: 'error', labelKey: '@figshare-live-failed' },
-        keyResult: { articleId: '42', lastObservation: observedAt }
-      }] });
-      admin.inspect.and.returnValue(of({
-        snapshot: 'snapshot', summary: { oid: 'stored', articleId: '42', observedAt, status: 'failed',
-          blockingReason: 'failed', nextAction: 'resume', publication: 'private', sourceIntent: 'imported' },
-        actionBlocks: { resume: null }, availableActions: ['resume'], receipts: [],
-        history: { corrections: [], limit: 50, workerObservation: { status: 'failed', observedAt, errorCategory: 'transport' } }
-      }));
+      mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+        integrations: [
+          {
+            integrationName: 'figshare',
+            status: 'failed',
+            traceId: 'previous',
+            startedAt: '',
+            message: 'HTTP 403 Forbidden',
+            outcome: { state: 'failed', severity: 'error', labelKey: '@figshare-live-failed' },
+            keyResult: { articleId: '42', lastObservation: observedAt },
+          },
+        ],
+      });
+      admin.inspect.and.returnValue(
+        of({
+          snapshot: 'snapshot',
+          summary: {
+            oid: 'stored',
+            articleId: '42',
+            observedAt,
+            status: 'failed',
+            blockingReason: 'failed',
+            nextAction: 'resume',
+            publication: 'private',
+            sourceIntent: 'imported',
+          },
+          actionBlocks: { resume: null },
+          availableActions: ['resume'],
+          receipts: [],
+          history: {
+            corrections: [],
+            limit: 50,
+            workerObservation: { status: 'failed', observedAt, errorCategory: 'transport' },
+          },
+        })
+      );
       const { fixture } = await loadAdminForm({ names: ['figshare'] });
       const root: HTMLElement = fixture.nativeElement;
       root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
@@ -443,14 +607,21 @@ describe('IntegrationStatusComponent', () => {
       fixture.detectChanges();
       expect(admin.inspect).toHaveBeenCalledOnceWith('stored');
       expect(root.querySelector('.rb-fs-guidance')?.textContent).toContain('figshare-admin-category-transport');
-      expect(root.querySelector('#integration-technical-details .text-danger')?.textContent?.trim()).toBe('HTTP 403 Forbidden');
+      expect(root.querySelector('#integration-technical-details .text-danger')?.textContent?.trim()).toBe(
+        'HTTP 403 Forbidden'
+      );
     });
   }
 
   it('stays outside repeated attempts and technical details and clears the panel on a host brand change', async () => {
-    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: ['one', 'two'].map(traceId => ({
-      integrationName: 'figshare', status: 'failed' as const, traceId, startedAt: new Date().toISOString()
-    })) });
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+      integrations: ['one', 'two'].map(traceId => ({
+        integrationName: 'figshare',
+        status: 'failed' as const,
+        traceId,
+        startedAt: new Date().toISOString(),
+      })),
+    });
     const { fixture, formComponent } = await loadAdminForm({ names: ['doi', ' Figshare '] });
     const root: HTMLElement = fixture.nativeElement;
     root.querySelector<HTMLButtonElement>('.rb-int-technical-toggle button')!.click();
@@ -471,12 +642,14 @@ describe('IntegrationStatusComponent', () => {
     ['a disabled feature or restricted record type', { grant: false }],
     ['a DOI-only field', { names: ['doi'] }],
     ['a hidden field', { visible: false }],
-    ['an unsaved record', { oid: '' }]
+    ['an unsaved record', { oid: '' }],
   ] as const) {
     it('does not mount or inspect for ' + scenario, async () => {
-      mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
-        { integrationName: 'doi', status: 'failed', traceId: 'failed', startedAt: new Date().toISOString() }
-      ] });
+      mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+        integrations: [
+          { integrationName: 'doi', status: 'failed', traceId: 'failed', startedAt: new Date().toISOString() },
+        ],
+      });
       const { fixture } = await loadAdminForm(structuredClone(options) as Parameters<typeof loadAdminForm>[0]);
       expect(fixture.nativeElement.querySelector('rb-figshare-admin-panel')).toBeNull();
       expect(admin.inspect).not.toHaveBeenCalled();
@@ -485,7 +658,7 @@ describe('IntegrationStatusComponent', () => {
 
   it('excludes administration from PDF print media on initial render', async () => {
     const media = window.matchMedia.bind(window);
-    spyOn(window, 'matchMedia').and.callFake(query => query === 'print' ? media('all') : media(query));
+    spyOn(window, 'matchMedia').and.callFake(query => (query === 'print' ? media('all') : media(query)));
     const { fixture } = await loadAdminForm();
     expect(fixture.nativeElement.querySelector('rb-figshare-admin-panel')).toBeNull();
     expect(admin.inspect).not.toHaveBeenCalled();
@@ -515,17 +688,19 @@ describe('IntegrationStatusComponent', () => {
     component['oid'].set('record-1');
     fixture.detectChanges();
     await fixture.whenStable();
-    component['integrations'].set([{
-      integrationName: 'oni',
-      integrationAction: 'publishOniDataset',
-      traceId: 'fixture',
-      status: 'success',
-      startedAt: '2026-06-01T12:00:00Z',
-      completedAt: '2026-06-01T12:01:00Z',
-      updatedAt: '2026-06-01T12:01:00Z',
-      startedBy: 'fixture-reviewer',
-      message: 'Fixture published',
-    }]);
+    component['integrations'].set([
+      {
+        integrationName: 'oni',
+        integrationAction: 'publishOniDataset',
+        traceId: 'fixture',
+        status: 'success',
+        startedAt: '2026-06-01T12:00:00Z',
+        completedAt: '2026-06-01T12:01:00Z',
+        updatedAt: '2026-06-01T12:01:00Z',
+        startedBy: 'fixture-reviewer',
+        message: 'Fixture published',
+      },
+    ]);
     component['technicalOpen'].set(true);
     fixture.detectChanges();
     const text = fixture.nativeElement.querySelector('#integration-technical-details').textContent;
@@ -541,11 +716,19 @@ describe('IntegrationStatusComponent', () => {
     component.componentDefinition = componentConfig.component;
     component['oid'].set('record-1');
     fixture.detectChanges();
-    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
-      { integrationName: 'doi', traceId: 'retry', status: 'success', startedAt: '2026-06-03T12:00:00Z' },
-      { integrationName: 'doi', traceId: 'failed', status: 'failed', startedAt: '2026-06-02T12:00:00Z', message: 'Old failure' },
-      { integrationName: 'doi', traceId: 'abandoned', status: 'started', startedAt: '2026-06-01T12:00:00Z' },
-    ] });
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+      integrations: [
+        { integrationName: 'doi', traceId: 'retry', status: 'success', startedAt: '2026-06-03T12:00:00Z' },
+        {
+          integrationName: 'doi',
+          traceId: 'failed',
+          status: 'failed',
+          startedAt: '2026-06-02T12:00:00Z',
+          message: 'Old failure',
+        },
+        { integrationName: 'doi', traceId: 'abandoned', status: 'started', startedAt: '2026-06-01T12:00:00Z' },
+      ],
+    });
     await component['fetchStatus']();
     fixture.detectChanges();
     expect(component['displayIntegrations']().map(item => item.traceId)).toEqual(['retry']);
@@ -571,11 +754,13 @@ describe('IntegrationStatusComponent', () => {
     mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [started] });
     await component['fetchStatus']();
     expect(component['isPolling']()).toBeTrue();
-    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
-      { ...started, traceId: 'retry', status: 'success', startedAt: '2026-06-02T12:00:00Z' },
-      started,
-      { ...started, integrationName: 'storage', traceId: 'storage', status: 'failed' },
-    ] });
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+      integrations: [
+        { ...started, traceId: 'retry', status: 'success', startedAt: '2026-06-02T12:00:00Z' },
+        started,
+        { ...started, integrationName: 'storage', traceId: 'storage', status: 'failed' },
+      ],
+    });
     await component['fetchStatus']();
     expect(component['isPolling']()).toBeFalse();
     expect(component['displayIntegrations']().map(item => item.traceId)).toEqual(['storage']);
@@ -588,10 +773,24 @@ describe('IntegrationStatusComponent', () => {
     const component = fixture.componentInstance;
     component.componentDefinition = componentConfig.component;
     component['oid'].set('record-1');
-    fixture.detectChanges(); await fixture.whenStable();
+    fixture.detectChanges();
+    await fixture.whenStable();
     component['integrations'].set([
-      { integrationName: 'figshare', status: 'pending', startedAt: '', traceId: 'live', outcome: { state: 'review', severity: 'pending', labelKey: '@figshare-live-review' }, keyResult: { publication: 'published', embargoed: true } },
-      { integrationName: 'doi', status: 'pending', startedAt: '', traceId: 'other', outcome: { state: 'reserved', severity: 'pending', labelKey: 'reserved' } }
+      {
+        integrationName: 'figshare',
+        status: 'pending',
+        startedAt: '',
+        traceId: 'live',
+        outcome: { state: 'review', severity: 'pending', labelKey: '@figshare-live-review' },
+        keyResult: { publication: 'published', embargoed: true },
+      },
+      {
+        integrationName: 'doi',
+        status: 'pending',
+        startedAt: '',
+        traceId: 'other',
+        outcome: { state: 'reserved', severity: 'pending', labelKey: 'reserved' },
+      },
     ]);
     fixture.detectChanges();
     expect(component['displayIntegrations']().map(item => item.integrationName)).toEqual(['figshare']);
@@ -607,21 +806,56 @@ describe('IntegrationStatusComponent', () => {
     component.componentDefinition = componentConfig.component;
     component.oid.set('record-1');
     fixture.detectChanges();
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({ integrations: [
-      { integrationName: 'figshare', status: 'pending', startedAt: '', traceId: 'live', outcome: { state: 'review', severity: 'pending', labelKey: '@figshare-live-review' } },
-      { integrationName: 'doi', status: 'pending', startedAt: '', traceId: 'other', outcome: { state: 'reserved', severity: 'pending', labelKey: 'reserved' } }
-    ] }));
-    component.fetchStatus(); tick(0);
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'figshare',
+            status: 'pending',
+            startedAt: '',
+            traceId: 'live',
+            outcome: { state: 'review', severity: 'pending', labelKey: '@figshare-live-review' },
+          },
+          {
+            integrationName: 'doi',
+            status: 'pending',
+            startedAt: '',
+            traceId: 'other',
+            outcome: { state: 'reserved', severity: 'pending', labelKey: 'reserved' },
+          },
+        ],
+      })
+    );
+    component.fetchStatus();
+    tick(0);
     expect(component.displayIntegrations().map((item: any) => item.integrationName)).toEqual(['figshare']);
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({ integrations: [
-      { integrationName: 'figshare', status: 'success', startedAt: '', traceId: 'live', outcome: { state: 'synced', severity: 'success', labelKey: '@figshare-live-synced' } },
-      { integrationName: 'doi', status: 'success', startedAt: '', traceId: 'other', outcome: { state: 'published', severity: 'success', labelKey: 'published' } }
-    ] }));
-    component.fetchStatus(); tick(0);
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'figshare',
+            status: 'success',
+            startedAt: '',
+            traceId: 'live',
+            outcome: { state: 'synced', severity: 'success', labelKey: '@figshare-live-synced' },
+          },
+          {
+            integrationName: 'doi',
+            status: 'success',
+            startedAt: '',
+            traceId: 'other',
+            outcome: { state: 'published', severity: 'success', labelKey: 'published' },
+          },
+        ],
+      })
+    );
+    component.fetchStatus();
+    tick(0);
     expect(component.seenInProgress().has('live')).toBeTrue();
     expect(component.seenInProgress().has('other')).toBeFalse();
     expect(component.displayIntegrations().map((item: any) => item.integrationName)).toEqual(['figshare']);
-    component.stopPolling(); fixture.destroy();
+    component.stopPolling();
+    fixture.destroy();
   }));
 
   it('should create IntegrationStatusComponent', () => {
@@ -641,7 +875,8 @@ describe('IntegrationStatusComponent', () => {
     const service = TestBed.inject(FormService);
     const createMap = service.createFormComponentsMap.bind(service);
     spyOn(service, 'createFormComponentsMap').and.callFake((config, paths, meta, mode, concurrency) =>
-      createMap(config, paths, { ...meta, runtimeContext: { user: { roles } } }, mode, concurrency));
+      createMap(config, paths, { ...meta, runtimeContext: { user: { roles } } }, mode, concurrency)
+    );
     return createFormAndWaitForReady(formConfig);
   }
 
@@ -657,7 +892,11 @@ describe('IntegrationStatusComponent', () => {
 
   it('should fetch status on save success with oid', fakeAsync(() => {
     mockRecordService.getRecordIntegrationStatus.and.returnValue(
-      Promise.resolve({ integrations: [{ integrationName: 'doi', status: 'success', startedAt: new Date().toISOString(), traceId: 't1' }] })
+      Promise.resolve({
+        integrations: [
+          { integrationName: 'doi', status: 'success', startedAt: new Date().toISOString(), traceId: 't1' },
+        ],
+      })
     );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
@@ -677,9 +916,7 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('should start grace polling on save success even when no items are in flight', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(
-      Promise.resolve({ integrations: [] })
-    );
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({ integrations: [] }));
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -700,9 +937,7 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('should stop polling when grace is exhausted and no items are started', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(
-      Promise.resolve({ integrations: [] })
-    );
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({ integrations: [] }));
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -732,7 +967,11 @@ describe('IntegrationStatusComponent', () => {
       if (callCount === 1) {
         return Promise.resolve({ integrations: [] });
       }
-      return Promise.resolve({ integrations: [{ integrationName: 'doi', status: 'started', startedAt: new Date().toISOString(), traceId: 't1' }] });
+      return Promise.resolve({
+        integrations: [
+          { integrationName: 'doi', status: 'started', startedAt: new Date().toISOString(), traceId: 't1' },
+        ],
+      });
     });
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
@@ -771,13 +1010,20 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('renders outcome badge with severity class for doi published', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'success', startedAt: '', traceId: 't1',
-        outcome: { state: 'published', severity: 'success', labelKey: '@integration-status-outcome-doi-published' },
-        keyResult: { doi: '10.1234/test' }
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'success',
+            startedAt: '',
+            traceId: 't1',
+            outcome: { state: 'published', severity: 'success', labelKey: '@integration-status-outcome-doi-published' },
+            keyResult: { doi: '10.1234/test' },
+          },
+        ],
+      })
+    );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -796,12 +1042,24 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('renders outcome help text when helpKey is present', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'success', startedAt: '', traceId: 't1',
-        outcome: { state: 'draft-assigned', severity: 'pending', labelKey: '@integration-status-outcome-doi-draft-assigned', helpKey: '@integration-status-outcome-doi-draft-assigned-help' }
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'success',
+            startedAt: '',
+            traceId: 't1',
+            outcome: {
+              state: 'draft-assigned',
+              severity: 'pending',
+              labelKey: '@integration-status-outcome-doi-draft-assigned',
+              helpKey: '@integration-status-outcome-doi-draft-assigned-help',
+            },
+          },
+        ],
+      })
+    );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -817,9 +1075,11 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('hides technical details for a researcher who is an admin only in another brand', async () => {
-    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
-      { integrationName: 'doi', traceId: 'failed', status: 'failed', startedAt: '2026-06-02T12:00:00Z' },
-    ] });
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+      integrations: [
+        { integrationName: 'doi', traceId: 'failed', status: 'failed', startedAt: '2026-06-02T12:00:00Z' },
+      ],
+    });
     const { fixture } = await loadFormWithBrandRoles(['Researcher']);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.rb-integration-status')).toBeTruthy();
@@ -847,11 +1107,21 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('reveals technical rows when toggle is clicked', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'success', startedAt: new Date().toISOString(), completedAt: new Date().toISOString(), durationMs: 100, traceId: 't1', message: 'completed ok'
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'success',
+            startedAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+            durationMs: 100,
+            traceId: 't1',
+            message: 'completed ok',
+          },
+        ],
+      })
+    );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -879,12 +1149,28 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('synthesized rows excluded from technical details section', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [
-        { integrationName: 'doi', status: 'none', startedAt: '', traceId: 'synthetic:doi', synthesized: true, outcome: { state: 'none', severity: 'none', labelKey: '@integration-status-outcome-doi-none' } },
-        { integrationName: 'figshare', status: 'success', startedAt: new Date().toISOString(), completedAt: new Date().toISOString(), durationMs: 100, traceId: 't2' }
-      ]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'none',
+            startedAt: '',
+            traceId: 'synthetic:doi',
+            synthesized: true,
+            outcome: { state: 'none', severity: 'none', labelKey: '@integration-status-outcome-doi-none' },
+          },
+          {
+            integrationName: 'figshare',
+            status: 'success',
+            startedAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+            durationMs: 100,
+            traceId: 't2',
+          },
+        ],
+      })
+    );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -905,12 +1191,20 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('synthesized status none does not trigger polling', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'none', startedAt: '', traceId: 'synthetic:doi', synthesized: true,
-        outcome: { state: 'none', severity: 'none', labelKey: '@integration-status-outcome-doi-none' }
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'none',
+            startedAt: '',
+            traceId: 'synthetic:doi',
+            synthesized: true,
+            outcome: { state: 'none', severity: 'none', labelKey: '@integration-status-outcome-doi-none' },
+          },
+        ],
+      })
+    );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -932,8 +1226,13 @@ describe('IntegrationStatusComponent', () => {
       name: 'integration_status',
       component: {
         class: 'IntegrationStatusComponent' as const,
-        config: { integrationNames: ['doi'], pollIntervalMs: 100, maxPollAttempts: 60, technicalDetailRoles: ['Manager'] }
-      }
+        config: {
+          integrationNames: ['doi'],
+          pollIntervalMs: 100,
+          maxPollAttempts: 60,
+          technicalDetailRoles: ['Manager'],
+        },
+      },
     };
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
@@ -961,9 +1260,9 @@ describe('IntegrationStatusComponent', () => {
     component.componentDefinition = componentConfig.component;
     component['oid'].set('test-oid');
     fixture.detectChanges();
-    mockRecordService.getRecordIntegrationStatus.and.resolveTo({ integrations: [
-      { integrationName: 'doi', traceId: 'active', status: 'started', startedAt: '' }
-    ] });
+    mockRecordService.getRecordIntegrationStatus.and.resolveTo({
+      integrations: [{ integrationName: 'doi', traceId: 'active', status: 'started', startedAt: '' }],
+    });
     await component['fetchStatus']();
     fixture.detectChanges();
 
@@ -978,12 +1277,19 @@ describe('IntegrationStatusComponent', () => {
   });
 
   it('collapse toggle hides the body and updates aria-expanded', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'success', startedAt: '', traceId: 't1',
-        outcome: { state: 'published', severity: 'success', labelKey: '@integration-status-outcome-doi-published' }
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'success',
+            startedAt: '',
+            traceId: 't1',
+            outcome: { state: 'published', severity: 'success', labelKey: '@integration-status-outcome-doi-published' },
+          },
+        ],
+      })
+    );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -1011,12 +1317,19 @@ describe('IntegrationStatusComponent', () => {
 
   it('researcher does not see an already-successful integration on fresh load', fakeAsync(() => {
     activeBrandRoles = ['Researcher'];
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'success', startedAt: '', traceId: 't1',
-        outcome: { state: 'published', severity: 'success', labelKey: '@integration-status-outcome-doi-published' }
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'success',
+            startedAt: '',
+            traceId: 't1',
+            outcome: { state: 'published', severity: 'success', labelKey: '@integration-status-outcome-doi-published' },
+          },
+        ],
+      })
+    );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -1035,12 +1348,23 @@ describe('IntegrationStatusComponent', () => {
 
   it('researcher always sees an in-progress integration', fakeAsync(() => {
     activeBrandRoles = ['Researcher'];
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'started', startedAt: new Date().toISOString(), traceId: 't1',
-        outcome: { state: 'in-progress', severity: 'in-progress', labelKey: '@integration-status-outcome-doi-in-progress' }
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'started',
+            startedAt: new Date().toISOString(),
+            traceId: 't1',
+            outcome: {
+              state: 'in-progress',
+              severity: 'in-progress',
+              labelKey: '@integration-status-outcome-doi-in-progress',
+            },
+          },
+        ],
+      })
+    );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -1060,12 +1384,20 @@ describe('IntegrationStatusComponent', () => {
 
   it('researcher always sees a failed integration', fakeAsync(() => {
     activeBrandRoles = ['Researcher'];
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'failed', startedAt: new Date().toISOString(), traceId: 't1', message: 'boom',
-        outcome: { state: 'error', severity: 'error', labelKey: '@integration-status-outcome-doi-error' }
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'failed',
+            startedAt: new Date().toISOString(),
+            traceId: 't1',
+            message: 'boom',
+            outcome: { state: 'error', severity: 'error', labelKey: '@integration-status-outcome-doi-error' },
+          },
+        ],
+      })
+    );
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
     const component = fixture.componentInstance as any;
@@ -1081,19 +1413,27 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('hideWhenInactive hides the idle synthesized panel for privileged roles', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'none', startedAt: '', traceId: 'synthetic:doi', synthesized: true,
-        outcome: { state: 'none', severity: 'none', labelKey: '@integration-status-outcome-doi-none' }
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'none',
+            startedAt: '',
+            traceId: 'synthetic:doi',
+            synthesized: true,
+            outcome: { state: 'none', severity: 'none', labelKey: '@integration-status-outcome-doi-none' },
+          },
+        ],
+      })
+    );
 
     const inactiveConfig = {
       name: 'integration_status',
       component: {
         class: 'IntegrationStatusComponent' as const,
-        config: { integrationNames: ['doi'], pollIntervalMs: 100, maxPollAttempts: 60, hideWhenInactive: true }
-      }
+        config: { integrationNames: ['doi'], pollIntervalMs: 100, maxPollAttempts: 60, hideWhenInactive: true },
+      },
     };
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
@@ -1114,19 +1454,27 @@ describe('IntegrationStatusComponent', () => {
   }));
 
   it('hideWhenInactive still shows in-progress and failed integrations for privileged roles', fakeAsync(() => {
-    mockRecordService.getRecordIntegrationStatus.and.returnValue(Promise.resolve({
-      integrations: [{
-        integrationName: 'doi', status: 'failed', startedAt: new Date().toISOString(), traceId: 't1', message: 'boom',
-        outcome: { state: 'error', severity: 'error', labelKey: '@integration-status-outcome-doi-error' }
-      }]
-    }));
+    mockRecordService.getRecordIntegrationStatus.and.returnValue(
+      Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'failed',
+            startedAt: new Date().toISOString(),
+            traceId: 't1',
+            message: 'boom',
+            outcome: { state: 'error', severity: 'error', labelKey: '@integration-status-outcome-doi-error' },
+          },
+        ],
+      })
+    );
 
     const inactiveConfig = {
       name: 'integration_status',
       component: {
         class: 'IntegrationStatusComponent' as const,
-        config: { integrationNames: ['doi'], pollIntervalMs: 100, maxPollAttempts: 60, hideWhenInactive: true }
-      }
+        config: { integrationNames: ['doi'], pollIntervalMs: 100, maxPollAttempts: 60, hideWhenInactive: true },
+      },
     };
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
@@ -1152,15 +1500,34 @@ describe('IntegrationStatusComponent', () => {
     mockRecordService.getRecordIntegrationStatus.and.callFake(() => {
       call++;
       if (call === 1) {
-        return Promise.resolve({ integrations: [{
-          integrationName: 'doi', status: 'started', startedAt: new Date().toISOString(), traceId: 't1',
-          outcome: { state: 'in-progress', severity: 'in-progress', labelKey: '@integration-status-outcome-doi-in-progress' }
-        }] });
+        return Promise.resolve({
+          integrations: [
+            {
+              integrationName: 'doi',
+              status: 'started',
+              startedAt: new Date().toISOString(),
+              traceId: 't1',
+              outcome: {
+                state: 'in-progress',
+                severity: 'in-progress',
+                labelKey: '@integration-status-outcome-doi-in-progress',
+              },
+            },
+          ],
+        });
       }
-      return Promise.resolve({ integrations: [{
-        integrationName: 'doi', status: 'success', startedAt: new Date().toISOString(), completedAt: new Date().toISOString(), traceId: 't1',
-        outcome: { state: 'published', severity: 'success', labelKey: '@integration-status-outcome-doi-published' }
-      }] });
+      return Promise.resolve({
+        integrations: [
+          {
+            integrationName: 'doi',
+            status: 'success',
+            startedAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+            traceId: 't1',
+            outcome: { state: 'published', severity: 'success', labelKey: '@integration-status-outcome-doi-published' },
+          },
+        ],
+      });
     });
 
     const fixture = TestBed.createComponent(IntegrationStatusComponent);
@@ -1182,5 +1549,4 @@ describe('IntegrationStatusComponent', () => {
 
     component.stopPolling();
   }));
-
 });

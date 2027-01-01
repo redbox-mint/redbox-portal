@@ -1,6 +1,6 @@
-import type { RecordSchemaLimitsConfig } from '../config/recordSchema.config';
-import type { ContractNode, ContractObjectNode } from './types';
-import { hasWriteOnlyFields } from './read-visibility';
+import type { RecordSchemaLimitsConfig } from '../config/recordSchema.config.js';
+import type { ContractNode, ContractObjectNode } from './types.js';
+import { hasWriteOnlyFields } from './read-visibility.js';
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value))

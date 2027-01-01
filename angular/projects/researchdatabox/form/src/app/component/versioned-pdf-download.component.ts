@@ -1,5 +1,22 @@
-import { afterRenderEffect, Component, computed, DestroyRef, effect, ElementRef, inject, input, signal, untracked, viewChild } from '@angular/core';
-import { I18NextPipe, RecordService, TranslationService, type RecordPdfStatus } from '@researchdatabox/portal-ng-common';
+import {
+  afterRenderEffect,
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  ElementRef,
+  inject,
+  input,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
+import {
+  I18NextPipe,
+  RecordService,
+  TranslationService,
+  type RecordPdfStatus,
+} from '@researchdatabox/portal-ng-common';
 import type { VersionedPdfConfig } from '@researchdatabox/sails-ng-common';
 import { SaveButtonComponent } from './save-button.component';
 import { Subscription, timeout } from 'rxjs';
@@ -17,44 +34,51 @@ type PdfRequest = { oid: string; revision: number; prefix: string; justSaved: bo
 @Component({
   selector: 'redbox-versioned-pdf-download',
   imports: [I18NextPipe],
-  styles: [`
-    .rb-versioned-pdf {
-      max-inline-size: 42rem;
-      border: 1px solid var(--bs-border-color, #d4d9de);
-      border-radius: var(--bs-border-radius, .375rem);
-      background: var(--bs-body-bg, white);
-    }
+  styles: [
+    `
+      .rb-versioned-pdf {
+        max-inline-size: 42rem;
+        border: 1px solid var(--bs-border-color, #d4d9de);
+        border-radius: var(--bs-border-radius, 0.375rem);
+        background: var(--bs-body-bg, white);
+      }
 
-    .rb-pdf-heading {
-      padding: .75rem 1rem;
-      background: var(--bs-tertiary-bg, #f5f6f7);
-      border-block-end: 1px solid var(--bs-border-color, #d4d9de);
-      border-radius: inherit;
-      border-end-start-radius: 0;
-      border-end-end-radius: 0;
-    }
+      .rb-pdf-heading {
+        padding: 0.75rem 1rem;
+        background: var(--bs-tertiary-bg, #f5f6f7);
+        border-block-end: 1px solid var(--bs-border-color, #d4d9de);
+        border-radius: inherit;
+        border-end-start-radius: 0;
+        border-end-end-radius: 0;
+      }
 
-    .rb-pdf-body {
-      padding: 1rem;
-      overflow-wrap: anywhere;
-    }
+      .rb-pdf-body {
+        padding: 1rem;
+        overflow-wrap: anywhere;
+      }
 
-    .rb-pdf-previous {
-      border-block-start: 1px solid var(--bs-border-color, #d4d9de);
-      padding-block-start: .75rem;
-      font-size: .9em;
-    }
+      .rb-pdf-previous {
+        border-block-start: 1px solid var(--bs-border-color, #d4d9de);
+        padding-block-start: 0.75rem;
+        font-size: 0.9em;
+      }
 
-    .rb-pdf-previous a {
-      color: inherit;
-      text-decoration: underline;
-    }
+      .rb-pdf-previous a {
+        color: inherit;
+        text-decoration: underline;
+      }
 
-    @media (max-width: 575.98px) {
-      .rb-pdf-action { inline-size: 100%; }
-      .rb-pdf-previous a { display: block; padding-block: .375rem; }
-    }
-  `],
+      @media (max-width: 575.98px) {
+        .rb-pdf-action {
+          inline-size: 100%;
+        }
+        .rb-pdf-previous a {
+          display: block;
+          padding-block: 0.375rem;
+        }
+      }
+    `,
+  ],
   template: `
     <section class="rb-versioned-pdf my-3" [attr.aria-labelledby]="headingId()">
       <div class="rb-pdf-heading d-flex align-items-center gap-2">
@@ -71,15 +95,23 @@ type PdfRequest = { oid: string; revision: number; prefix: string; justSaved: bo
           } @else if (phase === 'failed' || phase === 'unavailable' || phase === 'superseded') {
             <i class="fa fa-exclamation-circle text-warning" aria-hidden="true"></i>
           }
-          <span>{{ ('@record-pdf-state-' + phase) | i18next }}</span>
+          <span>{{ '@record-pdf-state-' + phase | i18next }}</span>
         </p>
         @switch (phase) {
           @case ('empty') {
-            <p class="mb-2">{{ (form().trimmedParams.oid() ? '@record-pdf-next-save' : '@record-pdf-save') | i18next }}</p>
+            <p class="mb-2">
+              {{ (form().trimmedParams.oid() ? '@record-pdf-next-save' : '@record-pdf-save') | i18next }}
+            </p>
           }
-          @case ('legacy') { <p class="mb-2">{{ '@record-pdf-next-save' | i18next }}</p> }
-          @case ('dirty') { <p class="mb-2">{{ '@record-pdf-dirty-help' | i18next }}</p> }
-          @case ('preparing') { <p class="mb-2">{{ '@record-pdf-preparing-help' | i18next }}</p> }
+          @case ('legacy') {
+            <p class="mb-2">{{ '@record-pdf-next-save' | i18next }}</p>
+          }
+          @case ('dirty') {
+            <p class="mb-2">{{ '@record-pdf-dirty-help' | i18next }}</p>
+          }
+          @case ('preparing') {
+            <p class="mb-2">{{ '@record-pdf-preparing-help' | i18next }}</p>
+          }
           @case ('ready') {
             @if (state()?.file; as file) {
               <p class="mb-2">
@@ -88,16 +120,27 @@ type PdfRequest = { oid: string; revision: number; prefix: string; justSaved: bo
               </p>
             }
           }
-          @case ('failed') { <p class="mb-2">{{ '@record-pdf-failed-help' | i18next }}</p> }
-          @case ('unavailable') { <p class="mb-2">{{ '@record-pdf-unavailable-help' | i18next }}</p> }
+          @case ('failed') {
+            <p class="mb-2">{{ '@record-pdf-failed-help' | i18next }}</p>
+          }
+          @case ('unavailable') {
+            <p class="mb-2">{{ '@record-pdf-unavailable-help' | i18next }}</p>
+          }
           @case ('superseded') {
             <p class="mb-2">{{ '@record-pdf-superseded-help' | i18next }}</p>
-            @if (dirty()) { <p class="mb-2">{{ '@record-pdf-reload-discard' | i18next }}</p> }
+            @if (dirty()) {
+              <p class="mb-2">{{ '@record-pdf-reload-discard' | i18next }}</p>
+            }
           }
         }
 
         @if ((phase === 'dirty' || (phase === 'empty' && !form().trimmedParams.oid())) && saveButton(); as save) {
-          <button type="button" class="btn btn-success rb-pdf-action mt-1" [disabled]="save.disabled()" (click)="savePlan($event)">
+          <button
+            type="button"
+            class="btn btn-success rb-pdf-action mt-1"
+            [disabled]="save.disabled()"
+            (click)="savePlan($event)"
+          >
             {{ '@record-pdf-save-plan' | i18next }}
           </button>
           @if (save.disabled() && form().formGroupStatus().invalid) {
@@ -105,10 +148,18 @@ type PdfRequest = { oid: string; revision: number; prefix: string; justSaved: bo
           }
         }
         @if (phase === 'ready' && canDownload()) {
-          <button type="button" class="btn btn-primary rb-pdf-action mt-1" (click)="downloadCurrent($event)"
-            [attr.aria-disabled]="checkingDownload() ? 'true' : null" [attr.aria-busy]="checkingDownload() ? 'true' : null">
+          <button
+            type="button"
+            class="btn btn-primary rb-pdf-action mt-1"
+            (click)="downloadCurrent($event)"
+            [attr.aria-disabled]="checkingDownload() ? 'true' : null"
+            [attr.aria-busy]="checkingDownload() ? 'true' : null"
+          >
             <i class="fa fa-download" aria-hidden="true"></i>
-            {{ (checkingDownload() ? '@record-pdf-checking' : config().downloadLabel ?? '@record-pdf-download') | i18next }}
+            {{
+              (checkingDownload() ? '@record-pdf-checking' : (config().downloadLabel ?? '@record-pdf-download'))
+                | i18next
+            }}
           </button>
         }
         @if (phase === 'unavailable') {
@@ -122,20 +173,24 @@ type PdfRequest = { oid: string; revision: number; prefix: string; justSaved: bo
           </button>
         }
         @if (phase === 'failed' && config().supportField) {
-          <button type="button" class="btn btn-link p-0" (click)="focusSupport()">{{ '@record-pdf-contact-support' | i18next }}</button>
+          <button type="button" class="btn btn-link p-0" (click)="focusSupport()">
+            {{ '@record-pdf-contact-support' | i18next }}
+          </button>
         }
         @if (previousFile(); as file) {
           <div class="rb-pdf-previous mt-3 text-body-secondary">
             <a [href]="downloadUrl(file)"> {{ '@record-pdf-download-previous' | i18next }} </a>
             <span class="ms-sm-2">
               <time [attr.datetime]="file.generatedAt">{{ formatDate(file.generatedAt) }}</time>
-              @if (dirty()) { <span> · {{ '@record-pdf-previous-excludes-edits' | i18next }}</span> }
+              @if (dirty()) {
+                <span> · {{ '@record-pdf-previous-excludes-edits' | i18next }}</span>
+              }
             </span>
           </div>
         }
       </div>
     </section>
-  `
+  `,
 })
 export class VersionedPdfDownloadComponent {
   readonly form = input.required<FormComponent>();
@@ -161,30 +216,44 @@ export class VersionedPdfDownloadComponent {
   private downloadCheck?: Subscription;
   private statusRequestSequence = 0;
 
-  private readonly request = computed<PdfRequest | null>(() => {
-    const form = this.form();
-    const baseline = form.recordBaseline();
-    const oid = form.trimmedParams.oid();
-    const event = this.saveEvent();
-    const matchesSave = !!oid && event?.oid === oid && event.formScopeId === form.eventScopeId &&
-      event.response?.concurrency?.resolution !== 'already-current';
-    const createRevision = form.reopenedCreateRevision();
-    const justSaved = matchesSave || createRevision !== undefined;
-    const revision = matchesSave ? event.response?.concurrency?.savedRevision : createRevision ?? baseline?.revision;
-    return oid && typeof revision === 'number' && baseline?.oid === oid
-      ? { oid, revision, prefix: this.config().prefix, justSaved }
-      : null;
-  }, {
-    equal: (a, b) => a === b || !!a && !!b && a.oid === b.oid && a.revision === b.revision &&
-      a.prefix === b.prefix && a.justSaved === b.justSaved
-  });
+  private readonly request = computed<PdfRequest | null>(
+    () => {
+      const form = this.form();
+      const baseline = form.recordBaseline();
+      const oid = form.trimmedParams.oid();
+      const event = this.saveEvent();
+      const matchesSave =
+        !!oid &&
+        event?.oid === oid &&
+        event.formScopeId === form.eventScopeId &&
+        event.response?.concurrency?.resolution !== 'already-current';
+      const createRevision = form.reopenedCreateRevision();
+      const justSaved = matchesSave || createRevision !== undefined;
+      const revision = matchesSave
+        ? event.response?.concurrency?.savedRevision
+        : (createRevision ?? baseline?.revision);
+      return oid && typeof revision === 'number' && baseline?.oid === oid
+        ? { oid, revision, prefix: this.config().prefix, justSaved }
+        : null;
+    },
+    {
+      equal: (a, b) =>
+        a === b ||
+        (!!a &&
+          !!b &&
+          a.oid === b.oid &&
+          a.revision === b.revision &&
+          a.prefix === b.prefix &&
+          a.justSaved === b.justSaved),
+    }
+  );
 
   protected readonly state = computed(() => {
     const result = this.result();
     return result && result.request === this.request() ? result.status : null;
   });
-  protected readonly canDownload = computed(() =>
-    !this.dirty() && !this.saving() && this.state()?.status === 'ready' && !!this.state()?.file
+  protected readonly canDownload = computed(
+    () => !this.dirty() && !this.saving() && this.state()?.status === 'ready' && !!this.state()?.file
   );
   protected readonly presentation = computed(() => {
     const status = this.state()?.status;
@@ -248,8 +317,10 @@ export class VersionedPdfDownloadComponent {
           return;
         }
         const sequence = ++this.statusRequestSequence;
-        subscription = this.recordService.getVersionedPdfStatus(request.oid, request.revision, request.prefix)
-          .pipe(timeout(Math.min(remaining, requestTimeoutMs))).subscribe({
+        subscription = this.recordService
+          .getVersionedPdfStatus(request.oid, request.revision, request.prefix)
+          .pipe(timeout(Math.min(remaining, requestTimeoutMs)))
+          .subscribe({
             next: status => {
               if (sequence !== this.statusRequestSequence) {
                 timer = setTimeout(poll, pollIntervalMs);
@@ -264,7 +335,7 @@ export class VersionedPdfDownloadComponent {
               if (this.request() !== request) return;
               if (sequence === this.statusRequestSequence) this.unavailable(request);
               timer = setTimeout(poll, pollIntervalMs);
-            }
+            },
           });
       };
       untracked(poll);
@@ -292,8 +363,10 @@ export class VersionedPdfDownloadComponent {
     this.rememberActionFocus(event);
     this.checkingDownload.set(true);
     ++this.statusRequestSequence;
-    this.downloadCheck = this.recordService.getVersionedPdfStatus(request.oid, request.revision, request.prefix)
-      .pipe(timeout(requestTimeoutMs)).subscribe({
+    this.downloadCheck = this.recordService
+      .getVersionedPdfStatus(request.oid, request.revision, request.prefix)
+      .pipe(timeout(requestTimeoutMs))
+      .subscribe({
         next: status => {
           this.checkingDownload.set(false);
           if (!this.acceptStatus(request, status)) return;
@@ -304,7 +377,7 @@ export class VersionedPdfDownloadComponent {
         error: () => {
           this.checkingDownload.set(false);
           if (this.request() === request) this.unavailable(request);
-        }
+        },
       });
   }
 
@@ -322,7 +395,11 @@ export class VersionedPdfDownloadComponent {
 
   protected formatDate(date: string): string {
     return new Intl.DateTimeFormat(this.translations.getCurrentLanguage() || undefined, {
-      day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
     }).format(new Date(date));
   }
 
@@ -330,9 +407,11 @@ export class VersionedPdfDownloadComponent {
     const oid = encodeURIComponent(this.form().trimmedParams.oid());
     const generatedAt = new Date(file.generatedAt);
     const localDate = [generatedAt.getFullYear(), generatedAt.getMonth() + 1, generatedAt.getDate()]
-      .map(part => String(part).padStart(2, '0')).join('-');
+      .map(part => String(part).padStart(2, '0'))
+      .join('-');
     const localTime = [generatedAt.getHours(), generatedAt.getMinutes(), generatedAt.getSeconds()]
-      .map(part => String(part).padStart(2, '0')).join('');
+      .map(part => String(part).padStart(2, '0'))
+      .join('');
     const baseName = (this.config().fileName ?? 'record.pdf').replace(/\.pdf$/i, '');
     const fileName = encodeURIComponent(`${baseName}-${localDate}-${localTime}.pdf`);
     return `${this.recordService.brandingAndPortalUrl}/record/${oid}/datastream?datastreamId=${encodeURIComponent(file.fileId)}&fileName=${fileName}`;

@@ -3,19 +3,19 @@ import {
   FieldLayoutConfigOutline,
   FieldLayoutDefinitionFrame,
   FieldLayoutDefinitionOutline,
-} from '../field-layout.outline';
+} from '../field-layout.outline.js';
 import {
   FieldLayoutConfigFrameKindType,
   FieldLayoutConfigKindType,
   FieldLayoutDefinitionFrameKindType,
   FieldLayoutDefinitionKindType,
-} from '../shared.outline';
+} from '../shared.outline.js';
 
 export const ActionRowLayoutName = 'ActionRowLayout' as const;
 export type ActionRowLayoutNameType = typeof ActionRowLayoutName;
 
 export const ActionRowAlignmentOptions = ['start', 'end', 'space-between'] as const;
-export type ActionRowAlignmentOptionsType = typeof ActionRowAlignmentOptions[number];
+export type ActionRowAlignmentOptionsType = (typeof ActionRowAlignmentOptions)[number];
 
 export interface ActionRowFieldLayoutConfigFrame extends FieldLayoutConfigFrame {
   containerCssClass?: string;
@@ -33,8 +33,7 @@ export interface ActionRowFieldLayoutDefinitionFrame extends FieldLayoutDefiniti
 }
 
 export interface ActionRowFieldLayoutDefinitionOutline
-  extends ActionRowFieldLayoutDefinitionFrame,
-    FieldLayoutDefinitionOutline {
+  extends ActionRowFieldLayoutDefinitionFrame, FieldLayoutDefinitionOutline {
   class: ActionRowLayoutNameType;
   config?: ActionRowFieldLayoutConfigOutline;
 }

@@ -1,6 +1,6 @@
 import type { RelatedMetadataRequest, RelatedMetadata } from '@researchdatabox/sails-ng-common';
-import type { UserModel } from '../../model';
-import type { DoiProfile, DoiPublishingConfigData } from '../../configmodels/DoiPublishing';
+import type { UserModel } from '../../model/storage/UserModel.js';
+import type { DoiProfile, DoiPublishingConfigData } from '../../configmodels/DoiPublishing.js';
 
 export interface DoiRecordModel extends Record<string, unknown> {
   redboxOid?: string;
@@ -26,8 +26,7 @@ export interface DoiRunContext {
   profileName?: string;
 }
 
-export interface DoiPublishing extends DoiPublishingConfigData {
-}
+export interface DoiPublishing extends DoiPublishingConfigData {}
 
 export interface ResolvedDoiProfile {
   name: string;

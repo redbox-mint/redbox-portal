@@ -1,4 +1,19 @@
-import type { ZodType } from 'zod';
+import type { ZodType } from 'zod' with { 'resolution-mode': 'require' };
+
+/** Transport data consumed by contracts; no Sails helpers or mutable Express query required. */
+export interface ApiRequestInput {
+  readonly params?: Record<string, unknown>;
+  readonly query?: Record<string, unknown>;
+  readonly headers?: Record<string, string | string[] | undefined>;
+  readonly body?: unknown;
+  readonly files?: unknown;
+  readonly method?: string;
+  readonly path?: string;
+  readonly originalUrl?: string;
+  readonly route?: unknown;
+  readonly options?: Record<string, unknown>;
+  readonly apiRequest?: import('./validation.js').ValidatedApiRouteRequest;
+}
 
 export type HttpMethod = 'get' | 'post' | 'put' | 'delete' | 'patch' | 'head';
 export type ApiRequestSource = 'params' | 'query' | 'headers' | 'body';
@@ -25,15 +40,13 @@ export interface ApiRequestBodyDefinition {
 }
 
 export interface ApiRequestDefinition {
-  /** Validate the original query and JSON body, without legacy field projection or coercion. */
-  strictInput?: boolean;
   params?: ApiSchemaField;
   query?: ApiSchemaField;
   headers?: ApiSchemaField;
   body?: ApiRequestBodyDefinition;
   files?: Record<string, ApiFileConstraint>;
-  extractor?: (req: Sails.Req) => unknown;
-  queryExtractor?: (req: Sails.Req) => unknown;
+  extractor?: (req: ApiRequestInput) => unknown;
+  queryExtractor?: (req: ApiRequestInput) => unknown;
   legacyParamFallbacks?: Partial<Record<string, readonly ApiRequestSource[]>>;
 }
 
@@ -82,4 +95,3 @@ export interface ApiRouteGroup {
 export type ApiRouteProvider = () => readonly ApiRouteDefinition[] | ApiRouteDefinition[];
 
 export type ApiRouteDefinitionMap = Record<string, ApiRouteDefinition>;
-export type ApiRouteMap = Record<string, unknown>;

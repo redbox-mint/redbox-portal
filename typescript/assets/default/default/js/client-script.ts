@@ -2,13 +2,20 @@
 /// <reference lib="dom.iterable" />
 // Reference the entry style files, relative to the compiled js output file.
 // This is needed for webpack to generate the compiled styles.
-import "../../../styles/style.scss";
+import '../../../styles/style.scss';
 // import "../../../styles/default.css";
 
 // Type-only import. The runtime value is loaded lazily below so the entry chunk
 // stays free of jsonata/lodash/luxon/marked etc. The Angular form app is the
 // only consumer and already awaits this getter.
-import type { FormValidatorDefinition } from "@researchdatabox/sails-ng-common";
+import type { FormValidatorDefinition } from '@researchdatabox/sails-ng-common';
+
+// The page owns the deployment prefix; keep lazy chunks under that prefix.
+declare let __webpack_public_path__: string;
+const pageScript = document.currentScript as HTMLScriptElement | null;
+if (pageScript?.dataset.redboxRoot !== undefined) {
+  __webpack_public_path__ = `${pageScript.dataset.redboxRoot}/`;
+}
 
 let formValidatorDefinitionsPromise: Promise<FormValidatorDefinition[]> | undefined;
 
@@ -25,18 +32,20 @@ export function getFormValidatorDefinitions(): Promise<FormValidatorDefinition[]
     // webpackChunkName lets the lazy chunk show up with a stable filename.
     formValidatorDefinitionsPromise = import(
       /* webpackChunkName: "sails-ng-common-validators" */
-      "@researchdatabox/sails-ng-common"
-    ).then((mod) => {
-      const definitions = (mod as { formValidatorsSharedDefinitions?: unknown }).formValidatorsSharedDefinitions;
-      if (!Array.isArray(definitions)) {
-        throw new Error("Invalid form validator definitions export");
-      }
-      return definitions as FormValidatorDefinition[];
-    }).catch((error) => {
-      formValidatorDefinitionsPromise = undefined;
-      console.error("Failed to load form validator definitions", error);
-      throw error;
-    });
+      '@researchdatabox/sails-ng-common'
+    )
+      .then(mod => {
+        const definitions = (mod as { formValidatorsSharedDefinitions?: unknown }).formValidatorsSharedDefinitions;
+        if (!Array.isArray(definitions)) {
+          throw new Error('Invalid form validator definitions export');
+        }
+        return definitions as FormValidatorDefinition[];
+      })
+      .catch(error => {
+        formValidatorDefinitionsPromise = undefined;
+        console.error('Failed to load form validator definitions', error);
+        throw error;
+      });
   }
   return formValidatorDefinitionsPromise;
 }
@@ -48,7 +57,7 @@ function safeStorageGet(key: string): any {
     }
     const value = localStorage.getItem(key);
     return value ? JSON.parse(value) : null;
-  } catch (err) {
+  } catch (_err) {
     return null;
   }
 }
@@ -59,7 +68,7 @@ function safeStorageSet(key: string, value: any): void {
       return;
     }
     localStorage.setItem(key, JSON.stringify(value));
-  } catch (err) {
+  } catch (_err) {
     // Ignore storage failures (privacy mode/quota).
   }
 }
@@ -70,7 +79,7 @@ function safeStorageRemove(key: string): void {
       return;
     }
     localStorage.removeItem(key);
-  } catch (err) {
+  } catch (_err) {
     // Ignore storage failures (privacy mode/quota).
   }
 }
@@ -161,7 +170,7 @@ function initNavigationHighlight() {
   }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('DOMContentLoaded', function () {
   initSystemMessage();
   initNavigationHighlight();
 });

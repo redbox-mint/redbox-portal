@@ -3,10 +3,10 @@ import type {
   OniDatasetFieldMapping,
   OniDatasetMappingConfig,
   OniGraphEntityMapping,
-} from '../../configmodels/OniPublishing';
-import { RBValidationError } from '../../model/RBValidationError';
-import { evaluateBinding } from './bindings';
-import type { AnyRecord, OniCrateBuildInput } from './types';
+} from '../../configmodels/OniPublishing.js';
+import { RBValidationError } from '../../model/RBValidationError.js';
+import { evaluateBinding } from './bindings.js';
+import type { AnyRecord, OniCrateBuildInput } from './types.js';
 
 export interface OniMappingDerivedValues {
   datasetUrl: string;

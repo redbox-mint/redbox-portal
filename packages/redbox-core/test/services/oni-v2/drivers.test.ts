@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Disk } from 'flydrive';
 import * as sinon from 'sinon';
-import { OniPublishing } from '../../../src/configmodels/OniPublishing';
-import type { DatastreamService } from '../../../src/DatastreamService';
-import type { Services } from '../../../src/services/StorageManagerService';
-import { buildOniRoCrate } from '../../../src/services/oni-v2/crate';
-import { createOniRepository } from '../../../src/services/oni-v2/repository';
+import { OniPublishing } from '../../../src/configmodels/OniPublishing.js';
+import type { DatastreamService } from '../../../src/DatastreamService.js';
+import type { Services } from '../../../src/services/StorageManagerService.js';
+import { buildOniRoCrate } from '../../../src/services/oni-v2/crate.js';
+import { createOniRepository } from '../../../src/integrations/oni/repository.js';
 
 describe('Oni OCFL upgrades with FlyDrive', function () {
   this.timeout(30000);
@@ -22,7 +22,7 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
     const site = config.sites.public;
     const manager = { disk: () => disk } as unknown as Services.StorageManager;
     const streams = { getDatastream: async () => ({ body: 'payload' }) } as unknown as DatastreamService;
-    const open = () => createOniRepository(config, site, streams, manager);
+    const open = () => createOniRepository({ storageManager: manager, log: { verbose() {} } }, config, site, streams);
     const original = open();
     await original.ensureStorageRoot();
     await original.ensureRootCollection(config);
@@ -42,7 +42,9 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
     const inventory = JSON.parse(await disk.driver.get(root + 'inventory.json'));
     expect(inventory.head).to.equal('v2');
     expect(Object.values(inventory.versions.v2.state).flat()).to.have.members([
-      'ro-crate-metadata.json', 'ro-crate-metadata.jsonld', 'preview/index.html',
+      'ro-crate-metadata.json',
+      'ro-crate-metadata.jsonld',
+      'preview/index.html',
     ]);
     expect(await disk.driver.get(root + 'v2/content/preview/index.html')).to.include('Published collection');
     const descriptor = JSON.parse(await disk.driver.get(root + 'v2/content/ro-crate-metadata.jsonld'));
@@ -73,20 +75,11 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
     expect(await disk.driver.exists(content + 'files/other/unclassified.txt')).to.equal(false);
   }
 
-  let previousSails: PropertyDescriptor | undefined;
-  beforeEach(() => {
-    previousSails = Object.getOwnPropertyDescriptor(global, 'sails');
-    Object.assign(global, { sails: { log: { verbose: sinon.stub() } } });
-  });
-  afterEach(() => {
-    if (previousSails) Object.defineProperty(global, 'sails', previousSails);
-    else Reflect.deleteProperty(global, 'sails');
-  });
-
   it('preserves root read errors swallowed by OCFL and never initializes over them', async () => {
     const config = new OniPublishing();
     const failure = Object.assign(new Error('The specified bucket does not exist'), {
-      name: 'NoSuchBucket', $metadata: { httpStatusCode: 404 },
+      name: 'NoSuchBucket',
+      $metadata: { httpStatusCode: 404 },
     });
     const disk = {
       get: sinon.stub().rejects(failure),
@@ -94,11 +87,13 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
       put: sinon.stub().resolves(),
     };
     const repository = createOniRepository(
-      config, config.sites.public, {} as DatastreamService,
-      { disk: () => disk } as unknown as Services.StorageManager
+      { storageManager: { disk: () => disk } as unknown as Services.StorageManager, log: { verbose() {} } },
+      config,
+      config.sites.public,
+      {} as DatastreamService
     );
     await assert.rejects(repository.ensureStorageRoot(), error => error === failure);
-    expect(disk.put.called).to.be.false;
+    expect(disk.put.called).to.equal(false);
   });
 
   it('reopens an encoded filesystem repository and adds only missing root artifacts once', async () => {
@@ -117,7 +112,9 @@ describe('Oni OCFL upgrades with FlyDrive', function () {
     const { S3Driver } = await import('flydrive/drivers/s3');
     const { S3Client, CreateBucketCommand, DeleteBucketCommand } = await import('@aws-sdk/client-s3');
     const client = new S3Client({
-      endpoint, region: 'us-east-1', forcePathStyle: true,
+      endpoint,
+      region: 'us-east-1',
+      forcePathStyle: true,
       credentials: { accessKeyId: 'test', secretAccessKey: 'test' },
       requestChecksumCalculation: 'WHEN_REQUIRED',
     });

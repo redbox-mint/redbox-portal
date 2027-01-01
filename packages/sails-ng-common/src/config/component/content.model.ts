@@ -1,73 +1,77 @@
-import {FormConfigVisitorOutline} from "../visitor/base.outline";
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
-    FieldComponentConfigKind,
-    FieldComponentDefinitionKind,
-    FormComponentDefinitionKind
-} from "../shared.outline";
-import {FieldComponentConfig, FieldComponentDefinition} from "../field-component.model";
-import {FormComponentDefinition} from "../form-component.model";
-import {AvailableFieldLayoutDefinitionOutlines} from "../dictionary.outline";
+  FieldComponentConfigKind,
+  FieldComponentDefinitionKind,
+  FormComponentDefinitionKind,
+} from '../shared.outline.js';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
 import {
-    ContentComponentName,
-    ContentFieldComponentConfigOutline,
-    ContentFieldComponentDefinitionOutline,
-     ContentFormComponentDefinitionOutline,
-} from "./content.outline";
-
+  ContentComponentName,
+  ContentFieldComponentConfigOutline,
+  ContentFieldComponentDefinitionOutline,
+  ContentFormComponentDefinitionOutline,
+} from './content.outline.js';
 
 /* Content Component */
 
 export class ContentFieldComponentConfig extends FieldComponentConfig implements ContentFieldComponentConfigOutline {
-    template?: string;
-    content?: unknown;
-    contentIsTranslationCode?: boolean;
-    translationContentFormat?: 'plain' | 'html';
-    outputFormat?: string;
+  template?: string;
+  content?: unknown;
+  contentIsTranslationCode?: boolean;
+  translationContentFormat?: 'plain' | 'html';
+  outputFormat?: string;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 }
 
+export class ContentFieldComponentDefinition
+  extends FieldComponentDefinition
+  implements ContentFieldComponentDefinitionOutline
+{
+  class = ContentComponentName;
+  config?: ContentFieldComponentConfig;
 
-export class ContentFieldComponentDefinition extends FieldComponentDefinition implements ContentFieldComponentDefinitionOutline {
-    class = ContentComponentName;
-    config?: ContentFieldComponentConfig;
+  constructor() {
+    super();
+  }
 
-    constructor() {
-        super();
-    }
-
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitContentFieldComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitContentFieldComponentDefinition(this);
+  }
 }
 
 /* Content Form Component */
 
-export class ContentFormComponentDefinition extends FormComponentDefinition implements ContentFormComponentDefinitionOutline {
-    component!: ContentFieldComponentDefinitionOutline;
-    model?: never;
-    layout?: AvailableFieldLayoutDefinitionOutlines;
+export class ContentFormComponentDefinition
+  extends FormComponentDefinition
+  implements ContentFormComponentDefinitionOutline
+{
+  component!: ContentFieldComponentDefinitionOutline;
+  model?: never;
+  layout?: AvailableFieldLayoutDefinitionOutlines;
 
-    constructor() {
-        super();
-    }
+  constructor() {
+    super();
+  }
 
-    async accept(visitor: FormConfigVisitorOutline) {
-        await visitor.visitContentFormComponentDefinition(this);
-    }
+  async accept(visitor: FormConfigVisitorOutline) {
+    await visitor.visitContentFormComponentDefinition(this);
+  }
 }
 
 export const ContentMap = [
-    {kind: FieldComponentConfigKind, def: ContentFieldComponentConfig},
-    {kind: FieldComponentDefinitionKind, def: ContentFieldComponentDefinition, class: ContentComponentName},
-    {kind: FormComponentDefinitionKind, def: ContentFormComponentDefinition, class: ContentComponentName},
+  { kind: FieldComponentConfigKind, def: ContentFieldComponentConfig },
+  { kind: FieldComponentDefinitionKind, def: ContentFieldComponentDefinition, class: ContentComponentName },
+  { kind: FormComponentDefinitionKind, def: ContentFormComponentDefinition, class: ContentComponentName },
 ];
 export const ContentDefaults = {
-    [FormComponentDefinitionKind]: {
-        [ContentComponentName]: {
-            [FieldComponentDefinitionKind]: ContentComponentName,
-        },
+  [FormComponentDefinitionKind]: {
+    [ContentComponentName]: {
+      [FieldComponentDefinitionKind]: ContentComponentName,
     },
+  },
 };

@@ -56,15 +56,23 @@ describe('RelatedFilterEditorComponent', () => {
 
   it('preserves relation-based filters without legacy collection or join fields when editing their query', () => {
     const relationFilter: RelatedRecordFilterDefinition = {
-      rootRecordType: 'rdmp', relationId: 'projects', mongoQuery: { status: 'active' },
+      rootRecordType: 'rdmp',
+      relationId: 'projects',
+      mongoQuery: { status: 'active' },
     };
     component.relatedRecordFilters = [relationFilter];
-    component.ngOnChanges({ relatedRecordFilters: {
-      currentValue: component.relatedRecordFilters, previousValue: undefined,
-      firstChange: true, isFirstChange: () => true,
-    } });
+    component.ngOnChanges({
+      relatedRecordFilters: {
+        currentValue: component.relatedRecordFilters,
+        previousValue: undefined,
+        firstChange: true,
+        isFirstChange: () => true,
+      },
+    });
     let emitted: RelatedRecordFilterDefinition[] | undefined;
-    component.relatedRecordFiltersChange.subscribe(value => { emitted = value; });
+    component.relatedRecordFiltersChange.subscribe(value => {
+      emitted = value;
+    });
     fixture.detectChanges();
     component.onMongoQueryJsonChange(component.filters[0], '{"status":"complete"}');
     expect(emitted).toEqual([{ ...relationFilter, mongoQuery: { status: 'complete' } }]);
@@ -251,8 +259,18 @@ describe('RelatedFilterEditorComponent', () => {
     ).toBe(7);
   });
   it('provides button disclosures with separate removal and uniquely labelled fields', () => {
-    component.relatedRecordFilters = [{ collectionName: 'one', localField: 'a', foreignField: 'b', mongoQuery: {} }, { collectionName: 'two', localField: 'c', foreignField: 'd', mongoQuery: {} }];
-    component.ngOnChanges({ relatedRecordFilters: { currentValue: component.relatedRecordFilters, previousValue: undefined, firstChange: true, isFirstChange: () => true } });
+    component.relatedRecordFilters = [
+      { collectionName: 'one', localField: 'a', foreignField: 'b', mongoQuery: {} },
+      { collectionName: 'two', localField: 'c', foreignField: 'd', mongoQuery: {} },
+    ];
+    component.ngOnChanges({
+      relatedRecordFilters: {
+        currentValue: component.relatedRecordFilters,
+        previousValue: undefined,
+        firstChange: true,
+        isFirstChange: () => true,
+      },
+    });
     fixture.detectChanges();
     const buttons = fixture.nativeElement.querySelectorAll('button[aria-expanded]') as NodeListOf<HTMLButtonElement>;
     expect(buttons.length).toBe(2);
@@ -268,5 +286,4 @@ describe('RelatedFilterEditorComponent', () => {
       expect(control.labels?.length).toBeGreaterThan(0);
     }
   });
-
 });

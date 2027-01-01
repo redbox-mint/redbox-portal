@@ -2,32 +2,53 @@
   "name": "redbox-hook-dev",
   "version": "1.0.0",
   "description": "ReDBox development hook. Supplies the demo record types, workflows, dashboards and forms that ship with the core repo for development and testing only. Not installed into client or published production images.",
+  "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.js"
+      },
+      "import": {
+        "types": "./dist/esm-exports/index.d.ts",
+        "default": "./dist/esm-exports/index.js"
+      }
     },
     "./package.json": "./package.json",
+    "./extension": {
+      "require": {
+        "types": "./dist/extension.d.cts",
+        "default": "./dist/extension.js"
+      },
+      "import": {
+        "types": "./dist/esm-exports/extension.d.ts",
+        "default": "./dist/esm-exports/extension.js"
+      }
+    },
     "./playwright": {
-      "types": "./dist/playwright/index.d.ts",
-      "default": "./dist/playwright/index.js"
+      "require": {
+        "types": "./dist/playwright/index.d.cts",
+        "default": "./dist/playwright/index.js"
+      },
+      "import": {
+        "types": "./dist/esm-exports/playwright/index.d.ts",
+        "default": "./dist/esm-exports/playwright/index.js"
+      }
     }
   },
   "files": [
     "dist",
     "README.md"
   ],
-  "sails": {
-    "isHook": true,
-    "hookName": "redbox-hook-dev",
-    "hasConfig": true,
-    "hasFormConfigs": true
+  "redbox": {
+    "extension": "./extension"
   },
   "scripts": {
+    "build:entries": "node ../../support/build/write-native-module-entries.cjs",
     "compile": "npm run build",
-    "build": "tsc -p tsconfig.json"
+    "build": "tsc -b && npm run build:entries"
   },
   "keywords": [
     "sails",
@@ -38,12 +59,12 @@
   "author": "QCIF Engineering dev@redboxresearchdata.com.au",
   "license": "GPL-3.0",
   "dependencies": {
-    "@researchdatabox/redbox-core": "file:../redbox-core",
-    "@researchdatabox/sails-ng-common": "file:../sails-ng-common"
+    "@researchdatabox/redbox-core": "0.0.1-beta.9022",
+    "@researchdatabox/sails-ng-common": "0.2.1"
   },
   "devDependencies": {
-    "@researchdatabox/redbox-dev-tools": "file:../redbox-dev-tools",
+    "@researchdatabox/redbox-dev-tools": "4.5.1",
     "@types/node": "26.6.12",
-    "typescript": "7.1.2"
+    "typescript": "5.9.3"
   }
 }

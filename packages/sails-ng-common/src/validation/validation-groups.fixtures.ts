@@ -1,5 +1,5 @@
-import { FormFieldValidationGroup, FormValidationGroups } from './form.model';
-import { FormValidationGroupsChangeInitial } from './validation-groups';
+import { FormFieldValidationGroup, FormValidationGroups } from './form.model.js';
+import { FormValidationGroupsChangeInitial } from './validation-groups.js';
 
 /** @internal Shared client/server parity fixture. */
 export interface ValidationGroupCalculationFixture {

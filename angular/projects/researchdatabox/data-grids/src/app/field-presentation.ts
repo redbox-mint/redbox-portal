@@ -2,6 +2,11 @@ import { choiceValue } from '@researchdatabox/sails-ng-common';
 import type { GridField, JsonValue } from './data-grid.model';
 
 /** Display formatting never changes the value sent to filters, saves or JSON. */
+export function fieldValue(field: Pick<GridField, 'choices'> | undefined, value: string): string;
+export function fieldValue(
+  field: Pick<GridField, 'choices'> | undefined,
+  value: JsonValue | undefined
+): JsonValue | undefined;
 export function fieldValue(
   field: Pick<GridField, 'choices'> | undefined,
   value: JsonValue | undefined

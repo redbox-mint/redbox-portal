@@ -16,13 +16,13 @@ import {
 } from 'graphql';
 import { createYoga, type Plugin } from 'graphql-yoga';
 import { DateTime } from 'luxon';
-import type { RecordContract } from '../record-contract/types';
-import type { ReadCaller, ReadPorts } from './read-record';
-import { gridFields } from './grid-schema';
-import { COLLECTION_ROW, type GridPorts, type GridEnvironment } from './grid-types';
-import { readAuthorizedRecord } from './read-record';
-import type { RecordModel as ReadRecord } from '../model/storage/RecordModel';
-import { fromTree, isObject, metadataTypeName, renderMetadata } from './renderer';
+import type { RecordContract } from '../record-contract/types.js';
+import type { ReadCaller, ReadPorts } from './read-record.js';
+import { gridFields } from './grid-schema.js';
+import { COLLECTION_ROW, type GridPorts, type GridEnvironment } from './grid-types.js';
+import { readAuthorizedRecord } from './read-record.js';
+import type { RecordModel as ReadRecord } from '../model/storage/RecordModel.js';
+import { fromTree, isObject, metadataTypeName, renderMetadata } from './renderer.js';
 
 export const QUERY_LIMITS = Object.freeze({
   bytes: 65_536,
@@ -61,8 +61,7 @@ export function boundedQueryRule(): ValidationRule {
         const cost = () => common + Math.max(0, ...concrete.values());
         const addFragment = (
           fragment:
-            | FragmentDefinitionNode
-            | Extract<SelectionSetNode['selections'][number], { kind: Kind.INLINE_FRAGMENT }>,
+            FragmentDefinitionNode | Extract<SelectionSetNode['selections'][number], { kind: Kind.INLINE_FRAGMENT }>,
           nextActive: ReadonlySet<string>
         ): void => {
           const count = visit(fragment.selectionSet, depth, nextActive);

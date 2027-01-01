@@ -1,5 +1,5 @@
 import * as crypto from 'crypto';
-import * as Handlebars from 'handlebars';
+import Handlebars = require('handlebars');
 
 /**
  * Independent dashboard settings.
@@ -13,8 +13,7 @@ import * as Handlebars from 'handlebars';
  */
 
 export type DashboardTarget =
-  | { kind: 'workflow'; recordType: string; stage: string }
-  | { kind: 'view'; view: string; step: string };
+  { kind: 'workflow'; recordType: string; stage: string } | { kind: 'view'; view: string; step: string };
 
 export type DashboardTargetKind = DashboardTarget['kind'];
 
@@ -97,7 +96,7 @@ export interface DashboardSettingsTableConfig {
 }
 
 export interface DashboardSettings {
-  /** Optional page size; omission preserves the legacy 10 rows per page. */
+  /** Omission preserves the legacy ten rows per page and saved settings fingerprint. */
   rowsPerPage?: 10 | 25 | 50 | 100;
   searchable: boolean;
   showStageTitle: boolean;
@@ -132,7 +131,7 @@ export const DASHBOARD_COPY_GROUP_LABELS: Record<DashboardCopySelection, string>
   columnsAndActions: 'Columns and row actions',
   filtersAndSearch: 'Filters, sorting and search',
   grouping: 'Grouping and group rows',
-  all: 'All settings'
+  all: 'All settings',
 };
 
 /**
@@ -147,22 +146,32 @@ export const DASHBOARD_COPY_GROUP_FIELDS: Record<DashboardCopyGroup, string[]> =
     'tableConfig.formatRules.sortBy',
     'searchable',
     'showStageTitle',
-    'rowsPerPage'
+    'rowsPerPage',
   ],
   grouping: [
     'tableConfig.formatRules.groupBy',
     'tableConfig.formatRules.sortGroupBy',
     'tableConfig.groupRowConfig',
-    'tableConfig.groupRowRulesConfig'
-  ]
+    'tableConfig.groupRowRulesConfig',
+  ],
 };
 
 const KNOWN_SETTINGS_FIELDS = new Set(['searchable', 'showStageTitle', 'rowsPerPage', 'tableConfig']);
-const KNOWN_TABLE_FIELDS = new Set(['rowConfig', 'rowRulesConfig', 'groupRowConfig', 'groupRowRulesConfig', 'formatRules']);
+const KNOWN_TABLE_FIELDS = new Set([
+  'rowConfig',
+  'rowRulesConfig',
+  'groupRowConfig',
+  'groupRowRulesConfig',
+  'formatRules',
+]);
 const KNOWN_FORMAT_RULE_FIELDS = new Set(['filterBy', 'queryFilters', 'sortBy', 'groupBy', 'sortGroupBy']);
 
 /** Legacy profile fields that describe structure, not a stage's editable settings. */
-export const STRUCTURAL_FORMAT_RULE_FIELDS = ['recordTypeFilterBy', 'filterWorkflowStepsBy', 'hideWorkflowStepTitleForRecordType'];
+export const STRUCTURAL_FORMAT_RULE_FIELDS = [
+  'recordTypeFilterBy',
+  'filterWorkflowStepsBy',
+  'hideWorkflowStepTitleForRecordType',
+];
 
 export const GROUP_BY_VALUES = ['', 'groupedByRelationships', 'groupedByRecordType'];
 
@@ -182,33 +191,33 @@ export function builtInDashboardRowConfig(): DashboardSettingsRowConfig[] {
               {{/if}}
             </span>
           `,
-      initialSort: 'desc'
+      initialSort: 'desc',
     },
     {
       title: 'header-ci',
       variable: 'metadata.contributor_ci.text_full_name',
       template: '{{#if metadata.contributor_ci}}{{metadata.contributor_ci.text_full_name}}{{/if}}',
-      initialSort: 'desc'
+      initialSort: 'desc',
     },
     {
       title: 'header-data-manager',
       variable: 'metadata.contributor_data_manager.text_full_name',
       template: '{{#if metadata.contributor_data_manager}}{{metadata.contributor_data_manager.text_full_name}}{{/if}}',
-      initialSort: 'desc'
+      initialSort: 'desc',
     },
     {
       title: 'header-created',
       variable: 'metaMetadata.createdOn',
       template: '{{formatDateLocale dateCreated "DATETIME_MED"}}',
-      initialSort: 'desc'
+      initialSort: 'desc',
     },
     {
       title: 'header-modified',
       variable: 'metaMetadata.lastSaveDate',
       template: '{{formatDateLocale dateModified "DATETIME_MED"}}',
       initialSort: 'desc',
-      defaultSort: true
-    }
+      defaultSort: true,
+    },
   ];
 }
 
@@ -248,8 +257,8 @@ export function normaliseDashboardSettings(input: unknown): DashboardSettings {
       rowRulesConfig: arrayOrEmpty(table.rowRulesConfig) as DashboardSettingsRuleSet[],
       groupRowConfig: arrayOrEmpty(table.groupRowConfig) as DashboardSettingsRowConfig[],
       groupRowRulesConfig: arrayOrEmpty(table.groupRowRulesConfig) as DashboardSettingsRuleSet[],
-      formatRules: formatRules as StageDashboardFormatRules
-    }
+      formatRules: formatRules as StageDashboardFormatRules,
+    },
   };
 }
 
@@ -295,16 +304,25 @@ export function parseDashboardTarget(value: unknown): DashboardTarget | null {
   return null;
 }
 
-export function getTargetSettings(data: DashboardConfigurationData, target: DashboardTarget): DashboardSettings | undefined {
+export function getTargetSettings(
+  data: DashboardConfigurationData,
+  target: DashboardTarget
+): DashboardSettings | undefined {
   const owners = target.kind === 'workflow' ? data.workflows : data.views;
-  const steps = Object.prototype.hasOwnProperty.call(owners, targetOwner(target)) ? owners[targetOwner(target)] : undefined;
+  const steps = Object.prototype.hasOwnProperty.call(owners, targetOwner(target))
+    ? owners[targetOwner(target)]
+    : undefined;
   if (!steps || !Object.prototype.hasOwnProperty.call(steps, targetStep(target))) {
     return undefined;
   }
   return steps[targetStep(target)];
 }
 
-export function setTargetSettings(data: DashboardConfigurationData, target: DashboardTarget, settings: DashboardSettings): void {
+export function setTargetSettings(
+  data: DashboardConfigurationData,
+  target: DashboardTarget,
+  settings: DashboardSettings
+): void {
   const owners = target.kind === 'workflow' ? data.workflows : data.views;
   const owner = targetOwner(target);
   if (!Object.prototype.hasOwnProperty.call(owners, owner)) {
@@ -320,14 +338,14 @@ export function normaliseCopySelection(groups: unknown): DashboardCopyGroup[] | 
   const result = new Set<DashboardCopyGroup>();
   for (const group of groups) {
     if (group === 'all') {
-      DASHBOARD_COPY_GROUPS.forEach((g) => result.add(g));
+      DASHBOARD_COPY_GROUPS.forEach(g => result.add(g));
     } else if ((DASHBOARD_COPY_GROUPS as readonly string[]).includes(group as string)) {
       result.add(group as DashboardCopyGroup);
     } else {
       return null;
     }
   }
-  return DASHBOARD_COPY_GROUPS.filter((g) => result.has(g));
+  return DASHBOARD_COPY_GROUPS.filter(g => result.has(g));
 }
 
 export function isAllSelection(groups: unknown): boolean {
@@ -383,7 +401,11 @@ export function findUnclassifiedFields(settings: DashboardSettings): string[] {
  * the source are removed from the result, so an empty source filter clears the
  * destination's filter. The result never shares references with either input.
  */
-export function applyCopyGroups(source: DashboardSettings, destination: DashboardSettings, groups: DashboardCopyGroup[]): DashboardSettings {
+export function applyCopyGroups(
+  source: DashboardSettings,
+  destination: DashboardSettings,
+  groups: DashboardCopyGroup[]
+): DashboardSettings {
   const result = normaliseDashboardSettings(destination) as unknown as Record<string, unknown>;
   const src = normaliseDashboardSettings(source) as unknown as Record<string, unknown>;
   for (const group of groups) {
@@ -413,15 +435,23 @@ export interface DashboardGroupChange {
 }
 
 function summariseColumns(rows: DashboardSettingsRowConfig[] | undefined): string {
-  return rows && rows.length ? rows.map((r) => r.title || r.variable || '(untitled)').join(', ') : '(none)';
+  return rows && rows.length ? rows.map(r => r.title || r.variable || '(untitled)').join(', ') : '(none)';
 }
 
 function summariseRuleSets(sets: DashboardSettingsRuleSet[] | undefined): string {
-  return sets && sets.length ? sets.map((s) => `${s.ruleSetName} (${(s.rules || []).length} rules)`).join(', ') : '(none)';
+  return sets && sets.length
+    ? sets.map(s => `${s.ruleSetName} (${(s.rules || []).length} rules)`).join(', ')
+    : '(none)';
 }
 
 function summariseValue(value: unknown): string {
-  if (value === undefined || value === null || value === '' || (isPlainObject(value) && Object.keys(value).length === 0) || (Array.isArray(value) && value.length === 0)) {
+  if (
+    value === undefined ||
+    value === null ||
+    value === '' ||
+    (isPlainObject(value) && Object.keys(value).length === 0) ||
+    (Array.isArray(value) && value.length === 0)
+  ) {
     return '(none)';
   }
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
@@ -435,39 +465,87 @@ function summariseQueryFilters(value: StageDashboardFormatRules['queryFilters'])
     return '(none)';
   }
   return Object.entries(value)
-    .map(([key, filters]) => `${key}: ${(Array.isArray(filters) ? filters : []).flatMap((f) => (f.filterFields || []).map((ff) => ff.name || ff.path)).join(', ')}`)
+    .map(
+      ([key, filters]) =>
+        `${key}: ${(Array.isArray(filters) ? filters : []).flatMap(f => (f.filterFields || []).map(ff => ff.name || ff.path)).join(', ')}`
+    )
     .join('; ');
 }
 
-export function describeGroupChanges(before: DashboardSettings, after: DashboardSettings, groups: DashboardCopyGroup[]): DashboardGroupChange[] {
-  const item = (label: string, b: string, a: string): DashboardChangeItem => ({ label, before: b, after: a, cleared: b !== '(none)' && a === '(none)' });
+export function describeGroupChanges(
+  before: DashboardSettings,
+  after: DashboardSettings,
+  groups: DashboardCopyGroup[]
+): DashboardGroupChange[] {
+  const item = (label: string, b: string, a: string): DashboardChangeItem => ({
+    label,
+    before: b,
+    after: a,
+    cleared: b !== '(none)' && a === '(none)',
+  });
   const b = normaliseDashboardSettings(before);
   const a = normaliseDashboardSettings(after);
-  return groups.map((group) => {
+  return groups.map(group => {
     let items: DashboardChangeItem[] = [];
     if (group === 'columnsAndActions') {
       items = [
         item('Columns', summariseColumns(b.tableConfig.rowConfig), summariseColumns(a.tableConfig.rowConfig)),
-        item('Row action rule sets', summariseRuleSets(b.tableConfig.rowRulesConfig), summariseRuleSets(a.tableConfig.rowRulesConfig))
+        item(
+          'Row action rule sets',
+          summariseRuleSets(b.tableConfig.rowRulesConfig),
+          summariseRuleSets(a.tableConfig.rowRulesConfig)
+        ),
       ];
     } else if (group === 'filtersAndSearch') {
       items = [
-        item('Filter', summariseValue(b.tableConfig.formatRules.filterBy), summariseValue(a.tableConfig.formatRules.filterBy)),
-        item('Search filters', summariseQueryFilters(b.tableConfig.formatRules.queryFilters), summariseQueryFilters(a.tableConfig.formatRules.queryFilters)),
-        item('Overall sort', summariseValue(b.tableConfig.formatRules.sortBy), summariseValue(a.tableConfig.formatRules.sortBy)),
+        item(
+          'Filter',
+          summariseValue(b.tableConfig.formatRules.filterBy),
+          summariseValue(a.tableConfig.formatRules.filterBy)
+        ),
+        item(
+          'Search filters',
+          summariseQueryFilters(b.tableConfig.formatRules.queryFilters),
+          summariseQueryFilters(a.tableConfig.formatRules.queryFilters)
+        ),
+        item(
+          'Overall sort',
+          summariseValue(b.tableConfig.formatRules.sortBy),
+          summariseValue(a.tableConfig.formatRules.sortBy)
+        ),
         item('Search box', b.searchable ? 'shown' : 'hidden', a.searchable ? 'shown' : 'hidden'),
         item('Stage title', b.showStageTitle ? 'shown' : 'hidden', a.showStageTitle ? 'shown' : 'hidden'),
-        item('admin-dashboard-rows-per-page', String(b.rowsPerPage ?? 10), String(a.rowsPerPage ?? 10))
+        item('admin-dashboard-rows-per-page', String(b.rowsPerPage ?? 10), String(a.rowsPerPage ?? 10)),
       ];
     } else {
       items = [
-        item('Group by', summariseValue(b.tableConfig.formatRules.groupBy), summariseValue(a.tableConfig.formatRules.groupBy)),
-        item('Group levels', summariseValue(b.tableConfig.formatRules.sortGroupBy), summariseValue(a.tableConfig.formatRules.sortGroupBy)),
-        item('Group row columns', summariseColumns(b.tableConfig.groupRowConfig), summariseColumns(a.tableConfig.groupRowConfig)),
-        item('Group row rule sets', summariseRuleSets(b.tableConfig.groupRowRulesConfig), summariseRuleSets(a.tableConfig.groupRowRulesConfig))
+        item(
+          'Group by',
+          summariseValue(b.tableConfig.formatRules.groupBy),
+          summariseValue(a.tableConfig.formatRules.groupBy)
+        ),
+        item(
+          'Group levels',
+          summariseValue(b.tableConfig.formatRules.sortGroupBy),
+          summariseValue(a.tableConfig.formatRules.sortGroupBy)
+        ),
+        item(
+          'Group row columns',
+          summariseColumns(b.tableConfig.groupRowConfig),
+          summariseColumns(a.tableConfig.groupRowConfig)
+        ),
+        item(
+          'Group row rule sets',
+          summariseRuleSets(b.tableConfig.groupRowRulesConfig),
+          summariseRuleSets(a.tableConfig.groupRowRulesConfig)
+        ),
       ];
     }
-    const changed = DASHBOARD_COPY_GROUP_FIELDS[group].some((path) => canonicalJson(getPath(b as unknown as Record<string, unknown>, path)) !== canonicalJson(getPath(a as unknown as Record<string, unknown>, path)));
+    const changed = DASHBOARD_COPY_GROUP_FIELDS[group].some(
+      path =>
+        canonicalJson(getPath(b as unknown as Record<string, unknown>, path)) !==
+        canonicalJson(getPath(a as unknown as Record<string, unknown>, path))
+    );
     return { group, label: DASHBOARD_COPY_GROUP_LABELS[group], changed, items };
   });
 }
@@ -481,13 +559,13 @@ export function canonicalJson(value: unknown): string {
     return 'null';
   }
   if (Array.isArray(value)) {
-    return `[${value.map((v) => canonicalJson(v)).join(',')}]`;
+    return `[${value.map(v => canonicalJson(v)).join(',')}]`;
   }
   if (isPlainObject(value)) {
     return `{${Object.keys(value)
-      .filter((k) => value[k] !== undefined)
+      .filter(k => value[k] !== undefined)
       .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`)
+      .map(k => `${JSON.stringify(k)}:${canonicalJson(value[k])}`)
       .join(',')}}`;
   }
   return JSON.stringify(value);
@@ -518,8 +596,18 @@ export interface DashboardValidationContext {
   queryFilterKeys: string[];
 }
 
-function makeFinding(target: DashboardTarget, severity: DashboardFindingSeverity, code: string, path: string, message: string): DashboardFinding {
-  const id = crypto.createHash('sha1').update(`${targetKey(target)}|${code}|${path}|${message}`).digest('hex').slice(0, 16);
+function makeFinding(
+  target: DashboardTarget,
+  severity: DashboardFindingSeverity,
+  code: string,
+  path: string,
+  message: string
+): DashboardFinding {
+  const id = crypto
+    .createHash('sha1')
+    .update(`${targetKey(target)}|${code}|${path}|${message}`)
+    .digest('hex')
+    .slice(0, 16);
   return { id, severity, code, target, path, message };
 }
 
@@ -527,7 +615,7 @@ type HbsNode = { type: string; [key: string]: unknown };
 
 function walkHandlebars(node: unknown, visit: (node: HbsNode) => void): void {
   if (Array.isArray(node)) {
-    node.forEach((child) => walkHandlebars(child, visit));
+    node.forEach(child => walkHandlebars(child, visit));
     return;
   }
   if (!isPlainObject(node) || typeof node.type !== 'string') {
@@ -548,7 +636,7 @@ interface RuleReference {
 
 function findRuleReferences(ast: unknown): RuleReference[] {
   const refs: RuleReference[] = [];
-  walkHandlebars(ast, (node) => {
+  walkHandlebars(ast, node => {
     if (node.type !== 'MustacheStatement' && node.type !== 'SubExpression' && node.type !== 'BlockStatement') {
       return;
     }
@@ -566,22 +654,24 @@ function findRuleReferences(ast: unknown): RuleReference[] {
 export function validateDashboardSettings(input: unknown, context: DashboardValidationContext): DashboardFinding[] {
   const findings: DashboardFinding[] = [];
   const { target } = context;
-  const error = (code: string, path: string, message: string) => findings.push(makeFinding(target, 'error', code, path, message));
-  const warning = (code: string, path: string, message: string) => findings.push(makeFinding(target, 'warning', code, path, message));
+  const error = (code: string, path: string, message: string) =>
+    findings.push(makeFinding(target, 'error', code, path, message));
+  const warning = (code: string, path: string, message: string) =>
+    findings.push(makeFinding(target, 'warning', code, path, message));
 
   if (!isPlainObject(input)) {
     error('invalid-shape', '', 'Settings must be an object.');
     return findings;
   }
   const settings = input as Record<string, unknown>;
+  if (settings.rowsPerPage !== undefined && ![10, 25, 50, 100].includes(settings.rowsPerPage as number)) {
+    error('invalid-page-size', 'rowsPerPage', 'Rows per page must be 10, 25, 50 or 100.');
+  }
   if (typeof settings.searchable !== 'boolean') {
     error('invalid-shape', 'searchable', 'searchable must be true or false.');
   }
   if (typeof settings.showStageTitle !== 'boolean') {
     error('invalid-shape', 'showStageTitle', 'showStageTitle must be true or false.');
-  }
-  if (settings.rowsPerPage !== undefined && ![10, 25, 50, 100].includes(settings.rowsPerPage as number)) {
-    error('invalid-page-size', 'rowsPerPage', 'Rows per page must be 10, 25, 50 or 100.');
   }
   if (!isPlainObject(settings.tableConfig)) {
     error('invalid-shape', 'tableConfig', 'tableConfig must be an object.');
@@ -591,7 +681,11 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
 
   for (const structural of STRUCTURAL_FORMAT_RULE_FIELDS) {
     if (isPlainObject(table.formatRules) && structural in table.formatRules) {
-      error('structural-field', `tableConfig.formatRules.${structural}`, `${structural} describes dashboard structure and cannot be stored in stage settings.`);
+      error(
+        'structural-field',
+        `tableConfig.formatRules.${structural}`,
+        `${structural} describes dashboard structure and cannot be stored in stage settings.`
+      );
     }
   }
 
@@ -624,14 +718,21 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
         error('invalid-shape', `${path}.secondarySort`, 'secondarySort must be text.');
       }
       if (typeof row.template === 'string') {
-        templates.push({ path: `${path}.template`, template: row.template, allowed: key === 'rowConfig' ? 'row' : 'group' });
+        templates.push({
+          path: `${path}.template`,
+          template: row.template,
+          allowed: key === 'rowConfig' ? 'row' : 'group',
+        });
       }
     });
   };
   checkRows('rowConfig');
   checkRows('groupRowConfig');
 
-  const ruleSetNames: Record<'rowRulesConfig' | 'groupRowRulesConfig', Set<string>> = { rowRulesConfig: new Set(), groupRowRulesConfig: new Set() };
+  const ruleSetNames: Record<'rowRulesConfig' | 'groupRowRulesConfig', Set<string>> = {
+    rowRulesConfig: new Set(),
+    groupRowRulesConfig: new Set(),
+  };
   const checkRuleSets = (key: 'rowRulesConfig' | 'groupRowRulesConfig') => {
     const sets = table[key];
     if (!Array.isArray(sets)) {
@@ -679,13 +780,21 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
         if (typeof rule.renderItemTemplate !== 'string') {
           error('invalid-shape', `${rulePath}.renderItemTemplate`, 'renderItemTemplate must be text.');
         } else {
-          templates.push({ path: `${rulePath}.renderItemTemplate`, template: rule.renderItemTemplate, allowed: 'none' });
+          templates.push({
+            path: `${rulePath}.renderItemTemplate`,
+            template: rule.renderItemTemplate,
+            allowed: 'none',
+          });
         }
         if (rule.evaluateRulesTemplate !== undefined) {
           if (typeof rule.evaluateRulesTemplate !== 'string') {
             error('invalid-shape', `${rulePath}.evaluateRulesTemplate`, 'evaluateRulesTemplate must be text.');
           } else {
-            templates.push({ path: `${rulePath}.evaluateRulesTemplate`, template: rule.evaluateRulesTemplate, allowed: 'none' });
+            templates.push({
+              path: `${rulePath}.evaluateRulesTemplate`,
+              template: rule.evaluateRulesTemplate,
+              allowed: 'none',
+            });
           }
         }
       });
@@ -701,28 +810,61 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
     if (formatRules.filterBy !== undefined) {
       if (!isPlainObject(formatRules.filterBy)) {
         error('invalid-shape', 'tableConfig.formatRules.filterBy', 'filterBy must be an object.');
-      } else if (formatRules.filterBy.filterBase !== undefined && formatRules.filterBy.filterBase !== 'user' && formatRules.filterBy.filterBase !== 'record') {
+      } else if (
+        formatRules.filterBy.filterBase !== undefined &&
+        formatRules.filterBy.filterBase !== 'user' &&
+        formatRules.filterBy.filterBase !== 'record'
+      ) {
         error('invalid-enum', 'tableConfig.formatRules.filterBy.filterBase', 'filterBase must be "user" or "record".');
       } else if (Object.keys(formatRules.filterBy).length > 0) {
         const filter = formatRules.filterBy;
         if (typeof filter.filterField !== 'string' || !filter.filterField.trim()) {
-          error('incomplete-filter', 'tableConfig.formatRules.filterBy.filterField', 'The record filter needs the record field to compare.');
+          error(
+            'incomplete-filter',
+            'tableConfig.formatRules.filterBy.filterField',
+            'The record filter needs the record field to compare.'
+          );
         }
         if (typeof filter.filterBaseFieldOrValue !== 'string' || !filter.filterBaseFieldOrValue.trim()) {
-          error('incomplete-filter', 'tableConfig.formatRules.filterBy.filterBaseFieldOrValue', filter.filterBase === 'user' ? 'The record filter needs the signed-in person\'s property to compare with.' : 'The record filter needs a value to compare with.');
+          error(
+            'incomplete-filter',
+            'tableConfig.formatRules.filterBy.filterBaseFieldOrValue',
+            filter.filterBase === 'user'
+              ? "The record filter needs the signed-in person's property to compare with."
+              : 'The record filter needs a value to compare with.'
+          );
         }
         if (filter.filterMode !== undefined && filter.filterMode !== 'equal' && filter.filterMode !== 'regex') {
-          warning('filter-mode', 'tableConfig.formatRules.filterBy.filterMode', `Match mode "${String(filter.filterMode)}" is not supported by record storage, so the filter will not narrow the list. Use "equal" (exact) or "regex" (contains).`);
+          warning(
+            'filter-mode',
+            'tableConfig.formatRules.filterBy.filterMode',
+            `Match mode "${String(filter.filterMode)}" is not supported by record storage, so the filter will not narrow the list. Use "equal" (exact) or "regex" (contains).`
+          );
         }
       }
     }
     if (formatRules.sortBy !== undefined && typeof formatRules.sortBy !== 'string') {
       error('invalid-shape', 'tableConfig.formatRules.sortBy', 'sortBy must be text.');
-    } else if (typeof formatRules.sortBy === 'string' && formatRules.sortBy.trim() && !/^[^:\s]+:(1|-1)$/.test(formatRules.sortBy.trim())) {
-      error('invalid-sort', 'tableConfig.formatRules.sortBy', 'The overall sort must be a field and a direction, for example "metaMetadata.lastSaveDate:-1".');
+    } else if (
+      typeof formatRules.sortBy === 'string' &&
+      formatRules.sortBy.trim() &&
+      !/^[^:\s]+:(1|-1)$/.test(formatRules.sortBy.trim())
+    ) {
+      error(
+        'invalid-sort',
+        'tableConfig.formatRules.sortBy',
+        'The overall sort must be a field and a direction, for example "metaMetadata.lastSaveDate:-1".'
+      );
     }
-    if (formatRules.groupBy !== undefined && (typeof formatRules.groupBy !== 'string' || !GROUP_BY_VALUES.includes(formatRules.groupBy))) {
-      error('invalid-enum', 'tableConfig.formatRules.groupBy', `groupBy must be one of: ${GROUP_BY_VALUES.map((v) => `"${v}"`).join(', ')}.`);
+    if (
+      formatRules.groupBy !== undefined &&
+      (typeof formatRules.groupBy !== 'string' || !GROUP_BY_VALUES.includes(formatRules.groupBy))
+    ) {
+      error(
+        'invalid-enum',
+        'tableConfig.formatRules.groupBy',
+        `groupBy must be one of: ${GROUP_BY_VALUES.map(v => `"${v}"`).join(', ')}.`
+      );
     }
     if (formatRules.sortGroupBy !== undefined) {
       if (!Array.isArray(formatRules.sortGroupBy)) {
@@ -735,25 +877,45 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
             return;
           }
           if (formatRules.groupBy && (typeof level.compareFieldValue !== 'string' || !level.compareFieldValue.trim())) {
-            error('incomplete-group-level', `${path}.compareFieldValue`, `Group level ${index + 1} needs the record type (or value) it groups.`);
+            error(
+              'incomplete-group-level',
+              `${path}.compareFieldValue`,
+              `Group level ${index + 1} needs the record type (or value) it groups.`
+            );
           }
           if (formatRules.groupBy === 'groupedByRelationships') {
             if (typeof level.compareField !== 'string' || !level.compareField.trim()) {
-              error('incomplete-group-level', `${path}.compareField`, `Group level ${index + 1} needs the field that holds its record type.`);
+              error(
+                'incomplete-group-level',
+                `${path}.compareField`,
+                `Group level ${index + 1} needs the field that holds its record type.`
+              );
             }
             if (index > 0 && (typeof level.relatedTo !== 'string' || !level.relatedTo.trim())) {
-              error('incomplete-group-level', `${path}.relatedTo`, `Group level ${index + 1} needs the field that links it to its parent level.`);
+              error(
+                'incomplete-group-level',
+                `${path}.relatedTo`,
+                `Group level ${index + 1} needs the field that links it to its parent level.`
+              );
             }
           }
         });
         if (formatRules.groupBy && formatRules.sortGroupBy.length === 0) {
-          warning('no-group-levels', 'tableConfig.formatRules.sortGroupBy', 'Grouping is selected but no group levels are defined, so records are not grouped.');
+          warning(
+            'no-group-levels',
+            'tableConfig.formatRules.sortGroupBy',
+            'Grouping is selected but no group levels are defined, so records are not grouped.'
+          );
         }
       }
     }
     if (formatRules.queryFilters !== undefined) {
       if (!isPlainObject(formatRules.queryFilters)) {
-        error('invalid-shape', 'tableConfig.formatRules.queryFilters', 'queryFilters must be an object keyed by record type.');
+        error(
+          'invalid-shape',
+          'tableConfig.formatRules.queryFilters',
+          'queryFilters must be an object keyed by record type.'
+        );
       } else {
         for (const [key, filters] of Object.entries(formatRules.queryFilters)) {
           const path = `tableConfig.formatRules.queryFilters.${key}`;
@@ -762,10 +924,18 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
             continue;
           }
           if (!context.queryFilterKeys.includes(key)) {
-            warning('query-filter-key', path, `Search filters are keyed to "${key}", which this dashboard does not use (expected ${context.queryFilterKeys.map((k) => `"${k}"`).join(' or ')}). They will have no effect here.`);
+            warning(
+              'query-filter-key',
+              path,
+              `Search filters are keyed to "${key}", which this dashboard does not use (expected ${context.queryFilterKeys.map(k => `"${k}"`).join(' or ')}). They will have no effect here.`
+            );
           }
           filters.forEach((filter, index) => {
-            if (!isPlainObject(filter) || typeof filter.filterType !== 'string' || !Array.isArray(filter.filterFields)) {
+            if (
+              !isPlainObject(filter) ||
+              typeof filter.filterType !== 'string' ||
+              !Array.isArray(filter.filterFields)
+            ) {
               error('invalid-shape', `${path}[${index}]`, 'Search filter needs filterType and filterFields.');
               return;
             }
@@ -789,9 +959,13 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
     }
     if (typeof formatRules.sortBy === 'string' && formatRules.sortBy.trim() && Array.isArray(table.rowConfig)) {
       const sortField = formatRules.sortBy.split(':')[0];
-      const variables = (table.rowConfig as Array<Record<string, unknown>>).map((row) => row?.variable);
+      const variables = (table.rowConfig as Array<Record<string, unknown>>).map(row => row?.variable);
       if (!variables.includes(sortField)) {
-        warning('sort-field', 'tableConfig.formatRules.sortBy', `Overall sort field "${sortField}" is not one of this dashboard's columns.`);
+        warning(
+          'sort-field',
+          'tableConfig.formatRules.sortBy',
+          `Overall sort field "${sortField}" is not one of this dashboard's columns.`
+        );
       }
     }
   }
@@ -806,21 +980,40 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
     }
     for (const ref of findRuleReferences(ast)) {
       const expectedIn = ref.helper === 'evaluateRowLevelRules' ? 'rowRulesConfig' : 'groupRowRulesConfig';
-      if ((ref.helper === 'evaluateRowLevelRules' && allowed !== 'row') || (ref.helper === 'evaluateGroupRowRules' && allowed !== 'group')) {
-        warning('rule-helper-context', path, `${ref.helper} is not supplied with rule sets in this template location; it will render nothing.`);
+      if (
+        (ref.helper === 'evaluateRowLevelRules' && allowed !== 'row') ||
+        (ref.helper === 'evaluateGroupRowRules' && allowed !== 'group')
+      ) {
+        warning(
+          'rule-helper-context',
+          path,
+          `${ref.helper} is not supplied with rule sets in this template location; it will render nothing.`
+        );
         continue;
       }
       if (ref.literal === null) {
-        warning('dynamic-rule-set', path, `${ref.helper} uses a rule set name that cannot be checked before the dashboard runs.`);
+        warning(
+          'dynamic-rule-set',
+          path,
+          `${ref.helper} uses a rule set name that cannot be checked before the dashboard runs.`
+        );
       } else if (!ruleSetNames[expectedIn].has(ref.literal)) {
-        error('missing-rule-set', path, `Template uses rule set "${ref.literal}", which is not defined in ${expectedIn === 'rowRulesConfig' ? 'row action rules' : 'group row rules'}.`);
+        error(
+          'missing-rule-set',
+          path,
+          `Template uses rule set "${ref.literal}", which is not defined in ${expectedIn === 'rowRulesConfig' ? 'row action rules' : 'group row rules'}.`
+        );
       }
     }
   }
 
   for (const unclassified of findUnclassifiedFields(settings as unknown as DashboardSettings)) {
-    if (!STRUCTURAL_FORMAT_RULE_FIELDS.some((f) => unclassified === `tableConfig.formatRules.${f}`)) {
-      warning('unclassified-field', unclassified, `"${unclassified}" is not a recognised dashboard setting. It is kept as-is but cannot be copied with "All settings".`);
+    if (!STRUCTURAL_FORMAT_RULE_FIELDS.some(f => unclassified === `tableConfig.formatRules.${f}`)) {
+      warning(
+        'unclassified-field',
+        unclassified,
+        `"${unclassified}" is not a recognised dashboard setting. It is kept as-is but cannot be copied with "All settings".`
+      );
     }
   }
 
@@ -831,12 +1024,21 @@ export function validateDashboardSettings(input: unknown, context: DashboardVali
  * Warn where copied groups contain literal references to the source owner (for
  * example a record type name inside a URL) when copying between owners.
  */
-export function findSourceSpecificReferences(source: DashboardTarget, destination: DashboardTarget, copied: DashboardSettings, groups: DashboardCopyGroup[], sourceRecordTypeName: string, destinationRecordTypeName: string): DashboardFinding[] {
+export function findSourceSpecificReferences(
+  source: DashboardTarget,
+  destination: DashboardTarget,
+  copied: DashboardSettings,
+  groups: DashboardCopyGroup[],
+  sourceRecordTypeName: string,
+  destinationRecordTypeName: string
+): DashboardFinding[] {
   if (!sourceRecordTypeName || sourceRecordTypeName === destinationRecordTypeName) {
     return [];
   }
   const findings: DashboardFinding[] = [];
-  const pattern = new RegExp(`(^|[^A-Za-z0-9_-])${sourceRecordTypeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9_-]|$)`);
+  const pattern = new RegExp(
+    `(^|[^A-Za-z0-9_-])${sourceRecordTypeName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9_-]|$)`
+  );
   for (const group of groups) {
     for (const path of DASHBOARD_COPY_GROUP_FIELDS[group]) {
       if (path === 'tableConfig.formatRules.queryFilters') {
@@ -844,7 +1046,15 @@ export function findSourceSpecificReferences(source: DashboardTarget, destinatio
       }
       const value = getPath(copied as unknown as Record<string, unknown>, path);
       if (value !== undefined && pattern.test(JSON.stringify(value))) {
-        findings.push(makeFinding(destination, 'warning', 'source-specific-reference', path, `Copied ${DASHBOARD_COPY_GROUP_LABELS[group].toLowerCase()} mention "${sourceRecordTypeName}" from ${targetLabel(source)}. Check that names, field paths and URLs suit ${destinationRecordTypeName}.`));
+        findings.push(
+          makeFinding(
+            destination,
+            'warning',
+            'source-specific-reference',
+            path,
+            `Copied ${DASHBOARD_COPY_GROUP_LABELS[group].toLowerCase()} mention "${sourceRecordTypeName}" from ${targetLabel(source)}. Check that names, field paths and URLs suit ${destinationRecordTypeName}.`
+          )
+        );
       }
     }
   }

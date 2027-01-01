@@ -8,7 +8,7 @@ function createPortalI18nInitializer(): FactoryProvider {
     provide: APP_INITIALIZER,
     multi: true,
     deps: [TranslationService],
-    useFactory: (translationService: TranslationService) => () => translationService.waitForInit()
+    useFactory: (translationService: TranslationService) => () => translationService.waitForInit(),
   };
 }
 
@@ -20,8 +20,8 @@ export function providePortalI18nTesting(options: InitOptions = {}): Environment
   return makeEnvironmentProviders([
     {
       provide: PORTAL_I18N_TEST_OPTIONS,
-      useValue: options
+      useValue: options,
     },
-    createPortalI18nInitializer()
+    createPortalI18nInitializer(),
   ]);
 }

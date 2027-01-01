@@ -15,10 +15,8 @@ import {
   orderedTypefaceFaces,
   type BrandingTypefaceFace,
   type BrandingTypefaceState,
-} from '../../src/model/BrandingTypeface';
-import { branding, getBrandingPositiveInt } from '../../src/config/branding.config';
-import { BrandingConfigWLDef } from '../../src/waterline-models/BrandingConfig';
-import { BrandingConfigHistoryWLDef } from '../../src/waterline-models/BrandingConfigHistory';
+} from '../../src/model/BrandingTypeface.js';
+import { branding, getBrandingPositiveInt } from '../../src/config/branding.config.js';
 
 const VALID_SHA = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 
@@ -93,44 +91,21 @@ describe('BrandingTypeface contracts', function () {
 
   it('falls back to defaults for invalid operator config with a logged warning', function () {
     const warnings: string[] = [];
-    const prevSails = (globalThis as { sails?: unknown }).sails;
-    (globalThis as { sails?: any }).sails = {
-      config: { branding: { typefaceFaceMaxBytes: -5 } },
-      log: { warn: (msg: string) => warnings.push(msg) },
-    };
-    try {
-      expect(getBrandingPositiveInt('typefaceFaceMaxBytes', 10)).to.equal(10);
-      expect(warnings.length).to.equal(1);
-      for (const key of [
-        'typefaceFaceMaxBytes',
-        'typefaceFamilyMaxBytes',
-        'historyMaxVersions',
-        'typefaceOrphanGraceMs',
-      ] as const) {
-        (globalThis as { sails?: any }).sails.config.branding[key] = 1.5;
-        expect(getBrandingPositiveInt(key, 10)).to.equal(10);
-      }
-      expect(warnings.length).to.equal(5);
-      (globalThis as { sails?: any }).sails.config.branding.typefaceFaceMaxBytes = 123;
-      expect(getBrandingPositiveInt('typefaceFaceMaxBytes', 10)).to.equal(123);
-    } finally {
-      if (prevSails === undefined) {
-        delete (globalThis as { sails?: unknown }).sails;
-      } else {
-        (globalThis as { sails?: unknown }).sails = prevSails;
-      }
+    const config: Record<string, number> = { typefaceFaceMaxBytes: -5 };
+    const log = { warn: (message: string) => warnings.push(message) };
+    expect(getBrandingPositiveInt(config, log, 'typefaceFaceMaxBytes', 10)).to.equal(10);
+    expect(warnings.length).to.equal(1);
+    for (const key of [
+      'typefaceFaceMaxBytes',
+      'typefaceFamilyMaxBytes',
+      'historyMaxVersions',
+      'typefaceOrphanGraceMs',
+    ] as const) {
+      config[key] = 1.5;
+      expect(getBrandingPositiveInt(config, log, key, 10)).to.equal(10);
     }
-  });
-
-  it('declares typeface and revision fields on Waterline models', function () {
-    const configAttrs = (BrandingConfigWLDef as { attributes?: Record<string, unknown> }).attributes ?? {};
-    expect(configAttrs).to.have.property('typeface');
-    expect(configAttrs).to.have.property('draftTypeface');
-    expect(configAttrs).to.have.property('draftRevision');
-    const historyAttrs = (BrandingConfigHistoryWLDef as { attributes?: Record<string, unknown> }).attributes ?? {};
-    expect(historyAttrs).to.have.property('typeface');
-    expect(historyAttrs).to.have.property('actorId');
-    expect(historyAttrs).to.have.property('actorDisplayName');
-    expect(historyAttrs).to.have.property('restoredFromVersion');
+    expect(warnings.length).to.equal(5);
+    config.typefaceFaceMaxBytes = 123;
+    expect(getBrandingPositiveInt(config, log, 'typefaceFaceMaxBytes', 10)).to.equal(123);
   });
 });

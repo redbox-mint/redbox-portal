@@ -2,7 +2,7 @@ import type {
   OniPublishingConfigData,
   OniPublishingSiteConfig,
   OniSiteStorageConfig,
-} from '../../configmodels/OniPublishing';
+} from '../../configmodels/OniPublishing.js';
 import type { ReadableStream } from 'node:stream/web';
 
 export type AnyRecord = Record<string, unknown>;

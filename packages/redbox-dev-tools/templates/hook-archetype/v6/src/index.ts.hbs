@@ -1,0 +1,46 @@
+import type { RedboxExtensionV2 } from '@researchdatabox/redbox-core/extensions';
+import { Example, type ExampleInput } from './Example.js';
+import { exampleController } from './controllers/ExampleController.js';
+import { controllers } from './config/extensionControllers.js';
+import { routes } from './config/extensionRoutes.js';
+import { auth } from './config/auth.config.js';
+import { exampleConfig } from './config.js';
+import { bootstrapExample, migrateExample } from './work.js';
+
+export { apiPolicies } from './config/extensionApiPolicies.js';
+export { Example, type ExampleInput } from './Example.js';
+export { bootstrapExample, migrateExample, type ExampleWorkInput } from './work.js';
+export { exampleController, type ExampleControllerInput } from './controllers/ExampleController.js';
+export { bindGeneratedControllers, type GeneratedControllerInputs } from './config/extensionControllers.js';
+
+export const exampleModule = { name: 'Example{{hookPascalName}}', create: (input: ExampleInput) => new Example(input) };
+
+// Optional configModels entries provide a modelName, class and static JSON Schema in their definition.
+export function registerRedboxExtension(): RedboxExtensionV2 {
+  return {
+    apiVersion: 2,
+    config: { auth, custom: { {{json hookShortName}}: exampleConfig } },
+    modules: [exampleModule],
+    controllers: [exampleController, ...controllers],
+    routes: [{
+      name: 'Status{{hookPascalName}}',
+      method: 'get',
+      path: '/hooks/{{hookShortName}}/status',
+      controller: exampleController.name,
+      action: 'status',
+      access: { kind: 'public' }
+    }, {
+      name: 'Greet{{hookPascalName}}',
+      method: 'post',
+      path: '/:branding/:portal/hooks/{{hookShortName}}/greet',
+      controller: exampleController.name,
+      action: 'greet',
+      access: { kind: 'policies', names: ['nocache', 'brandingandportal', 'iswebserviceauthenticated', 'brandactor', 'checkauth'] },
+      csrf: true
+    }, ...routes],
+    migrations: [{ name: '20261023-{{hookShortName}}-named-query', requires: ['Example{{hookPascalName}}'], run: migrateExample }],
+    bootstrap: [{ name: '{{hookPascalName}}Dashboard', requires: ['Example{{hookPascalName}}'], run: bootstrapExample }],
+    views: ['views'],
+    assets: ['assets']
+  };
+}

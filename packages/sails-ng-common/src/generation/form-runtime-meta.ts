@@ -1,4 +1,4 @@
-import { FormRuntimeAction } from './runtime-action';
+import { FormRuntimeAction } from './runtime-action.js';
 
 export interface GenerationLaunchDefinition {
   bindingKey: string;

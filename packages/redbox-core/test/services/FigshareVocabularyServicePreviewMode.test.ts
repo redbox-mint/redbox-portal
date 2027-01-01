@@ -1,5 +1,13 @@
+import { createRequire } from 'node:module';
+import { figshareVocabularyInput } from '../helpers/figshareVocabularyInput.js';
+import { createDomainFixture } from './testHelper.js';
+const require = createRequire(import.meta.url);
+
+let environment: any;
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { stubVocabularyPersistence } from '../fixtures/vocabulary-stubs.js';
 let expect: Chai.ExpectStatic;
-import("chai").then(mod => expect = mod.expect);
+import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 
 const MODEL_GLOBALS = [
@@ -7,7 +15,7 @@ const MODEL_GLOBALS = [
   'FigshareVocabularyCrosswalk',
   'Vocabulary',
   'FigshareVocabularyCategory',
-  'VocabularyEntry'
+  'VocabularyEntry',
 ] as const;
 
 /**
@@ -28,54 +36,55 @@ describe('FigshareVocabularyService preview mode resolution', function () {
     branding: BRAND,
     scope: 'public',
     taxonomyId: '100',
-    vocabulary: 'mirror-1'
+    vocabulary: 'mirror-1',
   };
 
   const localVocabulary = {
     id: 'local-1',
     branding: BRAND,
     name: 'figgy',
-    source: 'local'
+    source: 'local',
   };
 
   function resolve(input: Record<string, unknown>) {
     return FigshareVocabularyService.resolvePreviewMode(input, BRAND);
   }
 
-  // The shared setup helper installs its own `sails` mock and then removes it, which would
-  // strip the global fixture other suites depend on. Snapshot and restore instead.
-  const savedGlobals = new Map<string, unknown>();
+  // Repository spies are shared by these focused suites; restore each captured entry.
+  const savedFixtures = new Map<string, unknown>();
 
   beforeEach(function () {
+    stubVocabularyPersistence();
+    environment = createDomainFixture();
     for (const name of MODEL_GLOBALS) {
-      savedGlobals.set(name, (global as any)[name]);
+      savedFixtures.set(name, repositoryFixtures[name]);
     }
 
     sourceFindOne = sinon.stub().resolves(null);
     crosswalkFindOne = sinon.stub().resolves(null);
     vocabularyFindOne = sinon.stub().resolves(localVocabulary);
 
-    (global as any).FigshareVocabularySource = { findOne: sourceFindOne };
-    (global as any).FigshareVocabularyCrosswalk = { findOne: crosswalkFindOne };
-    (global as any).Vocabulary = { findOne: vocabularyFindOne };
-    (global as any).FigshareVocabularyCategory = { find: sinon.stub().resolves([]) };
-    (global as any).VocabularyEntry = { find: sinon.stub().resolves([]) };
+    repositoryFixtures.FigshareVocabularySource = { findOne: sourceFindOne };
+    repositoryFixtures.FigshareVocabularyCrosswalk = { findOne: crosswalkFindOne };
+    repositoryFixtures.Vocabulary = { findOne: vocabularyFindOne };
+    repositoryFixtures.FigshareVocabularyCategory = { find: sinon.stub().resolves([]) };
+    repositoryFixtures.VocabularyEntry = { find: sinon.stub().resolves([]) };
 
     delete require.cache[require.resolve('../../src/services/FigshareVocabularyService')];
     const { Services } = require('../../src/services/FigshareVocabularyService');
-    FigshareVocabularyService = new Services.FigshareVocabularyService();
+    FigshareVocabularyService = new Services.FigshareVocabularyService(figshareVocabularyInput(environment));
   });
 
   afterEach(function () {
     for (const name of MODEL_GLOBALS) {
-      const previous = savedGlobals.get(name);
+      const previous = savedFixtures.get(name);
       if (previous === undefined) {
-        delete (global as any)[name];
+        delete repositoryFixtures[name];
       } else {
-        (global as any)[name] = previous;
+        repositoryFixtures[name] = previous;
       }
     }
-    savedGlobals.clear();
+    savedFixtures.clear();
     sinon.restore();
   });
 
@@ -105,11 +114,13 @@ describe('FigshareVocabularyService preview mode resolution', function () {
 
     const mode = await resolve({ scope: 'public', taxonomyId: '100', localVocabularyId: 'local-1' });
 
-    expect(crosswalkFindOne.calledWithMatch({
-      branding: BRAND,
-      localVocabulary: 'local-1',
-      figshareSource: 'source-1'
-    })).to.equal(true);
+    expect(
+      crosswalkFindOne.calledWithMatch({
+        branding: BRAND,
+        localVocabulary: 'local-1',
+        figshareSource: 'source-1',
+      })
+    ).to.equal(true);
     expect(mode.crosswalk).to.deep.equal(existingCrosswalk);
   });
 

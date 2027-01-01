@@ -1,9 +1,9 @@
-import type { EditorContextSchema } from './schema-assist.model';
-import { resolveContextSchema, safeSchemaKey, schemaTypes } from './schema-utils';
-import { templateSegment } from './template-path';
+import type { EditorContextSchema } from './schema-assist.model.js';
+import { resolveContextSchema, safeSchemaKey, schemaTypes } from './schema-utils.js';
+import { templateSegment } from './template-path.js';
 
-export type { ContextSchemaField } from './schema-assist.model';
-import type { ContextSchemaField, FieldPrecision } from './schema-assist.model';
+export type { ContextSchemaField } from './schema-assist.model.js';
+import type { ContextSchemaField, FieldPrecision } from './schema-assist.model.js';
 /** Preorder entries; objects can expand, arrays can insert an each scaffold. */
 export function flattenContextFields(
   schema: EditorContextSchema,

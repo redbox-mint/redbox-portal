@@ -1,10 +1,10 @@
 import { expect } from 'chai';
-import Ajv from 'ajv';
-import { OniPublishing, ONI_PUBLISHING_SCHEMA } from '../../src/configmodels/OniPublishing';
-import { RaidPublishing, RAID_PUBLISHING_SCHEMA } from '../../src/configmodels/RaidPublishing';
-import { INTEGRATION_NOTIFICATION_SCHEMA } from '../../src/configmodels/IntegrationNotificationConfig';
-import { raid } from '../../src/config/raid.config';
-import { validateIntegrationConfig } from '../../src/configmodels/IntegrationConfigValidation';
+import { Ajv } from 'ajv';
+import { OniPublishing, ONI_PUBLISHING_SCHEMA } from '../../src/configmodels/OniPublishing.js';
+import { RaidPublishing, RAID_PUBLISHING_SCHEMA } from '../../src/configmodels/RaidPublishing.js';
+import { INTEGRATION_NOTIFICATION_SCHEMA } from '../../src/configmodels/IntegrationNotificationConfig.js';
+import { raid } from '../../src/config/raid.config.js';
+import { validateIntegrationConfig } from '../../src/configmodels/IntegrationConfigValidation.js';
 
 const ajv = new Ajv({ strict: false, allErrors: true });
 
@@ -12,15 +12,18 @@ const ajv = new Ajv({ strict: false, allErrors: true });
 function covered(schema: any, value: any, path = ''): void {
   if (schema && Object.keys(schema).length === 0) return; // Explicit arbitrary JSON editor.
   if (value === null || typeof value !== 'object') {
-    expect(schema?.type || schema?.allOf || Object.keys(schema || {}).length === 0, path).to.be.ok;
+    expect(Boolean(schema?.type || schema?.allOf || Object.keys(schema || {}).length === 0), path).to.equal(true);
     return;
   }
   if (Array.isArray(value)) {
-    expect(schema.items, path).to.exist;
+    expect(schema.items != null, path).to.equal(true);
     value.forEach((item, index) => covered(schema.items, item, `${path}/${index}`));
   } else {
     for (const [key, item] of Object.entries(value)) {
-      const node = schema.properties?.[key] || Object.entries(schema.patternProperties || {}).find(([pattern]) => new RegExp(pattern).test(key))?.[1] || schema.additionalProperties;
+      const node =
+        schema.properties?.[key] ||
+        Object.entries(schema.patternProperties || {}).find(([pattern]) => new RegExp(pattern).test(key))?.[1] ||
+        schema.additionalProperties;
       expect(node, `${path}/${key}`).to.be.an('object');
       covered(node, item, `${path}/${key}`);
     }
@@ -28,11 +31,29 @@ function covered(schema: any, value: any, path = ''): void {
 }
 
 describe('Integration dictionary schemas', () => {
-  const raidDefaults = { ...new RaidPublishing(), types: raid.types, mapping: raid.mapping };
+  const raidDefaults = Object.assign(new RaidPublishing(), { types: raid.types, mapping: raid.mapping });
   const defaults: [string, any, any][] = [
     ['oniPublishing', ONI_PUBLISHING_SCHEMA, new OniPublishing()],
     ['raidPublishing', RAID_PUBLISHING_SCHEMA, raidDefaults],
-    ['integrationNotification', INTEGRATION_NOTIFICATION_SCHEMA, { enabled: false, statuses: ['failed'], recipients: [], perIntegration: { oni: { statuses: ['failed'], recipients: [], channels: [{ type: 'email', enabled: true, recipients: ['admin@example.test'], template: 'integration' }], throttle: { enabled: false, windowSeconds: 300 }, recoveryAlerts: false, recordUrlBase: '' } } }],
+    [
+      'integrationNotification',
+      INTEGRATION_NOTIFICATION_SCHEMA,
+      {
+        enabled: false,
+        statuses: ['failed'],
+        recipients: [],
+        perIntegration: {
+          oni: {
+            statuses: ['failed'],
+            recipients: [],
+            channels: [{ type: 'email', enabled: true, recipients: ['admin@example.test'], template: 'integration' }],
+            throttle: { enabled: false, windowSeconds: 300 },
+            recoveryAlerts: false,
+            recordUrlBase: '',
+          },
+        },
+      },
+    ],
   ];
   for (const [key, schema, model] of defaults) {
     it(`${key}: runtime defaults validate and all their leaves are editable`, () => {
@@ -49,6 +70,11 @@ describe('Integration dictionary schemas', () => {
       expect(() => validateIntegrationConfig(key, {})).not.to.throw();
     });
   }
+  it('leaves unknown integration names to extensions, including inherited object names', () => {
+    for (const key of ['customIntegration', 'constructor', 'toString', '__proto__']) {
+      expect(() => validateIntegrationConfig(key, {}), key).not.to.throw();
+    }
+  });
   it('rejects wrong value types at arbitrary dictionary depths without revealing values', () => {
     for (const [key, value] of [
       ['oniPublishing', { sites: { test: { storage: { diskName: 42 } } } }],

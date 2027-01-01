@@ -1,9 +1,15 @@
-import { FigsharePublishingConfigData } from '../../configmodels/FigsharePublishing';
-import { FigshareClient } from './http';
-import { RecordModel, FigshareSyncState, FigsharePublishResult } from './types';
-import { setSyncState } from './config';
+import type { FigsharePublishingConfigData } from '../../configmodels/FigsharePublishing.js';
+import type { FigshareClient } from './http.js';
+import type { RecordModel, FigshareSyncState, FigsharePublishResult } from './types.js';
+import { setSyncState } from '../../integrations/figshare/config.js';
 
-export async function publishIfNeededPhase(client: FigshareClient, config: FigsharePublishingConfigData, record: RecordModel, articleId: string, syncState: FigshareSyncState): Promise<FigsharePublishResult> {
+export async function publishIfNeededPhase(
+  client: FigshareClient,
+  config: FigsharePublishingConfigData,
+  record: RecordModel,
+  articleId: string,
+  syncState: FigshareSyncState
+): Promise<FigsharePublishResult> {
   if (config.article.publishMode === 'manual') {
     return {};
   }

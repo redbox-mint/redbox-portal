@@ -1,4 +1,4 @@
-import type { ContractJsonValue, ContractNode } from './types';
+import type { ContractJsonValue, ContractNode } from './types.js';
 
 export function hasWriteOnlyFields(node: ContractNode): boolean {
   if (node.annotations?.writeOnly) return true;

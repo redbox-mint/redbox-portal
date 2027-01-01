@@ -44,11 +44,11 @@
     </div>
   </div>
 
-  <div class="rb-form-debug-event-list" #debugEventListContainer>
+  <div class="rb-form-debug-event-list" #debugEventListContainer tabindex="0" role="region" aria-label="Captured events">
     <table class="table table-sm table-striped table-hover rb-form-debug-event-table">
       <thead>
         <tr>
-          <th scope="col"></th>
+          <th scope="col"><span class="visually-hidden">Details</span></th>
           <th scope="col">
             <button type="button" class="rb-form-debug-sort btn btn-link btn-sm p-0" (click)="debugState.toggleDebugEventSort('timestamp')">
               Time {{ debugState.getDebugEventSortIndicator('timestamp') }}
@@ -75,7 +75,8 @@
         @for (event of debugState.filteredDebugEvents(); track event.id) {
           <tr>
             <td>
-              <button type="button" class="btn btn-sm btn-outline-secondary rb-form-debug-event-expand" (click)="debugState.toggleDebugEventExpandedRow(event.id)">
+              <button type="button" class="btn btn-sm btn-outline-secondary rb-form-debug-event-expand"
+                [attr.aria-label]="'Details for ' + event.type" [attr.aria-expanded]="debugState.isDebugEventExpandedRow(event.id)" (click)="debugState.toggleDebugEventExpandedRow(event.id)">
                 {{ debugState.isDebugEventExpandedRow(event.id) ? '-' : '+' }}
               </button>
             </td>
@@ -87,7 +88,7 @@
           @if (debugState.isDebugEventExpandedRow(event.id)) {
             <tr class="rb-form-debug-event-detail">
               <td [attr.colspan]="5">
-                <pre class="rb-form-debug-pre rb-form-debug-event-payload" [textContent]="event.payload | json"></pre>
+                <pre class="rb-form-debug-pre rb-form-debug-event-payload" tabindex="0" role="region" aria-label="Event payload" [textContent]="event.payload | json"></pre>
               </td>
             </tr>
           }

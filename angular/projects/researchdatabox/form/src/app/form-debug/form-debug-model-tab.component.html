@@ -10,10 +10,10 @@
   </div>
 
   <h6>Current snapshot</h6>
-  <pre class="rb-form-debug-pre" [textContent]="(debugState.debugUseRawValues() ? debugState.debugRawFormValues() : debugState.debugModelCurrent()) | json"></pre>
+  <pre class="rb-form-debug-pre" tabindex="0" role="region" aria-label="Current snapshot" [textContent]="(debugState.debugUseRawValues() ? debugState.debugRawFormValues() : debugState.debugModelCurrent()) | json"></pre>
 
   <h6>Previous snapshot</h6>
-  <pre class="rb-form-debug-pre" [textContent]="debugState.debugModelPrevious() | json"></pre>
+  <pre class="rb-form-debug-pre" tabindex="0" role="region" aria-label="Previous snapshot" [textContent]="debugState.debugModelPrevious() | json"></pre>
 
   <div class="rb-form-debug-paths">
     <div class="mb-1">
@@ -24,7 +24,7 @@
     @if (debugState.debugShowModelChanges()) {
       <h6>Changed paths</h6>
       @if (debugState.debugModelChangedPaths().length > 0) {
-        <ul>
+        <ul tabindex="0" aria-label="Changed paths">
           @for (path of debugState.debugModelChangedPaths(); track path) {
             <li>{{ path }}</li>
           }
@@ -39,7 +39,7 @@
   <table class="table table-striped table-hover">
     <thead>
       <tr>
-        <th scope="col"></th>
+        <th scope="col"><span class="visually-hidden">Details</span></th>
         <th scope="col">Name</th>
         <th scope="col">Level</th>
         <th scope="col">Class</th>
@@ -57,7 +57,9 @@
     <tr>
       <td>
         @if (debugState.isDebugRowExpandable(item)) {
-          <button type="button" class="btn btn-sm btn-outline-secondary rb-form-debug-expand" (click)="debugState.toggleDebugExpandedRow(item.id)">
+          <button type="button" class="btn btn-sm btn-outline-secondary rb-form-debug-expand"
+            [attr.aria-label]="'Details for ' + (item.name || 'unnamed component')"
+            [attr.aria-expanded]="debugState.isDebugExpandedRow(item.id)" (click)="debugState.toggleDebugExpandedRow(item.id)">
             {{ debugState.isDebugExpandedRow(item.id) ? '-' : '+' }}
           </button>
         }
@@ -84,19 +86,19 @@
         <td [attr.colspan]="6">
           @if (item.lineagePaths) {
             <h6>Lineage Paths</h6>
-            <pre class="rb-form-debug-pre" [textContent]="item.lineagePaths | json"></pre>
+            <pre class="rb-form-debug-pre" tabindex="0" role="region" aria-label="Lineage paths" [textContent]="item.lineagePaths | json"></pre>
           }
           @if (item.componentAttributes) {
             <h6>Component Attributes</h6>
-            <pre class="rb-form-debug-pre" [textContent]="item.componentAttributes | json"></pre>
+            <pre class="rb-form-debug-pre" tabindex="0" role="region" aria-label="Component attributes" [textContent]="item.componentAttributes | json"></pre>
           }
           @if (item.layoutAttributes) {
             <h6>Layout Attributes</h6>
-            <pre class="rb-form-debug-pre" [textContent]="item.layoutAttributes | json"></pre>
+            <pre class="rb-form-debug-pre" tabindex="0" role="region" aria-label="Layout attributes" [textContent]="item.layoutAttributes | json"></pre>
           }
           @if (item.modelAttributes) {
             <h6>Model Attributes</h6>
-            <pre class="rb-form-debug-pre" [textContent]="item.modelAttributes | json"></pre>
+            <pre class="rb-form-debug-pre" tabindex="0" role="region" aria-label="Model attributes" [textContent]="item.modelAttributes | json"></pre>
           }
         </td>
       </tr>

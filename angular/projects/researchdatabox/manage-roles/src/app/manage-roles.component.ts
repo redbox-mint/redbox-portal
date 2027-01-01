@@ -1,13 +1,22 @@
+import { serverErrorMessage } from '@researchdatabox/portal-ng-common';
 import { Component, Inject, ViewChild, ChangeDetectionStrategy } from '@angular/core';
 import { ModalDirective } from 'ngx-bootstrap/modal';
-import { LoggerService, TranslationService, UserService, BaseComponent, Role, User, SaveResult } from '@researchdatabox/portal-ng-common';
+import {
+  LoggerService,
+  TranslationService,
+  UserService,
+  BaseComponent,
+  Role,
+  User,
+  SaveResult,
+} from '@researchdatabox/portal-ng-common';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'manage-roles',
   templateUrl: './manage-roles.component.html',
   styleUrls: ['./manage-roles.component.scss'],
-  standalone: false
+  standalone: false,
 })
 export class ManageRolesComponent extends BaseComponent {
   roles: Role[] = [];
@@ -28,11 +37,17 @@ export class ManageRolesComponent extends BaseComponent {
   candidatesLoading = false;
   candidatePage = 1;
   candidateTotal = 0;
-  get candidatePages(): number { return Math.max(1, Math.ceil(this.candidateTotal / this.pageSize)); }
+  get candidatePages(): number {
+    return Math.max(1, Math.ceil(this.candidateTotal / this.pageSize));
+  }
   private memberRequest = 0;
   private candidateRequest = 0;
-  get totalPages(): number { return Math.max(1, Math.ceil(this.totalMembers / this.pageSize)); }
-  get pageStart(): number { return this.users.length ? (this.page - 1) * this.pageSize + 1 : 0; }
+  get totalPages(): number {
+    return Math.max(1, Math.ceil(this.totalMembers / this.pageSize));
+  }
+  get pageStart(): number {
+    return this.users.length ? (this.page - 1) * this.pageSize + 1 : 0;
+  }
 
   async loadMembers(page = 1): Promise<void> {
     if (!this.selectedRole) return;
@@ -40,8 +55,15 @@ export class ManageRolesComponent extends BaseComponent {
     this.loadingMembers = true;
     this.saveError = '';
     try {
-      const result = await this.userService.getUserPage({ page, pageSize: this.pageSize, role: this.selectedRole.name,
-        includeDisabled: true, query: this.memberFilter.trim(), sort: 'name', order: this.memberOrder });
+      const result = await this.userService.getUserPage({
+        page,
+        pageSize: this.pageSize,
+        role: this.selectedRole.name,
+        includeDisabled: true,
+        query: this.memberFilter.trim(),
+        sort: 'name',
+        order: this.memberOrder,
+      });
       if (request !== this.memberRequest) return;
       this.users = result.records;
       this.totalMembers = result.summary.numFound;
@@ -49,10 +71,15 @@ export class ManageRolesComponent extends BaseComponent {
       this.roleCounts = result.roleCounts;
     } catch {
       if (request === this.memberRequest) this.saveError = this.translationService.t('admin-users-load-error');
-    } finally { if (request === this.memberRequest) this.loadingMembers = false; }
+    } finally {
+      if (request === this.memberRequest) this.loadingMembers = false;
+    }
   }
 
-  sortMembers(): void { this.memberOrder = this.memberOrder === 'asc' ? 'desc' : 'asc'; void this.loadMembers(1); }
+  sortMembers(): void {
+    this.memberOrder = this.memberOrder === 'asc' ? 'desc' : 'asc';
+    void this.loadMembers(1);
+  }
 
   editingDescription = false;
   descriptionDraft = '';
@@ -62,11 +89,13 @@ export class ManageRolesComponent extends BaseComponent {
     const role = this.pendingRole;
     this.pendingRole = null;
     this.editingDescription = false;
-    if (role) this.selectRole(role);
+    if (role) void this.selectRole(role);
   }
   blockedRemoval = '';
 
-  get defaultRole(): Role | undefined { return this.roles.find(role => role.isDefault); }
+  get defaultRole(): Role | undefined {
+    return this.roles.find(role => role.isDefault);
+  }
 
   startDescriptionEdit() {
     this.descriptionDraft = this.selectedRole?.description || '';
@@ -76,14 +105,18 @@ export class ManageRolesComponent extends BaseComponent {
 
   async saveDescription() {
     if (!this.selectedRole || this.saving || this.descriptionDraft.length > 500) return;
-    this.saving = true; this.saveError = '';
+    this.saving = true;
+    this.saveError = '';
     try {
       const result = await this.userService.updateRoleDescription(this.selectedRole.id, this.descriptionDraft);
       if (!result.status) throw new Error(this.translationService.t('admin-roles-save-error'));
       this.selectedRole.description = this.descriptionDraft.trim();
       this.editingDescription = false;
-    } catch { this.saveError = this.translationService.t('admin-roles-save-error'); }
-    finally { this.saving = false; }
+    } catch (error) {
+      this.saveError = serverErrorMessage(error, this.translationService.t('admin-roles-save-error'));
+    } finally {
+      this.saving = false;
+    }
   }
   saveError = '';
   @ViewChild('removeMemberModal') removeMemberModal?: ModalDirective;
@@ -99,15 +132,25 @@ export class ManageRolesComponent extends BaseComponent {
 
   protected override async initComponent(): Promise<void> {
     this.brandingAndPortalUrl = this.userService.brandingAndPortalUrl;
-    this.roles = await this.userService.getBrandRoles() as unknown as Role[];
-    this.selectedRole = this.roles.find(role => role.id === this.selectedRole?.id) || this.roles.find(role => role.name === 'Admin') || this.roles[0] || null;
+    this.roles = (await this.userService.getBrandRoles()) as unknown as Role[];
+    this.selectedRole =
+      this.roles.find(role => role.id === this.selectedRole?.id) ||
+      this.roles.find(role => role.name === 'Admin') ||
+      this.roles[0] ||
+      null;
     await this.loadMembers();
     if (this.saveError) throw new Error(this.saveError);
   }
 
-  activeMemberCount(role: Role | null = this.selectedRole): number { return this.roleCounts[role?.name || '']?.active || 0; }
-  disabledMemberCount(role: Role | null = this.selectedRole): number { return this.roleCounts[role?.name || '']?.disabled || 0; }
-  members(): User[] { return this.users; }
+  activeMemberCount(role: Role | null = this.selectedRole): number {
+    return this.roleCounts[role?.name || '']?.active || 0;
+  }
+  disabledMemberCount(role: Role | null = this.selectedRole): number {
+    return this.roleCounts[role?.name || '']?.disabled || 0;
+  }
+  members(): User[] {
+    return this.users;
+  }
 
   async selectRole(role: Role) {
     if (this.saving || this.pendingRemoval || role.id === this.selectedRole?.id) return;
@@ -139,8 +182,13 @@ export class ManageRolesComponent extends BaseComponent {
     this.candidatesLoading = !!query;
     if (!query || !this.selectedRole) return;
     try {
-      const result = await this.userService.getUserPage({ page, pageSize: this.pageSize, query,
-        excludeRole: this.selectedRole.name, candidates: true });
+      const result = await this.userService.getUserPage({
+        page,
+        pageSize: this.pageSize,
+        query,
+        excludeRole: this.selectedRole.name,
+        candidates: true,
+      });
       if (request === this.candidateRequest) {
         this.candidates = result.records;
         this.candidatePage = result.summary.page;
@@ -148,13 +196,21 @@ export class ManageRolesComponent extends BaseComponent {
       }
     } catch {
       if (request === this.candidateRequest) this.saveError = this.translationService.t('admin-users-load-error');
-    } finally { if (request === this.candidateRequest) this.candidatesLoading = false; }
+    } finally {
+      if (request === this.candidateRequest) this.candidatesLoading = false;
+    }
   }
 
   removeBlockedReason(user: User): string {
     if (user.accountLinkState === 'linked-alias') return 'admin-roles-linked-member';
-    if (this.selectedRole?.name === 'Admin' && (!user.effectiveLoginDisabled && (this.roleCounts['Admin']?.removableActive || 0) <= 1)) return 'admin-roles-last-admin';
-    if (user.roles.length <= 1 && (!this.defaultRole || this.selectedRole?.id === this.defaultRole.id)) return 'admin-roles-default-blocked';
+    if (
+      this.selectedRole?.name === 'Admin' &&
+      !user.effectiveLoginDisabled &&
+      (this.roleCounts['Admin']?.removableActive || 0) <= 1
+    )
+      return 'admin-roles-last-admin';
+    if (user.roles.length <= 1 && (!this.defaultRole || this.selectedRole?.id === this.defaultRole.id))
+      return 'admin-roles-default-blocked';
     return '';
   }
 
@@ -174,22 +230,32 @@ export class ManageRolesComponent extends BaseComponent {
 
   async removeMember() {
     if (!this.pendingRemoval || this.saving || this.removeBlockedReason(this.pendingRemoval)) return;
-    this.saving = true; this.saveError = '';
+    this.saving = true;
+    this.saveError = '';
     try {
       const result = await this.userService.removeRoleMember(this.selectedRole!.id, this.pendingRemoval.id);
-      if (!result.status) throw new Error('Membership update failed');
+      if (!result.status) {
+        this.saveError = this.translationService.t('admin-roles-save-error');
+        return;
+      }
       this.pendingRemoval.roles = result.roles;
       this.removeMemberModal?.hide();
       await this.loadMembers(this.page);
-    } catch { this.saveError = this.translationService.t('admin-roles-save-error'); }
-    finally { this.saving = false; }
+    } catch (error) {
+      this.saveError = serverErrorMessage(error, this.translationService.t('admin-roles-save-error'));
+    } finally {
+      this.saving = false;
+    }
   }
 
   private async saveMembership(user: User, roles: Role[]): Promise<boolean> {
     this.saving = true;
     this.saveError = '';
     try {
-      const result = await this.userService.updateUserRoles(user.id, roles.map(role => role.name)) as unknown as SaveResult;
+      const result = (await this.userService.updateUserRoles(
+        user.id,
+        roles.map(role => role.name)
+      )) as unknown as SaveResult;
       if (!result.status) {
         this.saveError = result.message || this.translationService.t('admin-roles-save-error');
         return false;
@@ -202,7 +268,7 @@ export class ManageRolesComponent extends BaseComponent {
       return true;
     } catch (error) {
       this.loggerService.error('Failed to update role membership', error);
-      this.saveError = (error as Error)?.message || this.translationService.t('admin-roles-save-error');
+      this.saveError = serverErrorMessage(error, this.translationService.t('admin-roles-save-error'));
       return false;
     } finally {
       this.saving = false;

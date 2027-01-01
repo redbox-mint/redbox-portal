@@ -11,7 +11,7 @@ import { FigshareMappingPickerComponent } from './figshare-mapping-picker.compon
 import {
   FigshareCrosswalkLocalEntry,
   FigshareSourceCategory,
-  FigshareVocabularyApiService
+  FigshareVocabularyApiService,
 } from '../services/figshare-vocabulary-api.service';
 
 describe('FigshareMappingPickerComponent', () => {
@@ -25,7 +25,7 @@ describe('FigshareMappingPickerComponent', () => {
       categoryId: 23815,
       title: 'Agricultural biotechnology',
       selectable: true,
-      historical: false
+      historical: false,
     },
     {
       id: 'cat-2',
@@ -33,27 +33,25 @@ describe('FigshareMappingPickerComponent', () => {
       categoryId: 23848,
       title: 'Agricultural biotechnology not elsewhere classified',
       selectable: true,
-      historical: false
-    }
+      historical: false,
+    },
   ];
 
   const localEntries: FigshareCrosswalkLocalEntry[] = [
     { id: 'entry-1', label: 'Agricultural biotechnology', value: '3001', historical: false, targetCount: 1 },
-    { id: 'entry-2', label: 'Agricultural hydrology', value: '300201', historical: false, targetCount: 0 }
+    { id: 'entry-2', label: 'Agricultural hydrology', value: '300201', historical: false, targetCount: 0 },
   ];
 
   function build(localTerm: FigshareMappingPickerComponent['localTerm'] = null): FigshareMappingPickerComponent {
     const injector = Injector.create({
-      providers: [{ provide: DestroyRef, useValue: { onDestroy: () => () => undefined } }]
+      providers: [{ provide: DestroyRef, useValue: { onDestroy: () => () => undefined } }],
     });
     const logger = jasmine.createSpyObj<LoggerService>('LoggerService', ['error']);
     const translations = jasmine.createSpyObj<TranslationService>('TranslationService', ['t']);
     translations.t.and.callFake((key: string | string[], defaultValue?: unknown) =>
-      typeof defaultValue === 'string' ? defaultValue : String(key));
-    const picker = runInInjectionContext(
-      injector,
-      () => new FigshareMappingPickerComponent(logger, translations, api)
+      typeof defaultValue === 'string' ? defaultValue : String(key)
     );
+    const picker = runInInjectionContext(injector, () => new FigshareMappingPickerComponent(logger, translations, api));
     picker.crosswalkId = 'crosswalk-1';
     picker.sourceId = 'source-1';
     picker.revision = 2;
@@ -65,7 +63,7 @@ describe('FigshareMappingPickerComponent', () => {
     api = jasmine.createSpyObj<FigshareVocabularyApiService>('FigshareVocabularyApiService', [
       'listSourceCategories',
       'listCrosswalkLocalEntries',
-      'listMappings'
+      'listMappings',
     ]);
     api.listSourceCategories.and.resolveTo({ records: categories, total: 2 });
     api.listCrosswalkLocalEntries.and.resolveTo({ records: localEntries, total: 2 });
@@ -84,7 +82,7 @@ describe('FigshareMappingPickerComponent', () => {
           figshareCategoryNumber: 23815,
           historical: false,
           approvedAt: null,
-          approvedBy: null
+          approvedBy: null,
         },
         {
           id: 'mapping-2',
@@ -99,10 +97,10 @@ describe('FigshareMappingPickerComponent', () => {
           figshareCategoryNumber: 23848,
           historical: false,
           approvedAt: null,
-          approvedBy: null
-        }
+          approvedBy: null,
+        },
       ],
-      total: 2
+      total: 2,
     });
   });
 
@@ -117,21 +115,28 @@ describe('FigshareMappingPickerComponent', () => {
   });
 
   it('renders delayed results and debounced search errors without a manual change detection pass', async () => {
-    let resolve!: (value: {records: FigshareSourceCategory[]; total: number}) => void;
-    api.listSourceCategories.and.returnValue(new Promise(done => { resolve = done; }));
+    let resolve!: (value: { records: FigshareSourceCategory[]; total: number }) => void;
+    api.listSourceCategories.and.returnValue(
+      new Promise(done => {
+        resolve = done;
+      })
+    );
     await TestBed.configureTestingModule({
       declarations: [FigshareMappingPickerComponent],
       imports: [CommonModule, ReactiveFormsModule, A11yModule, I18NextPipe],
       providers: [
         provideZonelessChangeDetection(),
-        {provide: FigshareVocabularyApiService, useValue: api},
-        {provide: LoggerService, useValue: jasmine.createSpyObj('LoggerService', ['error'])},
-        {provide: TranslationService, useValue: {
-          isInitializing: () => false,
-          translationChanges$: new Subject<void>(),
-          t: (key: string, fallback?: unknown) => typeof fallback === 'string' ? fallback : key
-        }}
-      ]
+        { provide: FigshareVocabularyApiService, useValue: api },
+        { provide: LoggerService, useValue: jasmine.createSpyObj('LoggerService', ['error']) },
+        {
+          provide: TranslationService,
+          useValue: {
+            isInitializing: () => false,
+            translationChanges$: new Subject<void>(),
+            t: (key: string, fallback?: unknown) => (typeof fallback === 'string' ? fallback : key),
+          },
+        },
+      ],
     }).compileComponents();
     const initialisation = spyOn(FigshareMappingPickerComponent.prototype, 'ngOnInit').and.callThrough();
     const fixture = TestBed.createComponent(FigshareMappingPickerComponent);
@@ -140,7 +145,7 @@ describe('FigshareMappingPickerComponent', () => {
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('[role="status"]')).not.toBeNull();
 
-    resolve({records: categories, total: categories.length});
+    resolve({ records: categories, total: categories.length });
     await initialisation.calls.first().returnValue;
     await fixture.whenStable();
     expect(fixture.nativeElement.textContent).toContain('Agricultural biotechnology not elsewhere classified');
@@ -181,32 +186,41 @@ describe('FigshareMappingPickerComponent', () => {
 
     await component.toggleUnmappedOnly(true);
 
-    expect(api.listCrosswalkLocalEntries).toHaveBeenCalledWith('crosswalk-1', jasmine.objectContaining({
-      mapped: 'unmapped',
-      revision: 2
-    }));
+    expect(api.listCrosswalkLocalEntries).toHaveBeenCalledWith(
+      'crosswalk-1',
+      jasmine.objectContaining({
+        mapped: 'unmapped',
+        revision: 2,
+      })
+    );
   });
 
   it('keeps historical targets out of the list until they are requested', async () => {
     component = build();
     await component.ngOnInit();
 
-    expect(api.listSourceCategories).toHaveBeenCalledWith('source-1', jasmine.objectContaining({
-      includeHistorical: false
-    }));
+    expect(api.listSourceCategories).toHaveBeenCalledWith(
+      'source-1',
+      jasmine.objectContaining({
+        includeHistorical: false,
+      })
+    );
 
     await component.toggleIncludeHistorical(true);
 
-    expect(api.listSourceCategories).toHaveBeenCalledWith('source-1', jasmine.objectContaining({
-      includeHistorical: true
-    }));
+    expect(api.listSourceCategories).toHaveBeenCalledWith(
+      'source-1',
+      jasmine.objectContaining({
+        includeHistorical: true,
+      })
+    );
   });
 
   it('emits the chosen edge once both sides are selected', async () => {
     component = build();
     await component.ngOnInit();
     const emitted: unknown[] = [];
-    component.confirmed.subscribe((selection) => emitted.push(selection));
+    component.confirmed.subscribe(selection => emitted.push(selection));
 
     await component.selectLocalEntry(localEntries[1]);
     component.selectCategory(categories[1]);
@@ -214,12 +228,14 @@ describe('FigshareMappingPickerComponent', () => {
     expect(component.canConfirm).toBeTrue();
     component.confirm();
 
-    expect(emitted).toEqual([{
-      localEntryId: 'entry-2',
-      localLabel: '300201 — Agricultural hydrology',
-      figshareCategoryId: 'cat-2',
-      targetLabel: '300199 (23848)'
-    }]);
+    expect(emitted).toEqual([
+      {
+        localEntryId: 'entry-2',
+        localLabel: '300201 — Agricultural hydrology',
+        figshareCategoryId: 'cat-2',
+        targetLabel: '300199 (23848)',
+      },
+    ]);
   });
 
   it('drops a target selection when the local term is changed', async () => {

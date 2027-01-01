@@ -1,41 +1,41 @@
-import { normalizeCalendarDate } from '../CalendarDate';
 import {
-  CheckboxWithDetailsFormComponentDefinitionOutline,
-  CheckboxWithDetailsFieldComponentDefinitionOutline,
-  CheckboxWithDetailsFieldModelDefinitionOutline,
-  CheckboxWithDetailsFieldComponentDefinitionFrame,
-  CheckboxWithDetailsFieldModelDefinitionFrame,
+  type CheckboxWithDetailsFormComponentDefinitionOutline,
+  type CheckboxWithDetailsFieldComponentDefinitionOutline,
+  type CheckboxWithDetailsFieldModelDefinitionOutline,
+  type CheckboxWithDetailsFieldComponentDefinitionFrame,
+  type CheckboxWithDetailsFieldModelDefinitionFrame,
   CheckboxWithDetailsFieldComponentConfig,
   CheckboxWithDetailsFieldModelConfig,
   CheckboxWithDetailsComponentName,
-  CheckboxDetailFieldFrame,
-  CheckboxDetailFieldOutline,
+  type CheckboxDetailFieldFrame,
+  type CheckboxDetailFieldOutline,
   checkCheckboxWithDetailsConfig,
 } from '@researchdatabox/sails-ng-common';
-import { cloneDeep as _cloneDeep, cloneDeepWith as _cloneDeepWith, get as _get, mergeWith as _mergeWith, set as _set } from 'lodash';
-import { FormConfig, isLikelyNaturalLanguage, ValidatorsSupport } from '@researchdatabox/sails-ng-common';
+import { normalizeCalendarDate } from '../CalendarDate.js';
+import lodash from 'lodash';
+import { FormConfig, ValidatorsSupport } from '@researchdatabox/sails-ng-common';
 
 import { FormConfigVisitor } from '@researchdatabox/sails-ng-common';
-import { FormConfigFrame, FormConfigOutline } from '@researchdatabox/sails-ng-common';
+import type { FormConfigFrame, FormConfigOutline } from '@researchdatabox/sails-ng-common';
 import {
-  GroupFieldComponentDefinitionFrame,
-  GroupFieldComponentDefinitionOutline,
+  type GroupFieldComponentDefinitionFrame,
+  type GroupFieldComponentDefinitionOutline,
   GroupFieldComponentName,
-  GroupFieldModelDefinitionFrame,
-  GroupFieldModelDefinitionOutline,
+  type GroupFieldModelDefinitionFrame,
+  type GroupFieldModelDefinitionOutline,
   GroupFieldModelName,
-  GroupFormComponentDefinitionOutline,
+  type GroupFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import {
   RepeatableComponentName,
-  RepeatableElementFieldLayoutDefinitionFrame,
-  RepeatableElementFieldLayoutDefinitionOutline,
+  type RepeatableElementFieldLayoutDefinitionFrame,
+  type RepeatableElementFieldLayoutDefinitionOutline,
   RepeatableElementLayoutName,
-  RepeatableFieldComponentDefinitionFrame,
-  RepeatableFieldComponentDefinitionOutline,
-  RepeatableFieldModelDefinitionFrame,
-  RepeatableFieldModelDefinitionOutline,
-  RepeatableFormComponentDefinitionOutline,
+  type RepeatableFieldComponentDefinitionFrame,
+  type RepeatableFieldComponentDefinitionOutline,
+  type RepeatableFieldModelDefinitionFrame,
+  type RepeatableFieldModelDefinitionOutline,
+  type RepeatableFormComponentDefinitionOutline,
   RepeatableModelName,
 } from '@researchdatabox/sails-ng-common';
 import {
@@ -46,72 +46,78 @@ import {
 import { GroupFieldComponentConfig, GroupFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   SimpleInputComponentName,
-  SimpleInputFieldComponentDefinitionFrame,
-  SimpleInputFieldComponentDefinitionOutline,
-  SimpleInputFieldModelDefinitionFrame,
-  SimpleInputFieldModelDefinitionOutline,
-  SimpleInputFormComponentDefinitionOutline,
+  type SimpleInputFieldComponentDefinitionFrame,
+  type SimpleInputFieldComponentDefinitionOutline,
+  type SimpleInputFieldModelDefinitionFrame,
+  type SimpleInputFieldModelDefinitionOutline,
+  type SimpleInputFormComponentDefinitionOutline,
   SimpleInputModelName,
 } from '@researchdatabox/sails-ng-common';
 import { SimpleInputFieldComponentConfig, SimpleInputFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
-  DefaultFieldLayoutDefinitionFrame,
-  DefaultFieldLayoutDefinitionOutline,
+  type DefaultFieldLayoutDefinitionFrame,
+  type DefaultFieldLayoutDefinitionOutline,
   DefaultLayoutName,
 } from '@researchdatabox/sails-ng-common';
 import { DefaultFieldLayoutConfig } from '@researchdatabox/sails-ng-common';
 import {
-  ActionRowFieldLayoutDefinitionFrame,
-  ActionRowFieldLayoutDefinitionOutline,
+  type ActionRowFieldLayoutDefinitionFrame,
+  type ActionRowFieldLayoutDefinitionOutline,
   ActionRowLayoutName,
 } from '@researchdatabox/sails-ng-common';
 import { ActionRowFieldLayoutConfig } from '@researchdatabox/sails-ng-common';
 import {
-  InlineFieldLayoutDefinitionFrame,
-  InlineFieldLayoutDefinitionOutline,
+  type InlineFieldLayoutDefinitionFrame,
+  type InlineFieldLayoutDefinitionOutline,
   InlineLayoutName,
 } from '@researchdatabox/sails-ng-common';
 import { InlineFieldLayoutConfig } from '@researchdatabox/sails-ng-common';
-import { FormExpressionsConfig } from '@researchdatabox/sails-ng-common';
-import { FormComponentDefinitionFrame, FormComponentDefinitionOutline } from '@researchdatabox/sails-ng-common';
+import { FormExpressionsConfig, readGeneratedRulePair } from '@researchdatabox/sails-ng-common';
+import { formTranslationKey, walkFormConfig } from '../forms/FormConfigLint.js';
+import { generatedRulePairStart } from '../forms/FormConfigRules.js';
+import type {
+  FormComponentDefinitionFrame,
+  FormComponentDefinitionOutline,
+  PreviewFormDefinition,
+} from '@researchdatabox/sails-ng-common';
 import {
   ContentComponentName,
-  ContentFieldComponentDefinitionFrame,
-  ContentFieldComponentDefinitionOutline,
-  ContentFormComponentDefinitionOutline,
+  type ContentFieldComponentDefinitionFrame,
+  type ContentFieldComponentDefinitionOutline,
+  type ContentFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import {
   RelatedObjectDataComponentName,
   RelatedObjectDataFieldComponentConfig,
-  RelatedObjectDataFieldComponentDefinitionFrame,
-  RelatedObjectDataFieldComponentDefinitionOutline,
-  RelatedObjectDataFormComponentDefinitionOutline,
+  type RelatedObjectDataFieldComponentDefinitionFrame,
+  type RelatedObjectDataFieldComponentDefinitionOutline,
+  type RelatedObjectDataFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import {
   TabComponentName,
-  TabFieldComponentDefinitionFrame,
-  TabFieldComponentDefinitionOutline,
-  TabFieldLayoutDefinitionFrame,
-  TabFieldLayoutDefinitionOutline,
-  TabFormComponentDefinitionOutline,
+  type TabFieldComponentDefinitionFrame,
+  type TabFieldComponentDefinitionOutline,
+  type TabFieldLayoutDefinitionFrame,
+  type TabFieldLayoutDefinitionOutline,
+  type TabFormComponentDefinitionOutline,
   TabLayoutName,
 } from '@researchdatabox/sails-ng-common';
 import { TabFieldComponentConfig, TabFieldLayoutConfig } from '@researchdatabox/sails-ng-common';
 import {
   AccordionComponentName,
-  AccordionFieldComponentDefinitionFrame,
-  AccordionFieldComponentDefinitionOutline,
-  AccordionFieldLayoutDefinitionFrame,
-  AccordionFieldLayoutDefinitionOutline,
-  AccordionFormComponentDefinitionOutline,
+  type AccordionFieldComponentDefinitionFrame,
+  type AccordionFieldComponentDefinitionOutline,
+  type AccordionFieldLayoutDefinitionFrame,
+  type AccordionFieldLayoutDefinitionOutline,
+  type AccordionFormComponentDefinitionOutline,
   AccordionLayoutName,
   AccordionPanelComponentName,
-  AccordionPanelFieldComponentDefinitionFrame,
-  AccordionPanelFieldComponentDefinitionOutline,
-  AccordionPanelFieldLayoutDefinitionFrame,
-  AccordionPanelFieldLayoutDefinitionOutline,
-  AccordionPanelFormComponentDefinitionFrame,
-  AccordionPanelFormComponentDefinitionOutline,
+  type AccordionPanelFieldComponentDefinitionFrame,
+  type AccordionPanelFieldComponentDefinitionOutline,
+  type AccordionPanelFieldLayoutDefinitionFrame,
+  type AccordionPanelFieldLayoutDefinitionOutline,
+  type AccordionPanelFormComponentDefinitionFrame,
+  type AccordionPanelFormComponentDefinitionOutline,
   AccordionPanelLayoutName,
 } from '@researchdatabox/sails-ng-common';
 import {
@@ -119,105 +125,105 @@ import {
   AccordionFieldLayoutConfig,
   AccordionPanelFieldComponentConfig,
   AccordionPanelFieldLayoutConfig,
-  AccordionPanelFormComponentDefinition,
+  type AccordionPanelFormComponentDefinition,
 } from '@researchdatabox/sails-ng-common';
 import {
   TabContentComponentName,
-  TabContentFieldComponentDefinitionFrame,
-  TabContentFieldComponentDefinitionOutline,
-  TabContentFieldLayoutDefinitionFrame,
-  TabContentFieldLayoutDefinitionOutline,
-  TabContentFormComponentDefinitionFrame,
-  TabContentFormComponentDefinitionOutline,
+  type TabContentFieldComponentDefinitionFrame,
+  type TabContentFieldComponentDefinitionOutline,
+  type TabContentFieldLayoutDefinitionFrame,
+  type TabContentFieldLayoutDefinitionOutline,
+  type TabContentFormComponentDefinitionFrame,
+  type TabContentFormComponentDefinitionOutline,
   TabContentLayoutName,
 } from '@researchdatabox/sails-ng-common';
 import {
   TabContentFieldComponentConfig,
   TabContentFieldLayoutConfig,
-  TabContentFormComponentDefinition,
+  type TabContentFormComponentDefinition,
 } from '@researchdatabox/sails-ng-common';
 import {
   TextAreaComponentName,
-  TextAreaFieldComponentDefinitionFrame,
-  TextAreaFieldComponentDefinitionOutline,
-  TextAreaFieldModelDefinitionFrame,
-  TextAreaFieldModelDefinitionOutline,
-  TextAreaFormComponentDefinitionOutline,
+  type TextAreaFieldComponentDefinitionFrame,
+  type TextAreaFieldComponentDefinitionOutline,
+  type TextAreaFieldModelDefinitionFrame,
+  type TextAreaFieldModelDefinitionOutline,
+  type TextAreaFormComponentDefinitionOutline,
   TextAreaModelName,
 } from '@researchdatabox/sails-ng-common';
 import { TextAreaFieldComponentConfig, TextAreaFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   RichTextEditorComponentName,
-  RichTextEditorFieldComponentDefinitionFrame,
-  RichTextEditorFieldComponentDefinitionOutline,
-  RichTextEditorFieldModelDefinitionFrame,
-  RichTextEditorFieldModelDefinitionOutline,
-  RichTextEditorFormComponentDefinitionOutline,
+  type RichTextEditorFieldComponentDefinitionFrame,
+  type RichTextEditorFieldComponentDefinitionOutline,
+  type RichTextEditorFieldModelDefinitionFrame,
+  type RichTextEditorFieldModelDefinitionOutline,
+  type RichTextEditorFormComponentDefinitionOutline,
   RichTextEditorModelName,
 } from '@researchdatabox/sails-ng-common';
 import { RichTextEditorFieldComponentConfig, RichTextEditorFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   MapComponentName,
-  MapDrawingMode,
-  MapFieldComponentDefinitionFrame,
-  MapFieldComponentDefinitionOutline,
-  MapFieldModelDefinitionFrame,
-  MapFieldModelDefinitionOutline,
-  MapFormComponentDefinitionOutline,
+  type MapDrawingMode,
+  type MapFieldComponentDefinitionFrame,
+  type MapFieldComponentDefinitionOutline,
+  type MapFieldModelDefinitionFrame,
+  type MapFieldModelDefinitionOutline,
+  type MapFormComponentDefinitionOutline,
   MapModelName,
 } from '@researchdatabox/sails-ng-common';
 import { MapFieldComponentConfig, MapFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   FileUploadComponentName,
-  FileUploadFieldComponentDefinitionFrame,
-  FileUploadFieldComponentDefinitionOutline,
-  FileUploadFieldModelDefinitionFrame,
-  FileUploadFieldModelDefinitionOutline,
-  FileUploadFormComponentDefinitionOutline,
+  type FileUploadFieldComponentDefinitionFrame,
+  type FileUploadFieldComponentDefinitionOutline,
+  type FileUploadFieldModelDefinitionFrame,
+  type FileUploadFieldModelDefinitionOutline,
+  type FileUploadFormComponentDefinitionOutline,
   FileUploadModelName,
 } from '@researchdatabox/sails-ng-common';
 import { FileUploadFieldComponentConfig, FileUploadFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   PDFListComponentName,
-  PDFListFieldComponentDefinitionFrame,
-  PDFListFieldComponentDefinitionOutline,
-  PDFListFieldModelDefinitionFrame,
-  PDFListFieldModelDefinitionOutline,
-  PDFListFormComponentDefinitionOutline,
+  type PDFListFieldComponentDefinitionFrame,
+  type PDFListFieldComponentDefinitionOutline,
+  type PDFListFieldModelDefinitionFrame,
+  type PDFListFieldModelDefinitionOutline,
+  type PDFListFormComponentDefinitionOutline,
   PDFListModelName,
 } from '@researchdatabox/sails-ng-common';
 import { PDFListFieldComponentConfig, PDFListFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   RecordMetadataRetrieverComponentName,
-  RecordMetadataRetrieverFieldComponentDefinitionFrame,
-  RecordMetadataRetrieverFieldComponentDefinitionOutline,
-  RecordMetadataRetrieverFormComponentDefinitionOutline,
+  type RecordMetadataRetrieverFieldComponentDefinitionFrame,
+  type RecordMetadataRetrieverFieldComponentDefinitionOutline,
+  type RecordMetadataRetrieverFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { RecordMetadataRetrieverFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   DataLocationComponentName,
-  DataLocationFieldComponentDefinitionFrame,
-  DataLocationFieldComponentDefinitionOutline,
-  DataLocationFieldModelDefinitionFrame,
-  DataLocationFieldModelDefinitionOutline,
-  DataLocationFormComponentDefinitionOutline,
+  type DataLocationFieldComponentDefinitionFrame,
+  type DataLocationFieldComponentDefinitionOutline,
+  type DataLocationFieldModelDefinitionFrame,
+  type DataLocationFieldModelDefinitionOutline,
+  type DataLocationFormComponentDefinitionOutline,
   DataLocationModelName,
 } from '@researchdatabox/sails-ng-common';
 import { DataLocationFieldComponentConfig, DataLocationFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   PublishDataLocationRefreshComponentName,
-  PublishDataLocationRefreshFieldComponentDefinitionFrame,
-  PublishDataLocationRefreshFieldComponentDefinitionOutline,
-  PublishDataLocationRefreshFormComponentDefinitionOutline,
+  type PublishDataLocationRefreshFieldComponentDefinitionFrame,
+  type PublishDataLocationRefreshFieldComponentDefinitionOutline,
+  type PublishDataLocationRefreshFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { PublishDataLocationRefreshFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   PublishDataLocationSelectorComponentName,
-  PublishDataLocationSelectorFieldComponentDefinitionFrame,
-  PublishDataLocationSelectorFieldComponentDefinitionOutline,
-  PublishDataLocationSelectorFieldModelDefinitionFrame,
-  PublishDataLocationSelectorFieldModelDefinitionOutline,
-  PublishDataLocationSelectorFormComponentDefinitionOutline,
+  type PublishDataLocationSelectorFieldComponentDefinitionFrame,
+  type PublishDataLocationSelectorFieldComponentDefinitionOutline,
+  type PublishDataLocationSelectorFieldModelDefinitionFrame,
+  type PublishDataLocationSelectorFieldModelDefinitionOutline,
+  type PublishDataLocationSelectorFormComponentDefinitionOutline,
   PublishDataLocationSelectorModelName,
 } from '@researchdatabox/sails-ng-common';
 import {
@@ -227,147 +233,147 @@ import {
 import { ContentFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   DropdownInputComponentName,
-  DropdownInputFieldComponentDefinitionFrame,
-  DropdownInputFieldComponentDefinitionOutline,
-  DropdownInputFieldModelDefinitionFrame,
-  DropdownInputFieldModelDefinitionOutline,
-  DropdownInputFormComponentDefinitionOutline,
+  type DropdownInputFieldComponentDefinitionFrame,
+  type DropdownInputFieldComponentDefinitionOutline,
+  type DropdownInputFieldModelDefinitionFrame,
+  type DropdownInputFieldModelDefinitionOutline,
+  type DropdownInputFormComponentDefinitionOutline,
   DropdownInputModelName,
 } from '@researchdatabox/sails-ng-common';
 import { DropdownInputFieldComponentConfig, DropdownInputFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   TypeaheadInputComponentName,
-  TypeaheadInputFieldComponentDefinitionFrame,
-  TypeaheadInputFieldComponentDefinitionOutline,
-  TypeaheadInputFieldModelDefinitionFrame,
-  TypeaheadInputFieldModelDefinitionOutline,
-  TypeaheadInputFormComponentDefinitionOutline,
-  TypeaheadInputPermissiveFieldComponentConfigOutline,
+  type TypeaheadInputFieldComponentDefinitionFrame,
+  type TypeaheadInputFieldComponentDefinitionOutline,
+  type TypeaheadInputFieldModelDefinitionFrame,
+  type TypeaheadInputFieldModelDefinitionOutline,
+  type TypeaheadInputFormComponentDefinitionOutline,
+  type TypeaheadInputPermissiveFieldComponentConfigOutline,
   TypeaheadInputModelName,
 } from '@researchdatabox/sails-ng-common';
 import { TypeaheadInputFieldComponentConfig, TypeaheadInputFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   CheckboxInputComponentName,
-  CheckboxInputFieldComponentDefinitionFrame,
-  CheckboxInputFieldComponentDefinitionOutline,
-  CheckboxInputFieldModelDefinitionFrame,
-  CheckboxInputFieldModelDefinitionOutline,
-  CheckboxInputFormComponentDefinitionOutline,
+  type CheckboxInputFieldComponentDefinitionFrame,
+  type CheckboxInputFieldComponentDefinitionOutline,
+  type CheckboxInputFieldModelDefinitionFrame,
+  type CheckboxInputFieldModelDefinitionOutline,
+  type CheckboxInputFormComponentDefinitionOutline,
   CheckboxInputModelName,
 } from '@researchdatabox/sails-ng-common';
 import { CheckboxInputFieldComponentConfig, CheckboxInputFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   CheckboxTreeComponentName,
-  CheckboxTreeFieldComponentDefinitionFrame,
-  CheckboxTreeFieldComponentDefinitionOutline,
-  CheckboxTreeFieldModelDefinitionFrame,
-  CheckboxTreeFieldModelDefinitionOutline,
-  CheckboxTreeFormComponentDefinitionOutline,
+  type CheckboxTreeFieldComponentDefinitionFrame,
+  type CheckboxTreeFieldComponentDefinitionOutline,
+  type CheckboxTreeFieldModelDefinitionFrame,
+  type CheckboxTreeFieldModelDefinitionOutline,
+  type CheckboxTreeFormComponentDefinitionOutline,
   CheckboxTreeModelName,
 } from '@researchdatabox/sails-ng-common';
 import { CheckboxTreeFieldComponentConfig, CheckboxTreeFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   RecordSelectorComponentName,
-  RecordSelectorFieldComponentDefinitionFrame,
-  RecordSelectorFieldComponentDefinitionOutline,
-  RecordSelectorFieldModelDefinitionFrame,
-  RecordSelectorFieldModelDefinitionOutline,
-  RecordSelectorFormComponentDefinitionOutline,
+  type RecordSelectorFieldComponentDefinitionFrame,
+  type RecordSelectorFieldComponentDefinitionOutline,
+  type RecordSelectorFieldModelDefinitionFrame,
+  type RecordSelectorFieldModelDefinitionOutline,
+  type RecordSelectorFormComponentDefinitionOutline,
   RecordSelectorModelName,
 } from '@researchdatabox/sails-ng-common';
 import { RecordSelectorFieldComponentConfig, RecordSelectorFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   RadioInputComponentName,
-  RadioInputFieldComponentDefinitionFrame,
-  RadioInputFieldComponentDefinitionOutline,
-  RadioInputFieldModelDefinitionFrame,
-  RadioInputFieldModelDefinitionOutline,
-  RadioInputFormComponentDefinitionOutline,
+  type RadioInputFieldComponentDefinitionFrame,
+  type RadioInputFieldComponentDefinitionOutline,
+  type RadioInputFieldModelDefinitionFrame,
+  type RadioInputFieldModelDefinitionOutline,
+  type RadioInputFormComponentDefinitionOutline,
   RadioInputModelName,
 } from '@researchdatabox/sails-ng-common';
 import { RadioInputFieldComponentConfig, RadioInputFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   DateInputComponentName,
-  DateInputFieldComponentDefinitionFrame,
-  DateInputFieldComponentDefinitionOutline,
-  DateInputFieldModelDefinitionFrame,
-  DateInputFieldModelDefinitionOutline,
-  DateInputFormComponentDefinitionOutline,
+  type DateInputFieldComponentDefinitionFrame,
+  type DateInputFieldComponentDefinitionOutline,
+  type DateInputFieldModelDefinitionFrame,
+  type DateInputFieldModelDefinitionOutline,
+  type DateInputFormComponentDefinitionOutline,
   DateInputModelName,
 } from '@researchdatabox/sails-ng-common';
 import { DateInputFieldComponentConfig, DateInputFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   QuestionTreeComponentName,
-  QuestionTreeFieldComponentDefinitionFrame,
-  QuestionTreeFieldComponentDefinitionOutline,
-  QuestionTreeFieldModelDefinitionFrame,
-  QuestionTreeFieldModelDefinitionOutline,
-  QuestionTreeFormComponentDefinitionOutline,
+  type QuestionTreeFieldComponentDefinitionFrame,
+  type QuestionTreeFieldComponentDefinitionOutline,
+  type QuestionTreeFieldModelDefinitionFrame,
+  type QuestionTreeFieldModelDefinitionOutline,
+  type QuestionTreeFormComponentDefinitionOutline,
   QuestionTreeModelName,
 } from '@researchdatabox/sails-ng-common';
 import { QuestionTreeFieldComponentConfig, QuestionTreeFieldModelConfig } from '@researchdatabox/sails-ng-common';
 import {
   SaveButtonComponentName,
-  SaveButtonFieldComponentDefinitionFrame,
-  SaveButtonFieldComponentDefinitionOutline,
-  SaveButtonFormComponentDefinitionOutline,
+  type SaveButtonFieldComponentDefinitionFrame,
+  type SaveButtonFieldComponentDefinitionOutline,
+  type SaveButtonFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { SaveButtonFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   CancelButtonComponentName,
-  CancelButtonFieldComponentDefinitionFrame,
-  CancelButtonFieldComponentDefinitionOutline,
-  CancelButtonFormComponentDefinitionOutline,
+  type CancelButtonFieldComponentDefinitionFrame,
+  type CancelButtonFieldComponentDefinitionOutline,
+  type CancelButtonFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { CancelButtonFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   DeleteButtonComponentName,
-  DeleteButtonFieldComponentDefinitionFrame,
-  DeleteButtonFieldComponentDefinitionOutline,
-  DeleteButtonFormComponentDefinitionOutline,
+  type DeleteButtonFieldComponentDefinitionFrame,
+  type DeleteButtonFieldComponentDefinitionOutline,
+  type DeleteButtonFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { DeleteButtonFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   TabNavButtonComponentName,
-  TabNavButtonFieldComponentDefinitionFrame,
-  TabNavButtonFieldComponentDefinitionOutline,
-  TabNavButtonFormComponentDefinitionOutline,
+  type TabNavButtonFieldComponentDefinitionFrame,
+  type TabNavButtonFieldComponentDefinitionOutline,
+  type TabNavButtonFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { TabNavButtonFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   ValidationSummaryComponentName,
-  ValidationSummaryFieldComponentDefinitionFrame,
-  ValidationSummaryFieldComponentDefinitionOutline,
-  ValidationSummaryFormComponentDefinitionOutline,
+  type ValidationSummaryFieldComponentDefinitionFrame,
+  type ValidationSummaryFieldComponentDefinitionOutline,
+  type ValidationSummaryFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { ValidationSummaryFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   SuggestedValidationSummaryComponentName,
-  SuggestedValidationSummaryFieldComponentDefinitionFrame,
-  SuggestedValidationSummaryFieldComponentDefinitionOutline,
-  SuggestedValidationSummaryFormComponentDefinitionOutline,
+  type SuggestedValidationSummaryFieldComponentDefinitionFrame,
+  type SuggestedValidationSummaryFieldComponentDefinitionOutline,
+  type SuggestedValidationSummaryFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { SuggestedValidationSummaryFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   SaveStatusComponentName,
-  SaveStatusFieldComponentDefinitionFrame,
-  SaveStatusFieldComponentDefinitionOutline,
-  SaveStatusFormComponentDefinitionOutline,
+  type SaveStatusFieldComponentDefinitionFrame,
+  type SaveStatusFieldComponentDefinitionOutline,
+  type SaveStatusFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { SaveStatusFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   IntegrationStatusComponentName,
-  IntegrationStatusFieldComponentDefinitionFrame,
-  IntegrationStatusFieldComponentDefinitionOutline,
-  IntegrationStatusFormComponentDefinitionOutline,
+  type IntegrationStatusFieldComponentDefinitionFrame,
+  type IntegrationStatusFieldComponentDefinitionOutline,
+  type IntegrationStatusFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import { IntegrationStatusFieldComponentConfig } from '@researchdatabox/sails-ng-common';
 import {
   WorkspaceSelectorComponentName,
   WorkspaceFieldComponentConfig,
-  WorkspaceFieldComponentDefinitionFrame,
-  WorkspaceFieldComponentDefinitionOutline,
-  WorkspaceFormComponentDefinitionOutline,
+  type WorkspaceFieldComponentDefinitionFrame,
+  type WorkspaceFieldComponentDefinitionOutline,
+  type WorkspaceFormComponentDefinitionOutline,
 } from '@researchdatabox/sails-ng-common';
 import {
   isTypeFieldDefinitionName,
@@ -375,17 +381,17 @@ import {
   isTypeFormComponentDefinitionName,
   isTypeFormConfig,
 } from '@researchdatabox/sails-ng-common';
-import {
+import type {
   AllFormComponentDefinitionOutlines,
   AvailableFormComponentDefinitionFrames,
   ReusableFormDefinitions,
 } from '@researchdatabox/sails-ng-common';
-import { ILogger } from '@researchdatabox/sails-ng-common';
-import { FormModesConfig } from '@researchdatabox/sails-ng-common';
-import { FieldModelConfigFrame, FieldModelDefinitionOutline } from '@researchdatabox/sails-ng-common';
+import type { ILogger } from '@researchdatabox/sails-ng-common';
+import type { FormModesConfig } from '@researchdatabox/sails-ng-common';
+import type { FieldModelConfigFrame, FieldModelDefinitionOutline } from '@researchdatabox/sails-ng-common';
 import { FormOverride } from '@researchdatabox/sails-ng-common';
-import { FormPathHelper, PropertiesHelper } from '@researchdatabox/sails-ng-common';
-import { LineagePath } from '@researchdatabox/sails-ng-common';
+import { FormPathHelper, PropertiesHelper, FormConstructionError } from '@researchdatabox/sails-ng-common';
+import type { LineagePath } from '@researchdatabox/sails-ng-common';
 
 /**
  * Visit each form config frame and create an instance of the associated class.
@@ -407,6 +413,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
   private preserveDefaultValues: boolean;
   private extractedDefaultValues: Record<string, unknown>;
   private translate?: (key: string) => string;
+  private preview = false;
 
   private constructingCheckboxDetail = false;
   private mostRecentRepeatableElementTemplatePath: LineagePath | null;
@@ -422,7 +429,10 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
   private sharedProps: PropertiesHelper;
   private validatorsSupport: ValidatorsSupport;
 
-  constructor(logger: ILogger) {
+  constructor(
+    logger: ILogger,
+    private readonly calendarTimeZone?: string
+  ) {
     super(logger);
 
     this.formMode = 'view';
@@ -440,7 +450,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.formConfig = new FormConfig();
 
     this.formOverride = new FormOverride(logger);
-    this.formPathHelper = new FormPathHelper(logger, this);
+    this.formPathHelper = new FormPathHelper(logger, this, path => this.sourcePointer(path));
     this.sharedProps = new PropertiesHelper();
     this.validatorsSupport = new ValidatorsSupport();
   }
@@ -454,28 +464,39 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
    * @param options.record The record metadata values. Set to undefined or null to use the form default values.
    * @param options.removeOverrides True to remove all overrides, false to retain the overrides that the client visitor might use.
    * @param options.preserveDefaultValues Preserve model default values for downstream contract compilation.
-   * @param options.translate Resolve a translation code to text, used for form config default values.
+   * @param options.translate Resolve translation keys used as authored defaults.
    */
   async start(options: {
     data: FormConfigFrame;
     reusableFormDefs?: ReusableFormDefinitions;
+    relatedViewPrepared?: boolean;
     formMode?: FormModesConfig;
     record?: Record<string, unknown> | null;
     removeOverrides?: boolean;
     preserveDefaultValues?: boolean;
     translate?: (key: string) => string;
-    /** Internal: data has already passed descriptor-scoped server view preparation. */
-    relatedViewPrepared?: boolean;
+    preview?: boolean;
   }): Promise<FormConfigOutline> {
     // Authored markers must not change disabled-control registration in legacy forms.
-    const stripMarker = (value: unknown) => value && typeof value === 'object'
-      && Object.prototype.hasOwnProperty.call(value, 'relatedViewPreserved')
-      ? _cloneDeepWith(Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'relatedViewPreserved')), stripMarker)
-      : undefined;
-    this.data = options.relatedViewPrepared ? _cloneDeep(options.data) : _cloneDeepWith(options.data, stripMarker);
-    this.reusableFormDefs = _cloneDeepWith(options.reusableFormDefs ?? {}, stripMarker);
+    const stripMarker = (value: unknown) =>
+      value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'relatedViewPreserved')
+        ? lodash.cloneDeepWith(
+            Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'relatedViewPreserved')),
+            stripMarker
+          )
+        : undefined;
+    this.data = options.relatedViewPrepared
+      ? lodash.cloneDeep(options.data)
+      : lodash.cloneDeepWith(options.data, stripMarker);
+    this.reusableFormDefs = lodash.cloneDeepWith(options.reusableFormDefs ?? {}, stripMarker);
     this.formMode = options.formMode ?? 'view';
     this.translate = options.translate;
+    this.preview = options.preview === true;
+    if (this.preview) {
+      walkFormConfig(this.data as unknown as Record<string, unknown>, (definition, pointer) => {
+        if (pointer) definition.previewDefinition = { pointer };
+      });
+    }
 
     // When options.record is null or undefined, use the form defaults. Otherwise, use recordValues only.
     // This allows for specifying an empty record '{}' and using that instead of the defaults.
@@ -497,9 +518,20 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     return this.formConfig;
   }
 
+  private sourcePointer(path: LineagePath): string {
+    for (let length = path.length; length > 0; length--) {
+      const definition = lodash.get(this.data, path.slice(0, length));
+      const pointer = definition?.previewDefinition?.pointer;
+      if (typeof pointer === 'string') {
+        return pointer + (length === path.length ? '' : '/' + path.slice(length).join('/'));
+      }
+    }
+    return path.length ? '/' + path.join('/') : '';
+  }
+
   /* Form Config */
 
-  async visitFormConfig(item: FormConfigOutline): Promise<void> {
+  override async visitFormConfig(item: FormConfigOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFormConfig(currentData)) {
       throw new Error(
@@ -573,7 +605,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
 
   /* SimpleInput */
 
-  async visitSimpleInputFieldComponentDefinition(item: SimpleInputFieldComponentDefinitionOutline): Promise<void> {
+  override async visitSimpleInputFieldComponentDefinition(
+    item: SimpleInputFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<SimpleInputFieldComponentDefinitionFrame>(currentData, SimpleInputComponentName)) {
@@ -591,10 +625,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('type', item.config, config);
     this.sharedProps.setPropOverride('hiddenValueTypes', item.config, config);
     this.sharedProps.setPropOverride('placeholder', item.config, config);
-    this.sharedProps.setPropOverride('maxLength', item.config, config);
   }
 
-  async visitSimpleInputFieldModelDefinition(item: SimpleInputFieldModelDefinitionOutline): Promise<void> {
+  override async visitSimpleInputFieldModelDefinition(item: SimpleInputFieldModelDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<SimpleInputFieldModelDefinitionFrame>(currentData, SimpleInputModelName)) {
@@ -611,13 +644,15 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitSimpleInputFormComponentDefinition(item: SimpleInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitSimpleInputFormComponentDefinition(
+    item: SimpleInputFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Content */
 
-  async visitContentFieldComponentDefinition(item: ContentFieldComponentDefinitionOutline): Promise<void> {
+  override async visitContentFieldComponentDefinition(item: ContentFieldComponentDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<ContentFieldComponentDefinitionFrame>(currentData, ContentComponentName)) {
@@ -638,20 +673,40 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('translationContentFormat', item.config, config);
   }
 
-  async visitContentFormComponentDefinition(item: ContentFormComponentDefinitionOutline): Promise<void> {
+  override async visitContentFormComponentDefinition(item: ContentFormComponentDefinitionOutline): Promise<void> {
     // TODO: does the content component require the data model?
     await this.populateFormComponent(item);
   }
 
-  async visitRelatedObjectDataFieldComponentDefinition(item: RelatedObjectDataFieldComponentDefinitionOutline): Promise<void> {
+  override async visitRelatedObjectDataFieldComponentDefinition(
+    item: RelatedObjectDataFieldComponentDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
-    if (!isTypeFieldDefinitionName<RelatedObjectDataFieldComponentDefinitionFrame>(currentData, RelatedObjectDataComponentName)) {
-      throw new Error(`Invalid ${RelatedObjectDataComponentName} at '${this.formPathHelper.formPath.formConfig}': ${JSON.stringify(currentData)}`);
+    if (
+      !isTypeFieldDefinitionName<RelatedObjectDataFieldComponentDefinitionFrame>(
+        currentData,
+        RelatedObjectDataComponentName
+      )
+    ) {
+      throw new Error(
+        `Invalid ${RelatedObjectDataComponentName} at '${this.formPathHelper.formPath.formConfig}': ${JSON.stringify(currentData)}`
+      );
     }
     const config = currentData.config;
     item.config = new RelatedObjectDataFieldComponentConfig();
     this.sharedProps.sharedPopulateFieldComponentConfig(item.config, config);
-    for (const prop of ['template', 'content', 'contentIsTranslationCode', 'translationContentFormat', 'outputFormat', 'dataPath', 'oidProperty', 'relatedFields', 'relationId', 'required'] as const) {
+    for (const prop of [
+      'template',
+      'content',
+      'contentIsTranslationCode',
+      'translationContentFormat',
+      'outputFormat',
+      'dataPath',
+      'oidProperty',
+      'relatedFields',
+      'relationId',
+      'required',
+    ] as const) {
       this.sharedProps.setPropOverride(prop, item.config, config);
     }
     if (!item.config.relationId) {
@@ -661,13 +716,17 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     item.config.template ??= '{{#each relatedObjects}}<div>{{#if title}}{{title}}{{else}}{{oid}}{{/if}}</div>{{/each}}';
   }
 
-  async visitRelatedObjectDataFormComponentDefinition(item: RelatedObjectDataFormComponentDefinitionOutline): Promise<void> {
+  override async visitRelatedObjectDataFormComponentDefinition(
+    item: RelatedObjectDataFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Repeatable  */
 
-  async visitRepeatableFieldComponentDefinition(item: RepeatableFieldComponentDefinitionOutline): Promise<void> {
+  override async visitRepeatableFieldComponentDefinition(
+    item: RepeatableFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<RepeatableFieldComponentDefinitionFrame>(currentData, RepeatableComponentName)) {
@@ -746,7 +805,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.mostRecentRepeatableElementTemplatePath = previousMostRecentRepeatableElementTemplatePath;
   }
 
-  async visitRepeatableFieldModelDefinition(item: RepeatableFieldModelDefinitionOutline): Promise<void> {
+  override async visitRepeatableFieldModelDefinition(item: RepeatableFieldModelDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<RepeatableFieldModelDefinitionFrame>(currentData, RepeatableModelName)) {
@@ -763,7 +822,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitRepeatableElementFieldLayoutDefinition(
+  override async visitRepeatableElementFieldLayoutDefinition(
     item: RepeatableElementFieldLayoutDefinitionOutline
   ): Promise<void> {
     // Get the current raw data for constructing the class instance.
@@ -782,13 +841,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.sharedPopulateFieldLayoutConfig(item.config, currentData?.config);
   }
 
-  async visitRepeatableFormComponentDefinition(item: RepeatableFormComponentDefinitionOutline): Promise<void> {
+  override async visitRepeatableFormComponentDefinition(item: RepeatableFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Validation Summary */
 
-  async visitValidationSummaryFieldComponentDefinition(
+  override async visitValidationSummaryFieldComponentDefinition(
     item: ValidationSummaryFieldComponentDefinitionOutline
   ): Promise<void> {
     // Get the current raw data for constructing the class instance.
@@ -814,13 +873,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('deferErrorsOnNewRecord', item.config, config);
   }
 
-  async visitValidationSummaryFormComponentDefinition(
+  override async visitValidationSummaryFormComponentDefinition(
     item: ValidationSummaryFormComponentDefinitionOutline
   ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
-  async visitSuggestedValidationSummaryFieldComponentDefinition(
+  override async visitSuggestedValidationSummaryFieldComponentDefinition(
     item: SuggestedValidationSummaryFieldComponentDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -845,7 +904,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('header', item.config, config);
   }
 
-  async visitSuggestedValidationSummaryFormComponentDefinition(
+  override async visitSuggestedValidationSummaryFormComponentDefinition(
     item: SuggestedValidationSummaryFormComponentDefinitionOutline
   ): Promise<void> {
     await this.populateFormComponent(item);
@@ -853,7 +912,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
 
   /* Save Status */
 
-  async visitSaveStatusFieldComponentDefinition(item: SaveStatusFieldComponentDefinitionOutline): Promise<void> {
+  override async visitSaveStatusFieldComponentDefinition(
+    item: SaveStatusFieldComponentDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<SaveStatusFieldComponentDefinitionFrame>(currentData, SaveStatusComponentName)) {
       throw new Error(
@@ -873,13 +934,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('unknownMessageUpdate', item.config, config);
   }
 
-  async visitSaveStatusFormComponentDefinition(item: SaveStatusFormComponentDefinitionOutline): Promise<void> {
+  override async visitSaveStatusFormComponentDefinition(item: SaveStatusFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Integration Status */
 
-  async visitIntegrationStatusFieldComponentDefinition(
+  override async visitIntegrationStatusFieldComponentDefinition(
     item: IntegrationStatusFieldComponentDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -908,13 +969,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('hideWhenInactive', item.config, config);
   }
 
-  async visitIntegrationStatusFormComponentDefinition(
+  override async visitIntegrationStatusFormComponentDefinition(
     item: IntegrationStatusFormComponentDefinitionOutline
   ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
-  async visitWorkspaceFieldComponentDefinition(item: WorkspaceFieldComponentDefinitionOutline): Promise<void> {
+  override async visitWorkspaceFieldComponentDefinition(item: WorkspaceFieldComponentDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (
       !isTypeFieldDefinitionName<WorkspaceFieldComponentDefinitionFrame>(currentData, WorkspaceSelectorComponentName)
@@ -934,13 +995,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('defaultSelection', item.config, config);
   }
 
-  async visitWorkspaceFormComponentDefinition(item: WorkspaceFormComponentDefinitionOutline): Promise<void> {
+  override async visitWorkspaceFormComponentDefinition(item: WorkspaceFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Group */
 
-  async visitGroupFieldComponentDefinition(item: GroupFieldComponentDefinitionOutline): Promise<void> {
+  override async visitGroupFieldComponentDefinition(item: GroupFieldComponentDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<GroupFieldComponentDefinitionFrame>(currentData, GroupFieldComponentName)) {
@@ -978,7 +1039,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  async visitGroupFieldModelDefinition(item: GroupFieldModelDefinitionOutline): Promise<void> {
+  override async visitGroupFieldModelDefinition(item: GroupFieldModelDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<GroupFieldModelDefinitionFrame>(currentData, GroupFieldModelName)) {
@@ -995,13 +1056,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitGroupFormComponentDefinition(item: GroupFormComponentDefinitionOutline): Promise<void> {
+  override async visitGroupFormComponentDefinition(item: GroupFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Tab  */
 
-  async visitTabFieldComponentDefinition(item: TabFieldComponentDefinitionOutline): Promise<void> {
+  override async visitTabFieldComponentDefinition(item: TabFieldComponentDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<TabFieldComponentDefinitionFrame>(currentData, TabComponentName)) {
@@ -1057,7 +1118,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  async visitTabFieldLayoutDefinition(item: TabFieldLayoutDefinitionOutline): Promise<void> {
+  override async visitTabFieldLayoutDefinition(item: TabFieldLayoutDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<TabFieldLayoutDefinitionFrame>(currentData, TabLayoutName)) {
@@ -1081,13 +1142,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('buttonSectionAriaOrientation', item.config, config);
   }
 
-  async visitTabFormComponentDefinition(item: TabFormComponentDefinitionOutline): Promise<void> {
+  override async visitTabFormComponentDefinition(item: TabFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Accordion */
 
-  async visitAccordionFieldComponentDefinition(item: AccordionFieldComponentDefinitionOutline): Promise<void> {
+  override async visitAccordionFieldComponentDefinition(item: AccordionFieldComponentDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<AccordionFieldComponentDefinitionFrame>(currentData, AccordionComponentName)) {
       throw new Error(
@@ -1141,7 +1202,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  async visitAccordionFieldLayoutDefinition(item: AccordionFieldLayoutDefinitionOutline): Promise<void> {
+  override async visitAccordionFieldLayoutDefinition(item: AccordionFieldLayoutDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<AccordionFieldLayoutDefinitionFrame>(currentData, AccordionLayoutName)) {
       throw new Error(
@@ -1154,11 +1215,11 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.sharedPopulateFieldLayoutConfig(item.config, config);
   }
 
-  async visitAccordionFormComponentDefinition(item: AccordionFormComponentDefinitionOutline): Promise<void> {
+  override async visitAccordionFormComponentDefinition(item: AccordionFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
-  async visitAccordionPanelFieldComponentDefinition(
+  override async visitAccordionPanelFieldComponentDefinition(
     item: AccordionPanelFieldComponentDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -1191,7 +1252,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  async visitAccordionPanelFieldLayoutDefinition(item: AccordionPanelFieldLayoutDefinitionOutline): Promise<void> {
+  override async visitAccordionPanelFieldLayoutDefinition(
+    item: AccordionPanelFieldLayoutDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<AccordionPanelFieldLayoutDefinitionFrame>(currentData, AccordionPanelLayoutName)) {
       throw new Error(
@@ -1205,13 +1268,17 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('buttonLabel', item.config, config);
   }
 
-  async visitAccordionPanelFormComponentDefinition(item: AccordionPanelFormComponentDefinitionOutline): Promise<void> {
+  override async visitAccordionPanelFormComponentDefinition(
+    item: AccordionPanelFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Tab Content */
 
-  async visitTabContentFieldComponentDefinition(item: TabContentFieldComponentDefinitionOutline): Promise<void> {
+  override async visitTabContentFieldComponentDefinition(
+    item: TabContentFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<TabContentFieldComponentDefinitionFrame>(currentData, TabContentComponentName)) {
@@ -1259,7 +1326,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  async visitTabContentFieldLayoutDefinition(item: TabContentFieldLayoutDefinitionOutline): Promise<void> {
+  override async visitTabContentFieldLayoutDefinition(item: TabContentFieldLayoutDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<TabContentFieldLayoutDefinitionFrame>(currentData, TabContentLayoutName)) {
@@ -1277,13 +1344,15 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('buttonLabel', item.config, config);
   }
 
-  async visitTabContentFormComponentDefinition(item: TabContentFormComponentDefinitionOutline): Promise<void> {
+  override async visitTabContentFormComponentDefinition(item: TabContentFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Save Button  */
 
-  async visitSaveButtonFieldComponentDefinition(item: SaveButtonFieldComponentDefinitionOutline): Promise<void> {
+  override async visitSaveButtonFieldComponentDefinition(
+    item: SaveButtonFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<SaveButtonFieldComponentDefinitionFrame>(currentData, SaveButtonComponentName)) {
@@ -1316,13 +1385,15 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('redirectDelaySeconds', item.config, config);
   }
 
-  async visitSaveButtonFormComponentDefinition(item: SaveButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitSaveButtonFormComponentDefinition(item: SaveButtonFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Cancel Button  */
 
-  async visitCancelButtonFieldComponentDefinition(item: CancelButtonFieldComponentDefinitionOutline): Promise<void> {
+  override async visitCancelButtonFieldComponentDefinition(
+    item: CancelButtonFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<CancelButtonFieldComponentDefinitionFrame>(currentData, CancelButtonComponentName)) {
@@ -1346,13 +1417,17 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('redirectDelaySeconds', item.config, config);
   }
 
-  async visitCancelButtonFormComponentDefinition(item: CancelButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitCancelButtonFormComponentDefinition(
+    item: CancelButtonFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Delete Button  */
 
-  async visitDeleteButtonFieldComponentDefinition(item: DeleteButtonFieldComponentDefinitionOutline): Promise<void> {
+  override async visitDeleteButtonFieldComponentDefinition(
+    item: DeleteButtonFieldComponentDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<DeleteButtonFieldComponentDefinitionFrame>(currentData, DeleteButtonComponentName)) {
       throw new Error(
@@ -1375,13 +1450,17 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('confirmButtonMessage', item.config, config);
   }
 
-  async visitDeleteButtonFormComponentDefinition(item: DeleteButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitDeleteButtonFormComponentDefinition(
+    item: DeleteButtonFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Tab Nav Button  */
 
-  async visitTabNavButtonFieldComponentDefinition(item: TabNavButtonFieldComponentDefinitionOutline): Promise<void> {
+  override async visitTabNavButtonFieldComponentDefinition(
+    item: TabNavButtonFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<TabNavButtonFieldComponentDefinitionFrame>(currentData, TabNavButtonComponentName)) {
@@ -1402,13 +1481,15 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('endDisplayMode', item.config, config);
   }
 
-  async visitTabNavButtonFormComponentDefinition(item: TabNavButtonFormComponentDefinitionOutline): Promise<void> {
+  override async visitTabNavButtonFormComponentDefinition(
+    item: TabNavButtonFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Text Area */
 
-  async visitTextAreaFieldComponentDefinition(item: TextAreaFieldComponentDefinitionOutline): Promise<void> {
+  override async visitTextAreaFieldComponentDefinition(item: TextAreaFieldComponentDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<TextAreaFieldComponentDefinitionFrame>(currentData, TextAreaComponentName)) {
@@ -1428,7 +1509,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('placeholder', item.config, config);
   }
 
-  async visitTextAreaFieldModelDefinition(item: TextAreaFieldModelDefinitionOutline): Promise<void> {
+  override async visitTextAreaFieldModelDefinition(item: TextAreaFieldModelDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<TextAreaFieldModelDefinitionFrame>(currentData, TextAreaModelName)) {
@@ -1445,13 +1526,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitTextAreaFormComponentDefinition(item: TextAreaFormComponentDefinitionOutline): Promise<void> {
+  override async visitTextAreaFormComponentDefinition(item: TextAreaFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Rich Text Editor */
 
-  async visitRichTextEditorFieldComponentDefinition(
+  override async visitRichTextEditorFieldComponentDefinition(
     item: RichTextEditorFieldComponentDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -1475,7 +1556,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('placeholder', item.config, config);
   }
 
-  async visitRichTextEditorFieldModelDefinition(item: RichTextEditorFieldModelDefinitionOutline): Promise<void> {
+  override async visitRichTextEditorFieldModelDefinition(
+    item: RichTextEditorFieldModelDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<RichTextEditorFieldModelDefinitionFrame>(currentData, RichTextEditorModelName)) {
       throw new Error(
@@ -1490,14 +1573,16 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitRichTextEditorFormComponentDefinition(item: RichTextEditorFormComponentDefinitionOutline): Promise<void> {
+  override async visitRichTextEditorFormComponentDefinition(
+    item: RichTextEditorFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
     await this.ensureRichTextViewOverride(item);
   }
 
   /* Map */
 
-  async visitMapFieldComponentDefinition(item: MapFieldComponentDefinitionOutline): Promise<void> {
+  override async visitMapFieldComponentDefinition(item: MapFieldComponentDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<MapFieldComponentDefinitionFrame>(currentData, MapComponentName)) {
       throw new Error(
@@ -1522,7 +1607,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     item.config.enabledModes = this.sanitizeMapEnabledModes(item.config.enabledModes, 'construct');
   }
 
-  async visitMapFieldModelDefinition(item: MapFieldModelDefinitionOutline): Promise<void> {
+  override async visitMapFieldModelDefinition(item: MapFieldModelDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<MapFieldModelDefinitionFrame>(currentData, MapModelName)) {
       throw new Error(
@@ -1537,13 +1622,15 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitMapFormComponentDefinition(item: MapFormComponentDefinitionOutline): Promise<void> {
+  override async visitMapFormComponentDefinition(item: MapFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* File Upload */
 
-  async visitFileUploadFieldComponentDefinition(item: FileUploadFieldComponentDefinitionOutline): Promise<void> {
+  override async visitFileUploadFieldComponentDefinition(
+    item: FileUploadFieldComponentDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<FileUploadFieldComponentDefinitionFrame>(currentData, FileUploadComponentName)) {
       throw new Error(
@@ -1564,7 +1651,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('tusHeaders', item.config, config);
   }
 
-  async visitFileUploadFieldModelDefinition(item: FileUploadFieldModelDefinitionOutline): Promise<void> {
+  override async visitFileUploadFieldModelDefinition(item: FileUploadFieldModelDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<FileUploadFieldModelDefinitionFrame>(currentData, FileUploadModelName)) {
       throw new Error(
@@ -1579,13 +1666,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitFileUploadFormComponentDefinition(item: FileUploadFormComponentDefinitionOutline): Promise<void> {
+  override async visitFileUploadFormComponentDefinition(item: FileUploadFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* PDF List */
 
-  async visitPDFListFieldComponentDefinition(item: PDFListFieldComponentDefinitionOutline): Promise<void> {
+  override async visitPDFListFieldComponentDefinition(item: PDFListFieldComponentDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<PDFListFieldComponentDefinitionFrame>(currentData, PDFListComponentName)) {
       throw new Error(
@@ -1611,7 +1698,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('fileNameTemplate', item.config, config);
   }
 
-  async visitPDFListFieldModelDefinition(item: PDFListFieldModelDefinitionOutline): Promise<void> {
+  override async visitPDFListFieldModelDefinition(item: PDFListFieldModelDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<PDFListFieldModelDefinitionFrame>(currentData, PDFListModelName)) {
       throw new Error(
@@ -1626,13 +1713,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitPDFListFormComponentDefinition(item: PDFListFormComponentDefinitionOutline): Promise<void> {
+  override async visitPDFListFormComponentDefinition(item: PDFListFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Record Metadata Retriever */
 
-  async visitRecordMetadataRetrieverFieldComponentDefinition(
+  override async visitRecordMetadataRetrieverFieldComponentDefinition(
     item: RecordMetadataRetrieverFieldComponentDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -1651,7 +1738,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.sharedPopulateFieldComponentConfig(item.config, currentData?.config);
   }
 
-  async visitRecordMetadataRetrieverFormComponentDefinition(
+  override async visitRecordMetadataRetrieverFormComponentDefinition(
     item: RecordMetadataRetrieverFormComponentDefinitionOutline
   ): Promise<void> {
     await this.populateFormComponent(item);
@@ -1659,7 +1746,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
 
   /* Data Location */
 
-  async visitDataLocationFieldComponentDefinition(item: DataLocationFieldComponentDefinitionOutline): Promise<void> {
+  override async visitDataLocationFieldComponentDefinition(
+    item: DataLocationFieldComponentDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<DataLocationFieldComponentDefinitionFrame>(currentData, DataLocationComponentName)) {
       throw new Error(
@@ -1699,7 +1788,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('hideNotesForLocationTypes', item.config, config);
   }
 
-  async visitDataLocationFieldModelDefinition(item: DataLocationFieldModelDefinitionOutline): Promise<void> {
+  override async visitDataLocationFieldModelDefinition(item: DataLocationFieldModelDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<DataLocationFieldModelDefinitionFrame>(currentData, DataLocationModelName)) {
       throw new Error(
@@ -1714,13 +1803,15 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitDataLocationFormComponentDefinition(item: DataLocationFormComponentDefinitionOutline): Promise<void> {
+  override async visitDataLocationFormComponentDefinition(
+    item: DataLocationFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   // Construct the refresh trigger as a pure component definition. The click
   // token is synthetic, so no model instance should be created here.
-  async visitPublishDataLocationRefreshFieldComponentDefinition(
+  override async visitPublishDataLocationRefreshFieldComponentDefinition(
     item: PublishDataLocationRefreshFieldComponentDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -1739,13 +1830,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.sharedPopulateFieldComponentConfig(item.config, currentData?.config);
   }
 
-  async visitPublishDataLocationRefreshFormComponentDefinition(
+  override async visitPublishDataLocationRefreshFormComponentDefinition(
     item: PublishDataLocationRefreshFormComponentDefinitionOutline
   ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
-  async visitPublishDataLocationSelectorFieldComponentDefinition(
+  override async visitPublishDataLocationSelectorFieldComponentDefinition(
     item: PublishDataLocationSelectorFieldComponentDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -1799,7 +1890,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  async visitPublishDataLocationSelectorFieldModelDefinition(
+  override async visitPublishDataLocationSelectorFieldModelDefinition(
     item: PublishDataLocationSelectorFieldModelDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -1819,7 +1910,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitPublishDataLocationSelectorFormComponentDefinition(
+  override async visitPublishDataLocationSelectorFormComponentDefinition(
     item: PublishDataLocationSelectorFormComponentDefinitionOutline
   ): Promise<void> {
     await this.populateFormComponent(item);
@@ -1827,7 +1918,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
 
   /* Default Layout  */
 
-  async visitDefaultFieldLayoutDefinition(item: DefaultFieldLayoutDefinitionOutline): Promise<void> {
+  override async visitDefaultFieldLayoutDefinition(item: DefaultFieldLayoutDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<DefaultFieldLayoutDefinitionFrame>(currentData, DefaultLayoutName)) {
@@ -1842,7 +1933,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.sharedPopulateFieldLayoutConfig(item.config, currentData?.config);
   }
 
-  async visitInlineFieldLayoutDefinition(item: InlineFieldLayoutDefinitionOutline): Promise<void> {
+  override async visitInlineFieldLayoutDefinition(item: InlineFieldLayoutDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<InlineFieldLayoutDefinitionFrame>(currentData, InlineLayoutName)) {
@@ -1855,7 +1946,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.sharedPopulateFieldLayoutConfig(item.config, currentData?.config);
   }
 
-  async visitActionRowFieldLayoutDefinition(item: ActionRowFieldLayoutDefinitionOutline): Promise<void> {
+  override async visitActionRowFieldLayoutDefinition(item: ActionRowFieldLayoutDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<ActionRowFieldLayoutDefinitionFrame>(currentData, ActionRowLayoutName)) {
       throw new Error(
@@ -1874,7 +1965,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
 
   /* Checkbox Input */
 
-  async visitCheckboxInputFieldComponentDefinition(item: CheckboxInputFieldComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxInputFieldComponentDefinition(
+    item: CheckboxInputFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (
@@ -1901,7 +1994,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('historicalVocabMode', item.config, config);
   }
 
-  async visitCheckboxInputFieldModelDefinition(item: CheckboxInputFieldModelDefinitionOutline): Promise<void> {
+  override async visitCheckboxInputFieldModelDefinition(item: CheckboxInputFieldModelDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<CheckboxInputFieldModelDefinitionFrame>(currentData, CheckboxInputModelName)) {
@@ -1918,14 +2011,18 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitCheckboxInputFormComponentDefinition(item: CheckboxInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxInputFormComponentDefinition(
+    item: CheckboxInputFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
-  async visitCheckboxWithDetailsFieldComponentDefinition(item: CheckboxWithDetailsFieldComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxWithDetailsFieldComponentDefinition(
+    item: CheckboxWithDetailsFieldComponentDefinitionOutline
+  ): Promise<void> {
     const frame = this.getData() as CheckboxWithDetailsFieldComponentDefinitionFrame;
     const config = frame.config ?? {};
-    const constructed = item.config = new CheckboxWithDetailsFieldComponentConfig();
+    const constructed = (item.config = new CheckboxWithDetailsFieldComponentConfig());
     this.sharedProps.sharedPopulateFieldComponentConfig(constructed, config);
     for (const key of ['options', 'vocabRef', 'inlineVocab', 'historicalVocabMode', 'enabledOptionValues'] as const) {
       this.sharedProps.setPropOverride(key, constructed, config);
@@ -1967,20 +2064,26 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  async visitCheckboxWithDetailsFieldModelDefinition(item: CheckboxWithDetailsFieldModelDefinitionOutline): Promise<void> {
+  override async visitCheckboxWithDetailsFieldModelDefinition(
+    item: CheckboxWithDetailsFieldModelDefinitionOutline
+  ): Promise<void> {
     const frame = this.getData() as CheckboxWithDetailsFieldModelDefinitionFrame;
     item.config = new CheckboxWithDetailsFieldModelConfig();
     this.sharedProps.sharedPopulateFieldModelConfig(item.config, frame.config);
     this.setModelValue(item, frame.config);
   }
 
-  async visitCheckboxWithDetailsFormComponentDefinition(item: CheckboxWithDetailsFormComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxWithDetailsFormComponentDefinition(
+    item: CheckboxWithDetailsFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Checkbox Tree */
 
-  async visitCheckboxTreeFieldComponentDefinition(item: CheckboxTreeFieldComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxTreeFieldComponentDefinition(
+    item: CheckboxTreeFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<CheckboxTreeFieldComponentDefinitionFrame>(currentData, CheckboxTreeComponentName)) {
@@ -2004,7 +2107,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('labelTemplate', item.config, config);
   }
 
-  async visitCheckboxTreeFieldModelDefinition(item: CheckboxTreeFieldModelDefinitionOutline): Promise<void> {
+  override async visitCheckboxTreeFieldModelDefinition(item: CheckboxTreeFieldModelDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<CheckboxTreeFieldModelDefinitionFrame>(currentData, CheckboxTreeModelName)) {
@@ -2021,13 +2124,15 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitCheckboxTreeFormComponentDefinition(item: CheckboxTreeFormComponentDefinitionOutline): Promise<void> {
+  override async visitCheckboxTreeFormComponentDefinition(
+    item: CheckboxTreeFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Record Selector */
 
-  async visitRecordSelectorFieldComponentDefinition(
+  override async visitRecordSelectorFieldComponentDefinition(
     item: RecordSelectorFieldComponentDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -2051,7 +2156,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('filterFields', item.config, config);
   }
 
-  async visitRecordSelectorFieldModelDefinition(item: RecordSelectorFieldModelDefinitionOutline): Promise<void> {
+  override async visitRecordSelectorFieldModelDefinition(
+    item: RecordSelectorFieldModelDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<RecordSelectorFieldModelDefinitionFrame>(currentData, RecordSelectorModelName)) {
       throw new Error(
@@ -2064,13 +2171,17 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitRecordSelectorFormComponentDefinition(item: RecordSelectorFormComponentDefinitionOutline): Promise<void> {
+  override async visitRecordSelectorFormComponentDefinition(
+    item: RecordSelectorFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Dropdown Input */
 
-  async visitDropdownInputFieldComponentDefinition(item: DropdownInputFieldComponentDefinitionOutline): Promise<void> {
+  override async visitDropdownInputFieldComponentDefinition(
+    item: DropdownInputFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (
@@ -2095,7 +2206,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('historicalVocabMode', item.config, config);
   }
 
-  async visitDropdownInputFieldModelDefinition(item: DropdownInputFieldModelDefinitionOutline): Promise<void> {
+  override async visitDropdownInputFieldModelDefinition(item: DropdownInputFieldModelDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<DropdownInputFieldModelDefinitionFrame>(currentData, DropdownInputModelName)) {
@@ -2112,13 +2223,24 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitDropdownInputFormComponentDefinition(item: DropdownInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitDropdownInputFormComponentDefinition(
+    item: DropdownInputFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
+    const model = item.model?.config;
+    if (
+      this.recordValues === null &&
+      model &&
+      item.component?.config?.options?.some(option => option.value === model.value && option.disabled === true)
+    ) {
+      // A configured default is a new answer. A stored answer is retained for review.
+      model.value = '';
+    }
   }
 
   /* Typeahead Input */
 
-  async visitTypeaheadInputFieldComponentDefinition(
+  override async visitTypeaheadInputFieldComponentDefinition(
     item: TypeaheadInputFieldComponentDefinitionOutline
   ): Promise<void> {
     const currentData = this.getData();
@@ -2144,7 +2266,6 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('labelField', itemConfig, config);
     this.sharedProps.setPropOverride('labelTemplate', itemConfig, config);
     this.sharedProps.setPropOverride('valueField', itemConfig, config);
-    this.sharedProps.setPropOverride('displayValueOnSelect', itemConfig, config);
     this.sharedProps.setPropOverride('minChars', itemConfig, config);
     this.sharedProps.setPropOverride('debounceMs', itemConfig, config);
     this.sharedProps.setPropOverride('maxResults', itemConfig, config);
@@ -2194,7 +2315,9 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     item.config = itemConfig;
   }
 
-  async visitTypeaheadInputFieldModelDefinition(item: TypeaheadInputFieldModelDefinitionOutline): Promise<void> {
+  override async visitTypeaheadInputFieldModelDefinition(
+    item: TypeaheadInputFieldModelDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<TypeaheadInputFieldModelDefinitionFrame>(currentData, TypeaheadInputModelName)) {
       throw new Error(
@@ -2208,13 +2331,17 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitTypeaheadInputFormComponentDefinition(item: TypeaheadInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitTypeaheadInputFormComponentDefinition(
+    item: TypeaheadInputFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Radio Input */
 
-  async visitRadioInputFieldComponentDefinition(item: RadioInputFieldComponentDefinitionOutline): Promise<void> {
+  override async visitRadioInputFieldComponentDefinition(
+    item: RadioInputFieldComponentDefinitionOutline
+  ): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<RadioInputFieldComponentDefinitionFrame>(currentData, RadioInputComponentName)) {
@@ -2236,7 +2363,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('historicalVocabMode', item.config, config);
   }
 
-  async visitRadioInputFieldModelDefinition(item: RadioInputFieldModelDefinitionOutline): Promise<void> {
+  override async visitRadioInputFieldModelDefinition(item: RadioInputFieldModelDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<RadioInputFieldModelDefinitionFrame>(currentData, RadioInputModelName)) {
@@ -2253,13 +2380,13 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitRadioInputFormComponentDefinition(item: RadioInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitRadioInputFormComponentDefinition(item: RadioInputFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Date Input */
 
-  async visitDateInputFieldComponentDefinition(item: DateInputFieldComponentDefinitionOutline): Promise<void> {
+  override async visitDateInputFieldComponentDefinition(item: DateInputFieldComponentDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<DateInputFieldComponentDefinitionFrame>(currentData, DateInputComponentName)) {
@@ -2282,7 +2409,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.sharedProps.setPropOverride('bsFullConfig', item.config, config);
   }
 
-  async visitDateInputFieldModelDefinition(item: DateInputFieldModelDefinitionOutline): Promise<void> {
+  override async visitDateInputFieldModelDefinition(item: DateInputFieldModelDefinitionOutline): Promise<void> {
     // Get the current raw data for constructing the class instance.
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<DateInputFieldModelDefinitionFrame>(currentData, DateInputModelName)) {
@@ -2299,24 +2426,26 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
 
     this.setModelValue(item, currentData?.config);
     if (item.config.dateOnly) {
-      item.config.value = normalizeCalendarDate(item.config.value) ?? item.config.value;
+      item.config.value = normalizeCalendarDate(item.config.value, this.calendarTimeZone) ?? item.config.value;
     }
   }
 
-  async visitDateInputFormComponentDefinition(item: DateInputFormComponentDefinitionOutline): Promise<void> {
+  override async visitDateInputFormComponentDefinition(item: DateInputFormComponentDefinitionOutline): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Question Tree */
 
-  async visitQuestionTreeFieldComponentDefinition(item: QuestionTreeFieldComponentDefinitionOutline): Promise<void> {
+  override async visitQuestionTreeFieldComponentDefinition(
+    item: QuestionTreeFieldComponentDefinitionOutline
+  ): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<QuestionTreeFieldComponentDefinitionFrame>(currentData, QuestionTreeComponentName)) {
       throw new Error(
         `Invalid ${QuestionTreeComponentName} at '${this.formPathHelper.formPath.formConfig}': ${JSON.stringify(currentData)}`
       );
     }
-    // Keep generated children reachable through the form paths on the visitor-owned clone.
+    // Keep generated children reachable through form paths on the visitor-owned clone.
     const configFrame = (currentData.config ??= { availableOutcomes: [], questions: [], componentDefinitions: [] });
 
     item.config = new QuestionTreeFieldComponentConfig();
@@ -2357,7 +2486,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     }
   }
 
-  async visitQuestionTreeFieldModelDefinition(item: QuestionTreeFieldModelDefinitionOutline): Promise<void> {
+  override async visitQuestionTreeFieldModelDefinition(item: QuestionTreeFieldModelDefinitionOutline): Promise<void> {
     const currentData = this.getData();
     if (!isTypeFieldDefinitionName<QuestionTreeFieldModelDefinitionFrame>(currentData, QuestionTreeModelName)) {
       throw new Error(
@@ -2370,14 +2499,23 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
     this.setModelValue(item, currentData?.config);
   }
 
-  async visitQuestionTreeFormComponentDefinition(item: QuestionTreeFormComponentDefinitionOutline): Promise<void> {
+  override async visitQuestionTreeFormComponentDefinition(
+    item: QuestionTreeFormComponentDefinitionOutline
+  ): Promise<void> {
     await this.populateFormComponent(item);
   }
 
   /* Shared */
 
   protected constructFormComponent(item: FormComponentDefinitionFrame): AllFormComponentDefinitionOutlines {
-    return this.sharedProps.sharedConstructFormComponent(item);
+    try {
+      return this.sharedProps.sharedConstructFormComponent(item);
+    } catch (error) {
+      const pointer = (item as FormComponentDefinitionFrame & { previewDefinition?: PreviewFormDefinition })
+        ?.previewDefinition?.pointer;
+      if (pointer) throw new FormConstructionError(pointer, error);
+      throw error;
+    }
   }
 
   protected async populateFormComponent(item: FormComponentDefinitionOutline) {
@@ -2388,11 +2526,46 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
       );
     }
 
+    if (this.preview) {
+      // Expanded reusable definitions and generated questions point to their
+      // nearest authored definition unless the draft configures them directly.
+      const path = this.formPathHelper.formPath.formConfig;
+      let source = currentData as { previewDefinition?: PreviewFormDefinition };
+      for (let depth = path.length - 1; !source?.previewDefinition && depth > 0; depth--) {
+        source = lodash.get(this.data, path.slice(0, depth));
+      }
+      if (source?.previewDefinition?.pointer) {
+        const componentClass = item.component.class;
+        const sourceTemplate = (currentData.component.config as { template?: unknown } | undefined)?.template;
+        const mode = this.formMode;
+        const overrideTemplate = mode && currentData.overrides?.formModeClasses?.[mode]?.template;
+        const templatePath =
+          typeof overrideTemplate === 'string' && overrideTemplate.trim()
+            ? '/overrides/formModeClasses/' + mode + '/template'
+            : typeof sourceTemplate === 'string' && sourceTemplate.trim()
+              ? '/component/config/template'
+              : undefined;
+        item.previewDefinition = {
+          ...(templatePath && {
+            authoredTemplate: true,
+            ...(source === currentData && { templatePointer: source.previewDefinition.pointer + templatePath }),
+          }),
+          pointer: source.previewDefinition.pointer,
+          componentClass,
+          sampleLookup:
+            componentClass === 'TypeaheadInputComponent' &&
+            ((currentData.component.config as { sourceType?: string } | undefined)?.sourceType ?? 'static') !==
+              'static',
+        };
+      }
+    }
+
     // NOTE: Leaving expressions form-level processing placeholder, currently unused and unimplemented.
     // Set the expressions
     item.expressions = [];
     const expressionNames = new Set<string>();
-    for (const exprData of currentData.expressions ?? []) {
+    const expressions = currentData.expressions ?? [];
+    for (const [index, exprData] of expressions.entries()) {
       if (expressionNames.has(exprData.name)) {
         throw new Error(`Duplicate name in expression: ${exprData.name}`);
       }
@@ -2405,6 +2578,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
       if (!exprItem.config) {
         throw new Error(`Missing config for expression: ${exprData.name}`);
       }
+      if (readGeneratedRulePair(expressions, index)) Object.assign(exprItem, { [generatedRulePairStart]: true });
       item.expressions.push(exprItem);
     }
 
@@ -2434,7 +2608,7 @@ export class ConstructFormConfigVisitor extends FormConfigVisitor {
         className === CheckboxWithDetailsComponentName ||
         className === RepeatableComponentName ||
         (className === GroupFieldComponentName && formComponent?.layout?.class !== ActionRowLayoutName) ||
-this.mostRecentRepeatableElementTemplatePath !== null ||
+        this.mostRecentRepeatableElementTemplatePath !== null ||
         (componentConfig?.inlineVocab === true &&
           (className === DropdownInputComponentName ||
             className === CheckboxInputComponentName ||
@@ -2499,7 +2673,10 @@ this.mostRecentRepeatableElementTemplatePath !== null ||
     const isElementTemplateDescendant = this.isRepeatableElementTemplateDescendant();
 
     // Only elementTemplates can use newEntryValue.
-    if ((!isElementTemplate || this.constructingCheckboxDetail) && (item.config.newEntryValue !== undefined || config?.newEntryValue !== undefined)) {
+    if (
+      (!isElementTemplate || this.constructingCheckboxDetail) &&
+      (item.config.newEntryValue !== undefined || config?.newEntryValue !== undefined)
+    ) {
       throw new Error(
         `${this.logName}: Only repeatable elementTemplates can define 'model.config.newEntryValue', ` +
           `use 'model.config.defaultValue' in other places ` +
@@ -2510,9 +2687,8 @@ this.mostRecentRepeatableElementTemplatePath !== null ||
     // Checkbox detail definitions are templates for new selections. Their
     // metadata belongs to a selected row, which the editor hydrates separately.
     if (this.constructingCheckboxDetail) {
-      item.config.value = typeof config?.defaultValue === 'string'
-        ? this.translateConfigDefault(config.defaultValue)
-        : null;
+      item.config.value =
+        typeof config?.defaultValue === 'string' ? this.translateConfigDefault(config.defaultValue) : null;
       if (!this.preserveDefaultValues) delete item.config.defaultValue;
       return;
     }
@@ -2540,8 +2716,6 @@ this.mostRecentRepeatableElementTemplatePath !== null ||
 
     // Set the model.config.value or new item value
     if (isElementTemplate) {
-      // newEntryValue is the elementTemplate's equivalent of defaultValue, so it is
-      // authored in the form config and needs the same translation code resolution.
       item.config.newEntryValue = this.translateConfigDefault(config?.newEntryValue);
     } else if (!isElementTemplateDescendant) {
       // NOTE: It is useless to set the model.config.value on an elementTemplate or a descendant component.
@@ -2565,16 +2739,7 @@ this.mostRecentRepeatableElementTemplatePath !== null ||
    * @protected
    */
   protected currentModelValue(itemDefaultValue?: unknown): unknown {
-    // Use the collected default value if form config default values are being used, otherwise, use the record values.
-    const useFormConfigDefaultValues = this.recordValues === null;
-
-    const defaultValue = this.currentDefaultValue(itemDefaultValue);
-    const recordValue = this.currentRecordValue();
-
-    // For debugging:
-    // this.logger.info(`currentModelValue itemDefaultValue ${JSON.stringify(itemDefaultValue)} defaultValue ${JSON.stringify(defaultValue)} recordValue ${JSON.stringify(recordValue)} formPath ${JSON.stringify(this.formPathHelper.formPath.dataModel)}`);
-
-    return useFormConfigDefaultValues ? defaultValue : recordValue;
+    return this.recordValues === null ? this.currentDefaultValue(itemDefaultValue) : this.currentRecordValue();
   }
 
   /**
@@ -2584,38 +2749,21 @@ this.mostRecentRepeatableElementTemplatePath !== null ||
    */
   protected currentDefaultValue(itemDefaultValue?: unknown) {
     const dataModelPath = this.formPathHelper.formPath.dataModel;
-    const value = _cloneDeep(_get(this.extractedDefaultValues, dataModelPath, itemDefaultValue));
+    const value = lodash.cloneDeep(lodash.get(this.extractedDefaultValues, dataModelPath, itemDefaultValue));
     return this.translateConfigDefault(value);
   }
 
-  /**
-   * Resolve translation codes in a form config default value.
-   *
-   * Default values are authored in the form config, so a value such as
-   * '@dataPublication-citation-publisher-default' is a translation code rather than
-   * literal text. Labels are resolved by the client i18next pipe, but a default value
-   * becomes record metadata, so leaving it unresolved persists the raw code. Strings
-   * that look like natural language are left untouched, and an unknown code resolves
-   * to itself, so this is a no-op unless the value really is a translation code.
-   *
-   * @param value The default value from the form config.
-   * @protected
-   */
+  /** Resolve marked keys inside authored defaults while preserving their structure. */
   protected translateConfigDefault(value: unknown): unknown {
-    if (!this.translate) {
-      return value;
-    }
+    if (!this.translate) return value;
     if (typeof value === 'string') {
-      return isLikelyNaturalLanguage(value) ? value : this.translate(value);
+      return formTranslationKey.test(value) ? this.translate(value) : value;
     }
     if (Array.isArray(value)) {
       return value.map(entry => this.translateConfigDefault(entry));
     }
-    // Only walk plain objects, so class instances and dates are left as they are.
     if (value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-      return Object.fromEntries(
-        Object.entries(value as Record<string, unknown>).map(([key, entry]) => [key, this.translateConfigDefault(entry)])
-      );
+      return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, this.translateConfigDefault(entry)]));
     }
     return value;
   }
@@ -2626,7 +2774,7 @@ this.mostRecentRepeatableElementTemplatePath !== null ||
    */
   protected currentRecordValue() {
     const dataModelPath = this.formPathHelper.formPath.dataModel;
-    return _cloneDeep(_get(this.recordValues, dataModelPath, undefined));
+    return lodash.cloneDeep(lodash.get(this.recordValues, dataModelPath, undefined));
   }
 
   /**
@@ -2698,13 +2846,13 @@ this.mostRecentRepeatableElementTemplatePath !== null ||
       // Set the default value at the current data model path.
       // This makes it easier to merge defaults.
       const dataModelPath = this.formPathHelper.formPath.dataModel;
-      const dataModelWithDefaultValue = _set({}, dataModelPath, itemDefaultValue);
+      const dataModelWithDefaultValue = lodash.set({}, dataModelPath, itemDefaultValue);
       // Merging is only needed if there is a default value.
       if (dataModelWithDefaultValue !== undefined) {
         // Use lodash mergeWith because it will recurse into nested objects and arrays.
         // Object.assign and the spread operator do not recurse.
         // The lodash mergeWith also allows specifying how to handle arrays, which we need to handle in a special way.
-        _mergeWith(this.extractedDefaultValues, dataModelWithDefaultValue, (objValue, srcValue) => {
+        lodash.mergeWith(this.extractedDefaultValues, dataModelWithDefaultValue, (objValue, srcValue) => {
           // merge approach for arrays is to choose the source array,
           // or the one that is an array if the other isn't
           if (Array.isArray(objValue) && Array.isArray(srcValue)) {
@@ -2758,7 +2906,7 @@ this.mostRecentRepeatableElementTemplatePath !== null ||
       return formConfigData;
     }
 
-    return _get(
+    return lodash.get(
       formConfigData,
       formConfigPath.map(i => i.toString())
     );

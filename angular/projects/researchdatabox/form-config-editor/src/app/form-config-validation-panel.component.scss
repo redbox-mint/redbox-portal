@@ -1,0 +1,61 @@
+:host { display: contents; }
+
+.fc-matrix-scroll {
+  --fc-matrix-field-width: clamp(100px, 30cqw, 320px);
+  max-height: min(50dvh, 480px);
+  scroll-padding-block-start: 54px;
+  scroll-padding-inline-start: calc(var(--fc-matrix-field-width) + 4px);
+  scroll-padding-inline-end: 4px;
+}
+.fc-matrix-scroll table { border-collapse: separate; border-spacing: 0; }
+.fc-matrix-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--dc-surface-deeper); }
+.fc-matrix-scroll thead th:nth-child(n + 3) { text-align: center; overflow-wrap: normal; }
+.fc-matrix-scroll th .fc-link + .fc-link { display: block; margin-block-start: 4px; }
+.fc-matrix-scroll th, .fc-matrix-cell { vertical-align: middle; }
+.fc-matrix-scroll th { min-width: 74px; }
+.fc-matrix-scroll tr > th:first-child {
+  position: sticky;
+  left: 0;
+  width: var(--fc-matrix-field-width);
+  min-width: var(--fc-matrix-field-width);
+  z-index: 2;
+}
+.fc-matrix-scroll thead tr > th:first-child { z-index: 3; }
+.fc-matrix-scroll tbody tr > th:first-child { background: var(--dc-surface); }
+.fc-matrix-scroll[data-overflowing] tr > th:first-child { box-shadow: 3px 0 5px -3px var(--dc-control-border); }
+.fc-matrix-cell { padding: 0; }
+.fc-matrix-cell label { place-items: center; margin: 0; padding: 6px; }
+.fc-matrix-cell label:hover { background: var(--dc-accent-soft); }
+.fc-matrix-group { display: none; }
+
+@container (max-width: 600px) {
+  .fc-matrix-scroll { max-height: none; overflow: visible; }
+  .fc-matrix-scroll :is(table, tbody) { display: block; }
+  .fc-matrix-scroll thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .fc-matrix-scroll thead th,
+  .fc-matrix-scroll tr > th:first-child { position: static; width: auto; }
+  .fc-matrix-scroll tbody tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+    margin-block-end: 8px;
+    border: 1px solid var(--dc-border);
+    border-radius: 4px;
+    background: var(--dc-surface);
+  }
+  .fc-matrix-scroll tbody :is(th, td[colspan], .fc-matrix-validator) { grid-column: 1 / -1; }
+  .fc-matrix-scroll .fc-matrix-empty { display: none; }
+  .fc-matrix-cell { border: 0; }
+  .fc-matrix-cell label {
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: start;
+    gap: 8px;
+    padding: 8px;
+  }
+  .fc-matrix-group { display: inline; font-size: 13px; }
+}

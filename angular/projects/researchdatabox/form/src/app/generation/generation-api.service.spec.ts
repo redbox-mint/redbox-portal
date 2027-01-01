@@ -38,7 +38,7 @@ describe('GenerationApiService', () => {
   async function settleRequest(): Promise<void> {
     // Let the complete initialization chain settle before asserting the request.
     // Counting Promise turns depends on the Zone/compiler implementation.
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
   }
 
   function expectRequest(url: string, method: string, body: unknown, response: unknown): void {
@@ -64,29 +64,60 @@ describe('GenerationApiService', () => {
     const executePromise = service.execute('run /1', executeBody);
     await settleRequest();
     expectRequest('/generation/runs/run%20%2F1/execute', 'POST', executeBody, {
-      runId: 'run /1', status: 'queued', phase: 'provider', attemptCount: 0, retryable: false, questions: [], result: null,
+      runId: 'run /1',
+      status: 'queued',
+      phase: 'provider',
+      attemptCount: 0,
+      retryable: false,
+      questions: [],
+      result: null,
     });
     expect((await executePromise).status).toBe('queued');
 
     const getPromise = service.getRun('run /1');
     await settleRequest();
     expectRequest('/generation/runs/run%20%2F1', 'GET', undefined, {
-      runId: 'run /1', status: 'running', phase: 'provider', attemptCount: 1, retryable: false, questions: [], result: null,
+      runId: 'run /1',
+      status: 'running',
+      phase: 'provider',
+      attemptCount: 1,
+      retryable: false,
+      questions: [],
+      result: null,
     });
     expect((await getPromise).status).toBe('running');
 
     const cancelPromise = service.cancel('run /1');
     await settleRequest();
-    expectRequest('/generation/runs/run%20%2F1/cancel', 'POST', {}, {
-      runId: 'run /1', status: 'cancelRequested', phase: 'provider', attemptCount: 1, retryable: false, questions: [], result: null,
-    });
+    expectRequest(
+      '/generation/runs/run%20%2F1/cancel',
+      'POST',
+      {},
+      {
+        runId: 'run /1',
+        status: 'cancelRequested',
+        phase: 'provider',
+        attemptCount: 1,
+        retryable: false,
+        questions: [],
+        result: null,
+      }
+    );
     expect((await cancelPromise).status).toBe('cancelRequested');
 
-    const commitBody = { targetOid: 'target-1', candidateDigest: 'digest', appliedFieldIds: ['sharing'], reviewedFieldIds: ['sharing'] };
+    const commitBody = {
+      targetOid: 'target-1',
+      candidateDigest: 'digest',
+      appliedFieldIds: ['sharing'],
+      reviewedFieldIds: ['sharing'],
+    };
     const commitPromise = service.commit('run-1', commitBody);
     await settleRequest();
     expectRequest('/generation/runs/run-1/commit', 'POST', commitBody, {
-      runId: 'run-1', targetOid: 'target-1', committed: true, provenanceCount: 2,
+      runId: 'run-1',
+      targetOid: 'target-1',
+      committed: true,
+      provenanceCount: 2,
     });
     expect((await commitPromise).committed).toBeTrue();
   });
@@ -95,17 +126,30 @@ describe('GenerationApiService', () => {
     const provenancePromise = service.provenance('record /1');
     await settleRequest();
     expectRequest('/record/record%20%2F1/generation-provenance', 'GET', undefined, {
-      recordOid: 'record /1', fields: [],
+      recordOid: 'record /1',
+      fields: [],
     });
     await expectAsync(provenancePromise).toBeResolvedTo({ recordOid: 'record /1', fields: [] });
 
     const reviewPromise = service.review('provenance /1');
     await settleRequest();
-    expectRequest('/generation/provenance/provenance%20%2F1/review', 'POST', {}, {
-      id: 'provenance /1', runId: 'run-1', profileFieldId: 'summary', metadataPointer: '/summary',
-      displayState: 'generated', groundingState: 'sourceBacked', reviewRequired: false,
-      rationale: 'Synthetic.', evidence: [], generatedAt: new Date(0).toISOString(),
-    });
+    expectRequest(
+      '/generation/provenance/provenance%20%2F1/review',
+      'POST',
+      {},
+      {
+        id: 'provenance /1',
+        runId: 'run-1',
+        profileFieldId: 'summary',
+        metadataPointer: '/summary',
+        displayState: 'generated',
+        groundingState: 'sourceBacked',
+        reviewRequired: false,
+        rationale: 'Synthetic.',
+        evidence: [],
+        generatedAt: new Date(0).toISOString(),
+      }
+    );
     expect((await reviewPromise).reviewRequired).toBeFalse();
   });
 
@@ -113,10 +157,13 @@ describe('GenerationApiService', () => {
     const promise = service.getRun('run-1');
     await settleRequest();
     const request = http.expectOne(`${service.brandingAndPortalUrl}/generation/runs/run-1`);
-    request.flush({
-      errors: [{ detail: 'generation-error-generation-provider-unavailable' }],
-      diagnostic: 'private provider response',
-    }, { status: 503, statusText: 'Unavailable' });
+    request.flush(
+      {
+        errors: [{ detail: 'generation-error-generation-provider-unavailable' }],
+        diagnostic: 'private provider response',
+      },
+      { status: 503, statusText: 'Unavailable' }
+    );
 
     await expectAsync(promise).toBeRejectedWithError('generation-error-generation-provider-unavailable');
   });
@@ -133,7 +180,11 @@ describe('GenerationApiService', () => {
     request.flush({ data: { runId: 'run /1', documents: [{ id: 'document-1' }] } });
     expect((await upload).documents?.[0].id).toBe('document-1');
 
-    const execute = service.execute('run /1', { answers: [], targetForm: { recordType: 'rdmp', mode: 'create' }, targetDraft: {} });
+    const execute = service.execute('run /1', {
+      answers: [],
+      targetForm: { recordType: 'rdmp', mode: 'create' },
+      targetDraft: {},
+    });
     await settleRequest();
     const jsonRequest = http.expectOne(`${service.brandingAndPortalUrl}/generation/runs/run%20%2F1/execute`);
     expect(jsonRequest.request.context.get(RB_HTTP_INTERCEPTOR_SKIP_JSON_CONTENT_TYPE)).toBeFalse();
@@ -142,7 +193,10 @@ describe('GenerationApiService', () => {
 
     const removal = service.removeDocument('run /1', 'document /1');
     await settleRequest();
-    expectRequest('/generation/runs/run%20%2F1/documents/document%20%2F1', 'DELETE', undefined, { runId: 'run /1', documents: [] });
+    expectRequest('/generation/runs/run%20%2F1/documents/document%20%2F1', 'DELETE', undefined, {
+      runId: 'run /1',
+      documents: [],
+    });
     expect((await removal).documents).toEqual([]);
   });
 });

@@ -1,7 +1,7 @@
-import type { PlaywrightScenario } from './types';
-import { buildScenarioForm } from './builders';
-import { lifecycleRecordType } from './scenarios/lifecycle';
-import { scenarioSeedData } from './seed-data';
+import type { PlaywrightScenario } from './types.js';
+import { buildScenarioForm } from './builders.js';
+import { lifecycleRecordType } from './scenarios/lifecycle.js';
+import { scenarioSeedData } from './seed-data.js';
 
 const definitions: ReadonlyArray<readonly [string, string]> = [
   ['initialisation-modes', 'Create, edit and view a populated form'],
@@ -43,10 +43,18 @@ function createScenario(id: string, description: string): PlaywrightScenario {
     form: names => buildScenarioForm(names, id),
     initialMetadata: scenarioSeedData(id),
     ...(id.startsWith('lifecycle-') ? { recordTypeOverrides: lifecycleRecordType(id) } : {}),
-    ...(id === 'validation-save-operations' ? { recordTypeOverrides: { recordValidation: { mode: 'enforce' as const } } } : {}),
-    ...(id === 'initialisation-modes' ? { recordTypeOverrides: { searchFilters: [
-      { name: 'text_title', title: 'search-refine-title', type: 'exact', typeLabel: 'search-refine-contains' },
-    ] } } : {}),
+    ...(id === 'validation-save-operations'
+      ? { recordTypeOverrides: { recordValidation: { mode: 'enforce' as const } } }
+      : {}),
+    ...(id === 'initialisation-modes'
+      ? {
+          recordTypeOverrides: {
+            searchFilters: [
+              { name: 'text_title', title: 'search-refine-title', type: 'exact', typeLabel: 'search-refine-contains' },
+            ],
+          },
+        }
+      : {}),
   };
 }
 

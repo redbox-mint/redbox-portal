@@ -3,8 +3,8 @@ import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import { handlebarsCompile, jsonataCompileAndEvaluate } from '@researchdatabox/sails-ng-common';
-import type { AnyRecord } from './types';
-import { validateSafeHandlebarsTemplate } from '../integration-v2/bindings';
+import type { AnyRecord } from './types.js';
+import { validateSafeHandlebarsTemplate } from '../integration-v2/bindings.js';
 
 export interface OniTemplatingService {
   path(path: string, context: AnyRecord, defaultValue?: unknown): Effect.Effect<unknown, Error>;

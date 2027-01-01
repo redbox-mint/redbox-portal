@@ -5,12 +5,12 @@ import {
   RecordJsonSchemaArtifactCompiler,
   RecordJsonSchemaCompilationError,
   RecordJsonSchemaIdentityError,
-} from '../../../src/record-contract/record-json-schema-artifact';
+} from '../../../src/record-contract/record-json-schema-artifact.js';
 import {
   renderRecordJsonSchema,
   type RecordJsonSchemaDocument,
-} from '../../../src/record-contract/json-schema-renderer';
-import type { ContractNode, RecordContractPublicContext } from '../../../src/record-contract/types';
+} from '../../../src/record-contract/json-schema-renderer.js';
+import type { ContractNode, RecordContractPublicContext } from '../../../src/record-contract/types.js';
 
 const context: RecordContractPublicContext = {
   brand: 'default',

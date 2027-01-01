@@ -2,58 +2,58 @@ import {
   RepeatableElementFieldLayoutDefinitionFrame,
   RepeatableElementFieldLayoutDefinitionOutline,
   RepeatableTypes,
-} from './component/repeatable.outline';
-import { GroupTypes } from './component/group.outline';
-import { SaveButtonTypes } from './component/save-button.outline';
-import { SaveStatusTypes } from './component/save-status.outline';
-import { IntegrationStatusTypes } from './component/integration-status.outline';
-import { WorkspaceTypes } from './component/workspace.outline';
-import { TextAreaTypes } from './component/text-area.outline';
-import { ContentTypes } from './component/content.outline';
-import { RelatedObjectDataTypes } from './component/related-object-data.outline';
-import { SimpleInputTypes } from './component/simple-input.outline';
-import { ValidationSummaryTypes } from './component/validation-summary.outline';
-import { SuggestedValidationSummaryTypes } from './component/suggested-validation-summary.outline';
+} from './component/repeatable.outline.js';
+import { GroupTypes } from './component/group.outline.js';
+import { SaveButtonTypes } from './component/save-button.outline.js';
+import { SaveStatusTypes } from './component/save-status.outline.js';
+import { IntegrationStatusTypes } from './component/integration-status.outline.js';
+import { WorkspaceTypes } from './component/workspace.outline.js';
+import { TextAreaTypes } from './component/text-area.outline.js';
+import { ContentTypes } from './component/content.outline.js';
+import { RelatedObjectDataTypes } from './component/related-object-data.outline.js';
+import { SimpleInputTypes } from './component/simple-input.outline.js';
+import { ValidationSummaryTypes } from './component/validation-summary.outline.js';
+import { SuggestedValidationSummaryTypes } from './component/suggested-validation-summary.outline.js';
 import {
   TabContentFormComponentDefinitionOutline,
   TabContentFormComponentDefinitionFrame,
   TabContentTypes,
-} from './component/tab-content.outline';
-import { TabTypes } from './component/tab.outline';
-import { AccordionTypes } from './component/accordion.outline';
-import { DefaultLayoutTypes } from './component/default-layout.outline';
-import { InlineLayoutTypes } from './component/inline-layout.outline';
-import { ActionRowLayoutTypes } from './component/action-row-layout.outline';
+} from './component/tab-content.outline.js';
+import { TabTypes } from './component/tab.outline.js';
+import { AccordionTypes } from './component/accordion.outline.js';
+import { DefaultLayoutTypes } from './component/default-layout.outline.js';
+import { InlineLayoutTypes } from './component/inline-layout.outline.js';
+import { ActionRowLayoutTypes } from './component/action-row-layout.outline.js';
 import {
   FieldComponentDefinitionFrameKindType,
   FieldLayoutDefinitionFrameKindType,
   FieldLayoutDefinitionKindType,
   FormComponentDefinitionFrameKindType,
   FormComponentDefinitionKindType,
-} from './shared.outline';
-import { CheckboxInputTypes } from './component/checkbox-input.outline';
-import { CheckboxWithDetailsTypes } from './component/checkbox-with-details.outline';
-import { DropdownInputTypes } from './component/dropdown-input.outline';
-import { RadioInputTypes } from './component/radio-input.outline';
-import { DateInputTypes } from './component/date-input.outline';
-import { ReusableTypes } from './component/reusable.outline';
-import { QuestionTreeTypes } from './component/question-tree.outline';
-import { CheckboxTreeTypes } from './component/checkbox-tree.outline';
-import { RecordSelectorTypes } from './component/record-selector.outline';
-import { TypeaheadInputTypes } from './component/typeahead-input.outline';
-import { RichTextEditorTypes } from './component/rich-text-editor.outline';
-import { MapTypes } from './component/map.outline';
-import { FileUploadTypes } from './component/file-upload.outline';
-import { PDFListTypes } from './component/pdf-list.outline';
-import { RecordMetadataRetrieverTypes } from './component/record-metadata-retriever.outline';
-import { DataLocationTypes } from './component/data-location.outline';
-import { PublishDataLocationRefreshTypes } from './component/publish-data-location-refresh.outline';
-import { PublishDataLocationSelectorTypes } from './component/publish-data-location-selector.outline';
-import { CancelButtonTypes } from './component/cancel-button.outline';
-import { TabNavButtonTypes } from './component/tab-nav-button.outline';
-import { DeleteButtonTypes } from './component/delete-button.outline';
-import { FieldComponentDefinitionFrame } from './field-component.outline';
-import { FieldLayoutDefinitionFrame } from './field-layout.outline';
+} from './shared.outline.js';
+import { CheckboxInputTypes } from './component/checkbox-input.outline.js';
+import { CheckboxWithDetailsTypes } from './component/checkbox-with-details.outline.js';
+import { DropdownInputTypes } from './component/dropdown-input.outline.js';
+import { RadioInputTypes } from './component/radio-input.outline.js';
+import { DateInputTypes } from './component/date-input.outline.js';
+import { ReusableTypes } from './component/reusable.outline.js';
+import { QuestionTreeTypes } from './component/question-tree.outline.js';
+import { CheckboxTreeTypes } from './component/checkbox-tree.outline.js';
+import { RecordSelectorTypes } from './component/record-selector.outline.js';
+import { TypeaheadInputTypes } from './component/typeahead-input.outline.js';
+import { RichTextEditorTypes } from './component/rich-text-editor.outline.js';
+import { MapTypes } from './component/map.outline.js';
+import { FileUploadTypes } from './component/file-upload.outline.js';
+import { PDFListTypes } from './component/pdf-list.outline.js';
+import { RecordMetadataRetrieverTypes } from './component/record-metadata-retriever.outline.js';
+import { DataLocationTypes } from './component/data-location.outline.js';
+import { PublishDataLocationRefreshTypes } from './component/publish-data-location-refresh.outline.js';
+import { PublishDataLocationSelectorTypes } from './component/publish-data-location-selector.outline.js';
+import { CancelButtonTypes } from './component/cancel-button.outline.js';
+import { TabNavButtonTypes } from './component/tab-nav-button.outline.js';
+import { DeleteButtonTypes } from './component/delete-button.outline.js';
+import { FieldComponentDefinitionFrame } from './field-component.outline.js';
+import { FieldLayoutDefinitionFrame } from './field-layout.outline.js';
 
 /**
  * The static type union of all available interfaces that provides typing for the object literal and schema.

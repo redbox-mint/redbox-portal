@@ -1,3 +1,5 @@
+const { portalFixture: fixture } = require('../../helpers/portalFixture.cjs');
+import { fixtureRemove, fixturePatchOne, fixtureCount } from '../../helpers/persistenceFixtures';
 import {
   BrandingModel,
   RECORD_CONTRACT_FORMAT_V1,
@@ -23,7 +25,7 @@ const RETENTION_CURSOR = `${'f'.repeat(63)}9`;
 const RETENTION_DIGESTS = ['a', 'b', 'c', 'd', 'e'].map(suffix => `${'f'.repeat(63)}${suffix}`);
 
 function adminCaller(brand: BrandingModel) {
-  const adminRole = RolesService.getRole(brand, 'Admin') as RoleModel;
+  const adminRole = fixture.services.RolesService.getRole(brand, 'Admin') as RoleModel;
   const user = new UserModel();
   user.id = 'record-schema-integration-admin';
   user.username = 'admin';
@@ -34,14 +36,14 @@ function adminCaller(brand: BrandingModel) {
 }
 
 describe('RecordSchemaService storage-backed orchestration', function () {
-  const storage = () => sails.services.mongostorageservice;
+  const storage = () => fixture.services.MongoStorageService;
 
   afterEach(async function () {
-    await sails.models.recordschemareference.destroy({ digest: DIGEST });
-    await sails.models.recordschemaartifact.destroy({ digest: DIGEST });
+    await fixtureRemove('RecordSchemaReference', { digest: DIGEST });
+    await fixtureRemove('RecordSchemaArtifact', { digest: DIGEST });
     for (const digest of RETENTION_DIGESTS) {
-      await sails.models.recordschemareference.destroy({ digest });
-      await sails.models.recordschemaartifact.destroy({ digest });
+      await fixtureRemove('RecordSchemaReference', { digest });
+      await fixtureRemove('RecordSchemaArtifact', { digest });
     }
   });
 
@@ -75,6 +77,7 @@ describe('RecordSchemaService storage-backed orchestration', function () {
       ],
     };
     const service = new RecordSchemaService.Services.RecordSchema({
+      ...fixture.services.RecordSchemaService.dependencies,
       getConfig: () => config,
       getStorageProvider: storage,
     });
@@ -156,7 +159,7 @@ describe('RecordSchemaService storage-backed orchestration', function () {
         byteLength: Buffer.byteLength(JSON.stringify(document), 'utf8'),
       };
       expect((await storage().putRecordSchemaArtifact(artifact)).success).to.equal(true);
-      await sails.models.recordschemaartifact.updateOne({ digest }).set({ createdAt: createdAt[index] });
+      await fixturePatchOne('RecordSchemaArtifact', { digest }, { createdAt: createdAt[index] });
     }
 
     const commonReference = (referenceKey: string, digest: string) => ({
@@ -201,6 +204,7 @@ describe('RecordSchemaService storage-backed orchestration', function () {
     }
 
     const service = new RecordSchemaService.Services.RecordSchema({
+      ...fixture.services.RecordSchemaService.dependencies,
       getConfig: () => ({
         ...structuredClone(recordSchema),
         enabled: true,
@@ -260,14 +264,14 @@ describe('RecordSchemaService storage-backed orchestration', function () {
     expect(serialized).not.to.include('private-retention-schema');
     expect(serialized).not.to.include('private-retention-owner');
     expect(serialized).not.to.include('private-retention-oid');
-    expect(await sails.models.recordschemaartifact.count({ digest: { in: RETENTION_DIGESTS } })).to.equal(5);
+    expect(await fixtureCount('RecordSchemaArtifact', { digest: { in: RETENTION_DIGESTS } })).to.equal(5);
   });
 });
 
 describe('RecordSchemaService configured-form integration', function () {
   const persistedDigests = new Set<string>();
   const persistedRecordOids = new Set<string>();
-  const storage = () => sails.services.mongostorageservice;
+  const storage = () => fixture.services.MongoStorageService;
   const config = {
     ...structuredClone(recordSchema),
     enabled: true,
@@ -376,11 +380,12 @@ describe('RecordSchemaService configured-form integration', function () {
   ): RecordSchemaService.Services.RecordSchema {
     const registry = integrationRegistry(onHookCompile);
     return new RecordSchemaService.Services.RecordSchema({
+      ...fixture.services.RecordSchemaService.dependencies,
       getConfig: () => config,
       getStorageProvider,
       getContributorRegistry: () => registry,
       buildContractFormConfig: async (context, recordAccessContext) => {
-        const built = await sails.services.formsservice.buildContractFormConfig(context, recordAccessContext);
+        const built = await fixture.services.FormsService.buildContractFormConfig(context, recordAccessContext);
         if (!built.ok) return built;
         const effectiveForm = structuredClone(built.effectiveForm);
         nameAnonymousRepeatableTemplates(effectiveForm.componentDefinitions);
@@ -397,19 +402,19 @@ describe('RecordSchemaService configured-form integration', function () {
 
   afterEach(async function () {
     for (const digest of persistedDigests) {
-      await sails.models.recordschemareference.destroy({ digest });
-      await sails.models.recordschemaartifact.destroy({ digest });
+      await fixtureRemove('RecordSchemaReference', { digest });
+      await fixtureRemove('RecordSchemaArtifact', { digest });
     }
     persistedDigests.clear();
     for (const oid of persistedRecordOids) {
-      await sails.models.record.destroy({ redboxOid: oid });
+      await fixtureRemove('Record', { redboxOid: oid });
     }
     persistedRecordOids.clear();
   });
 
   it('resolves a real workflow form through hook and fallback contributors and survives a fresh service', async function () {
     let hookCompileCount = 0;
-    const defaultBrand = sails.services.brandingservice.getDefault();
+    const defaultBrand = fixture.services.BrandingService.getDefault();
     const brandId = defaultBrand.id;
     const branding = defaultBrand.name;
     expect(brandId).to.be.a('string').and.not.equal('');
@@ -508,7 +513,10 @@ describe('RecordSchemaService configured-form integration', function () {
       completeness: 'partial',
       byteLength: resolution.metadata.byteLength,
     });
-    const immutableIdentity = identifyRecordJsonSchema(immutable.artifact.document, config.limits.maxDocumentBytes);
+    const immutableIdentity = identifyRecordJsonSchema(
+      immutable.artifact.document as Parameters<typeof identifyRecordJsonSchema>[0],
+      config.limits.maxDocumentBytes
+    );
     expect(immutableIdentity.canonicalJson).to.equal(resolvedIdentity.canonicalJson);
     expect(immutableIdentity.digest).to.equal(resolution.digest);
     expect(hookCompileCount).to.equal(2);
@@ -614,7 +622,7 @@ describe('RecordSchemaService configured-form integration', function () {
   });
 
   it('tracks the durable RDMP artifact when grant persistence fails', async function () {
-    const defaultBrand = sails.services.brandingservice.getDefault();
+    const defaultBrand = fixture.services.BrandingService.getDefault();
     const brandId = defaultBrand.id;
     const branding = defaultBrand.name;
     const grantFailure = new StorageServiceResponse();

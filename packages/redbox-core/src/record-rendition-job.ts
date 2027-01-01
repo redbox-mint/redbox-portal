@@ -1,125 +1,105 @@
 import { randomUUID } from 'node:crypto';
-import type { RecordRenditionJobKey, RecordRenditionJobRow, RecordRenditionJobState } from './waterline-models/RecordRenditionJob';
+export type RecordRenditionJobState = 'queued' | 'running' | 'retrying' | 'ready' | 'failed' | 'superseded';
 
-export type { RecordRenditionJobKey, RecordRenditionJobRow, RecordRenditionJobState } from './waterline-models/RecordRenditionJob';
+export interface RecordRenditionJobKey {
+  brandId: string;
+  oid: string;
+  revision: number;
+  rendition: string;
+}
 
-export function recordRenditionJobKey(rendition: string, oid: string, record: { revision?: unknown; metaMetadata?: { brandId?: unknown } }): RecordRenditionJobKey {
+export interface RecordRenditionJobRow extends RecordRenditionJobKey {
+  status: RecordRenditionJobState;
+  fileId?: string;
+  artifactId?: string;
+  retiredArtifactIds?: string[];
+  attempts?: number;
+  renderOptions?: Record<string, unknown>;
+  leaseId?: string;
+  leaseUntil?: number;
+}
+
+export function recordRenditionJobKey(
+  rendition: string,
+  oid: string,
+  record: { revision?: unknown; metaMetadata?: { brandId?: unknown } }
+): RecordRenditionJobKey {
   const { revision } = record;
-  const brandId = String(record.metaMetadata?.brandId ?? '');
-  if (!rendition || !oid || !brandId || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) {
+  const brandId = record.metaMetadata?.brandId;
+
+  if (
+    !rendition ||
+    !oid ||
+    typeof brandId !== 'string' ||
+    !brandId ||
+    typeof revision !== 'number' ||
+    !Number.isSafeInteger(revision) ||
+    revision < 0
+  ) {
     throw new Error('A committed record revision is required to generate a versioned rendition.');
   }
   return { oid, brandId, revision, rendition };
 }
 
-const activeStatuses: RecordRenditionJobState[] = ['queued', 'running', 'retrying'];
-const leaseMs = 120_000;
-
-function renditionJobs() {
-  const { manager } = RecordRenditionJob.getDatastore();
-  return manager.collection<RecordRenditionJobRow>(RecordRenditionJob.tableName);
+export const PDF_PREFIX_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+export const PDF_RENDITION_WORKER = 'pdf';
+export function pdfRendition(prefix: string): string {
+  return PDF_RENDITION_WORKER + ':' + prefix;
 }
 
-const indexReady = new WeakMap<object, Promise<unknown>>();
+export type RenditionChange =
+  | { kind: 'renew' }
+  | { kind: 'start' }
+  | { kind: 'reserve'; fileId: string; retiredArtifactIds: string[] }
+  | { kind: 'retry'; at: number }
+  | { kind: 'finish'; status: 'failed' | 'superseded' }
+  | { kind: 'finish'; status: 'ready'; fileId: string };
 
-async function ensureRecordRenditionJobIndex(): Promise<void> {
-  const { manager } = RecordRenditionJob.getDatastore();
-  let pending = indexReady.get(manager);
-  if (!pending) {
-    // Waterline safe mode does not create compound indexes from the model.
-    const collection = manager.collection(RecordRenditionJob.tableName);
-    pending = Promise.all([
-      collection.createIndex({ brandId: 1, oid: 1, rendition: 1, revision: 1 }, { unique: true }),
-      collection.createIndex({ leaseUntil: 1, rendition: 1 }, { partialFilterExpression: { leaseUntil: { $exists: true } } }),
-    ]).catch(error => {
-      indexReady.delete(manager);
-      throw error;
-    });
-    indexReady.set(manager, pending);
-  }
-  await pending;
+export interface RecordRenditionRepository {
+  register(key: RecordRenditionJobKey, options: Record<string, unknown>): Promise<boolean>;
+  get(key: RecordRenditionJobKey): Promise<RecordRenditionJobRow | undefined>;
+  previous(key: RecordRenditionJobKey): Promise<RecordRenditionJobRow[]>;
+  claim(worker: string, leaseId: string): Promise<RecordRenditionJobRow | undefined>;
+  change(key: RecordRenditionJobKey, leaseId: string, change: RenditionChange): Promise<boolean>;
 }
 
-export async function registerRecordRenditionJob(
-  key: RecordRenditionJobKey, renderOptions: Record<string, unknown>
-): Promise<boolean> {
-  await ensureRecordRenditionJobIndex();
-  return new Promise((resolve, reject) => {
-    RecordRenditionJob.findOrCreate(key, { ...key, status: 'queued', renderOptions, leaseUntil: 0 }).exec((error, _job, created) => {
-      // An overlapping submission may have inserted the same version.
-      if (error && (error as Error & { code?: string }).code !== 'E_UNIQUE') reject(error);
-      else resolve(!error && created);
-    });
-  });
-}
-
-export async function getRecordRenditionJob(key: RecordRenditionJobKey): Promise<RecordRenditionJobRow | undefined> {
-  return (await RecordRenditionJob.find(key))[0];
-}
-
-/** The rendition row is the durable work item. Queue messages only wake workers. */
-export async function claimRecordRenditionJob(worker: string) {
-  if (!/^[a-zA-Z0-9_-]+$/.test(worker)) throw new Error('Invalid rendition worker name.');
-  const now = Date.now();
+/** Keep lease operations on the guarded repository, including heartbeat and publication. */
+export async function claimRecordRenditionJob(repository: RecordRenditionRepository, worker: string) {
   const leaseId = randomUUID();
-  const job = await renditionJobs().findOneAndUpdate(
-    { rendition: new RegExp(`^${worker}:`), status: { $in: activeStatuses }, leaseUntil: { $lte: now } },
-    { $set: { status: 'running', leaseId, leaseUntil: now + leaseMs } },
-    { sort: { leaseUntil: 1 }, returnDocument: 'after', includeResultMetadata: false }
-  );
-  if (!job) return undefined;
+  const job = await repository.claim(worker, leaseId);
+  if (!job) return;
   const { oid, brandId, revision, rendition } = job;
   const key = { oid, brandId, revision, rendition };
+  const change = (value: RenditionChange) => repository.change(key, leaseId, value);
   let artifactId = job.artifactId || undefined;
   const retiredArtifactIds = [...(job.retiredArtifactIds ?? [])];
-  const ownership = () => ({ ...key, leaseId, leaseUntil: { $gt: Date.now() } });
   return {
     key,
     renderOptions: job.renderOptions ?? {},
     attempts: job.attempts ?? 0,
-    get artifactId() { return artifactId; },
-    retiredArtifactIds,
-    async startAttempt() {
-      const result = await renditionJobs().updateOne(ownership(), { $inc: { attempts: 1 } });
-      return result.matchedCount === 1;
+    get artifactId() {
+      return artifactId;
     },
+    retiredArtifactIds,
+    startAttempt: () => change({ kind: 'start' }),
+    renew: () => change({ kind: 'renew' }),
+    retryAt: (at: number) => change({ kind: 'retry', at }),
     async reserveArtifact(fileId: string) {
       const retired = artifactId && artifactId !== fileId ? artifactId : undefined;
-      const result = await renditionJobs().updateOne(ownership(), {
-        $set: { artifactId: fileId },
-        ...(retired ? { $addToSet: { retiredArtifactIds: retired } } : {}),
+      const reserved = await change({
+        kind: 'reserve',
+        fileId,
+        retiredArtifactIds: retired ? [...retiredArtifactIds, retired] : retiredArtifactIds,
       });
-      if (!result.matchedCount) return false;
+      if (!reserved) return false;
       if (retired) retiredArtifactIds.push(retired);
       artifactId = fileId;
       return true;
     },
-    async retryAt(nextAttemptAt: number) {
-      // With no owner, leaseUntil is the earliest time a worker can claim the job.
-      await renditionJobs().updateOne(ownership(), {
-        $set: { status: 'retrying', leaseUntil: nextAttemptAt },
-        $unset: { leaseId: '' },
-      });
-    },
-    async renew() {
-      const result = await renditionJobs().updateOne(ownership(), { $set: { leaseUntil: Date.now() + leaseMs } });
-      return result.matchedCount === 1;
-    },
-    async update(status: RecordRenditionJobState, fileId?: string) {
-      if (status === 'ready' && !fileId) throw new Error('A ready rendition must identify its reserved artifact.');
-      const result = await renditionJobs().updateOne({
-        ...ownership(), ...(status === 'ready' ? { artifactId: fileId } : {}),
-      }, {
-        $set: { status, ...(fileId ? { fileId } : {}) },
-        ...(!activeStatuses.includes(status) ? { $unset: { leaseId: '', leaseUntil: '', renderOptions: '', artifactId: '', retiredArtifactIds: '' } } : {}),
-      });
-      return result.matchedCount === 1;
+    update(status: 'ready' | 'failed' | 'superseded', fileId?: string) {
+      if (status !== 'ready') return change({ kind: 'finish', status });
+      if (!fileId) throw new Error('A ready rendition must identify its reserved artifact.');
+      return change({ kind: 'finish', status, fileId });
     },
   };
-}
-
-export function listPreviousRecordRenditions(key: RecordRenditionJobKey): AsyncIterable<RecordRenditionJobRow> {
-  const { revision, ...scope } = key;
-  return renditionJobs().find({ ...scope, revision: { $lt: revision }, status: 'ready' })
-    .sort({ revision: -1 }).batchSize(5);
 }

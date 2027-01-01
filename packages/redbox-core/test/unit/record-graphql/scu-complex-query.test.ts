@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import type { ContractNode } from '../../../src/record-contract';
-import { buildCatalogue } from '../../../src/record-graphql/catalogue';
-import { gridHarness } from '../../fixtures/record-grid.fixtures';
-import { scuGridContracts } from '../../fixtures/scu-grid.fixtures';
+import type { ContractNode } from '../../../src/record-contract/index.js';
+import { buildCatalogue } from '../../../src/record-graphql/catalogue.js';
+import { gridHarness } from '../../fixtures/record-grid.fixtures.js';
+import { scuGridContracts } from '../../fixtures/scu-grid.fixtures.js';
 
 const scalar: ContractNode = { kind: 'scalar', scalarType: 'string', nullable: true };
 const person: ContractNode = {
@@ -44,7 +44,10 @@ function harness() {
             properties: {
               ...contract.root.properties,
               ...Object.fromEntries(
-                fields.map((key, index) => [key, index < 2 ? person : { kind: 'array' as const, nullable: true, items: person }])
+                fields.map((key, index) => [
+                  key,
+                  index < 2 ? person : { kind: 'array' as const, nullable: true, items: person },
+                ])
               ),
             },
           },

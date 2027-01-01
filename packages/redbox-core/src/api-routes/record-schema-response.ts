@@ -1,5 +1,5 @@
-import type { RecordSchemaProblem } from '../model/record-contract';
-import { RECORD_SCHEMA_PROBLEM_CODES, type RecordSchemaProblemCode } from '../record-contract/codes';
+import type { RecordSchemaProblem } from '../model/record-contract.js';
+import { RECORD_SCHEMA_PROBLEM_CODES, type RecordSchemaProblemCode } from '../record-contract/codes.js';
 
 export const RECORD_SCHEMA_RESPONSE_MEDIA_TYPE = 'application/schema+json' as const;
 export const RECORD_SCHEMA_PROBLEM_MEDIA_TYPE = 'application/problem+json' as const;

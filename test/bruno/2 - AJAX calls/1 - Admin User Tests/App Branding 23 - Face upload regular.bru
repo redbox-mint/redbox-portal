@@ -16,13 +16,14 @@ headers {
 }
 
 body:multipart-form {
-  face: @file(test-font-regular.woff2)
   expectedDraftRevision: {{app_revision}}
+  face: @file(test-font-regular.woff2)
 }
 
 script:pre-request {
   const bruHelper = require("./bruno-helpers.js");
   bruHelper.setCookies({bru, req});
+  await require("./bruno-helpers.js").csrf({bru, req});
 }
 
 tests {

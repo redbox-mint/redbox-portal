@@ -4,6 +4,9 @@ import { generateSampleContext, MAX_SAMPLE_CONDITION_PASSES, SampleContextError 
 
 describe('generateSampleContext', () => {
   const ajv = new Ajv2020({ strict: false });
+  // JSON Schema uses a non-callable "then" keyword for the matching branch.
+  // oxlint-disable-next-line unicorn/no-thenable
+  const thenKeyword = 'then';
   it('uses examples, defaults, enums and placeholders, with one array item', () => {
     const schema = {
       type: 'object',
@@ -68,7 +71,7 @@ describe('generateSampleContext', () => {
               allOf: [
                 {
                   if: { required: ['title'], properties: { title: { const: 'Research' } } },
-                  then: {
+                  [thenKeyword]: {
                     required: ['authors'],
                     properties: {
                       details: { properties: { access: { const: 'Open' } } },
@@ -79,7 +82,7 @@ describe('generateSampleContext', () => {
                 },
                 {
                   if: { properties: { title: { const: 'Other' } } },
-                  then: { properties: { unwanted: { const: true } } },
+                  [thenKeyword]: { properties: { unwanted: { const: true } } },
                   else: { properties: { details: { properties: { licence: { const: 'CC-BY' } } } } },
                 },
               ],
@@ -120,7 +123,7 @@ describe('generateSampleContext', () => {
         {
           properties: { kind: { const: 'conditional' } },
           if: { properties: { kind: { const: 'conditional' } } },
-          then: { required: ['extra'], properties: { extra: { const: 1 } } },
+          [thenKeyword]: { required: ['extra'], properties: { extra: { const: 1 } } },
           else: { properties: { other: { const: 2 } } },
         },
       ],
@@ -134,12 +137,12 @@ describe('generateSampleContext', () => {
     const branches = [
       {
         if: { properties: { kind: { const: 'new' } } },
-        then: { required: ['extra'], properties: { extra: { const: 1 } } },
+        [thenKeyword]: { required: ['extra'], properties: { extra: { const: 1 } } },
         else: { properties: { obsolete: { const: 2 } } },
       },
       {
         if: { properties: { title: { const: 'Research' } } },
-        then: { properties: { kind: { const: 'new' } } },
+        [thenKeyword]: { properties: { kind: { const: 'new' } } },
       },
     ];
     for (const allOf of [branches, [...branches].reverse()]) {
@@ -162,7 +165,7 @@ describe('generateSampleContext', () => {
         evaluations++;
         return condition;
       },
-      then: { properties: { kind: { const: 'b' } } },
+      [thenKeyword]: { properties: { kind: { const: 'b' } } },
       else: { properties: { kind: { const: 'a' } } },
     };
     const schema = { properties: { kind: { default: 'a' } }, allOf: [branch] };

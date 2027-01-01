@@ -11,18 +11,18 @@ export class VocabQueryConfig {
 
 export enum VocabQuerySource {
   solr = 'solr',
-  database = 'database'
+  database = 'database',
 }
-  
+
 export class VocabDatabaseQueryConfig {
   queryName: string = '';
 }
-  
+
 export class VocabSolrQueryConfig {
   baseQuery: string = '';
   searchCore: string = 'default';
 }
-  
+
 export class VocabQueryFieldConfig {
   property: string = '';
   type: string = '';
@@ -32,4 +32,3 @@ export declare class VocabUserQueryFieldConfig {
   property: string;
   userValueProperty: string;
 }
-  

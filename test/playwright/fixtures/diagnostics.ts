@@ -55,9 +55,18 @@ export class BrowserDiagnostics {
     context.on('page', page => this.attach(page));
     context.on('request', request => {
       const url = new URL(request.url());
-      if (/^https?:$/.test(url.protocol) && !this.allowedOrigins.has(url.origin) && !stubbedExternalAssetUrls.has(url.href)) {
-        this.diagnostics.push({ kind: 'external-request', url: request.url(), method: request.method(),
-          message: 'Request origin is outside the configured portal and local stub service.', timestamp: new Date().toISOString() });
+      if (
+        /^https?:$/.test(url.protocol) &&
+        !this.allowedOrigins.has(url.origin) &&
+        !stubbedExternalAssetUrls.has(url.href)
+      ) {
+        this.diagnostics.push({
+          kind: 'external-request',
+          url: request.url(),
+          method: request.method(),
+          message: 'Request origin is outside the configured portal and local stub service.',
+          timestamp: new Date().toISOString(),
+        });
       }
     });
     for (const page of context.pages()) this.attach(page);
@@ -131,12 +140,15 @@ export class BrowserDiagnostics {
     const unexpected = this.diagnostics.filter((_, index) => !consumed.has(index));
     const evidence = { testId: this.testInfo.testId, diagnostics: this.diagnostics, expectations: this.expectations };
     await this.testInfo.attach('browser-diagnostics.json', {
-      body: JSON.stringify(evidence, (_key, value) => value instanceof RegExp ? value.toString() : value, 2),
+      body: JSON.stringify(evidence, (_key, value) => (value instanceof RegExp ? value.toString() : value), 2),
       contentType: 'application/json',
     });
     if (this.testInfo.outputDir) {
       await fs.mkdir(this.testInfo.outputDir, { recursive: true });
-      await fs.writeFile(`${this.testInfo.outputDir}/browser-diagnostics.json`, JSON.stringify(evidence, (_key, value) => value instanceof RegExp ? value.toString() : value, 2));
+      await fs.writeFile(
+        `${this.testInfo.outputDir}/browser-diagnostics.json`,
+        JSON.stringify(evidence, (_key, value) => (value instanceof RegExp ? value.toString() : value), 2)
+      );
     }
     if (unused.length || unexpected.length) {
       const details = [

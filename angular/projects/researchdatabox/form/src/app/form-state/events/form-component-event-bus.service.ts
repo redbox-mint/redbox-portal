@@ -1,6 +1,6 @@
 /**
  * Form Component Event Bus
- * 
+ *
  * Ephemeral pub/sub coordination for field components.
  * Per R15.1–R15.29, events do NOT persist in store.
  */
@@ -17,7 +17,7 @@ import { LoggerService } from '@researchdatabox/portal-ng-common';
  * R15.1–R15.19
  */
 @Injectable({
-  providedIn: 'root'
+  providedIn: 'root',
 })
 export class FormComponentEventBus implements OnDestroy {
   private readonly eventStream$ = new Subject<FormComponentEvent>();
@@ -37,13 +37,13 @@ export class FormComponentEventBus implements OnDestroy {
   /**
    * Publish an event to the bus (R15.2)
    * Performance: O(1) relative to unrelated subscribers (R15.11, R15.24)
-   * 
+   *
    * @param event Event to publish (timestamp will be added automatically)
    */
   publish<T extends FormComponentEvent>(event: Omit<T, 'timestamp'>): void {
     const timestampedEvent = {
       ...event,
-      timestamp: Date.now()
+      timestamp: Date.now(),
     } as T;
 
     if (this.eventLoopBatching) {
@@ -59,18 +59,14 @@ export class FormComponentEventBus implements OnDestroy {
   /**
    * Subscribe to events by type (R15.3, R15.18)
    * Returns filtered observable for type-safe subscriptions
-   * 
+   *
    * @param eventType Type of event to subscribe to
    * @returns Observable filtered to specified event type
    */
-  select$<T extends FormComponentEvent['type']>(
-    eventType: T
-  ): Observable<FormComponentEventMap[T]> {
+  select$<T extends FormComponentEvent['type']>(eventType: T): Observable<FormComponentEventMap[T]> {
     // R15.11: O(1) filtering, no global fan-out
     return this.eventStream$.pipe(
-      filter((event): event is FormComponentEventMap[T] => 
-        event.type === eventType
-      ),
+      filter((event): event is FormComponentEventMap[T] => event.type === eventType),
       share() // Prevent duplicate subscriptions
     );
   }
@@ -78,7 +74,7 @@ export class FormComponentEventBus implements OnDestroy {
   /**
    * Subscribe to events as a Signal (R15.18)
    * Provides synchronous consumption in components
-   * 
+   *
    * @param eventType Type of event to subscribe to
    * @param options Optional injector for use outside injection context
    * @returns Signal containing the latest event or null
@@ -88,16 +84,16 @@ export class FormComponentEventBus implements OnDestroy {
     options?: { injector?: Injector }
   ): Signal<FormComponentEventMap[T] | null> {
     // R15.5: No history retention, but Signal holds latest value
-    return toSignal(this.select$(eventType), { 
+    return toSignal(this.select$(eventType), {
       initialValue: null,
-      injector: options?.injector
+      injector: options?.injector,
     });
   }
 
   /**
    * Subscribe to all events (for diagnostics or logging)
    * R15.13, R15.26
-   * 
+   *
    * @returns Observable of all events
    */
   selectAll$(): Observable<FormComponentEvent> {
@@ -107,7 +103,7 @@ export class FormComponentEventBus implements OnDestroy {
   /**
    * Create a scoped event bus for specific field or channel (R15.10)
    * Reduces broad event fan-out by filtering to specific scope
-   * 
+   *
    * @param channelId Unique identifier for the scoped channel (e.g., field ID)
    * @returns Scoped event bus
    */
@@ -139,19 +135,15 @@ export class ScopedEventBus {
   publish<T extends FormComponentEvent>(event: Omit<T, 'timestamp' | 'sourceId'>): void {
     this.parent.publish({
       ...event,
-      sourceId: this.channelId
+      sourceId: this.channelId,
     } as Omit<T, 'timestamp'>);
   }
 
   /**
    * Select events from this channel only
    */
-  select$<T extends FormComponentEvent['type']>(
-    eventType: T
-  ): Observable<FormComponentEventMap[T]> {
-    return this.parent.select$(eventType).pipe(
-      filter(event => event.sourceId === this.channelId)
-    );
+  select$<T extends FormComponentEvent['type']>(eventType: T): Observable<FormComponentEventMap[T]> {
+    return this.parent.select$(eventType).pipe(filter(event => event.sourceId === this.channelId));
   }
 
   /**
@@ -161,9 +153,9 @@ export class ScopedEventBus {
     eventType: T,
     options?: { injector?: Injector }
   ): Signal<FormComponentEventMap[T] | null> {
-    return toSignal(this.select$(eventType), { 
+    return toSignal(this.select$(eventType), {
       initialValue: null,
-      injector: options?.injector
+      injector: options?.injector,
     });
   }
 }

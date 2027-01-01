@@ -1,0 +1,160 @@
+@switch (group) {
+  @case ('guidance') {
+    @defer (when active) {
+      <form-config-translation-picker controlId="fc-field-label" label="Label" [value]="label" [owner]="definition" [commitOnChange]="template"
+        [translations]="translations" [describedBy]="labelDescription" [invalid]="labelInvalid"
+        (committed)="labelChange.emit($event)"></form-config-translation-picker>
+    } @placeholder {
+      <p class="fc-muted">Loading label settings…</p>
+    }
+    @if (labelsDiffer && !action) {
+      <div class="fc-guidance">
+        <p id="fc-label-mismatch">Component and layout labels differ.</p>
+        <button type="button" (click)="syncLabels.emit()">Use this label for both</button>
+      </div>
+    }
+    @if (action && layout?.label) {
+      <div class="fc-guidance">
+        <p>Wrapper caption <strong>{{ translations[layout!.label!] ?? layout!.label }}</strong></p>
+        <div class="fc-inline">
+          <button type="button" (click)="wrapperLabel(label)">Use the button label</button>
+          <button type="button" (click)="wrapperLabel('')">Clear wrapper caption</button>
+        </div>
+      </div>
+    }
+    @if (canHelp) {
+      @defer (when active) {
+        <form-config-translation-picker controlId="fc-field-help-text" label="Help text" [multiline]="true"
+          [value]="string(layout?.['helpText'])" [owner]="definition" [translations]="translations"
+          describedBy="fc-help-guidance" (committed)="help($event)"></form-config-translation-picker>
+      }
+      <p id="fc-help-guidance" class="fc-muted">Instructions people can open in Edit mode.</p>
+    }
+    @if (settings?.placeholder && !dropdown) {
+      <ng-container *ngTemplateOutlet="placeholderSetting" />
+    }
+    @if (componentTooltip || layoutTooltip) {
+      @defer (when active) {
+        <form-config-translation-picker controlId="fc-field-tooltip" label="Tooltip" [owner]="definition"
+          [value]="tooltip" [translations]="translations"
+          describedBy="fc-tooltip-guidance" (committed)="tooltipChange($event)"></form-config-translation-picker>
+      }
+      <p id="fc-tooltip-guidance" class="fc-muted">Supplemental text for the field or caption.</p>
+      @if (tooltipMismatch) {
+        <p class="fc-guidance">The caption tooltip and input tooltip differ.</p>
+        <button type="button" (click)="tooltipChange(tooltip)">Use this tooltip for both</button>
+      }
+    }
+  }
+  @case ('field') {
+    @if (dropdown) { <ng-container *ngTemplateOutlet="placeholderSetting" /> }
+    @if (layoutChoices.length) {
+      <label for="fc-setting-layout">Layout</label>
+      <select id="fc-setting-layout" (change)="proposeLayout($any($event.target).value)">
+        @if (canUseDefaultLayout) {
+          <option value="" [selected]="(pendingLayout ?? definition.layout?.class) === undefined || pendingLayout === ''">
+            Use component default ({{ defaultLayoutName }})
+          </option>
+        }
+        @if (!supportsLayout(effectiveLayout)) {
+          <option [value]="effectiveLayout" [selected]="pendingLayout === undefined">{{ layoutName }} (current)</option>
+        }
+        @for (option of layoutChoices; track option.class) {
+          <option [value]="option.class" [selected]="(pendingLayout ?? definition.layout?.class) === option.class">{{ option.label }}</option>
+        }
+      </select>
+      @if (pendingLayout !== undefined) {
+        <p class="fc-guidance">Changing this layout changes how the caption, help text and child actions are displayed. Their settings stay in the draft.</p>
+        <div class="fc-inline">
+          <button type="button" (click)="setLayout(pendingLayout)">Change layout</button>
+          <button type="button" (click)="pendingLayout = undefined">Keep current layout</button>
+        </div>
+      }
+    } @else {
+      <p class="fc-muted">Layout <strong>{{ layoutName }}</strong></p>
+    }
+    @if (canReadOnly || canUndoRepair) {
+      <div class="fc-inline fc-readonly-actions">
+        @if (canReadOnly) {
+          <label class="fc-inline">
+            <input id="fc-field-readonly" type="checkbox" [checked]="config['readonly'] === true"
+              aria-describedby="fc-readonly-help" (change)="component('readonly', $any($event.target).checked ? true : undefined)">
+            Read-only
+          </label>
+        }
+        @if (canUndoRepair) {
+          <button type="button" (click)="undoRepair.emit()">Undo repair</button>
+        }
+      </div>
+      @if (canReadOnly) {
+        <p id="fc-readonly-help" class="fc-muted">People can see this answer. The form still includes it when saved.</p>
+      }
+    }
+    @if (conditionalReadonly) {
+      <p class="fc-muted">A rule changes whether people can edit this answer.</p>
+    }
+    @if (warning; as finding) {
+      <div id="fc-answer-disable-warning" class="fc-guidance fc-choice-warning" tabindex="-1">
+        <p id="fc-answer-disable-help">{{ warningMessage || finding.message }}</p>
+        @if (finding.repair) {
+          <button type="button" aria-describedby="fc-answer-disable-help" [disabled]="checking"
+            [attr.aria-label]="'Make read-only instead for ' + (translations[label] || label || definition.name) + ' in field settings'"
+            (click)="repair.emit(finding)">Make read-only instead</button>
+        }
+      </div>
+    }
+    @switch (settings?.panel) {
+      @case ('text') {
+        @defer (when active) {
+          <form-config-text-settings [node]="node" [item]="item" [translations]="translations" [errors]="errors"
+            (defaultChanged)="defaultChanged.emit()" (changed)="changed.emit()" (validation)="validation.emit($event)"></form-config-text-settings>
+        }
+      }
+      @case ('date') {
+        @defer (when active) {
+          <form-config-date-settings [node]="node" [item]="item" [translations]="translations" [errors]="errors"
+            (defaultChanged)="defaultChanged.emit()" (changed)="changed.emit()" (validation)="validation.emit($event)"></form-config-date-settings>
+        }
+      }
+      @case ('content') {
+        @defer (when active) {
+          <form-config-content-settings [node]="node" [item]="item" [translations]="translations" [errors]="errors"
+            (defaultChanged)="defaultChanged.emit()" (changed)="changed.emit()" (validation)="validation.emit($event)"></form-config-content-settings>
+        }
+      }
+      @case ('layout') {
+        @defer (when active) {
+          <form-config-layout-settings [node]="node" [item]="item" [translations]="translations" [errors]="errors"
+            (changed)="changed.emit()" (validation)="validation.emit($event)"></form-config-layout-settings>
+        }
+      }
+    }
+    @if (sampleRetained) {
+      <p class="fc-guidance">Preview keeps your current sample answers. Reset sample answers to see the new default.</p>
+      <button id="fc-reset-default-sample" type="button" (click)="resetSample.emit()">Reset sample answers</button>
+    }
+  }
+  @case ('visibility') {
+    @if (settings?.visible) {
+      <label class="fc-inline">
+        <input id="fc-field-visible" type="checkbox" [checked]="showField" aria-describedby="fc-static-visibility"
+          (change)="setVisible($any($event.target).checked)">
+        Show field
+      </label>
+      <p id="fc-static-visibility" class="fc-muted">
+        @if (inheritedHidden) { An enclosing section is hidden. }
+        @if (expressionVisibility) { A form expression can change visibility when the form runs. }
+        @if (!inheritedHidden && !expressionVisibility) { This setting applies before form expressions run. }
+      </p>
+    }
+  }
+}
+
+<ng-template #placeholderSetting>
+  @defer (when active) {
+    <form-config-translation-picker controlId="fc-field-placeholder" label="Placeholder"
+      [value]="string(config['placeholder'])" [owner]="definition" [translations]="translations"
+      describedBy="fc-placeholder-guidance" (committed)="component('placeholder', $event || undefined)"></form-config-translation-picker>
+  }
+  <p id="fc-placeholder-guidance" class="fc-muted">{{ dropdown ? 'Label for the empty choice. Leave blank to use the standard label.' : 'An example shown when the input is empty.' }}</p>
+</ng-template>

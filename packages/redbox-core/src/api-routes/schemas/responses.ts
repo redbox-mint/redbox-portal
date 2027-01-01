@@ -1,7 +1,7 @@
-import { z } from '../zod-openapi';
-import type { ZodType } from 'zod';
+import { z } from '../zod-openapi.js';
+import type { ZodType } from 'zod' with { 'resolution-mode': 'require' };
 
-import { ApiSchemaField } from '../types';
+import type { ApiSchemaField } from '../types.js';
 import {
   RECORD_CONCURRENCY_RESOLUTIONS,
   RECORD_CONCURRENT_MODIFICATION_MODES,
@@ -122,6 +122,7 @@ export const apiHarvestResponseSchema = withOpenApi(
     message: z.string(),
     details: z.string(),
     status: z.boolean(),
+    errorCode: z.string().optional(),
   }),
   { description: 'Legacy harvest response envelope' }
 );
@@ -244,6 +245,7 @@ export const harvestChunkRecordResponseSchema = withOpenApi(
     status: z.boolean(),
     message: z.string(),
     details: z.string(),
+    errorCode: z.string().optional(),
   }),
   { description: 'Tracked harvest record response row' }
 );
@@ -458,10 +460,12 @@ export const recordConcurrencyMetadataSchema = withOpenApi(
     .object({
       mode: z.enum(RECORD_CONCURRENT_MODIFICATION_MODES).optional(),
       revision: recordRevisionSchema.optional(),
+      savedRevision: recordRevisionSchema.optional(),
       expectedRevision: recordRevisionSchema.optional(),
       currentRevision: recordRevisionSchema.optional(),
       entityTag: recordEntityTagSchema.optional(),
       formFingerprint: recordFormFingerprintSchema.optional(),
+      formReloadRequired: z.literal(true).optional(),
       resolution: z.enum(RECORD_CONCURRENCY_RESOLUTIONS).optional(),
       resolutionOfRequestId: z.string().regex(RECORD_SAVE_REQUEST_ID_PATTERN).optional(),
     })
@@ -682,10 +686,10 @@ export const brandingDraftResponseSchema = withOpenApi(
 
 export const brandingPreviewResponseSchema = withOpenApi(
   z.object({
-    images: z.object({ logo: z.string().nullable(), favicon: z.string().nullable() }).optional(),
     token: z.string(),
     url: z.string(),
     hash: z.string(),
+    images: z.object({ logo: z.string().nullable(), favicon: z.string().nullable() }).optional(),
     previewToken: z.string(),
     previewUrl: z.string(),
     branding: brandingConfigSchema.optional(),

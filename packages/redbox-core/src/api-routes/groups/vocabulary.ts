@@ -1,4 +1,4 @@
-import { apiRoute } from '../route-factory';
+import { apiRoute } from '../route-factory.js';
 import {
   arrayField,
   idParams,
@@ -9,7 +9,7 @@ import {
   stringField,
   vocabularySchema,
   vocabularyTreeNodeSchema,
-} from '../schemas/common';
+} from '../schemas/common.js';
 
 export const listVocabularyRoute = apiRoute(
   'get',
@@ -63,7 +63,10 @@ export const getVocabularyRoute = apiRoute(
     summary: 'Get vocabulary',
     responses: {
       200: responseField(
-        objectField({ vocabulary: vocabularySchema, entries: arrayField(vocabularyTreeNodeSchema) }, ['vocabulary', 'entries']),
+        objectField({ vocabulary: vocabularySchema, entries: arrayField(vocabularyTreeNodeSchema) }, [
+          'vocabulary',
+          'entries',
+        ]),
         'Vocabulary details'
       ),
     },
@@ -119,7 +122,9 @@ export const reorderVocabularyRoute = apiRoute(
   {
     tags: ['Vocabulary'],
     summary: 'Reorder vocabulary entries',
-    responses: { 200: responseField(objectField({ updated: integerField() }, ['updated']), 'Vocabulary entries reordered') },
+    responses: {
+      200: responseField(objectField({ updated: integerField() }, ['updated']), 'Vocabulary entries reordered'),
+    },
   }
 );
 

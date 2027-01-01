@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { FigshareCategory } from './types';
-import { CatalogueInvalidError, SnapshotTooLargeError } from './vocabulary-errors';
+import type { FigshareCategory } from './types.js';
+import { CatalogueInvalidError, SnapshotTooLargeError } from './vocabulary-errors.js';
 
 /**
  * Bumped whenever normalisation or proposal rules change so that stored sync runs
@@ -11,7 +11,7 @@ export const FIGSHARE_NORMALIZER_VERSION = '1';
 /** Guard rails that keep a preview inside Mongo's document size limit. */
 export const FIGSHARE_SNAPSHOT_LIMITS = {
   maxCategories: 20000,
-  maxSnapshotBytes: 8 * 1024 * 1024
+  maxSnapshotBytes: 8 * 1024 * 1024,
 } as const;
 
 export interface NormalizedFigshareCategory {
@@ -143,13 +143,16 @@ export function toSourceCodeCandidates(value: unknown): string[] {
       }
       return String(item);
     })
-    .map((code) => code.trim())
-    .filter((code) => code !== '');
+    .map(code => code.trim())
+    .filter(code => code !== '');
 }
 
 /** Collapse internal whitespace and normalise Unicode so labels compare stably. */
 export function normalizeLabel(value: unknown): string {
-  return String(value ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  return String(value ?? '')
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function sha256(value: string): string {
@@ -165,7 +168,7 @@ function canonicalRow(row: Omit<NormalizedFigshareCategory, 'contentHash'>): str
     row.parentSourceId,
     row.path,
     row.selectable,
-    row.hasChildren
+    row.hasChildren,
   ]);
 }
 
@@ -234,7 +237,7 @@ export function normalizeFigshareCategories(raw: unknown): FigshareNormalization
       title,
       rawParentId: toPositiveInteger(category.parent_id),
       selectable: category.is_selectable !== false,
-      hasChildren: category.has_children === true
+      hasChildren: category.has_children === true,
     };
     staged.push(stagedCategory);
     byCategoryId.set(categoryId, stagedCategory);
@@ -254,7 +257,7 @@ export function normalizeFigshareCategories(raw: unknown): FigshareNormalization
       warnings.push({
         code: 'missing-parent',
         sourceId: category.sourceId,
-        detail: `Parent category ${category.rawParentId} is not present in this catalogue; the term is promoted to a root`
+        detail: `Parent category ${category.rawParentId} is not present in this catalogue; the term is promoted to a root`,
       });
       parentBySourceId.set(category.sourceId, null);
       continue;
@@ -262,7 +265,7 @@ export function normalizeFigshareCategories(raw: unknown): FigshareNormalization
     parentBySourceId.set(category.sourceId, parent.sourceId);
   }
 
-  const stagedBySourceId = new Map(staged.map((category) => [category.sourceId, category]));
+  const stagedBySourceId = new Map(staged.map(category => [category.sourceId, category]));
 
   const buildPath = (category: StagedCategory): string[] => {
     const path: string[] = [category.sourceId];
@@ -273,7 +276,7 @@ export function normalizeFigshareCategories(raw: unknown): FigshareNormalization
         warnings.push({
           code: 'cycle-detected',
           sourceId: category.sourceId,
-          detail: `Ancestor cycle detected at '${cursorSourceId}'; the remaining ancestors are omitted`
+          detail: `Ancestor cycle detected at '${cursorSourceId}'; the remaining ancestors are omitted`,
         });
         break;
       }
@@ -298,12 +301,12 @@ export function normalizeFigshareCategories(raw: unknown): FigshareNormalization
     warnings.push({
       code: 'missing-taxonomy',
       sourceId: category.sourceId,
-      detail: `Figshare did not supply taxonomy_id; grouped under root term '${rootSourceId}'`
+      detail: `Figshare did not supply taxonomy_id; grouped under root term '${rootSourceId}'`,
     });
     return `root:${rootSourceId}`;
   };
 
-  const rows: NormalizedFigshareCategory[] = staged.map((category) => {
+  const rows: NormalizedFigshareCategory[] = staged.map(category => {
     const base = {
       sourceId: category.sourceId,
       categoryId: category.categoryId,
@@ -312,7 +315,7 @@ export function normalizeFigshareCategories(raw: unknown): FigshareNormalization
       parentSourceId: parentBySourceId.get(category.sourceId) ?? null,
       path: buildPath(category),
       selectable: category.selectable,
-      hasChildren: category.hasChildren
+      hasChildren: category.hasChildren,
     };
     return { ...base, contentHash: sha256(canonicalRow(base)) };
   });
@@ -323,11 +326,9 @@ export function normalizeFigshareCategories(raw: unknown): FigshareNormalization
 }
 
 /** Group a normalized catalogue into the taxonomies an administrator can select. */
-export function groupTaxonomies(
-  result: FigshareNormalizationResult
-): FigshareTaxonomySummary[] {
+export function groupTaxonomies(result: FigshareNormalizationResult): FigshareTaxonomySummary[] {
   const missingParentSourceIds = new Set(
-    result.warnings.filter((warning) => warning.code === 'missing-parent').map((warning) => warning.sourceId)
+    result.warnings.filter(warning => warning.code === 'missing-parent').map(warning => warning.sourceId)
   );
   const summaries = new Map<string, FigshareTaxonomySummary>();
 
@@ -337,7 +338,7 @@ export function groupTaxonomies(
       title: `Taxonomy ${row.taxonomyId}`,
       categoryCount: 0,
       selectableCount: 0,
-      missingParentCount: 0
+      missingParentCount: 0,
     };
     summary.categoryCount += 1;
     if (row.selectable) {
@@ -353,16 +354,13 @@ export function groupTaxonomies(
 }
 
 /** Restrict a normalized catalogue to a single taxonomy. */
-export function filterByTaxonomy(
-  result: FigshareNormalizationResult,
-  taxonomyId: string
-): FigshareNormalizationResult {
+export function filterByTaxonomy(result: FigshareNormalizationResult, taxonomyId: string): FigshareNormalizationResult {
   const normalizedTaxonomyId = String(taxonomyId ?? '').trim();
-  const rows = result.rows.filter((row) => row.taxonomyId === normalizedTaxonomyId);
-  const retained = new Set(rows.map((row) => row.sourceId));
+  const rows = result.rows.filter(row => row.taxonomyId === normalizedTaxonomyId);
+  const retained = new Set(rows.map(row => row.sourceId));
   return {
     rows,
-    warnings: result.warnings.filter((warning) => retained.has(warning.sourceId))
+    warnings: result.warnings.filter(warning => retained.has(warning.sourceId)),
   };
 }
 
@@ -372,7 +370,7 @@ export function filterByTaxonomy(
  */
 export function hashSnapshot(rows: readonly NormalizedFigshareCategory[]): string {
   const ordered = [...rows].sort((left, right) => left.sourceId.localeCompare(right.sourceId));
-  const serialized = JSON.stringify(ordered.map((row) => row.contentHash));
+  const serialized = JSON.stringify(ordered.map(row => row.contentHash));
   return sha256(serialized);
 }
 
@@ -396,15 +394,20 @@ export function classifyChanges(
   existing: readonly ExistingMirrorCategory[],
   snapshot: readonly NormalizedFigshareCategory[]
 ): FigshareDiffResult {
-  const existingBySourceId = new Map(existing.map((row) => [row.sourceId, row]));
-  const remoteBySourceId = new Map(snapshot.map((row) => [row.sourceId, row]));
+  const existingBySourceId = new Map(existing.map(row => [row.sourceId, row]));
+  const remoteBySourceId = new Map(snapshot.map(row => [row.sourceId, row]));
   const rows: FigshareDiffRow[] = [];
   const summary: FigshareDiffSummary = { added: 0, changed: 0, removed: 0, reappeared: 0, unchanged: 0 };
 
   for (const remote of snapshot) {
     const local = existingBySourceId.get(remote.sourceId);
     if (!local) {
-      rows.push({ changeClass: 'added', sourceId: remote.sourceId, title: remote.title, categoryId: remote.categoryId });
+      rows.push({
+        changeClass: 'added',
+        sourceId: remote.sourceId,
+        title: remote.title,
+        categoryId: remote.categoryId,
+      });
       summary.added += 1;
       continue;
     }
@@ -415,7 +418,7 @@ export function classifyChanges(
         title: remote.title,
         categoryId: remote.categoryId,
         previousCategoryId: local.categoryId,
-        previousTitle: local.title
+        previousTitle: local.title,
       });
       summary.reappeared += 1;
       continue;
@@ -427,12 +430,17 @@ export function classifyChanges(
         title: remote.title,
         categoryId: remote.categoryId,
         previousCategoryId: local.categoryId,
-        previousTitle: local.title
+        previousTitle: local.title,
       });
       summary.changed += 1;
       continue;
     }
-    rows.push({ changeClass: 'unchanged', sourceId: remote.sourceId, title: remote.title, categoryId: remote.categoryId });
+    rows.push({
+      changeClass: 'unchanged',
+      sourceId: remote.sourceId,
+      title: remote.title,
+      categoryId: remote.categoryId,
+    });
     summary.unchanged += 1;
   }
 
@@ -445,7 +453,7 @@ export function classifyChanges(
       sourceId: local.sourceId,
       title: local.title,
       previousCategoryId: local.categoryId,
-      previousTitle: local.title
+      previousTitle: local.title,
     });
     summary.removed += 1;
   }
@@ -499,7 +507,7 @@ export function buildProposals(
       matchType,
       preselected,
       historical: historicalSourceIds.has(target.sourceId),
-      evidence: { ...evidence, normalizerVersion: FIGSHARE_NORMALIZER_VERSION }
+      evidence: { ...evidence, normalizerVersion: FIGSHARE_NORMALIZER_VERSION },
     });
   };
 
@@ -526,7 +534,7 @@ export function buildProposals(
     if (labelMatches.length === 1) {
       pushProposal(entry, labelMatches[0], 'label-suggestion', false, {
         rule: 'exact-label',
-        normalizedLabel: normalizeLabel(entry.label)
+        normalizedLabel: normalizeLabel(entry.label),
       });
       continue;
     }
@@ -542,7 +550,7 @@ export function buildIdentityProposals(
   clonedEntries: readonly (LocalEntryCandidate & { sourceId: string })[],
   snapshot: readonly NormalizedFigshareCategory[]
 ): FigshareProposalResult {
-  const bySourceId = new Map(snapshot.map((row) => [row.sourceId, row]));
+  const bySourceId = new Map(snapshot.map(row => [row.sourceId, row]));
   const proposals: FigshareProposal[] = [];
   const unresolvedLocalEntryIds: string[] = [];
 
@@ -564,7 +572,7 @@ export function buildIdentityProposals(
       matchType: 'identity',
       preselected: true,
       historical: false,
-      evidence: { rule: 'clone-identity', normalizerVersion: FIGSHARE_NORMALIZER_VERSION }
+      evidence: { rule: 'clone-identity', normalizerVersion: FIGSHARE_NORMALIZER_VERSION },
     });
   }
 

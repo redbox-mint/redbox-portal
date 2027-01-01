@@ -1,9 +1,15 @@
+import { createRequire } from 'node:module';
+import { sourceDirectory } from '../support/source-paths.js';
+import { brandingInput } from '../helpers/brandingInputs.js';
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+const require = createRequire(import.meta.url);
+
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import zlib from 'zlib';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals } from './testHelper';
-import { BrandingTypefaceError } from '../../src/services/BrandingTypefaceService';
-import type { BrandingTypefaceFace } from '../../src/model/BrandingTypeface';
+import { createDomainFixture } from './testHelper.js';
+import { BrandingTypefaceError } from '../../src/services/BrandingTypefaceService.js';
+import type { BrandingTypefaceFace } from '../../src/model/BrandingTypeface.js';
 
 function buildWoff2(
   tables: Array<{ tagIndex: number; origLength?: number }>,
@@ -17,7 +23,10 @@ function buildWoff2(
         ? 'italic'
         : 'regular';
   let font = require('node:fs').readFileSync(
-    require('node:path').resolve(__dirname, '../../../../test/resources/fonts/test-font-' + name + '.woff2')
+    require('node:path').resolve(
+      sourceDirectory(import.meta.dirname),
+      '../../../../test/resources/fonts/test-font-' + name + '.woff2'
+    )
   ) as Buffer;
   if (opts.metaXml) {
     const metadata = zlib.brotliCompressSync(Buffer.from(opts.metaXml));
@@ -87,6 +96,7 @@ class FakeDisk {
 
 describe('BrandingTypefaceService', function () {
   let disk: FakeDisk;
+  let fixture: any;
   let service: {
     slotDescriptor(slot: 'regular' | 'bold' | 'italic' | 'boldItalic'): { weight: number; style: string };
     storageKey(brandingId: string, sha256: string): string;
@@ -113,7 +123,7 @@ describe('BrandingTypefaceService', function () {
   };
 
   beforeEach(function () {
-    const sails = {
+    fixture = {
       config: { branding: {}, http: { rootContext: '' } },
       log: {
         verbose: () => undefined,
@@ -123,18 +133,21 @@ describe('BrandingTypefaceService', function () {
         error: () => undefined,
       },
     };
-    setupServiceTestGlobals(sails);
+
     disk = new FakeDisk();
-    (global as unknown as Record<string, unknown>).StorageManagerService = { primaryDisk: () => disk };
-    (global as unknown as Record<string, unknown>).BrandingConfig = { find: async () => [], findOne: async () => null };
-    (global as unknown as Record<string, unknown>).BrandingConfigHistory = { find: async () => [] };
+    repositoryFixtures.BrandingConfig = { find: async () => [], findOne: async () => null };
+    repositoryFixtures.BrandingConfigHistory = { find: async () => [] };
     const { Services } = require('../../src/services/BrandingTypefaceService');
-    service = new Services.BrandingTypeface();
+    service = new Services.BrandingTypeface({
+      ...brandingInput(fixture, disk),
+      disk: () => disk,
+      get rootContext() {
+        return fixture.config.http.rootContext;
+      },
+    });
   });
 
-  afterEach(function () {
-    cleanupServiceTestGlobals();
-  });
+  afterEach(function () {});
 
   async function storeError(promise: Promise<unknown>): Promise<BrandingTypefaceError> {
     try {
@@ -150,8 +163,7 @@ describe('BrandingTypefaceService', function () {
     expect(service.storageKey('brand-1', sha)).to.equal(`branding-fonts/brand-1/${sha}.woff2`);
     expect(service.publicUrl('default', sha)).to.equal(`/fonts/branding/default/${sha}.woff2`);
     expect(service.publicUrl('my brand', sha)).to.equal('/fonts/branding/my%20brand/' + sha + '.woff2');
-    (global as unknown as { sails: { config: { http: { rootContext: string } } } }).sails.config.http.rootContext =
-      'portal';
+    fixture.config.http.rootContext = 'portal';
     expect(service.publicUrl('default', sha)).to.equal(`/portal/fonts/branding/default/${sha}.woff2`);
     expect(service.parseStorageKey(`branding-fonts/brand-1/${sha}.woff2`)).to.deep.equal({
       brandingId: 'brand-1',
@@ -233,18 +245,13 @@ describe('BrandingTypefaceService', function () {
   }
 
   it('enforces face and distinct-family compressed limits', async function () {
-    (
-      global as unknown as { sails: { config: { branding: Record<string, number> } } }
-    ).sails.config.branding.typefaceFaceMaxBytes = 10;
+    fixture.config.branding.typefaceFaceMaxBytes = 10;
     const bytes = buildWoff2(staticTables());
     expect((await storeError(service.inspectAndStoreFace({ brandingId: 'b', slot: 'regular', bytes }))).code).to.equal(
       'typeface-face-too-large'
     );
-    delete (global as unknown as { sails: { config: { branding: Record<string, number> } } }).sails.config.branding
-      .typefaceFaceMaxBytes;
-    (
-      global as unknown as { sails: { config: { branding: Record<string, number> } } }
-    ).sails.config.branding.typefaceFamilyMaxBytes = bytes.length + 1;
+    delete fixture.config.branding.typefaceFaceMaxBytes;
+    fixture.config.branding.typefaceFamilyMaxBytes = bytes.length + 1;
     const first = await service.inspectAndStoreFace({ brandingId: 'b', slot: 'regular', bytes });
     expect(
       (
@@ -318,7 +325,7 @@ describe('BrandingTypefaceService', function () {
     disk.objects.set(`branding-fonts/brand-1/${recentSha}.woff2`, { bytes: recentBytes, lastModified: newAge });
     disk.objects.set('branding-fonts/brand-1/junk.txt', { bytes: Buffer.from('junk'), lastModified: oldAge });
     disk.pageSize = 2;
-    (global as unknown as Record<string, unknown>).BrandingConfig = {
+    repositoryFixtures.BrandingConfig = {
       find: async () => [
         { id: 'brand-1', typeface: { mode: 'custom', faces: { regular: refFace } }, draftTypeface: null },
       ],
@@ -328,7 +335,7 @@ describe('BrandingTypefaceService', function () {
         draftTypeface: null,
       }),
     };
-    (global as unknown as Record<string, unknown>).BrandingConfigHistory = { find: async () => [] };
+    repositoryFixtures.BrandingConfigHistory = { find: async () => [] };
     const result = await service.reconcileAssets({ graceMs: 24 * 60 * 60 * 1000 });
     expect(result.scanned).to.equal(4);
     expect(result.deleted).to.equal(1);
@@ -341,30 +348,25 @@ describe('BrandingTypefaceService', function () {
 
   it('rechecks references before delete and counts failures', async function () {
     const orphanBytes = buildWoff2(staticTables());
-    const orphanSha = require('crypto').createHash('sha256').update(orphanBytes).digest('hex');
-    const orphanKey = `branding-fonts/brand-1/${orphanSha}.woff2`;
+    const racedFace = await service.inspectAndStoreFace({ brandingId: 'brand-1', slot: 'regular', bytes: orphanBytes });
+    const orphanKey = service.storageKey('brand-1', racedFace.sha256);
     const oldAge = new Date(Date.now() - 48 * 60 * 60 * 1000);
     disk.objects.set(orphanKey, { bytes: orphanBytes, lastModified: oldAge });
-    (global as unknown as Record<string, unknown>).BrandingConfig = { find: async () => [], findOne: async () => null };
-    (global as unknown as Record<string, unknown>).BrandingConfigHistory = { find: async () => [] };
-    // Race: the key becomes referenced between scan and delete.
-    const racedFace = {
-      slot: 'regular',
-      sha256: orphanSha,
-      originalFilename: 'r.woff2',
-      sizeBytes: 1,
-      uploadedAt: '',
-      inspection: {},
-      warnings: [],
+    // The scan sees no references, but a fresh lookup before deletion sees the new face.
+    repositoryFixtures.BrandingConfig = {
+      find: async () => [],
+      findOne: async () => ({
+        id: 'brand-1',
+        typeface: { mode: 'custom', faces: { regular: racedFace } },
+        draftTypeface: null,
+      }),
     };
-    (service as unknown as { isKeyReferenced: () => Promise<boolean> }).isKeyReferenced = async () => true;
+    repositoryFixtures.BrandingConfigHistory = { find: async () => [] };
     const raced = await service.reconcileAssets({ graceMs: 1 });
     expect(raced.deleted).to.equal(0);
     expect(disk.objects.has(orphanKey)).to.equal(true);
-    void racedFace;
     // Failure: metadata read explodes for an unreferenced key.
-    (service as unknown as { isKeyReferenced: (b: string, s: string) => Promise<boolean> }).isKeyReferenced =
-      async () => false;
+    repositoryFixtures.BrandingConfig = { find: async () => [], findOne: async () => null };
     const originalMeta = disk.getMetaData.bind(disk);
     disk.getMetaData = async () => {
       throw new Error('meta-down');

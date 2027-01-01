@@ -3,13 +3,13 @@ import { expect } from 'chai';
 import {
   compileRecordJsonSchemaArtifact,
   type CompiledRecordJsonSchemaArtifact,
-} from '../../../src/record-contract/record-json-schema-artifact';
+} from '../../../src/record-contract/record-json-schema-artifact.js';
 import {
   RecordSchemaValidatorCache,
   RecordSchemaValidatorCacheConfigurationError,
-} from '../../../src/record-contract/record-schema-validator-cache';
-import { renderRecordJsonSchema } from '../../../src/record-contract/json-schema-renderer';
-import type { RecordContractPublicContext } from '../../../src/record-contract/types';
+} from '../../../src/record-contract/record-schema-validator-cache.js';
+import { renderRecordJsonSchema } from '../../../src/record-contract/json-schema-renderer.js';
+import type { RecordContractPublicContext } from '../../../src/record-contract/types.js';
 
 function artifact(form: string): CompiledRecordJsonSchemaArtifact {
   const context: RecordContractPublicContext = {
@@ -58,7 +58,7 @@ describe('RecordSchemaValidatorCache', function () {
     expect(cache.has(first.digest)).to.equal(true);
     expect(cache.has(second.digest)).to.equal(false);
     expect(cache.has(third.digest)).to.equal(true);
-    expect(cache.get(second.digest)).to.be.undefined;
+    expect(cache.get(second.digest)).to.equal(undefined);
     expect(cache.statistics()).to.deep.equal({ hits: 1, misses: 1, evictions: 1, size: 2, maxEntries: 2 });
     expect(Object.isFrozen(cache.statistics())).to.equal(true);
   });

@@ -17,9 +17,31 @@
   const sections = [
     ['Records & reporting', ['Reports', 'Named queries', 'Harvest runs', 'Export', 'Deleted records']],
     ['People & access', ['Users', 'Roles', 'Authorized domains']],
-    ['Site & content', ['System messages', 'Menu', 'Home panels', 'Admin sidebar', 'Dashboards', 'Branding', 'Translations', 'Web analytics']],
+    [
+      'Site & content',
+      [
+        'System messages',
+        'Menu',
+        'Home panels',
+        'Admin sidebar',
+        'Dashboards',
+        'Branding',
+        'Translations',
+        'Web analytics',
+      ],
+    ],
     ['Lookups & vocabularies', ['Parties', 'Vocabularies', 'Figshare vocabularies']],
-    ['Integrations', ['Figshare publishing', 'Oni publishing', 'DOI publishing', 'RAiD publishing', 'Notifications', ['AI-assisted drafting', 'index.html', 'Setup', 'sb-tag new', true]]],
+    [
+      'Integrations',
+      [
+        'Figshare publishing',
+        'Oni publishing',
+        'DOI publishing',
+        'RAiD publishing',
+        'Notifications',
+        ['AI-assisted drafting', 'index.html', 'Setup', 'sb-tag new', true],
+      ],
+    ],
     ['Developer', ['API docs']],
   ];
 
@@ -30,14 +52,20 @@
       <input aria-label="Find an admin page" placeholder="Find a setting…">
     </div>
     <a class="sb-item" href="#"><span>Overview</span></a>
-    ${sections.map(([title, items]) => `
+    ${sections
+      .map(
+        ([title, items]) => `
       <div class="sb-sec"><div class="sb-h"><span>${title.replaceAll('&', '&amp;')}</span></div>
-      ${items.map((it) => {
-        if (typeof it === 'string') return `<a class="sb-item" href="#"><span>${it}</span></a>`;
-        const [label, href, tag, tagCls, active] = it;
-        return `<a class="sb-item${active ? ' active' : ''}" href="${href}" ${active ? 'aria-current="page"' : ''}><span>${label}</span><span class="${tagCls}">${tag}</span></a>`;
-      }).join('')}
-      </div>`).join('')}
+      ${items
+        .map(it => {
+          if (typeof it === 'string') return `<a class="sb-item" href="#"><span>${it}</span></a>`;
+          const [label, href, tag, tagCls, active] = it;
+          return `<a class="sb-item${active ? ' active' : ''}" href="${href}" ${active ? 'aria-current="page"' : ''}><span>${label}</span><span class="${tagCls}">${tag}</span></a>`;
+        })
+        .join('')}
+      </div>`
+      )
+      .join('')}
   </aside>`;
 
   const tabs = [
@@ -57,28 +85,48 @@
     const t = document.getElementById('gen-tabs');
     if (t) {
       const active = t.dataset.active;
-      t.outerHTML = `<nav class="tabs" aria-label="AI-assisted drafting sections">${tabs.map(([id, label, href, count]) =>
-        `<a href="${href}" class="${id === active ? 'on' : ''}" ${id === active ? 'aria-current="page"' : ''}>${label}${count ? ` <span class="badge">${count}</span>` : ''}</a>`).join('')}</nav>`;
+      t.outerHTML = `<nav class="tabs" aria-label="AI-assisted drafting sections">${tabs
+        .map(
+          ([id, label, href, count]) =>
+            `<a href="${href}" class="${id === active ? 'on' : ''}" ${id === active ? 'aria-current="page"' : ''}>${label}${count ? ` <span class="badge">${count}</span>` : ''}</a>`
+        )
+        .join('')}</nav>`;
     }
 
     // Mock interactivity: segmented buttons, show/hide panels, range outputs.
-    document.querySelectorAll('.seg').forEach((seg) => seg.addEventListener('click', (e) => {
-      const b = e.target.closest('button'); if (!b) return;
-      seg.querySelectorAll('button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
-    }));
-    document.querySelectorAll('[data-show]').forEach((input) => input.addEventListener('change', () => {
-      const group = input.name;
-      document.querySelectorAll(`[data-panel-group="${group}"]`).forEach((p) => { p.hidden = p.dataset.panel !== input.dataset.show; });
-    }));
-    document.querySelectorAll('input[type=range][data-out]').forEach((r) => {
+    document.querySelectorAll('.seg').forEach(seg =>
+      seg.addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        seg.querySelectorAll('button').forEach(x => {
+          x.classList.toggle('on', x === b);
+          x.setAttribute('aria-pressed', String(x === b));
+        });
+      })
+    );
+    document.querySelectorAll('[data-show]').forEach(input =>
+      input.addEventListener('change', () => {
+        const group = input.name;
+        document.querySelectorAll(`[data-panel-group="${group}"]`).forEach(p => {
+          p.hidden = p.dataset.panel !== input.dataset.show;
+        });
+      })
+    );
+    document.querySelectorAll('input[type=range][data-out]').forEach(r => {
       const o = document.getElementById(r.dataset.out);
-      const upd = () => { o.textContent = r.value; };
-      r.addEventListener('input', upd); upd();
+      const upd = () => {
+        o.textContent = r.value;
+      };
+      r.addEventListener('input', upd);
+      upd();
     });
-    document.querySelectorAll('[data-dirty]').forEach((el) => el.addEventListener('input', () => {
-      const st = document.querySelector('.savebar .state');
-      if (st) st.innerHTML = '<span class="dot" style="color:#ffc107"></span>Unsaved changes';
-    }));
+    document.querySelectorAll('[data-dirty]').forEach(el =>
+      el.addEventListener('input', () => {
+        const st = document.querySelector('.savebar .state');
+        if (st) st.innerHTML = '<span class="dot" style="color:#ffc107"></span>Unsaved changes';
+      })
+    );
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', render); else render();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', render);
+  else render();
 })();

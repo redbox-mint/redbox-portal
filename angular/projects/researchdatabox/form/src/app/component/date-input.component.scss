@@ -1,0 +1,119 @@
+redbox-date-input .date-input-width {
+  flex: none !important;
+  width: 50% !important;
+}
+
+redbox-date-input .date-input-addon {
+  height: 34px;
+}
+
+redbox-date-input .date-time-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+
+  > .input-group {
+    flex: 1 1 11rem;
+    min-width: 0;
+  }
+
+  .date-input-width {
+    flex: 1 1 auto !important;
+    width: 1% !important;
+  }
+
+  > input[type='time'] {
+    flex: 1 0 8rem;
+    width: auto;
+    max-width: 100%;
+  }
+}
+
+/* Keep the ngx-bootstrap popup in the date field's flow so narrow forms and
+   embedded previews can reach every day and month control. */
+.rb-date-calendar {
+  bs-datepicker-container {
+    position: static !important;
+    visibility: visible !important;
+    transform: none !important;
+    will-change: auto !important;
+    width: min(100%, 22rem);
+    margin-block: 0.25rem;
+    // Keep the border visible when the iframe scroll position rounds to a pixel.
+    scroll-margin-block: 1px;
+  }
+
+  .bs-datepicker,
+  .bs-datepicker-container,
+  .bs-datepicker-multiple,
+  bs-days-calendar-view,
+  bs-month-calendar-view,
+  bs-years-calendar-view {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .bs-datepicker .bs-media-container {
+    flex-wrap: wrap;
+  }
+
+  .bs-datepicker-container {
+    padding: 0.25rem;
+  }
+
+  .bs-datepicker-head {
+    height: auto;
+    min-width: 0;
+    padding: 0.25rem;
+  }
+
+  .bs-datepicker-head button.current {
+    padding-inline: 0.25rem;
+    max-width: 45%;
+    line-height: 1;
+    overflow-wrap: anywhere;
+  }
+
+  .bs-datepicker-body {
+    min-width: 0;
+    padding: 0.125rem;
+  }
+
+  .bs-datepicker-body table {
+    table-layout: fixed;
+  }
+
+  .bs-datepicker-body table th,
+  .bs-datepicker-body table td {
+    padding: 0;
+    color: #495057;
+  }
+
+  .bs-datepicker-body table td span {
+    max-width: 100%;
+  }
+
+  .bs-datepicker-body table td span.disabled:not(.selected),
+  .bs-datepicker-body table td.disabled span:not(.selected),
+  .bs-datepicker-body table td span.is-other-month:not(.selected),
+  .bs-datepicker-body table td.is-other-month span,
+  .bs-datepicker-body table td.week span {
+    color: #495057;
+  }
+
+  .bs-datepicker :is(button, [tabindex]):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+  }
+}
+
+@media (forced-colors: active) {
+  .rb-date-calendar .bs-datepicker {
+    border: 1px solid CanvasText;
+
+    .bs-datepicker-body table td span.selected {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
+  }
+}

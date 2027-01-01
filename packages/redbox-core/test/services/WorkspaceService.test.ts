@@ -1,20 +1,34 @@
-import { createSinonStubLogger } from '../logger.test';
+import axios = require('axios');
+import { Services } from '../../src/services/WorkspaceService.js';
+import { getIdentityRepositories as identityRepositories } from '../../src/persistence/identity/runtime.js';
+
+const collaborators: any = {};
+import { repositoryFixtures } from '../helpers/repositoryFixtures.js';
+import { installIdentityRepositoryMock } from '../helpers/identityMock.js';
+import { createSinonStubLogger } from '../logger.test.js';
 
 let expect: Chai.ExpectStatic;
 import('chai').then(mod => (expect = mod.expect));
 import * as sinon from 'sinon';
 import { of } from 'rxjs';
-import { setupServiceTestGlobals, cleanupServiceTestGlobals, createMockSails, createQueryObject } from './testHelper';
+import {
+  installRepositoryFixtures,
+  restoreRepositoryFixtures,
+  createDomainFixture,
+  createQueryObject,
+} from './testHelper.js';
 
 describe('WorkspaceService', function () {
-  let mockSails: any;
+  let fixture: any;
   let WorkspaceService: any;
   let mockUser: any;
   let mockWorkspaceApp: any;
   let axiosStub: sinon.SinonStub;
+  let originalAxiosAdapter: typeof axios.defaults.adapter;
 
   beforeEach(function () {
-    mockSails = createMockSails({
+    installIdentityRepositoryMock();
+    fixture = createDomainFixture({
       config: {
         appPath: '/app',
       },
@@ -33,38 +47,37 @@ describe('WorkspaceService', function () {
       destroy: sinon.stub().returns(createQueryObject([])),
     };
 
-    setupServiceTestGlobals(mockSails);
-    (global as any).User = mockUser;
-    (global as any).WorkspaceApp = mockWorkspaceApp;
-    (global as any).Form = { findOne: sinon.stub() };
-    (global as any).Institution = { findOne: sinon.stub() };
-    (global as any).RecordsService = {
+    installRepositoryFixtures();
+    repositoryFixtures.User = mockUser;
+    repositoryFixtures.WorkspaceApp = mockWorkspaceApp;
+    repositoryFixtures.Form = { findOne: sinon.stub() };
+    collaborators.RecordsService = {
       getMeta: sinon.stub().resolves({}),
       appendToRecord: sinon.stub().resolves({}),
       removeFromRecord: sinon.stub().resolves({}),
     };
-    (global as any).BrandingService = {
+    collaborators.BrandingService = {
       getBrand: sinon.stub().returns({ id: 'brand-1', name: 'default' }),
     };
 
-    // Mock axios
-    const axios = require('axios');
-    axiosStub = sinon.stub(axios, 'default');
-
-    // Import after mocks are set up
-    const { Services } = require('../../src/services/WorkspaceService');
-    WorkspaceService = new Services.WorkspaceService();
+    originalAxiosAdapter = axios.defaults.adapter;
+    axiosStub = sinon.stub();
+    axios.defaults.adapter = axiosStub;
+    WorkspaceService = new Services.WorkspaceService({
+      identities: identityRepositories(),
+      records: collaborators.RecordsService,
+      log: fixture.log,
+    });
   });
 
   afterEach(function () {
-    cleanupServiceTestGlobals();
-    delete (global as any).User;
-    delete (global as any).WorkspaceApp;
-    delete (global as any).Form;
-    delete (global as any).Institution;
-    delete (global as any).RecordsService;
-    delete (global as any).BrandingService;
-    axiosStub.restore();
+    restoreRepositoryFixtures();
+    delete repositoryFixtures.User;
+    delete repositoryFixtures.WorkspaceApp;
+    delete repositoryFixtures.Form;
+    delete collaborators.RecordsService;
+    delete collaborators.BrandingService;
+    axios.defaults.adapter = originalAxiosAdapter;
     sinon.restore();
   });
 
@@ -112,8 +125,8 @@ describe('WorkspaceService', function () {
 
       await WorkspaceService.addWorkspaceToRecord(targetRecordOid, workspaceOid, workspaceData, undefined, user);
 
-      expect((global as any).RecordsService.appendToRecord.calledOnce).to.be.true;
-      const args = (global as any).RecordsService.appendToRecord.firstCall.args;
+      expect(collaborators.RecordsService.appendToRecord.calledOnce).to.be.true;
+      const args = collaborators.RecordsService.appendToRecord.firstCall.args;
       expect(args[0]).to.equal(targetRecordOid);
       expect(args[1].id).to.equal(workspaceOid);
       expect(args[2]).to.equal('metadata.workspaces');
@@ -127,7 +140,7 @@ describe('WorkspaceService', function () {
 
       await WorkspaceService.addWorkspaceToRecord(targetRecordOid, workspaceOid);
 
-      const args = (global as any).RecordsService.appendToRecord.firstCall.args;
+      const args = collaborators.RecordsService.appendToRecord.firstCall.args;
       expect(args[1].id).to.equal(workspaceOid);
     });
   });
@@ -140,8 +153,8 @@ describe('WorkspaceService', function () {
 
       await WorkspaceService.removeWorkspaceFromRecord(targetRecordOid, workspaceOid, {}, undefined, user);
 
-      expect((global as any).RecordsService.removeFromRecord.calledOnce).to.be.true;
-      const args = (global as any).RecordsService.removeFromRecord.firstCall.args;
+      expect(collaborators.RecordsService.removeFromRecord.calledOnce).to.be.true;
+      const args = collaborators.RecordsService.removeFromRecord.firstCall.args;
       expect(args[0]).to.equal(targetRecordOid);
       expect(args[1].id).to.equal(workspaceOid);
       expect(args[4]).to.equal(user);
@@ -164,13 +177,13 @@ describe('WorkspaceService', function () {
 
     it('should retrieve record if not provided', async function () {
       const targetRecordOid = 'record-123';
-      (global as any).RecordsService.getMeta.resolves({
+      collaborators.RecordsService.getMeta.resolves({
         metadata: { workspaces: [] },
       });
 
       const result = await WorkspaceService.getWorkspaces(targetRecordOid);
 
-      expect((global as any).RecordsService.getMeta.calledWith(targetRecordOid)).to.be.true;
+      expect(collaborators.RecordsService.getMeta.calledWith(targetRecordOid)).to.be.true;
     });
   });
 
@@ -275,7 +288,7 @@ describe('WorkspaceService', function () {
 
   describe('exports', function () {
     it('should export all public methods', function () {
-      const exported = WorkspaceService.exports();
+      const exported = WorkspaceService;
 
       expect(exported).to.have.property('createWorkspaceRecord');
       expect(exported).to.have.property('getRecordMeta');

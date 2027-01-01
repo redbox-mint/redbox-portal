@@ -1,18 +1,18 @@
-import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline';
-import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model';
-import { FormComponentDefinition } from '../form-component.model';
+import { AvailableFieldLayoutDefinitionOutlines } from '../dictionary.outline.js';
+import { FieldComponentConfig, FieldComponentDefinition } from '../field-component.model.js';
+import { FormComponentDefinition } from '../form-component.model.js';
 import {
   FieldComponentConfigKind,
   FieldComponentDefinitionKind,
   FormComponentDefinitionKind,
-} from '../shared.outline';
-import { FormConfigVisitorOutline } from '../visitor/base.outline';
+} from '../shared.outline.js';
+import { FormConfigVisitorOutline } from '../visitor/base.outline.js';
 import {
   RecordMetadataRetrieverComponentName,
   RecordMetadataRetrieverFieldComponentConfigOutline,
   RecordMetadataRetrieverFieldComponentDefinitionOutline,
   RecordMetadataRetrieverFormComponentDefinitionOutline,
-} from './record-metadata-retriever.outline';
+} from './record-metadata-retriever.outline.js';
 
 export class RecordMetadataRetrieverFieldComponentConfig
   extends FieldComponentConfig

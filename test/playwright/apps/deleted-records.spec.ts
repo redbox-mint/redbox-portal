@@ -1,9 +1,20 @@
 import { expect, test } from '../fixtures/test';
 
-test('A15 restores one owned record and cancels then confirms permanent deletion of another', async ({ adminPage, records, adminCsrfToken, resources }) => {
+test('A15 restores one owned record and cancels then confirms permanent deletion of another', async ({
+  adminPage,
+  records,
+  adminCsrfToken,
+  resources,
+}) => {
   const name = resources.name('A15', 'deleted');
-  const restored = await records.create('e2e-initialisation-modes', { title: `${name} restore`, translated: 'Restored content' });
-  const purged = await records.create('e2e-initialisation-modes', { title: `${name} purge`, translated: 'Purge content' });
+  const restored = await records.create('e2e-initialisation-modes', {
+    title: `${name} restore`,
+    translated: 'Restored content',
+  });
+  const purged = await records.create('e2e-initialisation-modes', {
+    title: `${name} purge`,
+    translated: 'Purge content',
+  });
   for (const record of [restored, purged]) {
     const response = await adminPage.request.delete(`/default/rdmp/api/records/metadata/${record.oid}`, {
       headers: { 'X-CSRF-Token': adminCsrfToken, 'If-Match': record.etag },
@@ -20,7 +31,10 @@ test('A15 restores one owned record and cancels then confirms permanent deletion
   await expect(purgeRow).toBeVisible();
   await restoreRow.getByRole('button', { name: /restore/i }).click();
   await expect(restoreRow).toHaveCount(0);
-  expect((await records.read(restored.oid)).body).toMatchObject({ title: `${name} restore`, translated: 'Restored content' });
+  expect((await records.read(restored.oid)).body).toMatchObject({
+    title: `${name} restore`,
+    translated: 'Restored content',
+  });
   await purgeRow.locator('summary').click();
   await purgeRow.getByRole('button', { name: /destroy|permanent/i }).click();
   const modal = app.getByRole('dialog');

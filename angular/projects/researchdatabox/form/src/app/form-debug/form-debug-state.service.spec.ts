@@ -7,13 +7,14 @@ describe('FormDebugStateService', () => {
   let service: FormDebugStateService;
   let testDocument: { location: { href: string } };
   let originalBroadcastChannel: typeof BroadcastChannel | undefined;
-  const createFieldValueChangedEvent = (fieldId: string, sourceId: string, value: string) => ({
-    type: FormComponentEventType.FIELD_VALUE_CHANGED,
-    timestamp: Date.now(),
-    fieldId,
-    sourceId,
-    value
-  }) as const;
+  const createFieldValueChangedEvent = (fieldId: string, sourceId: string, value: string) =>
+    ({
+      type: FormComponentEventType.FIELD_VALUE_CHANGED,
+      timestamp: Date.now(),
+      fieldId,
+      sourceId,
+      value,
+    }) as const;
 
   const setFormDebugUrl = (value?: string, popout = false) => {
     const url = new URL(testDocument.location.href);
@@ -37,10 +38,7 @@ describe('FormDebugStateService', () => {
     // Keep URL state local to each test; Chrome can throttle repeated history updates.
     testDocument = { location: { href: 'http://localhost/default/rdmp/record/edit/test-record' } };
     TestBed.configureTestingModule({
-      providers: [
-        FormDebugStateService,
-        { provide: DOCUMENT, useValue: testDocument }
-      ]
+      providers: [FormDebugStateService, { provide: DOCUMENT, useValue: testDocument }],
     });
     originalBroadcastChannel = (window as any).BroadcastChannel;
   });
@@ -127,26 +125,26 @@ describe('FormDebugStateService', () => {
 
     service.captureDebugEvent({
       ...createFieldValueChangedEvent('field_a', 'source_z', 'v1'),
-      timestamp: 1000
+      timestamp: 1000,
     } as any);
     service.captureDebugEvent({
       ...createFieldValueChangedEvent('field_b', 'source_a', 'v2'),
-      timestamp: 3000
+      timestamp: 3000,
     } as any);
     service.captureDebugEvent({
       ...createFieldValueChangedEvent('field_c', 'source_m', 'v3'),
-      timestamp: 2000
+      timestamp: 2000,
     } as any);
 
-    const defaultSorted = service.getFilteredDebugEvents().map((event) => event.timestamp);
+    const defaultSorted = service.getFilteredDebugEvents().map(event => event.timestamp);
     expect(defaultSorted).toEqual([3000, 2000, 1000]);
 
     service.toggleDebugEventSort('timestamp');
-    const ascending = service.getFilteredDebugEvents().map((event) => event.timestamp);
+    const ascending = service.getFilteredDebugEvents().map(event => event.timestamp);
     expect(ascending).toEqual([1000, 2000, 3000]);
 
     service.toggleDebugEventSort('sourceId');
-    const sourceSorted = service.getFilteredDebugEvents().map((event) => event.sourceId);
+    const sourceSorted = service.getFilteredDebugEvents().map(event => event.sourceId);
     expect(sourceSorted).toEqual(['source_a', 'source_m', 'source_z']);
   });
 
@@ -154,7 +152,7 @@ describe('FormDebugStateService', () => {
     const postedMessages: unknown[] = [];
     class MockBroadcastChannel {
       onmessage: ((event: MessageEvent<any>) => void) | null = null;
-      close(): void { }
+      close(): void {}
       postMessage(message: unknown): void {
         postedMessages.push(message);
       }
@@ -181,8 +179,8 @@ describe('FormDebugStateService', () => {
       constructor() {
         channels.push(this);
       }
-      close(): void { }
-      postMessage(): void { }
+      close(): void {}
+      postMessage(): void {}
     }
 
     (window as any).BroadcastChannel = MockBroadcastChannel as any;
@@ -201,8 +199,8 @@ describe('FormDebugStateService', () => {
     channels[0].onmessage?.({
       data: {
         scope: nonMatchingScope,
-        event: createFieldValueChangedEvent('ignored_field', 'source', 'ignored')
-      }
+        event: createFieldValueChangedEvent('ignored_field', 'source', 'ignored'),
+      },
     } as MessageEvent<any>);
 
     expect(service.debugEvents()).toEqual([]);
@@ -210,8 +208,8 @@ describe('FormDebugStateService', () => {
     channels[0].onmessage?.({
       data: {
         scope: matchingScope,
-        event: createFieldValueChangedEvent('accepted_field', 'source', 'accepted')
-      }
+        event: createFieldValueChangedEvent('accepted_field', 'source', 'accepted'),
+      },
     } as MessageEvent<any>);
 
     expect(service.debugEvents().length).toBe(1);

@@ -1,6 +1,6 @@
-import type { ExportJobStatus } from '@researchdatabox/sails-ng-common';
+import type { ExportJobStatus } from '@researchdatabox/sails-ng-common/runtime';
 
-/** Persisted by ExportService using native atomic updates; never returned directly to clients. */
+/** Persisted by the export job repository; never returned directly to clients. */
 export interface ExportJobModel {
   jobId: string;
   brandId: string;

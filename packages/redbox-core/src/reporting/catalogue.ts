@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
-import type { SharedCatalogueField, SharedFieldCatalogue } from '../record-catalogue/types';
-import { isReportingFieldPath, variantKey, viewPath } from './field-path';
-import { reportingIdSchema } from './query';
+import type { SharedCatalogueField, SharedFieldCatalogue } from '../record-catalogue/types.js';
+import { isReportingFieldPath, variantKey, viewPath } from './field-path.js';
+import { reportingIdSchema } from './query.js';
 import {
   ReportingError,
   type RecordTypeReportingConfig,
   type ReportingFieldDefinition,
   type ReportingFieldOverride,
-} from './types';
-import type { VisibilityByPath } from './visibility';
+} from './types.js';
+import type { VisibilityByPath } from './visibility.js';
 
 const envelope = new Map([
   ['record:createdOn', 'created'],

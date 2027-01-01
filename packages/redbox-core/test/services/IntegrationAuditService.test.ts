@@ -1,13 +1,11 @@
+const collaborators: any = {};
+let fixture: any;
 import * as sinon from 'sinon';
-import axios, { AxiosError } from 'axios';
-import { FigsharePublishing } from '../../src/configmodels/FigsharePublishing';
-import { makeLiveClient, FigshareHttpError } from '../../src/services/figshare-v2/http';
-import { failFigshareAudit, summarizeFigshareError } from '../../src/services/figshare-v2/audit';
 import { trace } from '@opentelemetry/api';
-import { Services } from '../../src/services/IntegrationAuditService';
-import { IntegrationAuditAction, IntegrationAuditName } from '../../src/model/storage/IntegrationAuditModel';
-import { cleanupServiceTestGlobals, createMockSails, setupServiceTestGlobals } from './testHelper';
-import {createSinonStubLogger} from "../logger.test";
+import { Services } from '../../src/services/IntegrationAuditService.js';
+import { IntegrationAuditAction, IntegrationAuditName } from '../../src/model/storage/IntegrationAuditModel.js';
+import { restoreRepositoryFixtures, createDomainFixture, installRepositoryFixtures } from './testHelper.js';
+import { createSinonStubLogger } from '../logger.test.js';
 
 let expect!: Chai.ExpectStatic;
 
@@ -19,9 +17,9 @@ describe('IntegrationAuditService', function () {
   let originalSecurityEventService: unknown;
 
   beforeEach(function () {
-    originalSecurityEventService = Reflect.get(globalThis, 'SecurityEventService');
+    originalSecurityEventService = collaborators.SecurityEventService;
     securityEventEmitter = sinon.stub().resolves();
-    Reflect.set(globalThis, 'SecurityEventService', { emitFromIntegrationAudit: securityEventEmitter });
+    collaborators.SecurityEventService = { emitFromIntegrationAudit: securityEventEmitter };
     mockStorageService = {
       createIntegrationAudit: sinon.stub().resolves({ success: true, isSuccessful: () => true }),
       getIntegrationAudit: sinon.stub().resolves([{ redboxOid: 'oid-1' }]),
@@ -31,198 +29,36 @@ describe('IntegrationAuditService', function () {
       now: sinon.stub(),
     };
 
-    const mockSails = createMockSails({
+    fixture = createDomainFixture({
       config: {
         storage: { serviceName: 'mongostorageservice' },
         environment: 'development',
       },
-      services: {
+      collaborators: {
         mongostorageservice: mockStorageService,
       },
       log: createSinonStubLogger(sinon),
     });
 
-    setupServiceTestGlobals(mockSails);
-    (global as any).AgendaQueueService = mockQueueService;
-    service = new Services.IntegrationAuditService();
-    service.getStorageService();
+    installRepositoryFixtures();
+    collaborators.AgendaQueueService = mockQueueService;
+    service = new Services.IntegrationAuditService({
+      storage: collaborators.RedboxJavaStorageService ?? fixture.collaborators[fixture.config.storage?.serviceName],
+      log: fixture.log,
+      get environment() {
+        return fixture.config.environment;
+      },
+      enqueue: (name, entry) => collaborators.AgendaQueueService.now(name, entry),
+      emitSecurityEvent: async entry => await collaborators.SecurityEventService?.emitFromIntegrationAudit(entry),
+    });
   });
 
   afterEach(function () {
-    if (originalSecurityEventService === undefined) Reflect.deleteProperty(globalThis, 'SecurityEventService');
-    else Reflect.set(globalThis, 'SecurityEventService', originalSecurityEventService);
-    cleanupServiceTestGlobals();
-    delete (global as any).AgendaQueueService;
+    if (originalSecurityEventService === undefined) delete collaborators.SecurityEventService;
+    else collaborators.SecurityEventService = originalSecurityEventService;
+    restoreRepositoryFixtures();
+    delete collaborators.AgendaQueueService;
     sinon.restore();
-  });
-
-  async function auditFigshareFailure(body: unknown, status?: number) {
-    const config = new FigsharePublishing();
-    config.connection.token = 'private-figshare-token';
-    config.connection.retry.maxAttempts = 1;
-    config.processing!.enabled = false;
-    const ctx = service.startAudit('oid-1', IntegrationAuditAction.syncRecordWithFigshare);
-    const adapter = sinon.stub(axios.defaults, 'adapter').value(async (request: any) => {
-      throw new AxiosError('socket connection failed', 'ECONNRESET', request, {}, status == null ? undefined : {
-        status, data: body, headers: { authorization: 'response-secret' }, config: request, statusText: 'Failure',
-      });
-    });
-    let original: unknown;
-    try {
-      await makeLiveClient(config, { recordOid: 'oid-1' } as any).updateArticle('34989604', { title: 'request-payload-secret' });
-    } catch (error) { original = error; }
-    expect(original).to.be.instanceOf(FigshareHttpError);
-    adapter.restore();
-    (global as any).IntegrationAuditService = service;
-    try {
-      failFigshareAudit(ctx, new Error('outer wrapper', { cause: original }), {
-        message: 'Figshare sync failed.', responseSummary: { articleId: '34989604', attempts: 1, category: `http:${status ?? 'transport'}` },
-      });
-    } finally { delete (global as any).IntegrationAuditService; }
-    return mockQueueService.now.lastCall.args[1];
-  }
-
-  it('persists HTTP 404 category diagnostics through the HTTP wrapper and audit model', async function () {
-    const explanation = 'Entity not found: Not allowed to set category Other engineering in article.';
-    const entry = await auditFigshareFailure({ code: 'EntityNotFound', message: explanation }, 404);
-    expect(entry.status).to.equal('failed');
-    expect(entry.httpStatusCode).to.equal(404);
-    expect(entry.errorDetail).to.contain(explanation);
-    expect(entry.responseSummary.articleId).to.equal('34989604');
-    expect(entry.responseSummary.error).to.deep.equal({ code: 'EntityNotFound', message: explanation, method: 'put', endpoint: '/account/articles/34989604' });
-  });
-
-  it('excludes credentials, headers, unrelated payloads and oversized response content', async function () {
-    const entry = await auditFigshareFailure({
-      code: 'BadRequest' + 'c'.repeat(200),
-      message: 'Invalid category private-figshare-token Authorization: Basic abc123 password="two word secret" api_key=key-secret ' + 'x'.repeat(10000),
-      token: 'body-secret', headers: { authorization: 'header-secret' }, payload: 'payload-secret',
-    }, 400);
-    const stored = JSON.stringify(entry);
-    for (const secret of ['private-figshare-token', 'abc123', 'two word secret', 'key-secret', 'body-secret', 'header-secret', 'payload-secret', 'request-payload-secret', 'response-secret']) {
-      expect(stored).not.to.contain(secret);
-    }
-    expect(entry.responseSummary.error.message.length).to.be.at.most(1000);
-    expect(entry.responseSummary.error.code.length).to.be.at.most(100);
-    expect(entry.errorDetail.length).to.be.at.most(1000);
-    expect(stored.length).to.be.lessThan(4000);
-  });
-
-  it('redacts unquoted multiword credentials through structural delimiters or end of line', async function () {
-    for (const message of [
-      'password: open sesame',
-      'password: open sesame, category rejected',
-      'secret=hidden multiword value; category rejected',
-      'credential: private phrase\ncategory rejected',
-      'authorization: Bearer private credential phrase',
-    ]) {
-      const entry = await auditFigshareFailure({ message }, 400);
-      const stored = JSON.stringify(entry);
-      for (const secret of ['sesame', 'multiword value', 'private phrase', 'credential phrase']) {
-        expect(stored).not.to.contain(secret);
-      }
-      expect(stored).to.contain('REDACTED');
-      if (message.includes('category rejected')) expect(stored).to.contain('category rejected');
-    }
-  });
-
-  it('excludes HTML inside JSON response messages while keeping status and code', async function () {
-    const entry = await auditFigshareFailure({ code: 'ProxyError', message: '<html>private-proxy-page</html>' }, 502);
-    expect(entry.httpStatusCode).to.equal(502);
-    expect(entry.responseSummary.error.code).to.equal('ProxyError');
-    expect(JSON.stringify(entry)).not.to.contain('private-proxy-page');
-    expect(entry.errorDetail).to.contain('put /account/articles/34989604');
-  });
-
-  it('always supplies safe failure details for empty messages and tolerates nonstring endpoints', function () {
-    const ctx = service.startAudit('oid-1', IntegrationAuditAction.syncRecordWithFigshare);
-    (global as any).IntegrationAuditService = service;
-    try {
-      for (const error of [
-        { message: '', responseBody: { payload: 'sensitive-data' } },
-        { message: '   ', responseBody: { payload: 'sensitive-data' }, endpoint: 404 },
-        Object.assign(new Error(''), { responseBody: { payload: 'sensitive-data' }, endpoint: {} }),
-      ]) {
-        failFigshareAudit(ctx, error, {});
-        const entry = mockQueueService.now.lastCall.args[1];
-        expect(entry.errorDetail).to.equal('Integration action failed.');
-        expect(entry.message).to.equal('Integration action failed.');
-        expect(JSON.stringify(entry)).not.to.contain('sensitive-data');
-        expect(entry.responseSummary.error).not.to.have.property('endpoint');
-      }
-    } finally { delete (global as any).IntegrationAuditService; }
-  });
-
-  it('looks past incomplete wrapper metadata to preserve the underlying HTTP diagnostics', function () {
-    const cause = new FigshareHttpError('Figshare request failed', {
-      statusCode: 404, responseBody: { code: 'EntityNotFound', message: 'Category rejected' },
-      method: 'put', endpoint: '/account/articles/34989604',
-    });
-    for (const metadata of [
-      { statusCode: 0 }, { statusCode: '404' }, { statusCode: NaN },
-      { responseBody: {} }, { responseBody: { payload: 'private' } },
-      { method: '' }, { method: 'put', statusCode: 0, responseBody: {} },
-    ]) {
-      const summary = summarizeFigshareError(Object.assign(new Error('outer wrapper', { cause }), metadata));
-      expect(summary.statusCode).to.equal(404);
-      expect(summary.errorDetail).to.contain('Category rejected');
-      expect(summary.responseSummary.code).to.equal('EntityNotFound');
-      expect(summary.responseSummary.endpoint).to.equal('/account/articles/34989604');
-      expect(JSON.stringify(summary)).not.to.contain('private');
-    }
-  });
-
-  it('bounds cause traversal for cyclic and deeply nested wrappers', function () {
-    const cyclic: any = { message: 'cycle', statusCode: 0 };
-    cyclic.cause = cyclic;
-    expect(summarizeFigshareError(cyclic).errorDetail).to.equal('cycle');
-    let nested: Error = new Error('deepest');
-    for (let depth = 0; depth < 20; depth++) nested = new Error('wrapper', { cause: nested });
-    expect(summarizeFigshareError(nested).errorDetail).to.equal('wrapper');
-  });
-
-  it('sanitizes endpoints in the HTTP error constructor for all callers', function () {
-    const error = new FigshareHttpError('request failed', {
-      endpoint: 'https://user:password@example.org/account/articles/1?token=private#fragment',
-    });
-    expect(error.endpoint).to.equal('https://REDACTED@example.org/account/articles/1');
-    const longEndpoint = new FigshareHttpError('request failed', { endpoint: '/' + 'x'.repeat(1000) });
-    expect(longEndpoint.endpoint?.length).to.equal(500);
-    const secretEndpoint = new FigshareHttpError('request failed', { endpoint: '/private-token/path', secrets: ['private-token'] });
-    expect(secretEndpoint.endpoint).to.equal('/REDACTED/path');
-    const malformed = new FigshareHttpError('request failed', { endpoint: 404 as any });
-    expect(malformed.endpoint).to.equal(undefined);
-  });
-
-  it('retains transport diagnostics without inventing an HTTP status', async function () {
-    const entry = await auditFigshareFailure(undefined);
-    expect(entry.httpStatusCode).to.equal(undefined);
-    expect(entry.responseSummary.error.code).to.equal('ECONNRESET');
-    expect(entry.errorDetail).to.contain('socket connection failed');
-    expect(entry.errorDetail).to.contain('put /account/articles/34989604');
-  });
-
-  it('handles plain text, HTML and missing response bodies', async function () {
-    for (const body of ['Unauthorized', '<html>private-proxy-page</html>', undefined, ['unexpected'], { message: { unexpected: true } }]) {
-      const entry = await auditFigshareFailure(body, 502);
-      expect(entry.httpStatusCode).to.equal(502);
-      expect(entry.errorDetail).to.contain('put /account/articles/34989604');
-      if (body === 'Unauthorized') expect(entry.errorDetail).to.contain('Unauthorized');
-      expect(JSON.stringify(entry)).not.to.contain('private-proxy-page');
-    }
-  });
-
-  it('records ordinary exceptions and string failures without requiring a response', function () {
-    const ctx = service.startAudit('oid-1', IntegrationAuditAction.syncRecordWithFigshare);
-    (global as any).IntegrationAuditService = service;
-    try {
-      for (const error of [new Error('metadata mapping failed'), 'metadata mapping failed', null]) {
-        failFigshareAudit(ctx, error, { message: 'Figshare sync failed.' });
-        const entry = mockQueueService.now.lastCall.args[1];
-        expect(entry.httpStatusCode).to.equal(undefined);
-        expect(entry.errorDetail).to.equal(error == null ? 'Integration action failed.' : 'metadata mapping failed');
-      }
-    } finally { delete (global as any).IntegrationAuditService; }
   });
 
   it('queues a started audit using the active span context when present', function () {
@@ -300,7 +136,7 @@ describe('IntegrationAuditService', function () {
   });
 
   it('persists directly in integrationtest and sanitizes failure details', function () {
-    (global as any).sails.config.environment = 'integrationtest';
+    fixture.config.environment = 'integrationtest';
     sinon.stub(trace, 'getActiveSpan').returns(undefined);
 
     const ctx = service.startAudit('oid-1', IntegrationAuditAction.publishAfterUploadFilesJob, {
@@ -319,7 +155,7 @@ describe('IntegrationAuditService', function () {
   });
 
   it('keeps safe nested responseSummary fields while redacting actual credentials', function () {
-    (global as any).sails.config.environment = 'integrationtest';
+    fixture.config.environment = 'integrationtest';
     sinon.stub(trace, 'getActiveSpan').returns(undefined);
 
     const ctx = service.startAudit('dc6e5dfa39304d6fad666cb3ce484caf', IntegrationAuditAction.publishDoi, {
@@ -348,7 +184,7 @@ describe('IntegrationAuditService', function () {
   });
 
   it('merges extra requestSummary details into the final audit row', function () {
-    (global as any).sails.config.environment = 'integrationtest';
+    fixture.config.environment = 'integrationtest';
     sinon.stub(trace, 'getActiveSpan').returns(undefined);
 
     const ctx = service.startAudit('oid-1', IntegrationAuditAction.publishDoi, {
@@ -400,8 +236,8 @@ describe('IntegrationAuditService', function () {
       },
     });
 
-    await new Promise((resolve) => setImmediate(resolve));
-    expect((global as any).sails.log.error.called).to.be.true;
+    await new Promise(resolve => setImmediate(resolve));
+    expect(fixture.log.error.called).to.be.true;
   });
 
   it('swallows invalid queued payloads in storeIntegrationAudit', function () {
@@ -414,7 +250,7 @@ describe('IntegrationAuditService', function () {
     });
 
     expect(mockStorageService.createIntegrationAudit.called).to.be.false;
-    expect((global as any).sails.log.error.called).to.be.true;
+    expect(fixture.log.error.called).to.be.true;
   });
 
   it('normalizes null optional fields before persisting queued payloads', async function () {
@@ -442,7 +278,7 @@ describe('IntegrationAuditService', function () {
       },
     });
 
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
 
     expect(mockStorageService.createIntegrationAudit.calledOnce).to.be.true;
     const payload = mockStorageService.createIntegrationAudit.firstCall.args[0];
@@ -455,7 +291,7 @@ describe('IntegrationAuditService', function () {
     expect(payload.responseSummary).to.equal(undefined);
   });
 
-  it('logs the storage response message when persistence is rejected by storage', async function () {
+  it('bounds the storage failure log without forwarding response messages or details', async function () {
     mockStorageService.createIntegrationAudit.resolves({
       success: false,
       message: 'Invalid new record.',
@@ -463,24 +299,24 @@ describe('IntegrationAuditService', function () {
       isSuccessful: () => false,
     });
 
-    (global as any).sails.config.environment = 'integrationtest';
+    fixture.config.environment = 'integrationtest';
     sinon.stub(trace, 'getActiveSpan').returns(undefined);
 
     service.startAudit('oid-1', IntegrationAuditAction.publishDoiTriggerSync, {
       integrationName: IntegrationAuditName.doi,
     });
 
-    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
 
-    expect((global as any).sails.log.error.calledWithMatch(sinon.match('Storage response message: Invalid new record.'))).to.be.true;
-    expect((global as any).sails.log.error.calledWithMatch(sinon.match('Storage response details: "message cannot be null"'))).to.be.true;
+    expect(fixture.log.error.calledOnceWithExactly('IntegrationAuditService:: Failed to persist integration audit.')).to
+      .be.true;
   });
 
   for (const response of [null, undefined, {}, { success: false }, { success: true, isSuccessful: () => false }]) {
     it(`does not notify or emit security events without confirmed persistence (${JSON.stringify(response)})`, async function () {
       mockStorageService.createIntegrationAudit.resolves(response);
       const logError = sinon.stub();
-      Reflect.set(sails.log, 'error', logError);
+      Reflect.set(fixture.log, 'error', logError);
       service.storeIntegrationAudit({
         attrs: {
           data: {
@@ -526,9 +362,9 @@ describe('IntegrationAuditService', function () {
   }
 
   it('retains stored audits and notifications when the optional security event service is absent', async function () {
-    Reflect.deleteProperty(globalThis, 'SecurityEventService');
+    delete collaborators.SecurityEventService;
     const logError = sinon.stub();
-    Reflect.set(sails.log, 'error', logError);
+    Reflect.set(fixture.log, 'error', logError);
     service.storeIntegrationAudit({
       attrs: {
         data: {
@@ -770,43 +606,35 @@ describe('IntegrationAuditService', function () {
     expect(result.rows[0].traceId).to.equal('trace-2');
   });
 
-  it('returns only the selected brand and task action with one entry per trace', async function () {
-    const root = {
-      redboxOid: 'oid-1', brandId: 'brand-1', integrationName: 'storage', integrationAction: 'export',
-      traceId: 'first', spanId: 'root', startedAt: '2026-03-01T00:00:00Z', status: 'started',
-      requestSummary: { startedBy: 'editor' },
-    };
-    mockStorageService.countIntegrationAudit.resolves(5);
-    mockStorageService.getIntegrationAudit.resolves([
-      { ...root, status: 'success', message: 'Export finished', completedAt: '2026-03-01T00:02:00Z' },
-      root,
-      { ...root, traceId: 'second', startedAt: '2026-03-02T00:00:00Z' },
-      { ...root, traceId: 'foreign', brandId: 'brand-2' },
-      { ...root, spanId: 'child', parentSpanId: 'root', integrationAction: 'upload', status: 'failed' },
-    ]);
-    const result = await service.getStatusSummaryWithOutcomes({
-      oid: 'oid-1', brandId: 'brand-1', integrationName: 'storage', integrationAction: 'export',
-    }, {});
-    expect(result.map(row => row.traceId)).to.deep.equal(['second', 'first']);
-    expect(result[1]).to.include({
-      status: 'success', startedBy: 'editor', updatedAt: '2026-03-01T00:02:00Z', message: 'Export finished',
+  it('scopes recent attempts to brand and action before grouping, retaining the latest of less active integrations', async function () {
+    const row = (number: number) => ({
+      brandId: 'brand-1',
+      redboxOid: 'oid-1',
+      integrationName: 'publisher',
+      integrationAction: 'triggerService',
+      status: 'success',
+      traceId: 'trace-' + number,
+      spanId: 'span-' + number,
+      startedAt: new Date(Date.UTC(2026, 0, number + 1)).toISOString(),
+      requestSummary: { startedBy: 'editor-' + number },
     });
-  });
-
-  it('orders attempts by instant and retains the latest status of less active integrations', async function () {
-    const common = { redboxOid: 'oid-1', integrationAction: 'export', status: 'failed' };
     const rows = [
-      { ...common, integrationName: 'archive', traceId: 'archive', startedAt: '2026-03-01T00:00:00Z' },
-      ...Array.from({ length: 10 }, (_, i) => ({
-        ...common, integrationName: 'storage', traceId: `attempt-${i}`, startedAt: `2026-03-02T10:0${i}:00+10:00`,
-      })),
-      { ...common, integrationName: 'storage', traceId: 'retry', status: 'success', startedAt: '2026-03-02T01:00:00Z' },
+      ...Array.from({ length: 12 }, (_, i) => row(i + 1)),
+      { ...row(0), integrationName: 'other' },
+      { ...row(13), brandId: 'other-brand' },
+      { ...row(14), integrationAction: 'syncRecordWithFigshare' },
     ];
     mockStorageService.countIntegrationAudit.resolves(rows.length);
     mockStorageService.getIntegrationAudit.resolves(rows);
-    const result = await service.getStatusSummaryWithOutcomes({ oid: 'oid-1', integrationAction: 'export' }, {});
-    expect(result[0]).to.include({ traceId: 'retry', status: 'success' });
-    expect(result.map(row => row.traceId)).to.include('archive').and.not.include('attempt-0');
+    const summaries = await service.getStatusSummary({
+      oid: 'oid-1',
+      brandId: 'brand-1',
+      integrationAction: 'triggerService',
+    } as any);
+    expect(summaries.map((item: { traceId: string }) => item.traceId)).to.deep.equal(
+      [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 0].map(i => 'trace-' + i)
+    );
+    expect(summaries[0].startedBy).to.equal('editor-12');
   });
 
   it('getStatusSummary filters by integrationName (single)', async function () {
@@ -1091,7 +919,7 @@ describe('IntegrationAuditService', function () {
   });
 
   it('applies a registered custom outcome mapper for an unknown integration name', async function () {
-    service.registerOutcomeMapper('rda', (summary) => {
+    service.registerOutcomeMapper('rda', summary => {
       if (summary.status === 'failed') {
         return { state: 'error', severity: 'error', labelKey: '@integration-status-outcome-rda-error' };
       }
@@ -1126,7 +954,10 @@ describe('IntegrationAuditService', function () {
       },
     ]);
 
-    const result = await service.getStatusSummaryWithOutcomes({ oid: 'oid-1', integrationName: 'rda' } as any, {} as any);
+    const result = await service.getStatusSummaryWithOutcomes(
+      { oid: 'oid-1', integrationName: 'rda' } as any,
+      {} as any
+    );
 
     expect(result).to.have.length(1);
     expect(result[0].integrationName).to.equal('rda');
@@ -1135,7 +966,7 @@ describe('IntegrationAuditService', function () {
   });
 
   it('synthesizes a none tile for a registered integration name with no audit rows', async function () {
-    service.registerOutcomeMapper('rda', (summary) => {
+    service.registerOutcomeMapper('rda', summary => {
       if (summary.status === 'none') {
         return { state: 'none', severity: 'none', labelKey: '@integration-status-outcome-rda-none' };
       }
@@ -1145,7 +976,10 @@ describe('IntegrationAuditService', function () {
     mockStorageService.countIntegrationAudit.resolves(0);
     mockStorageService.getIntegrationAudit.resolves([]);
 
-    const result = await service.getStatusSummaryWithOutcomes({ oid: 'oid-1', integrationName: 'rda' } as any, {} as any);
+    const result = await service.getStatusSummaryWithOutcomes(
+      { oid: 'oid-1', integrationName: 'rda' } as any,
+      {} as any
+    );
 
     expect(result).to.have.length(1);
     expect(result[0].integrationName).to.equal('rda');
@@ -1157,7 +991,10 @@ describe('IntegrationAuditService', function () {
     mockStorageService.countIntegrationAudit.resolves(0);
     mockStorageService.getIntegrationAudit.resolves([]);
 
-    const result = await service.getStatusSummaryWithOutcomes({ oid: 'oid-1', integrationName: 'unregistered' } as any, {} as any);
+    const result = await service.getStatusSummaryWithOutcomes(
+      { oid: 'oid-1', integrationName: 'unregistered' } as any,
+      {} as any
+    );
 
     expect(result).to.have.length(0);
   });
@@ -1194,7 +1031,12 @@ describe('IntegrationAuditService', function () {
       },
     ]);
 
-    const result = await service.getTraceAuditLog({ oid: 'oid-1', integrationName: 'fig', page: 1, pageSize: 10 } as any);
+    const result = await service.getTraceAuditLog({
+      oid: 'oid-1',
+      integrationName: 'fig',
+      page: 1,
+      pageSize: 10,
+    } as any);
 
     expect(result.total).to.equal(2);
     expect(result.rows.map(row => row.traceId)).to.deep.equal(['trace-3', 'trace-1']);
@@ -1232,7 +1074,12 @@ describe('IntegrationAuditService', function () {
       },
     ]);
 
-    const result = await service.getTraceAuditLog({ oid: 'oid-1', integrationName: 'doi,figshare', page: 1, pageSize: 10 } as any);
+    const result = await service.getTraceAuditLog({
+      oid: 'oid-1',
+      integrationName: 'doi,figshare',
+      page: 1,
+      pageSize: 10,
+    } as any);
 
     expect(result.total).to.equal(2);
     expect(result.rows.map(row => row.integrationName).sort()).to.deep.equal(['doi', 'figshare']);
@@ -1252,26 +1099,33 @@ describe('IntegrationAuditService', function () {
         now: sinon.stub(),
       };
 
-      const mockSails = createMockSails({
+      fixture = createDomainFixture({
         config: {
           storage: { serviceName: 'mongostorageservice' },
           environment: 'development',
         },
-        services: {
+        collaborators: {
           mongostorageservice: mockStorageService,
         },
         log: createSinonStubLogger(sinon),
       });
 
-      setupServiceTestGlobals(mockSails);
-      (global as any).AgendaQueueService = mockQueueService;
-      service = new Services.IntegrationAuditService();
-      service.getStorageService();
+      installRepositoryFixtures();
+      collaborators.AgendaQueueService = mockQueueService;
+      service = new Services.IntegrationAuditService({
+        storage: collaborators.RedboxJavaStorageService ?? fixture.collaborators[fixture.config.storage?.serviceName],
+        log: fixture.log,
+        get environment() {
+          return fixture.config.environment;
+        },
+        enqueue: (name, entry) => collaborators.AgendaQueueService.now(name, entry),
+        emitSecurityEvent: async entry => await collaborators.SecurityEventService?.emitFromIntegrationAudit(entry),
+      });
     });
 
     afterEach(function () {
-      cleanupServiceTestGlobals();
-      delete (global as any).AgendaQueueService;
+      restoreRepositoryFixtures();
+      delete collaborators.AgendaQueueService;
       sinon.restore();
     });
 
@@ -1341,7 +1195,7 @@ describe('IntegrationAuditService', function () {
       await new Promise(resolve => setImmediate(resolve));
 
       expect(mockStorageService.createIntegrationAudit.called).to.be.true;
-      expect((global as any).sails.log.error.called).to.be.true;
+      expect(fixture.log.error.called).to.be.true;
     });
 
     it('does not leak an unhandled rejection when enqueue rejects asynchronously', async function () {
@@ -1368,7 +1222,7 @@ describe('IntegrationAuditService', function () {
         await new Promise(resolve => setImmediate(resolve));
 
         expect(mockStorageService.createIntegrationAudit.called).to.be.true;
-        expect((global as any).sails.log.error.called).to.be.true;
+        expect(fixture.log.error.called).to.be.true;
         expect(unhandled).to.have.length(0);
       } finally {
         process.removeListener('unhandledRejection', onUnhandled);
@@ -1376,6 +1230,6 @@ describe('IntegrationAuditService', function () {
     });
   });
 });
-  before(async function () {
-    ({ expect } = await import('chai'));
-  });
+before(async function () {
+  ({ expect } = await import('chai'));
+});

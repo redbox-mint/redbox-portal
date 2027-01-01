@@ -7,26 +7,22 @@
     "declaration": true,
     "strict": false,
     "outDir": "./dist",
-    "rootDir": "./src"
+    "rootDir": "./src",
+    "composite": true
   },
-  "exclude": [
-    "node_modules/**",
-    "typings/browser/**",
-    "typings/browser.d.ts",
-    "dist/**",
-    "test/**/*.ts"
-  ],
-  "include": [
-    "src/**/*.ts"
-  ],
+  "exclude": ["node_modules/**", "typings/browser/**", "typings/browser.d.ts", "dist/**", "test/**/*.ts"],
+  "include": ["src/**/*.ts"],
   "compileOnSave": true,
   "buildOnSave": false,
   "atom": {
     "rewriteTsconfig": false
   },
   "typeAcquisition": {
-    "include": [
-      "lodash"
-    ]
-  }
+    "include": ["lodash"]
+  },
+  "references": [
+    {
+      "path": "../redbox-core"
+    }
+  ]
 }

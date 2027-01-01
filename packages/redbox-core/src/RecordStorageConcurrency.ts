@@ -1,4 +1,4 @@
-import type { RecordWriteOptions } from './RecordWriteOptions';
+import type { RecordWriteOptions } from './RecordWriteOptions.js';
 import {
   isRecordConcurrencyResolution,
   isRecordRevision,
@@ -7,7 +7,7 @@ import {
   type RecordConcurrencyResolution,
   type RecordConcurrentModificationMode,
 } from '@researchdatabox/sails-ng-common';
-import { isDeletedRecordLifecycleState, type DeletedRecordLifecycleState } from './model/storage/DeletedRecordModel';
+import { isDeletedRecordLifecycleState, type DeletedRecordLifecycleState } from './model/storage/DeletedRecordModel.js';
 
 /**
  * First server-owned revision assigned to a newly-created or legacy record.
@@ -38,12 +38,7 @@ export interface RecordStorageMutationOptions extends RecordWriteOptions {
 }
 
 export type StorageMutationNonApplicationReason =
-  | 'stale-revision'
-  | 'not-found'
-  | 'brand-mismatch'
-  | 'deleted'
-  | 'lifecycle-conflict'
-  | 'capability-unavailable';
+  'stale-revision' | 'not-found' | 'brand-mismatch' | 'deleted' | 'lifecycle-conflict' | 'capability-unavailable';
 
 export interface StorageServiceCapabilities {
   /** Versioned token for the complete strict record-concurrency contract. */

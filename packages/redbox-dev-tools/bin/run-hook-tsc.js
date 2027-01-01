@@ -1,3 +1,7 @@
 #!/usr/bin/env node
 
-require('../dist/bin/run-hook-tsc.js');
+import '../dist/bin/run-hook-tsc.js';
+
+const api = {};
+export default api;
+export { api as 'module.exports' };

@@ -2,9 +2,10 @@ import {
   nothingLogger,
   type FormConfigFrame,
   type MetadataReadShape,
+  type SimpleInputFormComponentDefinitionFrame,
   type TypeaheadInputFormComponentDefinitionFrame,
 } from '@researchdatabox/sails-ng-common';
-import { ConstructFormConfigVisitor } from '../../../src/visitor/construct.visitor';
+import { ConstructFormConfigVisitor } from '../../../src/visitor/construct.visitor.js';
 import assert from 'node:assert/strict';
 import { GraphQLObjectType, GraphQLSchema, graphql } from 'graphql';
 import {
@@ -14,14 +15,14 @@ import {
   type RecordContract,
   type RecordContractContributorRegistration,
   type RecordContractEffectiveForm,
-} from '../../../src/record-contract';
-import { recordSchema } from '../../../src/config/recordSchema.config';
-import { fromTree, renderMetadata } from '../../../src/record-graphql/renderer';
-import { buildCatalogue } from '../../../src/record-graphql/catalogue';
-import { applyReadPresentationHints } from '../../../src/record-graphql/read-contract';
-import { compileMetadataReadShape, retainReadPrivacy } from '../../../src/record-contract/read-authoring';
-import { gridEnvironment } from '../../fixtures/record-grid.fixtures';
-import { authoringFixture, carrier, contactReadShape } from '../../fixtures/read-authoring.fixtures';
+} from '../../../src/record-contract/index.js';
+import { recordSchema } from '../../../src/config/recordSchema.config.js';
+import { fromTree, renderMetadata } from '../../../src/record-graphql/renderer.js';
+import { buildCatalogue } from '../../../src/record-graphql/catalogue.js';
+import { applyReadPresentationHints } from '../../../src/record-graphql/read-contract.js';
+import { compileMetadataReadShape, retainReadPrivacy } from '../../../src/record-contract/read-authoring.js';
+import { gridEnvironment } from '../../fixtures/record-grid.fixtures.js';
+import { authoringFixture, carrier, contactReadShape } from '../../fixtures/read-authoring.fixtures.js';
 async function compile(
   form: RecordContractEffectiveForm,
   mode: 'read' | 'edit' = 'read',
@@ -76,16 +77,24 @@ describe('Explicit persisted metadata read authoring', () => {
     assert.ok(result.errors.every(error => error.extensions.code === 'HISTORICAL_VALUE_TYPE'));
   });
   it('rejects numeric hidden values and preserves the declared contributor types', async () => {
-    const contract = compiled(await compile({
-      name: 'hidden-contributor',
-      componentDefinitions: [{
+    const componentDefinitions: SimpleInputFormComponentDefinitionFrame[] = [
+      {
         name: 'contributor_ci',
-        component: { class: 'SimpleInputComponent', config: {
-          type: 'hidden',
-          hiddenValueTypes: ['string', 'object', 'null'],
-        } },
-      }],
-    }));
+        component: {
+          class: 'SimpleInputComponent',
+          config: {
+            type: 'hidden',
+            hiddenValueTypes: ['string', 'object', 'null'],
+          },
+        },
+      },
+    ];
+    const contract = compiled(
+      await compile({
+        name: 'hidden-contributor',
+        componentDefinitions,
+      })
+    );
     const query = '{ metadata { contributor_ci } }';
     const invalid = await read(contract, { contributor_ci: 42 }, query);
     assert.equal(invalid.errors?.length, 1);
@@ -93,7 +102,11 @@ describe('Explicit persisted metadata read authoring', () => {
     assert.deepEqual(invalid.errors?.[0].path, ['metadata', 'contributor_ci']);
     assert.deepEqual(JSON.parse(JSON.stringify(invalid.data)), { metadata: { contributor_ci: null } });
 
-    for (const contributor_ci of ['Example investigator', { name: 'Example investigator', details: { id: 'example-1' } }, null]) {
+    for (const contributor_ci of [
+      'Example investigator',
+      { name: 'Example investigator', details: { id: 'example-1' } },
+      null,
+    ]) {
       const result = await read(contract, { contributor_ci }, query);
       assert.equal(result.errors, undefined);
       assert.deepEqual(JSON.parse(JSON.stringify(result.data)), { metadata: { contributor_ci } });
@@ -119,13 +132,18 @@ describe('Explicit persisted metadata read authoring', () => {
     },
   ] as const) {
     it(`validates ${label} while preserving object properties`, async () => {
-      const contract = compiled(await compile({
-        name: 'hidden-objects',
-        componentDefinitions: [{
+      const componentDefinitions: SimpleInputFormComponentDefinitionFrame[] = [
+        {
           name: 'value',
           component: { class: 'SimpleInputComponent', config: { type: 'hidden', hiddenValueTypes } },
-        }],
-      }));
+        },
+      ];
+      const contract = compiled(
+        await compile({
+          name: 'hidden-objects',
+          componentDefinitions,
+        })
+      );
       const query = '{ metadata { value } }';
       const invalid = await read(contract, { value: invalidValue }, query);
       assert.equal(invalid.errors?.length, 1);
@@ -447,16 +465,21 @@ describe('Hidden metadata array alternatives', () => {
   const query = '{ metadata { value } }';
 
   before(async () => {
-    contract = compiled(await compile({
-      name: 'hidden-array-alternatives',
-      componentDefinitions: [{
+    const componentDefinitions: SimpleInputFormComponentDefinitionFrame[] = [
+      {
         name: 'value',
         component: {
           class: 'SimpleInputComponent',
           config: { type: 'hidden', hiddenValueTypes: [{ items: ['string'] }, { items: ['number'] }] },
         },
-      }],
-    }));
+      },
+    ];
+    contract = compiled(
+      await compile({
+        name: 'hidden-array-alternatives',
+        componentDefinitions,
+      })
+    );
   });
 
   it('rejects a mixed array when no single alternative matches all items', async () => {
@@ -537,35 +560,41 @@ describe('Typeahead metadata projection', () => {
   });
 
   it('requires one typeahead alternative to match all its declared object properties', async () => {
-    const variants = compiled(await compile({
-      name: 'typeahead-variants',
-      componentDefinitions: [
-        {
-          name: 'value',
-          component: {
-            class: 'TypeaheadInputComponent',
-            config: {
-              valueMode: 'optionObject',
-              freeTextValueMode: 'string',
-              optionObjectPropertyTypes: { x: ['string'], y: ['number'], first: ['string'] },
-            },
+    const componentDefinitions: TypeaheadInputFormComponentDefinitionFrame[] = [
+      {
+        name: 'value',
+        component: {
+          class: 'TypeaheadInputComponent',
+          config: {
+            valueMode: 'optionObject',
+            freeTextValueMode: 'string',
+            optionObjectPropertyTypes: { x: ['string'], y: ['number'], first: ['string'] },
           },
         },
-        {
-          name: 'value',
-          component: {
-            class: 'TypeaheadInputComponent',
-            config: {
-              valueMode: 'optionObject',
-              freeTextValueMode: 'string',
-              optionObjectPropertyTypes: { x: ['number'], y: ['string'], second: ['string'] },
-            },
+      },
+      {
+        name: 'value',
+        component: {
+          class: 'TypeaheadInputComponent',
+          config: {
+            valueMode: 'optionObject',
+            freeTextValueMode: 'string',
+            optionObjectPropertyTypes: { x: ['number'], y: ['string'], second: ['string'] },
           },
         },
-      ],
-    }));
+      },
+    ];
+    const variants = compiled(
+      await compile({
+        name: 'typeahead-variants',
+        componentDefinitions,
+      })
+    );
     const query = '{ metadata { value } }';
-    for (const value of [{ x: 1, y: 2 }, { x: null, y: 2 }]) {
+    for (const value of [
+      { x: 1, y: 2 },
+      { x: null, y: 2 },
+    ]) {
       const result = await read(variants, { value }, query);
       assert.equal(result.errors?.length, 1);
       assert.equal(result.errors?.[0].extensions.code, 'HISTORICAL_VALUE_TYPE');
@@ -574,9 +603,18 @@ describe('Typeahead metadata projection', () => {
     }
 
     for (const [stored, value] of [
-      [{ x: 'one', y: 2, first: 'keep', second: 'omit' }, { x: 'one', y: 2, first: 'keep' }],
-      [{ x: 1, y: 'two', first: 'omit', second: 'keep' }, { x: 1, y: 'two', second: 'keep' }],
-      [{ first: 'keep', second: 'keep', unlisted: 'omit' }, { first: 'keep', second: 'keep' }],
+      [
+        { x: 'one', y: 2, first: 'keep', second: 'omit' },
+        { x: 'one', y: 2, first: 'keep' },
+      ],
+      [
+        { x: 1, y: 'two', first: 'omit', second: 'keep' },
+        { x: 1, y: 'two', second: 'keep' },
+      ],
+      [
+        { first: 'keep', second: 'keep', unlisted: 'omit' },
+        { first: 'keep', second: 'keep' },
+      ],
     ]) {
       const result = await read(variants, { value: stored }, query);
       assert.equal(result.errors, undefined);

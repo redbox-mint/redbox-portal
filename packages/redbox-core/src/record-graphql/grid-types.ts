@@ -1,5 +1,5 @@
-import type { RecordContract } from '../record-contract';
-import type { ReadCaller } from './read-record';
+import type { RecordContract } from '../record-contract/index.js';
+import type { ReadCaller } from './read-record.js';
 
 export const COLLECTION_ROW = Symbol('record-grid-row');
 

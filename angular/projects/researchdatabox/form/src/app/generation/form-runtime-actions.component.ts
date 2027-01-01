@@ -1,4 +1,14 @@
-import { ChangeDetectionStrategy, Component, computed, ElementRef, input, OnDestroy, QueryList, signal, ViewChildren } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  ElementRef,
+  input,
+  OnDestroy,
+  QueryList,
+  signal,
+  ViewChildren,
+} from '@angular/core';
 import { FormRuntimeAction } from '@researchdatabox/sails-ng-common';
 import { Store } from '@ngrx/store';
 import { Subscription } from 'rxjs';
@@ -26,11 +36,15 @@ import { selectGenerationBusy, selectGenerationError, selectGenerationState } fr
               [attr.aria-describedby]="action.helpTextKey ? action.id + '-help' : null"
               (click)="invoke(action, index)"
             >
-              @if (action.icon) { <i [class]="action.icon" aria-hidden="true"></i> }
+              @if (action.icon) {
+                <i [class]="action.icon" aria-hidden="true"></i>
+              }
               <span>{{ action.labelKey | i18next }}</span>
             </button>
             @if (action.helpTextKey) {
-              <span class="rb-runtime-actions__help" [id]="action.id + '-help'">{{ action.helpTextKey | i18next }}</span>
+              <span class="rb-runtime-actions__help" [id]="action.id + '-help'">{{
+                action.helpTextKey | i18next
+              }}</span>
             }
           }
         </div>
@@ -41,7 +55,9 @@ import { selectGenerationBusy, selectGenerationError, selectGenerationState } fr
 })
 export class FormRuntimeActionsComponent implements OnDestroy {
   readonly actions = input<FormRuntimeAction[]>([]);
-  readonly orderedActions = computed(() => [...this.actions()].sort((left, right) => left.order - right.order || left.id.localeCompare(right.id)));
+  readonly orderedActions = computed(() =>
+    [...this.actions()].sort((left, right) => left.order - right.order || left.id.localeCompare(right.id))
+  );
   readonly busy = this.store.selectSignal(selectGenerationBusy);
   readonly error = this.store.selectSignal(selectGenerationError);
   private readonly lastInvokedIndex = signal<number | null>(null);
@@ -50,14 +66,16 @@ export class FormRuntimeActionsComponent implements OnDestroy {
 
   constructor(
     private readonly eventBus: FormComponentEventBus,
-    private readonly store: Store,
+    private readonly store: Store
   ) {
-    this.subscriptions.add(this.store.select(selectGenerationState).subscribe((state) => {
-      if (state.error && this.lastInvokedIndex() !== null) {
-        queueMicrotask(() => this.buttons?.get(this.lastInvokedIndex() ?? 0)?.nativeElement.focus());
-        this.lastInvokedIndex.set(null);
-      }
-    }));
+    this.subscriptions.add(
+      this.store.select(selectGenerationState).subscribe(state => {
+        if (state.error && this.lastInvokedIndex() !== null) {
+          queueMicrotask(() => this.buttons?.get(this.lastInvokedIndex() ?? 0)?.nativeElement.focus());
+          this.lastInvokedIndex.set(null);
+        }
+      })
+    );
   }
 
   public ngOnDestroy(): void {
@@ -67,11 +85,13 @@ export class FormRuntimeActionsComponent implements OnDestroy {
   public invoke(action: FormRuntimeAction, index: number): void {
     if (this.busy()) return;
     this.lastInvokedIndex.set(index);
-    this.eventBus.publish(createFormRuntimeActionInvokedEvent({
-      action,
-      sourceId: action.id,
-      origin: 'user',
-      correlationId: action.id,
-    }));
+    this.eventBus.publish(
+      createFormRuntimeActionInvokedEvent({
+        action,
+        sourceId: action.id,
+        origin: 'user',
+        correlationId: action.id,
+      })
+    );
   }
 }

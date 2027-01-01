@@ -6,11 +6,14 @@ import { HomePanel } from './home-panel.interface';
 
 describe('HomePanelsEditorTypeComponent', () => {
   const translationService = {
-    t: (key: string) => ({
-      'menu-admin': 'Administration',
-      'menu-rolemgmt': 'Role management',
-      'menu-create-rdmp': 'Create a new RDMP'
-    } as Record<string, string>)[key] ?? key
+    t: (key: string) =>
+      (
+        ({
+          'menu-admin': 'Administration',
+          'menu-rolemgmt': 'Role management',
+          'menu-create-rdmp': 'Create a new RDMP',
+        }) as Record<string, string>
+      )[key] ?? key,
   } as unknown as TranslationService;
 
   const setup = (panels: HomePanel[] = []) => {
@@ -76,8 +79,8 @@ describe('HomePanelsEditorTypeComponent', () => {
         titleKey: 'panel-1',
         iconClass: 'fa fa-folder fa-3x',
         columnClass: 'col-md-3 homepanel',
-        items: []
-      }
+        items: [],
+      },
     ]);
 
     component.openItemEditor(0);
@@ -100,9 +103,9 @@ describe('HomePanelsEditorTypeComponent', () => {
         columnClass: 'col-md-3 homepanel',
         items: [
           { id: 'auth', labelKey: 'auth', href: '/auth', requiresAuth: true },
-          { id: 'anon', labelKey: 'anon', href: '/anon', requiresAuth: false, hideWhenAuth: true }
-        ]
-      }
+          { id: 'anon', labelKey: 'anon', href: '/anon', requiresAuth: false, hideWhenAuth: true },
+        ],
+      },
     ]);
 
     component.openItemEditor(0, 0);

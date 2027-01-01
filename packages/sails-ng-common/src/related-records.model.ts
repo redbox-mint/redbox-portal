@@ -11,9 +11,15 @@ export interface RelatedMetadataRecord {
 
 /** Safe issues must not disclose hidden source identities or distinguish missing from denied. */
 export interface RelatedResolutionIssue {
-  code: 'unavailable' | 'invalid-reference' | 'cardinality'
-    | 'limit-exceeded' | 'unsupported-relation' | 'field-absent'
-    | 'configuration-error' | 'source-read-failed';
+  code:
+    | 'unavailable'
+    | 'invalid-reference'
+    | 'cardinality'
+    | 'limit-exceeded'
+    | 'unsupported-relation'
+    | 'field-absent'
+    | 'configuration-error'
+    | 'source-read-failed';
   /** Zero-based position in the original relation reference array; scalars use 0. */
   referenceIndex?: number;
   /** Zero-based position in this entry's returned records array. */

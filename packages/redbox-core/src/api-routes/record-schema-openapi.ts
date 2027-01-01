@@ -4,8 +4,8 @@ import {
   RECORD_SCHEMA_RESPONSE_MEDIA_TYPE,
   RECORD_SCHEMA_REVALIDATION_REQUEST_HEADER,
   RECORD_SCHEMA_UPDATE_RESOLVER_ROUTE_TEMPLATE,
-} from './record-schema-response';
-import { RECORD_SCHEMA_WRITE_PRECONDITION_HEADER } from './schemas/common';
+} from './record-schema-response.js';
+import { RECORD_SCHEMA_WRITE_PRECONDITION_HEADER } from './schemas/common.js';
 
 export const RECORD_SCHEMA_RESOLVER_OPENAPI_EXTENSION = 'x-redbox-record-schema-resolver' as const;
 

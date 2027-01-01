@@ -1,5 +1,6 @@
-import { normaliseVisual } from './config/names/naming-helpers';
-import { handlebarsInstance as compilerInstance } from './handlebars-browser-compiler';
+import type Handlebars from 'handlebars';
+import { normaliseVisual } from './config/names/naming-helpers.js';
+import { handlebarsInstance as compilerInstance } from './handlebars-browser-compiler.js';
 
 export {
   handlebarsHelperDefinitions,
@@ -7,10 +8,10 @@ export {
   dateModifyOperations,
   dateModifyShiftUnits,
   dateModifyPlusUnits,
-} from './handlebars-helper-definitions';
+} from './handlebars-helper-definitions.js';
 
 /** The original full compiler instance for Node/CommonJS callers. */
-export function handlebarsInstance() {
+export function handlebarsInstance(): typeof Handlebars {
   return compilerInstance();
 }
 
@@ -26,4 +27,4 @@ export function handlebarsTemplate(precompilation: TemplateSpecification): Handl
   return handlebarsInstance().template(precompilation);
 }
 
-export type { DateModifyOperations } from './handlebars-helper-definitions';
+export type { DateModifyOperations } from './handlebars-helper-definitions.js';

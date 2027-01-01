@@ -1,5 +1,5 @@
-import { ApiRouteDefinition } from './types';
-import { ensureUniqueApiRoutes, getFileConstraintDescription } from './helpers';
+import type { ApiRouteDefinition } from './types.js';
+import { ensureUniqueApiRoutes, getFileConstraintDescription } from './helpers.js';
 
 export interface ApiBlueprintBuildOptions {
   branding?: string;
@@ -29,7 +29,10 @@ function specializeApibPath(path: string, options: ApiBlueprintBuildOptions): st
   return `${specializedPrefix}${path.slice(genericPrefix.length)}`;
 }
 
-export function buildApiBlueprint(routes: readonly ApiRouteDefinition[], options: ApiBlueprintBuildOptions = {}): string {
+export function buildApiBlueprint(
+  routes: readonly ApiRouteDefinition[],
+  options: ApiBlueprintBuildOptions = {}
+): string {
   const lines: string[] = ['FORMAT: 1A', 'HOST: http://localhost'];
   for (const route of ensureUniqueApiRoutes(routes, 'APIB blueprint')) {
     lines.push('');

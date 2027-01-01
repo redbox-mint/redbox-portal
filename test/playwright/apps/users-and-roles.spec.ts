@@ -5,21 +5,46 @@ import type { BrowserDiagnostics } from '../fixtures/diagnostics';
 import { PortalApi } from '../fixtures/resources';
 import { createRole, createUser, findUser, trackUser } from '../helpers/users';
 
-async function assertManagementDenied(browser: Browser, persona: Persona, diagnostics: BrowserDiagnostics, area: 'users' | 'roles', userId: string): Promise<void> {
+async function assertManagementDenied(
+  browser: Browser,
+  persona: Persona,
+  diagnostics: BrowserDiagnostics,
+  area: 'users' | 'roles',
+  userId: string
+): Promise<void> {
   const ordinary = await createAuthenticatedContext(browser, persona);
   diagnostics.attach(ordinary.page);
   try {
     const path = `/default/rdmp/admin/${area}`;
     const url = new URL(path, process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:1500').href;
-    diagnostics.expectFailure({ kind: 'response', method: 'GET', url, status: 403, count: 1, reason: 'An ordinary Researcher has no permission to manage users or roles.' });
-    diagnostics.expectFailure({ kind: 'console', url, message: /Failed to load resource.*403/, count: 1, reason: 'Chromium reports the denied administrative document.' });
+    diagnostics.expectFailure({
+      kind: 'response',
+      method: 'GET',
+      url,
+      status: 403,
+      count: 1,
+      reason: 'An ordinary Researcher has no permission to manage users or roles.',
+    });
+    diagnostics.expectFailure({
+      kind: 'console',
+      url,
+      message: /Failed to load resource.*403/,
+      count: 1,
+      reason: 'Chromium reports the denied administrative document.',
+    });
     const response = await ordinary.page.goto(path);
     expect(response?.status()).toBe(403);
     await expect(ordinary.page.locator(`${area === 'users' ? 'manage-users' : 'manage-roles'} table`)).toHaveCount(0);
-    const denied = await ordinary.context.request.post(area === 'users' ? '/default/rdmp/admin/users/update' : '/default/rdmp/admin/roles/user', {
-      data: area === 'users' ? { userid: userId, details: { name: 'Unauthorized edit' } } : { userid: userId, roles: ['Admin'] },
-      headers: { 'X-CSRF-Token': ordinary.csrfToken },
-    });
+    const denied = await ordinary.context.request.post(
+      area === 'users' ? '/default/rdmp/admin/users/update' : '/default/rdmp/admin/roles/user',
+      {
+        data:
+          area === 'users'
+            ? { userid: userId, details: { name: 'Unauthorized edit' } }
+            : { userid: userId, roles: ['Admin'] },
+        headers: { 'X-CSRF-Token': ordinary.csrfToken },
+      }
+    );
     expect(denied.status()).toBe(403);
     if (area === 'users') {
       const api = new PortalApi(ordinary.context.request, ordinary.csrfToken);
@@ -27,13 +52,23 @@ async function assertManagementDenied(browser: Browser, persona: Persona, diagno
       expect((await api.get('admin/dashboard-config/targets')).status()).toBe(403);
       expect((await api.get('admin/dashboard-config/workflows/e2e-initialisation-modes/draft')).status()).toBe(403);
       expect((await api.mutate('post', 'admin/dashboard-config/validate', {})).status()).toBe(403);
-      expect((await api.mutate('put', 'admin/dashboard-config/workflows/e2e-initialisation-modes/draft', {})).status()).toBe(403);
+      expect(
+        (await api.mutate('put', 'admin/dashboard-config/workflows/e2e-initialisation-modes/draft', {})).status()
+      ).toBe(403);
       expect((await api.mutate('delete', 'api/appconfig/systemMessage')).status()).toBe(403);
     }
-  } finally { await ordinary.context.close(); }
+  } finally {
+    await ordinary.context.close();
+  }
 }
 
-test('A06 creates and edits a local user, persists an owned role and denies ordinary-user management', async ({ adminPage, adminCsrfToken, resources, browser, diagnostics }) => {
+test('A06 creates and edits a local user, persists an owned role and denies ordinary-user management', async ({
+  adminPage,
+  adminCsrfToken,
+  resources,
+  browser,
+  diagnostics,
+}) => {
   const api = new PortalApi(adminPage.request, adminCsrfToken);
   const name = resources.name('A06', 'user');
   const password = 'Owned-playwright-password-42';
@@ -50,7 +85,9 @@ test('A06 creates and edits a local user, persists an owned role and denies ordi
   const researcher = modal.getByRole('checkbox', { name: 'Researcher', exact: true });
   if (!(await researcher.isChecked())) await researcher.locator('..').click();
   await expect(researcher).toBeChecked();
-  const created = adminPage.waitForResponse(response => response.request().method() === 'POST' && response.url().endsWith('/admin/users/newUser'));
+  const created = adminPage.waitForResponse(
+    response => response.request().method() === 'POST' && response.url().endsWith('/admin/users/newUser')
+  );
   await modal.getByRole('button', { name: 'Save', exact: true }).click();
   const createdResponse = await created;
   const user = await findUser(adminPage.request, name);
@@ -77,7 +114,13 @@ test('A06 creates and edits a local user, persists an owned role and denies ordi
   expect((await findUser(adminPage.request, name)).name).toBe(`${name} edited`);
 });
 
-test('A12 searches a user and grants then removes an owned role with persisted permissions and ordinary-user denial', async ({ adminPage, adminCsrfToken, resources, browser, diagnostics }) => {
+test('A12 searches a user and grants then removes an owned role with persisted permissions and ordinary-user denial', async ({
+  adminPage,
+  adminCsrfToken,
+  resources,
+  browser,
+  diagnostics,
+}) => {
   const api = new PortalApi(adminPage.request, adminCsrfToken);
   const role = await createRole(api, resources, resources.name('A12', 'role'));
   const password = 'Owned-playwright-password-42';
@@ -94,7 +137,9 @@ test('A12 searches a user and grants then removes an owned role with persisted p
   await adminPage.reload();
   await roleLink.click();
   await expect(row).toHaveCount(1);
-  expect((await findUser(adminPage.request, user.username)).roles.map(value => value.name).sort()).toEqual(['Researcher', role.name].sort());
+  expect((await findUser(adminPage.request, user.username)).roles.map(value => value.name).toSorted()).toEqual(
+    ['Researcher', role.name].toSorted()
+  );
   await row.getByRole('button', { name: 'Remove', exact: true }).click();
   const modal = app.getByRole('dialog');
   await modal.getByRole('button', { name: 'Remove', exact: true }).click();

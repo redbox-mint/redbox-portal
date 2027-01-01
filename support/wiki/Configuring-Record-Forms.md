@@ -1,5 +1,12 @@
 # Configuring Record Forms
 
+V6 configuration is explicit: put these section values in a deployment-owned data
+module, select its absolute filename with `REDBOX_APPLICATION_CONFIG`, or return
+them in a neutral extension declaration's `config`. See the [Configuration Guide](Configuration-Guide.md).
+Record-type and workflow section fragments below are merged into that object;
+files are never discovered by their name or directory. Form definitions use the
+extension's `forms` declaration, as shown below.
+
 ## Introduction
 
 ReDBox has a flexible and configurable framework that allows you to capture metadata for a variety of purposes such as data management plans, provisioned workspaces and data collections. Metadata is stored in the [JSON-LD](https://json-ld.org/) format and has a very loose schema to support this flexibility.
@@ -10,11 +17,11 @@ There is also a configurable form system that allows you to design a form to mee
 
 ## Record Type Configuration
 
-Record Types are configured in the `config/recordtype.js` file.
+Record Types are configured in the `recordtype` section.
 
 The record type configuration defines the record type (e.g. a research data management plan record) and what fields in the record should be displayed on the search interface for the purposes of filtering and faceting.
 
-Records are configured via the `config/workflow.js` file and specify the workflow stages a record can transition through and the roles that are permitted to view and edit a record for each workflow stage.
+Records are configured via the `workflow` section and specify the workflow stages a record can transition through and the roles that are permitted to view and edit a record for each workflow stage.
 
 ```
 <record-type>
@@ -110,7 +117,7 @@ Where <> are property labels that are variables.
 | next             | The stage to transition to.                                                                                                                                                | No       | review         |
 | viewRoles        | An array of roles that are allowed to view this record type at this stage                                                                                                                | Yes      | ['Admin']      |
 | editRoles        | An array of roles that are allowed to edit this record type at this stage                                                                                                                | Yes      | ['Admin']      |
-| form             | The form code. This should match an entry in the form.js configuration file                                                                                                              | Yes      | rdmp-1.0-draft |
+| form             | The form code. This should match an entry in the `form` section                                                                                                              | Yes      | rdmp-1.0-draft |
 | starting         | Is this the stage that new records should commence in?                                                                                                                                   | No       | true           |
 
 ### Example
@@ -135,14 +142,46 @@ Where <> are property labels that are variables.
 
 ## Form/view configuration
 
-The form and view layout is configured via the `config/form.js` file.
+Administrators can edit installed form definitions in the [Form Configuration Editor](Admin-Form-Configuration-Editor.md).
 
-The structure of the configuration file is as follows:
+Declare form layouts by logical name in `registerRedboxExtension().forms`.
+The startup `form` section contains prehydration settings only; it does not
+accept the v5 `forms`, `formConfigRegistry` or `defaultForm` registry.
+
+```ts
+import type { RedboxExtensionV2 } from '@researchdatabox/redbox-core/extensions';
+
+export function registerRedboxExtension(): RedboxExtensionV2 {
+  return {
+    apiVersion: 2,
+    forms: {
+      'institution-1.0-draft': {
+        name: 'institution-1.0-draft',
+        type: 'rdmp',
+        componentDefinitions: [
+          {
+            name: 'title',
+            component: { class: 'SimpleInputComponent', config: {} },
+            model: { class: 'SimpleInputModel', config: {} },
+          },
+        ],
+      },
+    },
+  };
+}
+```
+
+Each entry in `componentDefinitions` has a `name` and a `component.class`.
+`component.config` is optional. A `model` is also optional for components that
+hold a value: when it is omitted, the runtime supplies the component's default
+model (for example `SimpleInputModel` for `SimpleInputComponent`). The runtime ignores the legacy `fields` array. Select the form's
+logical name from the workflow step's `config.form`. Build and validate the
+installed extension before startup. See the [complete migration guide](../specs/sails-retirement/hook-migration-v6.md#configuration-forms-contributors-views-and-assets).
+
+The structure of the form declaration is as follows:
 
 ```
-defaultForm
-|
-|- forms
+forms
     |
     |- <form-name>
         |
@@ -172,7 +211,7 @@ The settings in this section control the behaviour of the entire form.
 
 | Field                   | Description                                                                                                                                                                                                                      | Required                 | Example                              |
 |-------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------|--------------------------------------|
-| < form-name >           | The label name of the form, should match a "form" value in workflow.js for it to be used                                                                                                                                         | Yes                      | rdmp-1.0-draft                       |
+| < form-name >           | The label name of the form, should match a "form" value in workflow section for it to be used                                                                                                                                         | Yes                      | rdmp-1.0-draft                       |
 | name                    | The label name of the form. This should match the < form-name > value.                                                                                                                                                           | Yes                      | rdmp-1.0-draft                       |
 | type                    | The type of form (e.g. `rdmp`, `project`, `survey`).                                                                                                                                                                              | Yes                      | rdmp                                 |
 | enabledValidationGroups | The validation groups to enable. This property is particularly useful in early stages of a workflow where you want the user to be able to save and come back to the record later without having to fill in all mandatory fields. | No (defaults to ["all"]) | ["minimumCreate"]                    |
@@ -180,68 +219,6 @@ The settings in this section control the behaviour of the entire form.
 | editCssClasses          | The CSS classes to apply to each element for styling. These are used in edit mode                                                                                                                                                | Yes                      | row col-md-12                        |
 | viewCssClasses          | The CSS classes to apply to each element for styling. These are used in view mode                                                                                                                                                | Yes                      | row col-md-12                        |
 | < message-code >        | A set of key value pairs containing messages to show to the user                                                                                                                                                                 | Yes                      | "saveSuccess": "Saved successfully." |
-
-## Validation summary
-
-`ValidationSummaryComponent` lists the form's blocking validation errors in edit
-mode. Its `component.config` accepts these options:
-
-| Key | Default | Behaviour |
-| --- | --- | --- |
-| `includeTabLabel` | `false` | Include tab labels in summary field labels. Group labels are always included. |
-| `showWhenValid` | `false` | Show an informational message when the form has no blocking validation errors. |
-| `deferErrorsOnNewRecord` | `false` | On a new record, wait for a field touch before showing the valid-form message. |
-
-To defer the valid-form message on a new record, configure the summary as follows.
-
-```ts
-{
-  name: 'validation_summary',
-  component: {
-    class: 'ValidationSummaryComponent',
-    config: { showWhenValid: true, deferErrorsOnNewRecord: true },
-  },
-}
-```
-
-The summary displays errors on touched controls, along with errors from a failed
-save action and field errors returned by the server. A draft save checks the
-button's validation groups and exposes only failures from those groups. The
-interactive groups resume as soon as the action finishes checking its rules, so
-blurring a field shows its interactive errors right away. Correcting a field
-removes its error. Programmatic updates that mark a control dirty alone leave
-its errors hidden.
-
-Errors without a target field follow the root form's touched state or appear
-when a save checks and fails them. With `deferErrorsOnNewRecord: true`, any
-control touch, including an `onlySelf` touch, makes the valid-form message
-eligible on a new record. The message requires a valid form, even when the
-summary has no visible errors.
-
-## Save button validation
-
-`SaveButtonComponent` accepts these options in `component.config`.
-
-| Key | Default | Behaviour |
-| --- | --- | --- |
-| `enabledValidationGroups` | The form's current groups | Choose the groups this button checks before submitting. |
-| `disableWhenInvalid` | `true` | Set to `false` to keep the button available on an invalid form. Clicking it validates the action's groups and shows their errors while leaving focus where it is. The save proceeds only if validation passes. |
-| `disableWhenPristine` | `true` for standard saves, `false` for buttons with a `targetStep` | Set to `true` to require unsaved changes, including for workflow transitions. Set to `false` to skip the button's dirty check. For a standard save to submit unchanged data, also set `forceSave: true`. |
-
-For a form configured with the full interactive validation groups, set
-`disableWhenInvalid: false` on both save actions. Set the draft button's
-`enabledValidationGroups` to the minimal draft group and the submit button's
-groups to the full set for that action. Set `disableWhenPristine: true` on the
-submit button if it should require an edit on new forms and saved drafts.
-
-## Save status messages
-
-Set `showClientValidationFailure: false` in `SaveStatusComponent`'s
-`component.config` to clear the save-status message when client validation
-blocks a save or times out. The validation summary and inline field messages
-still display applicable validation errors. The option defaults to `true`.
-Server failures, transport failures, and other save outcomes use the
-usual save-status messages.
 
 ## Authoritative server validation operations
 
@@ -390,8 +367,8 @@ version/fingerprint. Candidate-sensitive question-tree configurations are
 reconstructed for each candidate, including when the question tree appears
 only after a reusable definition is expanded.
 
-See [Migrating Save Buttons to Validation Operations](Migrating-Save-Buttons-to-Validation-Operations)
-and [Operating Authoritative Server-Side Form Validation](Server-Side-Form-Validation-Operations).
+See [Migrating Save Buttons to Validation Operations](Migrating-Save-Buttons-to-Validation-Operations.md)
+and [Operating Authoritative Server-Side Form Validation](Server-Side-Form-Validation-Operations.md).
 
 ### Messages
 
@@ -406,15 +383,20 @@ messages: {
 
 ### Field configuration
 
+> **Legacy format.** The `fields`, `compClass` and `definition` table below
+> describes the pre-v5 form format. Current forms use `componentDefinitions`
+> as shown above. See the [Forms component catalogue](Generated-Reference-Documentation.md)
+> for the current component classes and their configuration.
+
 The fields section lays out the components to appear in the form.
 
 | Field      | Description                                                                                   | Required               | Example |
 |------------|-----------------------------------------------------------------------------------------------|------------------------|---------|
 | class      |                                                                                               | Yes                    |         |
-| compClass  | The component class name. See the [Component documentation](https://redbox-mint.github.io/redbox-portal/components/ContributorComponent.html) for a list of available components and how to configure them | Yes                    | TextBlockComponent      |
+| compClass  | The component class name. See the [Forms component catalogue](Generated-Reference-Documentation.md) for a list of available components and how to configure them | Yes                    | TextBlockComponent      |
 | viewOnly   | When set to true, this component will only appear in the view (details) rendition of the form | No (defaults to false) | true    |
 | editOnly   | When set to true, this component will only appear in the edit (details) rendition of the form | No (defaults to false) | true    |
-| definition | Configuration that is specific for the component being added. How to configure a component is described in the [Component documentation](https://redbox-mint.github.io/redbox-portal/components/ContributorComponent.html) | Yes                    | value: '@dmpt-data-collection-heading' |
+| definition | Configuration that is specific for the component being added. How to configure a component is described in the [Forms component catalogue](Generated-Reference-Documentation.md) | Yes                    | value: '@dmpt-data-collection-heading' |
 
 ### Example
 
@@ -431,47 +413,38 @@ fields: [
   },
 ```
 
-## Field help text
+## Validation feedback and field help
 
-`DefaultLayout` and `InlineLayout` show help text between a field's label and
-its control. Set the translation key or literal text in `layout.config.helpText`.
-Help starts collapsed, and users show or hide it with the ? button beside the
-label. To show the help when the form loads, set `helpTextVisibleOnInit: true`.
-The ? button can still hide it.
+Use `component.config` to control feedback while editing. The server checks the
+[configured operation](#authoritative-server-validation-operations) independently.
 
-```ts
-layout: {
-  class: 'DefaultLayout',
-  config: { label: '@title-label', helpText: '@title-help', helpTextVisibleOnInit: true }
-}
-```
+| Component | Options |
+| --- | --- |
+| `ValidationSummaryComponent` | Set `includeTabLabel` to show tabs alongside group labels. Set `showWhenValid` to display the valid-form message and `deferErrorsOnNewRecord` to wait for a touch before showing it on a new record. All three default to false. |
+| `SaveButtonComponent` | Choose `enabledValidationGroups` per action. Set `disableWhenInvalid: false` to allow a click to reveal errors. `disableWhenPristine` defaults to true for ordinary saves and false with `targetStep`. Set `forceSave: true` to submit an unchanged ordinary form. |
+| `SaveStatusComponent` | Set `showClientValidationFailure: false` to suppress the status message on failed or timed-out client validation. Inline errors and the summary remain available. |
+| `SimpleInputComponent` | Set `type` (default `text`), `placeholder` and a positive integer `maxLength` to limit typing and pasting in supported inputs. Add the model validator to catch overlong loaded values. |
 
-`helpTextVisibleOnInit` defaults to `false`, and it does nothing if the field
-has no help text. `InlineLayout` shows help only for fields with a `label`. In
-view mode, help text and its visibility options are removed from the client
-config. `helpTextVisible` is reserved for runtime state. The layouts do not
-read it, so use `helpTextVisibleOnInit` to set the initial state.
+For example, a draft button can check a minimal group while a submit button
+checks all mandatory fields. A failed action reveals errors for its groups.
+Interactive validation resumes when the check completes.
 
-## SimpleInput options
+Set `layout.config.helpText` to a translation key or literal text on
+`DefaultLayout` or a labelled `InlineLayout`. Help starts collapsed unless
+`helpTextVisibleOnInit` is true. Users can toggle it with the help button.
+View mode omits these options.
 
-Configure `SimpleInputComponent` through `component.config`. Set `type` to choose
-the HTML input type (default `text`) and `placeholder` to supply a hint. Set the
-optional `maxLength` to a positive integer, such as `8`, to limit typing and
-pasting in supported text-like inputs. The browser applies the limit, and loaded
-values remain visible in full.
-
-Use `component.config.maxLength` alongside the model's `maxLength` validator
-when the limit must also be enforced at save time. The validator can flag an
-overlong value loaded from an existing record or import.
+For metadata populated by expressions or displayed through a shared view,
+see the [read shape examples](../scu-grid/README.md).
 
 ## Aggregate maximum-length validation
 
-Use the `maxLength` validator for a single text input. For a repeatable field
-whose values will be combined into one string, use `aggregateMaxLength` on the
-**repeatable model**.
+Use `maxLength` for a single text input. For a repeatable field whose values will
+be combined into one string, use `aggregateMaxLength` on the **repeatable model**.
 `maxLength` on an array counts rows; `aggregateMaxLength` counts characters in the
 normalized, joined value, including separators.
 
+<!-- docs-example:skip partial: Field definition excerpt; insert into componentDefinitions in the containing form. -->
 ```ts
 {
   name: 'names',
@@ -544,6 +517,7 @@ Adding, editing or removing a row recalculates the aggregate. Errors appear next
 to the repeatable field and in a configured `ValidationSummaryComponent`, using
 the standard ReDBox error shape:
 
+<!-- docs-example:skip partial: Validator error payload shape; insert into the containing validation result. -->
 ```ts
 {
   aggregateMaxLength: {
@@ -618,7 +592,7 @@ This expression listens for value changes on `source_field` and updates `target_
 | `jsonata` | Complex conditions using JSONata expressions against form data |
 | `jsonata_query` | Conditions that need to query the form's component structure |
 
-For comprehensive documentation on configuring expressions, including all condition types, template syntax, and best practices, see **[Configuring Form Expressions](Configuring-Form-Expressions)**.
+For comprehensive documentation on configuring expressions, including all condition types, template syntax, and best practices, see **[Configuring Form Expressions](Configuring-Form-Expressions.md)**.
 
 ### Legacy Publish-Subscribe
 
@@ -653,4 +627,4 @@ Messages in the system can be configured using Language files. This allows for i
 
 The application uses [i18next](https://www.i18next.com/) to render the messages and the language files are kept in the `assets/locales/<language>` directories.
 
-Please see the [i18next documentation](https://www.i18next.com/essentials.html) for more information on how the language file is structured and its features.
+Please see the [i18next JSON format guide](https://www.i18next.com/misc/json-format) for more information on how the language file is structured and its features.

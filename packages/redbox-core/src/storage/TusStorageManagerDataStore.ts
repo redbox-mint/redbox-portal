@@ -1,12 +1,14 @@
+import trim from 'lodash/trim.js';
 import { Readable } from 'node:stream';
-import { DataStore, Upload, ERRORS } from '@tus/server';
-import { record as defaultRecordConfig } from '../config/record.config';
-import type { Services } from '../services/StorageManagerService';
+import { DataStore, Upload, ERRORS } from '@tus/utils';
+import { record as defaultRecordConfig } from '../config/record.config.js';
+import type { Services } from './StorageManager.js';
+import type { ILogger } from '@researchdatabox/sails-ng-common';
 
 const MAX_BUFFERED_PART_SIZE = 8 * 1024 * 1024;
 const PART_DELETE_CONCURRENCY = 8;
 
-type TusLogger = Pick<typeof sails.log, 'verbose' | 'warn' | 'error'>;
+type TusLogger = Pick<ILogger, 'verbose' | 'warn' | 'error'>;
 
 type TusStoredUpload = {
   id: string;
@@ -28,6 +30,8 @@ type TusOptions = {
   maxSize?: number;
   /** Maximum bytes in one PATCH (or creation-with-upload) body, not the internal buffer size. */
   maxChunkSize?: number;
+  /** Compatibility for callers using the original v6 option. */
+  maxChunkBytes?: number;
 };
 
 type ListedDiskObject = {
@@ -48,7 +52,7 @@ export class TusStorageManagerDataStore extends DataStore {
   public constructor(options: TusOptions) {
     super();
     this.maxSize = options.maxSize ?? defaultRecordConfig.maxUploadSize;
-    this.maxChunkSize = options.maxChunkSize ?? this.maxSize;
+    this.maxChunkSize = options.maxChunkSize ?? options.maxChunkBytes ?? this.maxSize;
     for (const limit of [this.maxSize, this.maxChunkSize]) {
       if (!Number.isSafeInteger(limit) || limit <= 0) {
         throw new Error('TUS upload and chunk limits must be positive safe integers');
@@ -58,13 +62,7 @@ export class TusStorageManagerDataStore extends DataStore {
     this.prefix = this.normalizePrefix(options.prefix);
     this.logger = options.logger;
     this.expirationPeriodInMilliseconds = options.expirationPeriodInMilliseconds ?? 0;
-    this.extensions = [
-      'creation',
-      'creation-with-upload',
-      'creation-defer-length',
-      'termination',
-      'expiration',
-    ];
+    this.extensions = ['creation', 'creation-with-upload', 'creation-defer-length', 'termination', 'expiration'];
   }
 
   public override async create(file: Upload): Promise<Upload> {
@@ -114,7 +112,7 @@ export class TusStorageManagerDataStore extends DataStore {
       }
 
       // A repeated empty PATCH on a finished upload must not compose deleted parts.
-      if (upload.offset === upload.size && await this.disk.exists(this.finalKey(id))) {
+      if (upload.offset === upload.size && (await this.disk.exists(this.finalKey(id)))) {
         for await (const _part of this.readParts(readable, offset, upload.size)) {
           // readParts rejects any bytes beyond the declared length.
         }
@@ -138,8 +136,7 @@ export class TusStorageManagerDataStore extends DataStore {
           writtenParts.push(partKey);
           try {
             await this.disk.put(partKey, part, { contentLength: part.length });
-          } catch (error) {
-            this.logger?.error(`TusStorageManagerDataStore: failed writing part '${partKey}'`, error);
+          } catch {
             throw ERRORS.FILE_WRITE_ERROR;
           }
           newOffset += part.length;
@@ -150,11 +147,11 @@ export class TusStorageManagerDataStore extends DataStore {
             if (await this.disk.exists(key)) {
               await this.disk.delete(key);
             }
-          } catch (cleanupError) {
-            this.logger?.error(`TusStorageManagerDataStore: failed cleaning up part '${key}'`, cleanupError);
+          } catch {
+            this.logger?.error(`TusStorageManagerDataStore: failed cleaning up part '${key}'`);
           }
         }
-        this.logger?.error(`TusStorageManagerDataStore: failed writing upload '${id}'`, error);
+        this.logger?.error(`TusStorageManagerDataStore: failed writing upload '${id}'`);
         throw error;
       }
 
@@ -168,11 +165,11 @@ export class TusStorageManagerDataStore extends DataStore {
       }
       try {
         await this.writeUploadInfo(id, updatedUpload);
-      } catch (error) {
+      } catch {
         // A rejected PUT may have committed (e.g. a lost S3 response). Retain
         // every part: deleting them or rolling metadata back could destroy bytes
         // already advertised by HEAD. A retry reads the actual durable offset.
-        this.logger?.error(`TusStorageManagerDataStore: failed updating upload '${id}'`, error);
+        this.logger?.error(`TusStorageManagerDataStore: failed updating upload '${id}'`);
         throw ERRORS.FILE_WRITE_ERROR;
       }
       if (complete) {
@@ -201,15 +198,22 @@ export class TusStorageManagerDataStore extends DataStore {
       if (uploadLength < upload.offset) {
         throw ERRORS.INVALID_LENGTH;
       }
-      if (upload.size === uploadLength && upload.offset === uploadLength
-        && (await this.disk.exists(this.finalKey(id)))) {
+      if (
+        upload.size === uploadLength &&
+        upload.offset === uploadLength &&
+        (await this.disk.exists(this.finalKey(id)))
+      ) {
         return;
       }
       const updatedUpload = { ...upload, size: uploadLength };
       if (upload.offset === uploadLength) {
         const partKeys = await this.listPartKeys(id);
         await this.deleteParts(partKeys.filter(key => this.partOffset(key) >= upload.offset));
-        await this.materializeUpload(id, updatedUpload, partKeys.filter(key => this.partOffset(key) < upload.offset));
+        await this.materializeUpload(
+          id,
+          updatedUpload,
+          partKeys.filter(key => this.partOffset(key) < upload.offset)
+        );
       }
       await this.writeUploadInfo(id, updatedUpload);
       if (upload.offset === uploadLength) {
@@ -255,7 +259,7 @@ export class TusStorageManagerDataStore extends DataStore {
 
   private normalizePrefix(prefix?: string): string {
     const raw = typeof prefix === 'string' ? prefix.trim() : '.tus';
-    const cleaned = raw.replace(/^\/+|\/+$/g, '');
+    const cleaned = trim(raw, '/');
     return cleaned || '.tus';
   }
 
@@ -302,6 +306,7 @@ export class TusStorageManagerDataStore extends DataStore {
 
   private async readStoredUpload(id: string): Promise<TusStoredUpload> {
     try {
+      if (!(await this.disk.exists(this.infoKey(id)))) throw ERRORS.FILE_NOT_FOUND;
       const raw = await this.disk.get(this.infoKey(id));
       return JSON.parse(raw) as TusStoredUpload;
     } catch (error) {
@@ -326,8 +331,8 @@ export class TusStorageManagerDataStore extends DataStore {
       this.logger?.verbose(
         `TusStorageManagerDataStore: materialized id='${id}' finalKey='${this.finalKey(id)}' contentLength=${upload.offset}`
       );
-    } catch (error) {
-      this.logger?.error(`TusStorageManagerDataStore: failed composing upload '${id}'`, error);
+    } catch {
+      this.logger?.error(`TusStorageManagerDataStore: failed composing upload '${id}'`);
       throw ERRORS.FILE_WRITE_ERROR;
     } finally {
       // Some drivers reject before consuming the stream; release its part source.
@@ -338,10 +343,10 @@ export class TusStorageManagerDataStore extends DataStore {
   private async cleanupCompletedParts(id: string): Promise<void> {
     try {
       await this.disk.deleteAll(this.partsPrefix(id));
-    } catch (error) {
+    } catch {
       // Completion is already durable. Cleanup failure must not roll it back or
       // fail a successful upload after some of its committed parts were deleted.
-      this.logger?.error(`TusStorageManagerDataStore: failed cleaning completed upload '${id}'`, error);
+      this.logger?.error(`TusStorageManagerDataStore: failed cleaning completed upload '${id}'`);
     }
   }
 
@@ -386,7 +391,7 @@ export class TusStorageManagerDataStore extends DataStore {
   private async withUploadLock<T>(id: string, action: () => Promise<T>): Promise<T> {
     const previous = this.writeLocks.get(id) ?? Promise.resolve();
     let releaseCurrent: (() => void) | undefined;
-    const current = new Promise<void>((resolve) => {
+    const current = new Promise<void>(resolve => {
       releaseCurrent = resolve;
     });
     const currentChain = previous.catch(() => undefined).then(() => current);
@@ -487,13 +492,17 @@ export class TusStorageManagerDataStore extends DataStore {
 
   private readExpirationTimestamp(id: string, upload: TusStoredUpload): number {
     if (!upload.creation_date) {
-      this.logger?.warn(`TusStorageManagerDataStore: upload '${id}' missing creation_date; treating it as expired when expiration is enabled`);
+      this.logger?.warn(
+        `TusStorageManagerDataStore: upload '${id}' missing creation_date; treating it as expired when expiration is enabled`
+      );
       return 0;
     }
 
     const createdAt = new Date(upload.creation_date).getTime();
     if (Number.isNaN(createdAt)) {
-      this.logger?.warn(`TusStorageManagerDataStore: upload '${id}' has invalid creation_date '${upload.creation_date}'; treating it as expired when expiration is enabled`);
+      this.logger?.warn(
+        `TusStorageManagerDataStore: upload '${id}' has invalid creation_date '${upload.creation_date}'; treating it as expired when expiration is enabled`
+      );
       return 0;
     }
 
@@ -516,18 +525,20 @@ export class TusStorageManagerDataStore extends DataStore {
     const name = storageError.name?.toLowerCase();
     const message = storageError.message?.toLowerCase() ?? '';
 
-    return storageError.status === 404
-      || storageError.statusCode === 404
-      || code === 'enoent'
-      || code === 'nosuchkey'
-      || code === 'notfound'
-      || code === 'notfounderror'
-      || name === 'notfound'
-      || name === 'notfounderror'
-      || message.includes('not found')
-      || message.includes('no such')
-      || message.includes('does not exist')
-      || message.includes('enoent');
+    return (
+      storageError.status === 404 ||
+      storageError.statusCode === 404 ||
+      code === 'enoent' ||
+      code === 'nosuchkey' ||
+      code === 'notfound' ||
+      code === 'notfounderror' ||
+      name === 'notfound' ||
+      name === 'notfounderror' ||
+      message.includes('not found') ||
+      message.includes('no such') ||
+      message.includes('does not exist') ||
+      message.includes('enoent')
+    );
   }
 
   private isTusNotFound(error: unknown): boolean {

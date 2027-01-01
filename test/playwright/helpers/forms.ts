@@ -1,5 +1,5 @@
-import { expect, type Locator, type Page } from '@playwright/test';
 import { ResponseGate } from './response-gate';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 export function field(page: Page | Locator, label: string): Locator {
   const labelled = page.getByLabel(label, { exact: true }).first();
@@ -25,15 +25,47 @@ export async function fillField(page: Page, label: string, value: string): Promi
 export async function saveForm(page: Page): Promise<void> {
   const save = page.getByRole('button', { name: /save/i }).first();
   await expect(save).toBeEnabled();
-  const saved = page.waitForResponse(response =>
-    ['POST', 'PUT'].includes(response.request().method()) &&
-    new URL(response.url()).pathname.includes('/recordmeta/')
+  const saved = page.waitForResponse(
+    response =>
+      ['POST', 'PUT'].includes(response.request().method()) && new URL(response.url()).pathname.includes('/recordmeta/')
   );
   await save.click();
   const response = await saved;
   expect(response.ok()).toBeTruthy();
   expect(await response.finished()).toBeNull();
   await expect(page.locator('redbox-form-save-status [role="status"]')).toContainText(/saved|success/i);
+}
+
+/** Legacy component values may intentionally disagree with the inferred schema.
+ * Keep those warnings explicit while requiring a completed, persisted save. */
+export async function saveFormWithSchemaWarnings(
+  page: Page,
+  issues: { code: string; pointer: string; expected?: { type: string } }[]
+): Promise<void> {
+  const response = page.waitForResponse(
+    response => response.request().method() === 'PUT' && /\/recordmeta\/[^/]+$/.test(new URL(response.url()).pathname)
+  );
+  const save = page.getByRole('button', { name: /save/i }).first();
+  await expect(save).toBeEnabled();
+  await save.click();
+  const saved = await response;
+  expect(saved.ok()).toBeTruthy();
+  const { meta } = await saved.json();
+  expect(meta.success).toBe(true);
+  expect(meta.outcome).toBe('saved-with-warnings');
+  expect(meta.schemaOutcome.enforcement).toBe('shadow');
+  expect(meta.problems).toEqual([
+    {
+      kind: 'validation',
+      source: 'schema',
+      phase: 'schema',
+      issues: issues.map(issue => expect.objectContaining(issue)),
+    },
+  ]);
+  expect(meta.completion.attachments).toEqual({ status: 'not-required', items: [] });
+  await expect(page.locator('redbox-form-save-status [role="alert"]')).toContainText(
+    'Saved, but the record schema check reported a problem.'
+  );
 }
 
 export async function preloadSaveFeedback(page: Page, method: 'POST' | 'PUT'): Promise<void> {
@@ -71,6 +103,7 @@ export async function saveAndReload(
   method: 'POST' | 'PUT',
   url: RegExp,
   ready: Locator,
+  trackCreated?: (oid: string) => void
 ) {
   await preloadSaveFeedback(page, method);
   const gate = new ResponseGate(page, { method, url });
@@ -81,6 +114,8 @@ export async function saveAndReload(
     expect(response.ok()).toBeTruthy();
     // Capture the body before the browser processes the response and reloads.
     const body = await response.json();
+    // Register cleanup even if the new document fails to load.
+    if (method === 'POST' && body.meta?.oid) trackCreated?.(body.meta.oid);
     await Promise.all([waitForFormReload(page, ready), gate.release()]);
     return body;
   } finally {

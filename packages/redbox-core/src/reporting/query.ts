@@ -72,4 +72,6 @@ export const reportingQuerySchema = z.discriminatedUnion('operation', [
 export type ReportingQuery = z.infer<typeof reportingQuerySchema>;
 export type ReportingFilter = z.infer<typeof reportingFilterSchema>;
 export type ReportingMetric = z.infer<typeof reportingMetricSchema>;
-export type MongoReportingQuery = Exclude<ReportingQuery, { operation: 'search' | 'get_record' }>;
+export type ReportingStorageQuery = Exclude<ReportingQuery, { operation: 'search' | 'get_record' }>;
+/** Existing storage adapters may use the original name. */
+export type MongoReportingQuery = ReportingStorageQuery;

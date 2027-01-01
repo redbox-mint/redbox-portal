@@ -1,0 +1,310 @@
+<p class="fc-guidance">
+  A group can show suggestions and also run as a blocking check when a save operation includes it.
+</p>
+<section class="fc-card">
+  <h2 id="fc-validation-heading" tabindex="-1">Save button operations</h2>
+  <div class="fc-operation-grid">
+    <div>
+      <label>
+        New operation name
+        <input
+          id="fc-operation-name"
+          placeholder="Submit for review"
+          [(ngModel)]="editor.operationName"
+          (ngModelChange)="editor.operationError = ''"
+          (keydown.enter)="$event.preventDefault(); editor.addOperation()"
+          [attr.aria-invalid]="editor.operationError && !editor.operationErrorOnMode && !editor.operationName.trim() ? true : null"
+          aria-describedby="fc-operation-error"
+        />
+      </label>
+      <details class="fc-operation-key">
+        <summary>Advanced: operation key</summary>
+        <label>Operation key
+          <input id="fc-operation-key" class="fc-code" [placeholder]="editor.suggestedOperationKey"
+            [(ngModel)]="editor.operationKey" (ngModelChange)="editor.operationError = ''"
+            (keydown.enter)="$event.preventDefault(); editor.addOperation()"
+            [attr.aria-invalid]="editor.operationError && !editor.operationErrorOnMode && editor.operationName.trim() ? true : null"
+            aria-describedby="fc-operation-error" />
+        </label>
+      </details>
+    </div>
+    <ng-container *ngTemplateOutlet="blockingPicker; context: {
+      $implicit: editor.newOperation, id: 'fc-new-blocking', describedBy: 'fc-operation-error',
+      invalid: editor.operationError && editor.operationErrorOnMode
+    }"></ng-container>
+    <div class="fc-add-operation">
+      <button type="button" (click)="editor.addOperation()">Add operation</button>
+      <p id="fc-operation-error" class="fc-inline-error" role="alert">{{ editor.operationError }}</p>
+    </div>
+  </div>
+  @for (entry of editor.operations; track entry[0]) {
+    @let pointer = '/validationOperations/' + editor.pointerKey(entry[0]);
+    @let id = editor.policyControlId(pointer);
+    @let issues = editor.policyFindings(pointer);
+    <details class="fc-operation" open>
+      <summary [id]="id" tabindex="0" [attr.aria-describedby]="issues.length ? id + '-feedback' : null">
+        {{ editor.operationDisplayName(entry[0], entry[1]) }}
+      </summary>
+      <ng-container
+        *ngTemplateOutlet="inspectorFeedback; context: { id: id + '-feedback', issues, error: '' }"
+      ></ng-container>
+      <div class="fc-operation-grid">
+        <label
+          >Label
+          <input
+            [ngModel]="entry[1].label || ''"
+            (ngModelChange)="editor.operationText(entry[1], 'label', $event)"
+        /></label>
+        <label
+          >Description
+          <input
+            [ngModel]="entry[1].description || ''"
+            (ngModelChange)="editor.operationText(entry[1], 'description', $event)"
+        /></label>
+        @for (control of editor.operationPickers; track control.key) {
+          @let controlPointer = pointer + '/' + control.key;
+          @let controlId = editor.policyControlId(controlPointer);
+          @let controlIssues = editor.policyFindings(controlPointer);
+          @let values = editor.listValues(entry[1][control.key]);
+          @let emptyRestriction = entry[1][control.key] !== undefined && !values.length;
+          <div>
+            <form-config-chip-picker [controlId]="controlId" [label]="control.label"
+              [options]="control.key === 'roles' ? (editor.catalog?.roles ?? []) : editor.targetChoices" [selected]="values"
+              [emptyText]="editor.operationRestrictionSummary(entry[1], control.key)" [warning]="emptyRestriction"
+              [invalid]="editor.hasErrors(controlIssues)" [describedBy]="controlIssues.length ? controlId + '-feedback' : null"
+              (selectionChange)="editor.setOperationChoices(entry[1], control.key, $event)"
+            ></form-config-chip-picker>
+            @if (entry[1][control.key] !== undefined) {
+              <button class="fc-clear-restriction" type="button"
+                (click)="editor.clearOperationRestriction(entry[1], control.key, controlId)">
+                {{ control.key === 'roles' ? 'Clear role restriction' : 'Clear stage restriction' }}
+              </button>
+            }
+            <ng-container
+              *ngTemplateOutlet="inspectorFeedback; context: { id: controlId + '-feedback', issues: controlIssues, error: '' }"
+            ></ng-container>
+          </div>
+        }
+        @let blockingPointer = pointer + '/enabledValidationGroups';
+        @let blockingId = editor.policyControlId(blockingPointer);
+        @let blockingIssues = editor.policyFindings(blockingPointer);
+        <div class="fc-blocking-settings">
+          <ng-container *ngTemplateOutlet="blockingPicker; context: {
+            $implicit: entry[1], id: blockingId, describedBy: blockingId + '-feedback', invalid: editor.hasErrors(blockingIssues)
+          }"></ng-container>
+          <ng-container
+            *ngTemplateOutlet="inspectorFeedback; context: { id: blockingId + '-feedback', issues: blockingIssues, error: '' }"
+          ></ng-container>
+        </div>
+      </div>
+      @let deleteErrorId = editor.policyControlId(pointer) + '-delete-error';
+      @let blocked = editor.operationDeleteError?.operation === entry[0] ? editor.operationDeleteError : undefined;
+      <button type="button" [attr.aria-describedby]="blocked ? deleteErrorId : null" (click)="editor.removeOperation(entry[0])">Remove {{ editor.operationDisplayName(entry[0], entry[1]) }}</button>
+      @if (blocked) {
+        <p [id]="deleteErrorId" class="fc-inline-error" role="alert" tabindex="-1">{{ blocked.message }}</p>
+        <button type="button" [attr.aria-describedby]="deleteErrorId" (click)="editor.showReference(blocked.reference)">Show location</button>
+      }
+    </details>
+  } @empty {
+    <p>No named operations. Saves use every blocking validator by default.</p>
+  }
+</section>
+
+@if (editor.advisorySummaries.length) {
+  <section class="fc-card">
+    <h2>Groups used for suggestions</h2>
+    @for (node of editor.advisorySummaries; track node.pointer) {
+      <ng-container *ngTemplateOutlet="advisoryPicker; context: {
+        $implicit: node, id: 'fc-summary-' + editor.policyControlId(node.pointer), label: editor.arrangementLabel(node)
+      }"></ng-container>
+    }
+  </section>
+}
+<section class="fc-card">
+  <div class="fc-inline fc-card-heading">
+    <h2 id="fc-matrix-heading">Rules by field</h2>
+    <button id="fc-new-group" type="button" (click)="editor.openGroupDialog(groupDialog)">New validation group</button>
+  </div>
+  <dialog #groupDialog aria-labelledby="fc-group-title" class="fc-group-dialog"
+    (keydown)="editor.keepGroupDialogFocus($event, groupDialog)" (close)="editor.focusElement('fc-new-group')">
+    <form class="fc-control-stack" (submit)="$event.preventDefault(); editor.addGroup(groupDialog)">
+      <h3 id="fc-group-title">New validation group</h3>
+      <label> Name
+        <input id="fc-group-name" name="groupName" class="fc-code" autofocus [(ngModel)]="editor.groupName"
+          (ngModelChange)="editor.groupError = ''" [attr.aria-invalid]="editor.groupError && !editor.groupErrorOnMembership ? true : null"
+          aria-describedby="fc-group-name-help fc-group-error" />
+      </label>
+      <p id="fc-group-name-help" class="fc-muted">Start with a letter. Use up to 64 letters, numbers, periods, underscores, or hyphens. Each name must be unique.</p>
+      <label> Description
+        <textarea name="groupDescription" rows="2" [(ngModel)]="editor.groupDescriptionDraft"></textarea>
+      </label>
+      <label> Start this group with
+        <select id="fc-group-initial" name="groupInitialMembership" [(ngModel)]="editor.groupInitialMembership"
+          (ngModelChange)="editor.groupError = ''" [attr.aria-invalid]="editor.groupError && editor.groupErrorOnMembership ? true : null"
+          aria-describedby="fc-group-membership-help fc-group-error">
+          <option value="">Choose starts with</option>
+          <option value="none">No validators</option>
+          <option value="all">All validators</option>
+        </select>
+      </label>
+      <p id="fc-group-membership-help" class="fc-muted">Start with every validator or choose individual validators after creating the group.</p>
+      <p id="fc-group-error" class="fc-inline-error" role="alert">{{ editor.groupError }}</p>
+      <div class="fc-inline">
+        <button type="button" (click)="groupDialog.close()">Cancel</button>
+        <button type="submit" class="fc-primary">Create group</button>
+      </div>
+    </form>
+  </dialog>
+  <div class="fc-inline">
+    <label>Search fields and validators <input type="search" [(ngModel)]="editor.matrixSearch" /></label>
+    <label>Show fields
+      <select [(ngModel)]="editor.matrixFilter">
+        <option value="all">All fields</option>
+        <option value="with">With validators</option>
+        <option value="without">Without validators</option>
+      </select>
+    </label>
+  </div>
+  @let rows = editor.matrix;
+  <p id="fc-matrix-result-count" class="fc-sr-only" role="status">{{ editor.matrixCount(rows) }}</p>
+  <p class="fc-muted">Default server validation runs every blocking rule. When a form, button or operation selects “Everything”, it runs the rules checked in that column.</p>
+  <p id="fc-matrix-scroll-hint" class="fc-scroll-hint">Scroll sideways to see more columns</p>
+  <div #scrollTable class="fc-table-scroll fc-matrix-scroll" role="region" aria-labelledby="fc-matrix-heading" tabindex="0">
+    <table role="table" aria-label="Rules by field">
+      <thead role="rowgroup">
+        <tr role="row">
+          <th scope="col" role="columnheader">Field</th>
+          <th scope="col" role="columnheader">Validator</th>
+          @for (group of editor.membershipGroups; track group) {
+            <th scope="col" role="columnheader">
+              {{ editor.groupLabel(group) }}
+              @if (editor.advisory.includes(group)) {
+                <small class="fc-tag fc-warning">Also used for suggestions</small>
+              }
+            </th>
+          }
+        </tr>
+      </thead>
+      <tbody role="rowgroup">
+        @for (entry of rows; track entry.id) {
+          @let label = editor.arrangementLabel(entry.node);
+          @let fieldPath = editor.matrixFieldPath(entry.node);
+          @let validator = entry.validator;
+          @let ruleName = validator ? editor.validatorRuleName(validator, entry.index ?? 0, entry.node.definition) : '';
+          <tr role="row">
+            <th scope="row" role="rowheader">
+              <button type="button" class="fc-link" (click)="editor.openMatrixField(entry.node, validator)">
+                {{ label }}
+                @if (ruleName) { <span class="fc-sr-only">, {{ ruleName }}</span> }
+                @if (fieldPath) { <span class="fc-sr-only"> in {{ fieldPath }}</span> }
+              </button>
+              @if (rows[$index - 1]?.node !== entry.node) {
+                <button type="button" class="fc-link" (click)="openFieldRules(entry.node.pointer)">
+                  Field rules<span class="fc-sr-only"> for {{ label }}</span>
+                </button>
+              }
+              @for (tag of editor.matrixFieldTags(entry.node); track tag) {
+                <small class="fc-field-identifier">{{ tag }}</small>
+              }
+              @if (fieldPath) { <small class="fc-field-identifier">{{ fieldPath }}</small> }
+              @if (entry.node.definition.name) {
+                <small class="fc-field-identifier">{{ entry.node.definition.name }}</small>
+              }
+            </th>
+            <td class="fc-matrix-validator" role="cell">{{ ruleName || 'No validators' }}</td>
+            @if (validator) {
+              @for (group of editor.membershipGroups; track group) {
+                <td #membershipCell class="fc-matrix-cell" role="cell">
+                  <label>
+                    <input type="checkbox"
+                      [attr.aria-label]="editor.groupLabel(group) + ' for ' + label + ', ' + ruleName + (fieldPath ? ', ' + fieldPath : '') + (entry.node.definition.name ? ', ' + entry.node.definition.name : '')"
+                      [checked]="editor.validatorMembership(validator, group)"
+                      (focus)="editor.scrollMatrixCell(membershipCell)"
+                      (change)="editor.setValidatorMembership(validator, group, $any($event.target).checked)" />
+                    <span class="fc-matrix-group" aria-hidden="true">{{ editor.groupLabel(group) }}</span>
+                  </label>
+                </td>
+              }
+            } @else {
+              <td class="fc-matrix-empty" role="cell" [attr.colspan]="editor.membershipGroups.length"></td>
+            }
+          </tr>
+        } @empty {
+          <tr role="row">
+            <td role="cell" [attr.colspan]="editor.membershipGroups.length + 2">No fields match this view.</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @for (group of editor.groups; track group) {
+    @let definition = editor.draft?.validationGroups?.[group];
+    @let builtIn = editor.builtInGroup(group);
+    @let pointer = '/validationGroups/' + editor.pointerKey(group);
+    @let descriptionId = editor.policyControlId(pointer + '/description');
+    @let descriptionIssues = editor.policyFindings(pointer + '/description');
+    @let membershipId = editor.policyControlId(pointer + '/initialMembership');
+    @let membershipIssues = editor.policyFindings(pointer + '/initialMembership');
+    @let membership = editor.initialMembership(definition?.initialMembership) || (builtIn ? group : '');
+    <div class="fc-inline fc-policy-group">
+      <div class="fc-group-description">
+        <label class="fc-inline">
+          {{ editor.groupLabel(group) }} description
+          <input
+            [id]="descriptionId"
+            [readOnly]="builtIn"
+            [attr.aria-invalid]="editor.hasErrors(descriptionIssues) ? 'true' : null"
+            [attr.aria-describedby]="descriptionIssues.length ? descriptionId + '-feedback' : null"
+            [ngModel]="builtIn ? (group === 'all' ? 'Run the rules checked in the Everything column.' : 'Skip validation.') : editor.groupDescription(definition?.description)"
+            (ngModelChange)="editor.editGroup(group, 'description', $event)"
+          />
+        </label>
+        <ng-container
+          *ngTemplateOutlet="inspectorFeedback; context: { id: descriptionId + '-feedback', issues: descriptionIssues, error: '' }"
+        ></ng-container>
+      </div>
+      <div>
+        <label class="fc-inline">
+          {{ editor.groupLabel(group) }} starts with
+          @if (builtIn) {
+            <input
+              [id]="membershipId"
+              readonly
+              [value]="membership === 'all' ? 'All validators' : 'No validators'"
+              [attr.aria-describedby]="membershipIssues.length ? membershipId + '-feedback' : null"
+            />
+          } @else {
+            <select
+              [id]="membershipId"
+              [attr.aria-invalid]="editor.hasErrors(membershipIssues) ? 'true' : null"
+              [attr.aria-describedby]="membershipIssues.length ? membershipId + '-feedback' : null"
+              [ngModel]="membership"
+              (ngModelChange)="editor.editGroup(group, 'initialMembership', $event)"
+            >
+              @if (!membership) {
+                <option value="" disabled>Select starts with</option>
+              }
+              <option value="none">No validators</option>
+              <option value="all">All validators</option>
+            </select>
+          }
+        </label>
+        <ng-container
+          *ngTemplateOutlet="inspectorFeedback; context: { id: membershipId + '-feedback', issues: membershipIssues, error: '' }"
+        ></ng-container>
+      </div>
+      @if (!builtIn) {
+        @let deleteErrorId = editor.policyControlId(pointer) + '-delete-error';
+        <button
+          type="button"
+          [attr.aria-describedby]="editor.groupDeleteError?.group === group ? deleteErrorId : null"
+          (click)="editor.removeGroup(group)"
+        >Delete {{ group }}</button>
+        @if (editor.groupDeleteError?.group === group && editor.groupDeleteError; as blocked) {
+          <p [id]="deleteErrorId" class="fc-inline-error" role="alert" tabindex="-1">{{ blocked.message }}</p>
+          <button type="button" [attr.aria-describedby]="deleteErrorId" (click)="editor.showReference(blocked.reference)">Show location</button>
+        }
+      }
+    </div>
+  }
+</section>

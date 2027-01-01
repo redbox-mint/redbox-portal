@@ -9,22 +9,38 @@ const scenarios = ['pw-13-omitted', 'pw-13-empty', 'pw-13-other', 'pw-14-columns
 for (const type of scenarios) {
   const name = `${type}-1.0-draft`;
   manualForms[name] = {
-    name, type, domElementType: 'form',
+    name,
+    type,
+    domElementType: 'form',
     componentDefinitions: [
-      { name: 'title', layout: { class: 'DefaultLayout', config: { label: 'Title' } }, component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' } },
-      { name: 'notes', layout: { class: 'DefaultLayout', config: { label: '@pw-20-manual-translation' } }, component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel' } },
+      {
+        name: 'title',
+        layout: { class: 'DefaultLayout', config: { label: 'Title' } },
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel' },
+      },
+      {
+        name: 'notes',
+        layout: { class: 'DefaultLayout', config: { label: '@pw-20-manual-translation' } },
+        component: { class: 'SimpleInputComponent' },
+        model: { class: 'SimpleInputModel' },
+      },
       { name: 'save', component: { class: 'SaveButtonComponent', config: { label: 'Save' } } },
       { name: 'saveStatus', component: { class: 'SaveStatusComponent' } },
     ],
   };
   manualRecordTypes[type] = {
-    packageType: type, searchable: true,
+    packageType: type,
+    searchable: true,
     labels: { name: type, namePlural: `${type} records` },
     searchFilters: [{ name: 'text_title', title: 'Title', type: 'exact', typeLabel: 'Contains' }],
   };
-  const formatRules = type === 'pw-13-omitted' ? { filterBy: {} }
-    : type === 'pw-13-other' ? { filterBy: {}, queryFilters: { unrelated: [] } }
-    : { filterBy: {}, queryFilters: {} };
+  const formatRules =
+    type === 'pw-13-omitted'
+      ? { filterBy: {} }
+      : type === 'pw-13-other'
+        ? { filterBy: {}, queryFilters: { unrelated: [] } }
+        : { filterBy: {}, queryFilters: {} };
   manualWorkflows[type] = {
     draft: {
       starting: true,
@@ -32,30 +48,71 @@ for (const type of scenarios) {
         workflow: { stage: 'draft', stageLabel: 'Draft' },
         authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] },
         form: name,
-        dashboard: { table: {
-          rowConfig: [{ title: 'Original title', variable: 'title', template: '{{metadata.title}}', initialSort: 'asc' }],
-          formatRules,
-        } },
+        dashboard: {
+          table: {
+            rowConfig: [
+              { title: 'Original title', variable: 'title', template: '{{metadata.title}}', initialSort: 'asc' },
+            ],
+            formatRules,
+          },
+        },
       },
     },
   };
 }
 
 const integrationType = 'pw-22-integrations';
-manualRecordTypes[integrationType] = { packageType: integrationType, searchable: true, labels: { name: 'PW-22 integrations', namePlural: 'PW-22 integrations' } };
-manualWorkflows[integrationType] = { draft: { starting: true, config: {
-  workflow: { stage: 'draft', stageLabel: 'Draft' }, authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] }, form: `${integrationType}-1.0-draft`,
-} } };
+manualRecordTypes[integrationType] = {
+  packageType: integrationType,
+  searchable: true,
+  labels: { name: 'PW-22 integrations', namePlural: 'PW-22 integrations' },
+};
+manualWorkflows[integrationType] = {
+  draft: {
+    starting: true,
+    config: {
+      workflow: { stage: 'draft', stageLabel: 'Draft' },
+      authorization: { viewRoles: ['Admin'], editRoles: ['Admin'] },
+      form: `${integrationType}-1.0-draft`,
+    },
+  },
+};
 manualForms[`${integrationType}-1.0-draft`] = {
-  name: `${integrationType}-1.0-draft`, type: integrationType, domElementType: 'form', attachmentFields: ['files'],
+  name: `${integrationType}-1.0-draft`,
+  type: integrationType,
+  domElementType: 'form',
+  attachmentFields: ['files'],
   componentDefinitions: [
-    { name: 'title', layout: { class: 'DefaultLayout', config: { label: 'Title' } }, component: { class: 'SimpleInputComponent' }, model: { class: 'SimpleInputModel', config: { defaultValue: 'PW-22 integration controls' } } },
-    { name: 'term', layout: { class: 'DefaultLayout', config: { label: 'Vocabulary term' } }, component: { class: 'TypeaheadInputComponent', config: {
-      sourceType: 'static', minChars: 2, debounceMs: 150, requireSelection: true, valueMode: 'optionObject', staticOptions: [
-        { label: 'Coastal ecology', value: 'term-coast' }, { label: 'Forest ecology', value: 'term-forest' },
-      ],
-    } }, model: { class: 'TypeaheadInputModel' } },
-    { name: 'files', component: { class: 'FileUploadComponent', config: { enabledSources: [], allowUploadWithoutSave: false } }, model: { class: 'FileUploadModel', config: { defaultValue: [] } } },
+    {
+      name: 'title',
+      layout: { class: 'DefaultLayout', config: { label: 'Title' } },
+      component: { class: 'SimpleInputComponent' },
+      model: { class: 'SimpleInputModel', config: { defaultValue: 'PW-22 integration controls' } },
+    },
+    {
+      name: 'term',
+      layout: { class: 'DefaultLayout', config: { label: 'Vocabulary term' } },
+      component: {
+        class: 'TypeaheadInputComponent',
+        config: {
+          sourceType: 'static',
+          minChars: 2,
+          debounceMs: 150,
+          requireSelection: true,
+          valueMode: 'optionObject',
+          staticOptions: [
+            { label: 'Coastal ecology', value: 'term-coast' },
+            { label: 'Forest ecology', value: 'term-forest' },
+          ],
+        },
+      },
+      model: { class: 'TypeaheadInputModel' },
+    },
+    {
+      name: 'files',
+      component: { class: 'FileUploadComponent', config: { enabledSources: [], allowUploadWithoutSave: false } },
+      model: { class: 'FileUploadModel', config: { defaultValue: [] } },
+    },
     { name: 'save', component: { class: 'SaveButtonComponent', config: { label: 'Save' } } },
     { name: 'saveStatus', component: { class: 'SaveStatusComponent' } },
   ],

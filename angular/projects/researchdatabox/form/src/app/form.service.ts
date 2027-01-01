@@ -19,13 +19,21 @@ import { CheckboxWithDetailsComponent, CheckboxWithDetailsModel } from './compon
 // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 
 import { Inject, Injectable, WritableSignal } from '@angular/core';
-import { AbstractControl, AsyncValidatorFn, FormArray, FormControl, FormGroup, ValidatorFn, Validators } from '@angular/forms';
+import {
+  AbstractControl,
+  AsyncValidatorFn,
+  FormArray,
+  FormControl,
+  FormGroup,
+  ValidatorFn,
+  Validators,
+} from '@angular/forms';
 import {
   isEmpty as _isEmpty,
   isFinite as _isFinite,
   merge as _merge,
   set as _set,
-  toNumber as _toNumber
+  toNumber as _toNumber,
 } from 'lodash-es';
 import {
   AllComponentClassMapType,
@@ -42,9 +50,10 @@ import {
   FormFieldModel,
   HttpClientService,
   JSONataClientQuerySourceProperty,
-  LoggerService, ModifyOptions,
+  LoggerService,
+  ModifyOptions,
   TranslationService,
-  UtilityService
+  UtilityService,
 } from '@researchdatabox/portal-ng-common';
 import { PortalNgFormCustomService } from '@researchdatabox/portal-ng-form-custom';
 import {
@@ -53,6 +62,7 @@ import {
   DynamicScriptResponse,
   FieldModelDefinitionKind,
   FormComponentDefinitionFrame,
+  FormComponentDefinitionOutline,
   FormComponentDefinitionKind,
   FormConfigFrame,
   FormFieldComponentStatus,
@@ -79,15 +89,18 @@ import {
   LineagePaths,
   queryJSONata,
   ValidatorsSupport,
+  FormConstructionError,
+  isAdvisoryOnlyValidator,
+  SuggestedValidationSummaryComponentName,
   LineagePathsOptional,
   isPrefixLineagePaths,
   isMatchingLineagePaths,
   jsonataDecodeCompile,
   isStaticallyDisabledFormField,
 } from '@researchdatabox/sails-ng-common';
-import { HttpClient, HttpContext, HttpHeaders } from "@angular/common/http";
-import { APP_BASE_HREF } from "@angular/common";
-import { firstValueFrom, from, map, Subscription } from "rxjs";
+import { HttpClient, HttpContext, HttpHeaders } from '@angular/common/http';
+import { APP_BASE_HREF } from '@angular/common';
+import { firstValueFrom, from, map, Subscription } from 'rxjs';
 import { VocabTreeService } from './service/vocab-tree.service';
 import { FormLoadConcurrencyState, parseFormLoadConcurrency } from './form-concurrency-state';
 
@@ -126,13 +139,11 @@ interface DynamicImportCacheEntry {
  *
  *
  */
-@Injectable(
-  {
-    providedIn: 'root'
-  }
-)
+@Injectable({
+  providedIn: 'root',
+})
 export class FormService extends HttpClientService {
-  protected logName = "FormService";
+  protected logName = 'FormService';
   private static readonly MAX_DYNAMIC_IMPORT_CACHE_SIZE = 100;
   // Set to a positive number to enable time-based expiry.
   private static readonly DYNAMIC_IMPORT_CACHE_TTL_MS = 0;
@@ -146,12 +157,18 @@ export class FormService extends HttpClientService {
   private loadedValidatorDefinitions?: Map<string, FormValidatorDefinition>;
   private dynamicImportFormCompiledItemsPromises = new Map<string, DynamicImportCacheEntry>();
   private formCompiledItems?: Promise<DynamicScriptResponse>;
+  private draftPreviewToken?: string;
   private currentFormMode: FormModesConfig = 'edit';
   private readonly validatorConfigsByErrorKey = new WeakMap<AbstractControl, Map<string, FormValidatorConfig>>();
-  private readonly rootAsyncValidations = new WeakMap<AbstractControl, {
-    validation: FormControl<unknown>;
-    subscription: Subscription;
-  }>();
+  private readonly rootAsyncValidations = new WeakMap<
+    AbstractControl,
+    {
+      validation: FormControl<unknown>;
+      subscription: Subscription;
+    }
+  >();
+  private readonly requiredApplicability = new WeakMap<AbstractControl, (rule: FormValidatorConfig) => boolean>();
+  private readonly advisoryGroupsByDefinition = new WeakMap<FormValidationGroups, string[]>();
   // Suggested validation is read from template getters, so cache by control to avoid rebuilding validators on every change detection pass.
   private suggestedValidatorSummaryCache = new WeakMap<AbstractControl, SuggestedValidatorSummaryCacheEntry>();
 
@@ -163,22 +180,25 @@ export class FormService extends HttpClientService {
     @Inject(VocabTreeService) private vocabTreeService: VocabTreeService,
     @Inject(HttpClient) protected override http: HttpClient,
     @Inject(APP_BASE_HREF) public override rootContext: string,
-    @Inject(ConfigService) protected override configService: ConfigService,
+    @Inject(ConfigService) protected override configService: ConfigService
   ) {
-    super(http, rootContext, utilityService, configService)
+    super(http, rootContext, utilityService, configService);
     // start with the static version, will dynamically merge any custom components later
     _merge(this.modelClassMap, getStaticModelClassMap());
-    this.loggerService.debug(`${this.logName}: Static component classes:`,
+    this.loggerService.debug(
+      `${this.logName}: Static component classes:`,
       Object.fromEntries(Object.entries(this.compClassMap).map(([key, value]) => [key, value.name]))
     );
 
     _merge(this.compClassMap, getStaticComponentClassMap());
-    this.loggerService.debug(`${this.logName}: Static model classes:`,
+    this.loggerService.debug(
+      `${this.logName}: Static model classes:`,
       Object.fromEntries(Object.entries(this.modelClassMap).map(([key, value]) => [key, value.name]))
     );
 
     _merge(this.layoutClassMap, getStaticLayoutClassMap());
-    this.loggerService.debug(`${this.logName}: Static layout classes:`,
+    this.loggerService.debug(
+      `${this.logName}: Static layout classes:`,
       Object.fromEntries(Object.entries(this.layoutClassMap).map(([key, value]) => [key, value?.constructor?.name]))
     );
 
@@ -222,7 +242,10 @@ export class FormService extends HttpClientService {
    */
   private async resolveValidatorDefinitions(): Promise<FormValidatorDefinition[]> {
     const bridge = (typeof redboxClientScript !== 'undefined' ? redboxClientScript : undefined) as
-      | { formValidatorDefinitions?: FormValidatorDefinition[]; getFormValidatorDefinitions?: () => Promise<FormValidatorDefinition[]> }
+      | {
+          formValidatorDefinitions?: FormValidatorDefinition[];
+          getFormValidatorDefinitions?: () => Promise<FormValidatorDefinition[]>;
+        }
       | undefined;
     if (bridge?.getFormValidatorDefinitions) {
       return bridge.getFormValidatorDefinitions();
@@ -230,7 +253,9 @@ export class FormService extends HttpClientService {
     if (Array.isArray(bridge?.formValidatorDefinitions)) {
       return bridge.formValidatorDefinitions;
     }
-    throw new Error('redboxClientScript validator definitions are not available — index.bundle.js must be loaded before the form app.');
+    throw new Error(
+      'redboxClientScript validator definitions are not available — index.bundle.js must be loaded before the form app.'
+    );
   }
 
   public async downloadFormComponents(
@@ -239,7 +264,7 @@ export class FormService extends HttpClientService {
     editMode: boolean,
     formName: string,
     modulePaths: string[],
-    runtimeContext?: FormRuntimeRequestContext,
+    runtimeContext?: FormRuntimeRequestContext
   ): Promise<FormComponentsMap> {
     // Get the form config from the server.
     // Includes the integrated model data (in componentDefinition.model.config.value) for rendering the form.
@@ -248,7 +273,7 @@ export class FormService extends HttpClientService {
     const formConfigMeta = formConfigResp?.meta ?? {};
     const concurrency = parseFormLoadConcurrency(formConfigMeta, formConfigResp?.responseEntityTag);
     if (!formConfig) {
-      throw new Error("Form config from server was empty.");
+      throw new Error('Form config from server was empty.');
     }
 
     this.vocabTreeService.seedFromPayload(formConfigResp?.prehydrate);
@@ -299,16 +324,44 @@ export class FormService extends HttpClientService {
       : undefined;
     this.formCompiledItems = compiledItems;
 
-    const componentDefinitions = Array.isArray(formConfig?.componentDefinitions) ? formConfig?.componentDefinitions : [];
+    const componentDefinitions = Array.isArray(formConfig?.componentDefinitions)
+      ? formConfig?.componentDefinitions
+      : [];
 
     // The formConfig might be a synthetic one, built only for this method.
     // So, don't add 'componentDefinitions' to the lineage paths.
     // The lineage paths passed to this method are expected to reflect the real structure.
     const components = await this.resolveFormComponentClasses(componentDefinitions, parentLineagePaths);
 
+    // Nested synthetic forms reuse the root's validation group definition.
+    if (formConfig.validationGroups && parentLineagePaths.formConfig.length === 1) {
+      this.advisoryGroupsByDefinition.set(formConfig.validationGroups, this.advisoryGroups(componentDefinitions));
+    }
     // Instantiate the field classes, note these are optional, i.e. components may not have a form bound value
     this.createFormFieldModelInstances(components, formConfig?.enabledValidationGroups, formConfig?.validationGroups);
     return new FormComponentsMap(components, formConfig, meta, concurrency, compiledItems);
+  }
+
+  private advisoryGroups(definitions: readonly FormComponentDefinitionFrame[]): string[] {
+    const groups = new Set<string>();
+    const visit = (definition: FormComponentDefinitionFrame) => {
+      const config = definition.component?.config as
+        | {
+            componentDefinitions?: FormComponentDefinitionFrame[];
+            tabs?: FormComponentDefinitionFrame[];
+            panels?: FormComponentDefinitionFrame[];
+            elementTemplate?: FormComponentDefinitionFrame;
+            enabledValidationGroups?: string[];
+          }
+        | undefined;
+      if (definition.component?.class === SuggestedValidationSummaryComponentName) {
+        for (const group of config?.enabledValidationGroups ?? []) groups.add(group);
+      }
+      (config?.componentDefinitions ?? config?.tabs ?? config?.panels)?.forEach(visit);
+      if (config?.elementTemplate) visit(config.elementTemplate);
+    };
+    definitions.forEach(visit);
+    return [...groups];
   }
 
   /**
@@ -316,16 +369,22 @@ export class FormService extends HttpClientService {
    * @param componentDefinitions The config for the components.
    * @param parentLineagePaths The lineage paths of the parent item.
    */
-  public async resolveFormComponentClasses(componentDefinitions: FormComponentDefinitionFrame[], parentLineagePaths: LineagePaths): Promise<FormFieldCompMapEntry[]> {
+  public async resolveFormComponentClasses(
+    componentDefinitions: FormComponentDefinitionFrame[],
+    parentLineagePaths: LineagePaths
+  ): Promise<FormFieldCompMapEntry[]> {
     const fieldArr: FormFieldCompMapEntry[] = [];
     const compDefInfo = componentDefinitions?.map(i => `'${i?.name}':${i?.component?.class}`) ?? [];
-    this.loggerService.info(`${this.logName}: resolving ${componentDefinitions?.length ?? 0} component definitions ${compDefInfo.join(',')}`);
+    this.loggerService.info(
+      `${this.logName}: resolving ${componentDefinitions?.length ?? 0} component definitions ${compDefInfo.join(',')}`
+    );
     const components = componentDefinitions || [];
     for (let index = 0; index < components.length; index++) {
       const componentConfig = components[index];
 
       const componentName = componentConfig?.name;
       const isModuleCustom = componentConfig.module === 'custom';
+      if (this.isDraftPreview && isModuleCustom) continue;
 
       let modelClass: typeof FormFieldModel<unknown> | undefined = undefined;
       let componentClass: typeof FormFieldBaseComponent<unknown> | undefined = undefined;
@@ -341,13 +400,17 @@ export class FormService extends HttpClientService {
         if (modelClassName && modelClassName in this.modelClassMap) {
           modelClass = this.modelClassMap[modelClassName];
           if (modelClass) {
-            this.loggerService.debug(`${this.logName}: found static map model '${modelClassName}': '${modelClass.name}'.`);
+            this.loggerService.debug(
+              `${this.logName}: found static map model '${modelClassName}': '${modelClass.name}'.`
+            );
           }
         }
         if (modelClassName && modelClass === undefined && isModuleCustom) {
           modelClass = await this.customModuleFormCmpResolverService.getFieldClass(modelClassName);
           if (modelClass) {
-            this.loggerService.debug(`${this.logName}: found custom module model '${modelClassName}': '${modelClass.name}'.`);
+            this.loggerService.debug(
+              `${this.logName}: found custom module model '${modelClassName}': '${modelClass.name}'.`
+            );
             // If the custom model was found, cache it in the class map
             this.modelClassMap[modelClassName] = modelClass;
           }
@@ -358,14 +421,18 @@ export class FormService extends HttpClientService {
         if (componentClassName && componentClassName in this.compClassMap) {
           componentClass = this.compClassMap[componentClassName];
           if (componentClass) {
-            this.loggerService.debug(`${this.logName}: found static map component '${componentClassName}': '${componentClass.name}'.`);
+            this.loggerService.debug(
+              `${this.logName}: found static map component '${componentClassName}': '${componentClass.name}'.`
+            );
           }
         }
         if (componentClassName && componentClass === undefined && isModuleCustom) {
           // Check for a custom component.
           componentClass = await this.customModuleFormCmpResolverService.getComponentClass(componentClassName);
           if (componentClass) {
-            this.loggerService.debug(`${this.logName}: found custom module component '${componentClassName}': '${componentClass.name}'.`);
+            this.loggerService.debug(
+              `${this.logName}: found custom module component '${componentClassName}': '${componentClass.name}'.`
+            );
             // If the custom component was found, cache it in the class map
             this.compClassMap[componentClassName] = componentClass;
           }
@@ -375,22 +442,28 @@ export class FormService extends HttpClientService {
         if (layoutClassName && layoutClassName in this.layoutClassMap) {
           layoutClass = this.layoutClassMap[layoutClassName] ?? undefined;
           if (layoutClass) {
-            this.loggerService.debug(`${this.logName}: found static map layout '${layoutClassName}': '${layoutClass.name}'.`);
+            this.loggerService.debug(
+              `${this.logName}: found static map layout '${layoutClassName}': '${layoutClass.name}'.`
+            );
           }
         }
         if (layoutClassName && layoutClass === undefined && isModuleCustom) {
           // Check for a custom component.
           layoutClass = await this.customModuleFormCmpResolverService.getComponentClass(layoutClassName);
           if (layoutClass) {
-            this.loggerService.debug(`${this.logName}: found custom module layout '${layoutClassName}': '${layoutClass.name}'.`);
+            this.loggerService.debug(
+              `${this.logName}: found custom module layout '${layoutClassName}': '${layoutClass.name}'.`
+            );
             // If the custom component was found, cache it in the class map
             this.layoutClassMap[layoutClassName] = layoutClass;
           }
         }
-
       } catch (error) {
-        this.loggerService.error(`${this.logName}: failed to resolve '${componentName}' ` +
-          `with component '${componentClassName}' model '${modelClassName}' layout '${layoutClassName}'`, error);
+        this.loggerService.error(
+          `${this.logName}: failed to resolve '${componentName}' ` +
+            `with component '${componentClassName}' model '${modelClassName}' layout '${layoutClassName}'`,
+          error
+        );
       }
 
       // Compose the field definition.
@@ -401,7 +474,7 @@ export class FormService extends HttpClientService {
           modelClass: modelClass,
         });
       } else if (modelClassName) {
-        this.logNotAvailable(modelClassName, "model class", this.modelClassMap);
+        this.logNotAvailable(modelClassName, 'model class', this.modelClassMap);
       }
       if (componentClass) {
         _merge(fieldDef, {
@@ -410,7 +483,7 @@ export class FormService extends HttpClientService {
           layoutClass: layoutClass,
         });
       } else if (componentClassName) {
-        this.logNotAvailable(componentClassName, "component class", this.compClassMap);
+        this.logNotAvailable(componentClassName, 'component class', this.compClassMap);
         // Don't add to the array if the component class is not available
         fieldDef = {};
       }
@@ -422,11 +495,12 @@ export class FormService extends HttpClientService {
       // Add the field definition to the list if it has the minimum requirements.
       if (!_isEmpty(fieldDef)) {
         _merge(fieldDef, {
+          viewMode: this.currentFormMode === 'view',
           // TODO: This may need a check for whether the dataModel should include the component name or not.
           //       Maybe use formService.shouldIncludeInFormControlMap?
           lineagePaths: this.buildLineagePaths(parentLineagePaths, {
-            angularComponents: [componentName],
-            dataModel: modelClass ? [componentName] : [],
+            angularComponents: componentName === null ? [] : [componentName],
+            dataModel: modelClass && componentName !== null ? [componentName] : [],
             formConfig: [index],
             layout: [`${componentName}-layout`],
           }),
@@ -439,17 +513,29 @@ export class FormService extends HttpClientService {
   }
 
   public createFormFieldModelInstances(
-    components: FormFieldCompMapEntry[], enabledValidationGroups?: string[] | null, validationGroups?: FormValidationGroups | null
+    components: FormFieldCompMapEntry[],
+    enabledValidationGroups?: string[] | null,
+    validationGroups?: FormValidationGroups | null
   ): void {
     const names = components?.map(i => i?.compConfigJson?.name) ?? [];
-    this.loggerService.debug(`${this.logName}: create form field model instances from ${components?.length ?? 0} components ${names.join(',')}.`);
-    for (let compEntry of components) {
-      this.createFormFieldModelInstance(compEntry, enabledValidationGroups, validationGroups);
+    this.loggerService.debug(
+      `${this.logName}: create form field model instances from ${components?.length ?? 0} components ${names.join(',')}.`
+    );
+    for (const entry of components) {
+      try {
+        this.createFormFieldModelInstance(entry, enabledValidationGroups, validationGroups);
+      } catch (error) {
+        const pointer = (entry.compConfigJson as FormComponentDefinitionOutline)?.previewDefinition?.pointer;
+        if (typeof pointer === 'string') throw new FormConstructionError(pointer + '/model', error);
+        throw error;
+      }
     }
   }
 
   public createFormFieldModelInstance(
-    compMapEntry: FormFieldCompMapEntry, enabledValidationGroups?: string[] | null, validationGroups?: FormValidationGroups | null
+    compMapEntry: FormFieldCompMapEntry,
+    enabledValidationGroups?: string[] | null,
+    validationGroups?: FormValidationGroups | null
   ): FormFieldModel<unknown> | null {
     const ModelType = compMapEntry.modelClass;
     const modelConfig = compMapEntry.compConfigJson.model;
@@ -476,9 +562,11 @@ export class FormService extends HttpClientService {
     if (hasModelClassDefault) {
       // If there is a default model class name, then assume that there must be a model class.
       // It is an error to not provide ModelType or not provide modelConfig when there is a default model class name.
-      throw new Error(`${this.logName}: Model class or model config is not defined for component name ${JSON.stringify(name)}. ` +
-        `Component class ${JSON.stringify(componentClassName)} layout class ${JSON.stringify(layoutClassName)} model class ${JSON.stringify(modelClassName)}. ` +
-        `The assumption is that if there is a default model class '${JSON.stringify(modelClassDefaultName)}', then a model class must be provided.`);
+      throw new Error(
+        `${this.logName}: Model class or model config is not defined for component name ${JSON.stringify(name)}. ` +
+          `Component class ${JSON.stringify(componentClassName)} layout class ${JSON.stringify(layoutClassName)} model class ${JSON.stringify(modelClassName)}. ` +
+          `The assumption is that if there is a default model class '${JSON.stringify(modelClassDefaultName)}', then a model class must be provided.`
+      );
     }
 
     // Model is optional, so we can return null if the model is not defined and there is no default model class name.
@@ -494,17 +582,22 @@ export class FormService extends HttpClientService {
     const groupMap: any = {};
     const groupWithFormControl: any = {};
     for (let compEntry of compMap.components) {
-      const fieldName = compEntry.compConfigJson.name ?? "";
+      const fieldName = compEntry.compConfigJson.name ?? '';
 
       if (_isEmpty(fieldName)) {
-        this.loggerService.info(`Field name is empty for component. If you need this component to be part of the form or participate in events, please provide a name.`, compEntry);
+        this.loggerService.info(
+          `Field name is empty for component. If you need this component to be part of the form or participate in events, please provide a name.`,
+          compEntry
+        );
         continue;
       }
 
       // Populate the map of name to compEntry.
       if (groupMap[fieldName]) {
-        throw new Error(`${this.logName}: Field name '${fieldName}' is already used. Names must be unique, please change the names to be unique. ` +
-          `The existing grouped component names are: ${Object.keys(groupMap).join(',')}`);
+        throw new Error(
+          `${this.logName}: Field name '${fieldName}' is already used. Names must be unique, please change the names to be unique. ` +
+            `The existing grouped component names are: ${Object.keys(groupMap).join(',')}`
+        );
       }
       groupMap[fieldName] = compEntry;
 
@@ -539,17 +632,37 @@ export class FormService extends HttpClientService {
     return compMap;
   }
 
-  public shouldIncludeInFormControlMap(compEntry: FormFieldCompMapEntry | null | undefined, ignoreAggregateDisabled = false): boolean {
+  /** Compute the record metadata sent by Save and displayed in the form debugger. */
+  public recordFormPayload(form: AbstractControl | undefined, groupMap: Record<string, FormFieldCompMapEntry> = {}) {
+    const formValue = structuredClone((form?.value ?? {}) as Record<string, unknown>);
+    for (const [name, compEntry] of Object.entries(groupMap)) {
+      const includeByConfig = this.shouldIncludeInFormControlMap(compEntry);
+      if (!includeByConfig) {
+        delete formValue[name];
+      }
+    }
+    return formValue;
+  }
+
+  public shouldIncludeInFormControlMap(
+    compEntry: FormFieldCompMapEntry | null | undefined,
+    ignoreAggregateDisabled = false
+  ): boolean {
     if (!compEntry || (compEntry.compConfigJson && isStaticallyDisabledFormField(compEntry.compConfigJson))) {
       return false;
     }
 
-    const configuredDisabled = compEntry.model?.fieldConfig?.config?.disabled ?? compEntry.compConfigJson?.model?.config?.disabled === true;
-    const modelDisabled = ignoreAggregateDisabled ? configuredDisabled : (compEntry.model?.formControl?.disabled ?? configuredDisabled);
-    const componentDisabled = compEntry.component?.isDisabled ?? compEntry.compConfigJson?.component?.config?.disabled === true;
-    const layoutDisabled = (compEntry.layout?.componentDefinition
-      ? compEntry.layout.componentDefinition.config?.disabled
-      : compEntry.compConfigJson?.layout?.config?.disabled) === true;
+    const configuredDisabled =
+      compEntry.model?.fieldConfig?.config?.disabled ?? compEntry.compConfigJson?.model?.config?.disabled === true;
+    const modelDisabled = ignoreAggregateDisabled
+      ? configuredDisabled
+      : (compEntry.model?.formControl?.disabled ?? configuredDisabled);
+    const componentDisabled =
+      compEntry.component?.isDisabled ?? compEntry.compConfigJson?.component?.config?.disabled === true;
+    const layoutDisabled =
+      (compEntry.layout?.componentDefinition
+        ? compEntry.layout.componentDefinition.config?.disabled
+        : compEntry.compConfigJson?.layout?.config?.disabled) === true;
     return !(modelDisabled || componentDisabled || layoutDisabled);
   }
 
@@ -560,7 +673,7 @@ export class FormService extends HttpClientService {
    */
   public getFormValidatorSummaryErrors(
     mapEntry: FormFieldCompMapEntry | null,
-    getErrors = (control: AbstractControl) => this.getFormValidatorComponentErrors(control),
+    getErrors = (control: AbstractControl) => this.getFormValidatorComponentErrors(control)
   ): FormValidatorSummaryErrors[] {
     const result: FormValidatorSummaryErrors[] = [];
 
@@ -579,7 +692,7 @@ export class FormService extends HttpClientService {
       const errors = getErrors(formControl);
       if (errors.length > 0) {
         result.push({
-          id: mapEntry.labelSuffix ? lineagePaths.angularComponentsJsonPointer ?? id : id,
+          id: mapEntry.labelSuffix ? (lineagePaths.angularComponentsJsonPointer ?? id) : id,
           message: this.validationLabel(labelMessage, mapEntry.labelSuffix),
           errors,
           lineagePaths,
@@ -610,7 +723,7 @@ export class FormService extends HttpClientService {
       return result;
     }
 
-    if (enabledValidationGroups.length === 0) {
+    if (this.isViewOnlyField(mapEntry) || enabledValidationGroups.length === 0) {
       return result;
     }
 
@@ -633,14 +746,14 @@ export class FormService extends HttpClientService {
     if (shouldGetValidationErrors) {
       const errors = await this.getCachedSuggestedValidatorComponentErrors(
         formControl,
-        this.prepareValidatorConfigs(validators, mapEntry),
+        this.prepareValidatorConfigs(validators, mapEntry).filter(rule => this.requiredApplies(formControl, rule)),
         enabledValidationGroups,
         validationGroups
       );
       if (errors.length > 0) {
         const { id, labelMessage } = this.componentIdLabel(mapEntry.compConfigJson);
         result.push({
-          id: mapEntry.labelSuffix ? lineagePaths.angularComponentsJsonPointer ?? id : id,
+          id: mapEntry.labelSuffix ? (lineagePaths.angularComponentsJsonPointer ?? id) : id,
           message: this.validationLabel(labelMessage, mapEntry.labelSuffix),
           errors,
           lineagePaths,
@@ -649,7 +762,9 @@ export class FormService extends HttpClientService {
     }
 
     for (const childMapEntry of mapEntry.component?.formFieldCompMapEntries ?? []) {
-      result.push(...await this.getSuggestedValidatorSummaryErrors(childMapEntry, enabledValidationGroups, validationGroups));
+      result.push(
+        ...(await this.getSuggestedValidatorSummaryErrors(childMapEntry, enabledValidationGroups, validationGroups))
+      );
     }
 
     return result;
@@ -682,10 +797,13 @@ export class FormService extends HttpClientService {
     }
 
     const availableGroups = validationGroups ?? {};
-    const enabledValidators = this.validatorsSupport.enabledValidators(availableGroups, enabledValidationGroups, validators);
-    const validatorFns = cached?.validatorKey === validatorKey
-      ? cached.validatorFns
-      : this.getValidatorInstances(enabledValidators);
+    const enabledValidators = this.validatorsSupport.enabledValidators(
+      availableGroups,
+      enabledValidationGroups,
+      validators
+    );
+    const validatorFns =
+      cached?.validatorKey === validatorKey ? cached.validatorFns : this.getValidatorInstances(enabledValidators);
     const errors: FormValidatorComponentErrors[] = [];
 
     for (const validatorFn of validatorFns.asyncDefs) {
@@ -725,12 +843,24 @@ export class FormService extends HttpClientService {
     });
   }
 
+  // A field explicitly rendered in View stays read-only and has no interactive
+  // validators. Keep validation state on untransformed controls in an embedded
+  // edit form so switching its presentation back to Edit restores prompts.
+  private isViewOnlyField(entry?: FormFieldCompMapEntry | null): boolean {
+    return (
+      this.currentFormMode === 'view' &&
+      (!entry || this.isDraftPreview || !!entry.compConfigJson.constraints?.allowModes?.includes('view'))
+    );
+  }
+
   /**
    * Get the form validator errors for a component's control.
    * @param control
    */
   public getFormValidatorComponentErrors(control: AbstractControl | null | undefined): FormValidatorComponentErrors[] {
-    return this.validatorsSupport.getFormValidatorComponentErrors(control?.errors ?? {});
+    return this.currentFormMode === 'view'
+      ? []
+      : this.validatorsSupport.getFormValidatorComponentErrors(control?.errors ?? {});
   }
 
   public getControlValidationErrors(control: AbstractControl): ControlValidationError[] {
@@ -741,8 +871,16 @@ export class FormService extends HttpClientService {
     }));
   }
 
-  public isValidatorEnabled(validator: FormValidatorConfig, groups: string[], availableGroups: FormValidationGroups): boolean {
-    return this.validatorsSupport.isValidatorEnabled(availableGroups, groups, validator);
+  public isValidatorEnabled(
+    validator: FormValidatorConfig,
+    groups: string[],
+    availableGroups: FormValidationGroups
+  ): boolean {
+    return (
+      this.currentFormMode !== 'view' &&
+      this.validatorsSupport.isValidatorEnabled(availableGroups, groups, validator) &&
+      !isAdvisoryOnlyValidator(availableGroups, validator, this.advisoryGroupsByDefinition.get(availableGroups) ?? [])
+    );
   }
 
   /**
@@ -751,10 +889,10 @@ export class FormService extends HttpClientService {
    * @param componentDef The component definition from the form config.
    */
   public componentIdLabel(componentDef: FormComponentDefinitionFrame | null): {
-    id: string | null,
-    labelMessage: string | null
+    id: string | null;
+    labelMessage: string | null;
   } {
-    const idParts = ["form", "item", "id"];
+    const idParts = ['form', 'item', 'id'];
 
     const itemName = componentDef?.name;
 
@@ -771,7 +909,9 @@ export class FormService extends HttpClientService {
 
   private validationLabel(label: string | null, suffix?: string): string | null {
     if (!suffix) return label;
-    return label ? `${this.translationService.t(label)} — ${this.translationService.t(suffix)}` : this.translationService.t(suffix);
+    return label
+      ? `${this.translationService.t(label)} — ${this.translationService.t(suffix)}`
+      : this.translationService.t(suffix);
   }
 
   /**
@@ -786,19 +926,21 @@ export class FormService extends HttpClientService {
     if (formDefMap && formDefMap.components && !componentsLoaded()) {
       // Set the overall loaded flag to true if all components are loaded
       const componentsCount = formDefMap.components?.length ?? 0;
-      const componentsReady = formDefMap.components.filter(componentDef =>
-        componentDef.component && componentDef.component.status() === FormFieldComponentStatus.READY
+      const componentsReady = formDefMap.components.filter(
+        componentDef => componentDef.component && componentDef.component.status() === FormFieldComponentStatus.READY
       );
-      const componentsNotReady = formDefMap.components.filter(componentDef =>
-        !componentDef.component || componentDef.component.status() !== FormFieldComponentStatus.READY
+      const componentsNotReady = formDefMap.components.filter(
+        componentDef => !componentDef.component || componentDef.component.status() !== FormFieldComponentStatus.READY
       );
       componentsLoaded.set(componentsReady.length === componentsCount);
 
       const namesReady = componentsReady?.map(i => i?.compConfigJson?.name) ?? [];
-      const readyMsg = `${componentsReady.length} child components are ready '${namesReady.join(',')}'.`
+      const readyMsg = `${componentsReady.length} child components are ready '${namesReady.join(',')}'.`;
       if (componentsLoaded()) {
         status.set(FormStatus.READY);
-        this.loggerService.debug(`${this.logName}: All components for ${name} are ready. Form is ready to be used. ${readyMsg}`);
+        this.loggerService.debug(
+          `${this.logName}: All components for ${name} are ready. Form is ready to be used. ${readyMsg}`
+        );
       } else {
         const namesNotReady = componentsNotReady?.map(i => i?.compConfigJson?.name) ?? [];
         const waitingMsg = `Component '${name}' is waiting for ${componentsNotReady.length} child components ${namesNotReady.join(',')} to be ready.`;
@@ -808,8 +950,11 @@ export class FormService extends HttpClientService {
   }
 
   private logNotAvailable(name: string, itemType: string, availableItems: { [index: string]: any }): void {
-    this.loggerService.error(`${this.logName}: ${itemType} with name '${name}' not found in list. ` +
-      `Check the spelling and whether it is declared in the following list.`, availableItems);
+    this.loggerService.error(
+      `${this.logName}: ${itemType} with name '${name}' not found in list. ` +
+        `Check the spelling and whether it is declared in the following list.`,
+      availableItems
+    );
   }
 
   /**
@@ -823,13 +968,48 @@ export class FormService extends HttpClientService {
    *    Root form validators check cross-field rules even while child controls are invalid.
    * @param mapEntry The component map entry related to the form control.
    */
+  public async bindRequiredConditions(
+    form: AbstractControl,
+    entries: FormFieldCompMapEntry[],
+    groups: () => string[],
+    availableGroups: FormValidationGroups,
+    changed: () => void
+  ): Promise<Subscription | undefined> {
+    const usesCondition = (entry: FormFieldCompMapEntry): boolean =>
+      !!entry.model?.validators.some(rule => rule.class === 'required' && Object.hasOwn(rule, 'requiredWhen')) ||
+      (entry.compConfigJson.component?.class !== 'RepeatableComponent' &&
+        !!entry.component?.formFieldCompMapEntries.some(usesCondition));
+    if (this.currentFormMode === 'view' || !entries.some(usesCondition)) return;
+    const { bindRequiredConditions } = await import('./required-condition-binding');
+    return bindRequiredConditions(
+      form,
+      entries,
+      this.requiredApplicability,
+      target => {
+        this.setValidators(
+          target.model?.formControl,
+          target.model?.validators,
+          groups(),
+          availableGroups,
+          { emitEvent: false },
+          target
+        );
+      },
+      changed
+    );
+  }
+
+  private requiredApplies(control: AbstractControl, rule: FormValidatorConfig): boolean {
+    return this.requiredApplicability.get(control)?.(rule) ?? true;
+  }
+
   public setValidators(
     formControl?: AbstractControl | null,
     validators?: FormValidatorConfig[] | null,
     enabledValidationGroups?: string[] | null,
     validationGroups?: FormValidationGroups | null,
     updateValueAndValidityOpts?: { doUpdate?: boolean; rootForm?: FormComponentsMap } & ModifyOptions,
-    mapEntry?: FormFieldCompMapEntry,
+    mapEntry?: FormFieldCompMapEntry
   ): void {
     if (!formControl) {
       this.loggerService.warn(`${this.logName}: Cannot set validators because formControl was not provided.`);
@@ -838,9 +1018,22 @@ export class FormService extends HttpClientService {
 
     const originalValidators = validators ?? [];
     const rootForm = updateValueAndValidityOpts?.rootForm;
-    const prepared = this.prepareValidatorConfigs(originalValidators, mapEntry, rootForm ? rootForm.compiledItems ?? null : undefined);
-    const enabledValidators = this.validatorsSupport.enabledValidators(validationGroups ?? {}, enabledValidationGroups ?? [], prepared);
-
+    const prepared = this.prepareValidatorConfigs(
+      originalValidators,
+      mapEntry,
+      rootForm ? (rootForm.compiledItems ?? null) : undefined
+    );
+    const availableGroups = validationGroups ?? {};
+    const advisoryGroups = this.advisoryGroupsByDefinition.get(availableGroups) ?? [];
+    const enabledValidators = this.isViewOnlyField(mapEntry)
+      ? []
+      : this.validatorsSupport
+          .enabledValidators(availableGroups, enabledValidationGroups ?? [], prepared)
+          .filter(
+            rule =>
+              !isAdvisoryOnlyValidator(availableGroups, rule, advisoryGroups) && this.requiredApplies(formControl, rule)
+          );
+    mapEntry?.model?.blockingValidators.set(enabledValidators);
     // Error keys can change when a same-class rule is enabled or disabled.
     // Keep the original validator config as the identity across group changes.
     const originalByPrepared = new Map(prepared.map((validator, index) => [validator, originalValidators[index]]));
@@ -848,10 +1041,14 @@ export class FormService extends HttpClientService {
     const validatorFns = this.getValidatorInstances(enabledValidators, (key, validator) => {
       configsByKey.set(key, originalByPrepared.get(validator)!);
     });
-    if (mapEntry?.component instanceof CheckboxWithDetailsComponent) {
-      validatorFns.syncDefs.push(mapEntry.component.deferredOptionsValidator(
-        enabledValidationGroups ?? [], validationGroups ?? {}, enabledValidators.length > 0
-      ));
+    if (this.currentFormMode !== 'view' && mapEntry?.component instanceof CheckboxWithDetailsComponent) {
+      validatorFns.syncDefs.push(
+        mapEntry.component.deferredOptionsValidator(
+          enabledValidationGroups ?? [],
+          validationGroups ?? {},
+          enabledValidators.length > 0
+        )
+      );
     }
     this.validatorConfigsByErrorKey.set(formControl, configsByKey);
 
@@ -867,13 +1064,17 @@ export class FormService extends HttpClientService {
       this.setRootValidators(formControl, Validators.compose(validatorFns.syncDefs), validateAsync);
     } else {
       formControl.setValidators(validatorFns.syncDefs);
-      formControl.setAsyncValidators(validateAsync && (control => from(validateAsync(control)).pipe(
-        map(errors => {
-          // A save response can attach server issues while interactive validators settle.
-          const serverErrors = Object.entries(control.errors ?? {}).filter(([key]) => key.startsWith('server#'));
-          return serverErrors.length > 0 ? { ...errors, ...Object.fromEntries(serverErrors) } : errors;
-        })
-      )));
+      formControl.setAsyncValidators(
+        validateAsync &&
+          (control =>
+            from(validateAsync(control)).pipe(
+              map(errors => {
+                // A save response can attach server issues while interactive validators settle.
+                const serverErrors = Object.entries(control.errors ?? {}).filter(([key]) => key.startsWith('server#'));
+                return serverErrors.length > 0 ? { ...errors, ...Object.fromEntries(serverErrors) } : errors;
+              })
+            ))
+      );
     }
     if (updateValueAndValidityOpts?.doUpdate !== false) {
       // TODO: Store the first created validator functions per formControl, and use that in .hasValidator.
@@ -885,7 +1086,11 @@ export class FormService extends HttpClientService {
     }
   }
 
-  private setRootValidators(root: AbstractControl, validateSync: ValidatorFn | null, validateAsync: AsyncValidatorFn | null): void {
+  private setRootValidators(
+    root: AbstractControl,
+    validateSync: ValidatorFn | null,
+    validateAsync: AsyncValidatorFn | null
+  ): void {
     this.clearRootAsyncValidation(root);
     root.setAsyncValidators(null);
     if (!validateAsync) {
@@ -926,8 +1131,11 @@ export class FormService extends HttpClientService {
     if (!control || control.disabled) return false;
     if (control.pending || this.rootAsyncValidations.get(control)?.validation.pending) return true;
     // An error on a parent can mask pending descendants in Angular's aggregate status.
-    return control.invalid && (control instanceof FormGroup || control instanceof FormArray) &&
-      Object.values(control.controls).some(child => this.hasPendingValidation(child));
+    return (
+      control.invalid &&
+      (control instanceof FormGroup || control instanceof FormArray) &&
+      Object.values(control.controls).some(child => this.hasPendingValidation(child))
+    );
   }
 
   /**
@@ -937,12 +1145,14 @@ export class FormService extends HttpClientService {
    * @param validationGroups The available validation groups.
    */
   public updateValidators(
-    mapEntry: FormFieldCompMapEntry, enabledValidationGroups?: string[] | null, validationGroups?: FormValidationGroups | null
+    mapEntry: FormFieldCompMapEntry,
+    enabledValidationGroups?: string[] | null,
+    validationGroups?: FormValidationGroups | null
   ): void {
     // Update descendants first so container controls recalculate their aggregate
     // status from the refreshed child validation state.
     for (const childMapEntry of mapEntry?.component?.formFieldCompMapEntries ?? []) {
-      this.updateValidators(childMapEntry, enabledValidationGroups, validationGroups)
+      this.updateValidators(childMapEntry, enabledValidationGroups, validationGroups);
     }
 
     // Set the validators for the form control.
@@ -951,7 +1161,14 @@ export class FormService extends HttpClientService {
       const formControl = mapEntry?.model?.formControl;
       const validators = mapEntry?.model?.validators;
       const updateValueAndValidityOpts = { doUpdate: true, onlySelf: true, emitEvent: false };
-      this.setValidators(formControl, validators, enabledValidationGroups, validationGroups, updateValueAndValidityOpts, mapEntry);
+      this.setValidators(
+        formControl,
+        validators,
+        enabledValidationGroups,
+        validationGroups,
+        updateValueAndValidityOpts,
+        mapEntry
+      );
     }
   }
 
@@ -968,16 +1185,18 @@ export class FormService extends HttpClientService {
     recordType: string,
     editable: boolean,
     formName: string | null = null,
-    runtimeContext?: FormRuntimeRequestContext,
+    runtimeContext?: FormRuntimeRequestContext
   ) {
     const ts = new Date().getTime().toString();
 
     const remainingPaths = oid ? `auto/${oid}` : `${recordType}`;
-    const url = new URL(remainingPaths, `${this.brandingAndPortalUrl}/record/form/`);
-    url.searchParams.set('ts', ts);
-    url.searchParams.set('edit', editable?.toString() ?? 'false');
-    if (formName) {
-      url.searchParams.set('formName', formName?.toString());
+    const url = this.draftPreviewToken
+      ? new URL(`${this.brandingAndPortalUrl}/admin/form-config/draft-preview/${this.draftPreviewToken}/config`)
+      : new URL(remainingPaths, `${this.brandingAndPortalUrl}/record/form/`);
+    if (!this.draftPreviewToken) {
+      url.searchParams.set('ts', ts);
+      url.searchParams.set('edit', editable?.toString() ?? 'false');
+      if (formName) url.searchParams.set('formName', formName.toString());
     }
     const generationRunId = runtimeContext?.generationRunId;
     if (typeof generationRunId === 'string' && /^[A-Za-z0-9_-]{8,128}$/.test(generationRunId)) {
@@ -1017,8 +1236,17 @@ export class FormService extends HttpClientService {
    * @param recordType The recordtype.
    */
   public async getModelData(oid?: string, recordType?: string): Promise<Record<string, unknown>> {
+    if (this.draftPreviewToken) {
+      const result = await firstValueFrom(
+        this.http.get<{ data: Record<string, unknown> }>(
+          `${this.brandingAndPortalUrl}/admin/form-config/draft-preview/${this.draftPreviewToken}/sample`,
+          { headers: { 'X-ReDBox-Api-Version': '2.0' } }
+        )
+      );
+      return result.data;
+    }
     if (!oid && !recordType) {
-      throw new Error("Must provide oid or recordType.")
+      throw new Error('Must provide oid or recordType.');
     }
 
     const ts = new Date().getTime().toString();
@@ -1028,7 +1256,9 @@ export class FormService extends HttpClientService {
       : new URL(`${this.brandingAndPortalUrl}/record/default/${recordType}`);
     url.searchParams.set('ts', ts);
 
-    const result = await firstValueFrom(this.http.get<{ data: Record<string, unknown> }>(url.href, this.requestOptions));
+    const result = await firstValueFrom(
+      this.http.get<{ data: Record<string, unknown> }>(url.href, this.requestOptions)
+    );
     this.loggerService.info(`Get model data from url: ${url}`, result);
     return result?.['data'] ?? {};
   }
@@ -1040,8 +1270,19 @@ export class FormService extends HttpClientService {
    * @param formMode The form mode.
    */
   public async getDynamicImportFormCompiledItems(
-    recordType: string, oid?: string, formMode?: FormModesConfig
+    recordType: string,
+    oid?: string,
+    formMode?: FormModesConfig
   ): Promise<DynamicScriptResponse> {
+    if (this.draftPreviewToken) {
+      return this.utilityService.getDynamicImport(this.brandingAndPortalUrl, [
+        'admin',
+        'form-config',
+        'draft-preview',
+        this.draftPreviewToken,
+        'compiled',
+      ]);
+    }
     const normalizedRecordType = String(recordType ?? '').trim() || (oid ? 'auto' : '');
     const cacheKey = JSON.stringify([normalizedRecordType, oid ?? '', formMode ?? '']);
     const cachedPromise = this.getDynamicImportFormCompiledItemsPromise(cacheKey);
@@ -1052,14 +1293,21 @@ export class FormService extends HttpClientService {
     if (oid) {
       path.push(oid?.toString());
     }
-    const params = formMode === "edit" ? { edit: "true" } : undefined;
-    const promise = this.utilityService.getDynamicImport(this.brandingAndPortalUrl, path, params)
-      .catch((error) => {
-        this.dynamicImportFormCompiledItemsPromises.delete(cacheKey);
-        throw error;
-      });
+    const params = formMode === 'edit' ? { edit: 'true' } : undefined;
+    const promise = this.utilityService.getDynamicImport(this.brandingAndPortalUrl, path, params).catch(error => {
+      this.dynamicImportFormCompiledItemsPromises.delete(cacheKey);
+      throw error;
+    });
     this.setDynamicImportFormCompiledItemsPromise(cacheKey, promise);
     return await promise;
+  }
+
+  public get isDraftPreview(): boolean {
+    return !!this.draftPreviewToken;
+  }
+
+  public setDraftPreviewToken(token: string): void {
+    this.draftPreviewToken = token;
   }
 
   /**
@@ -1092,7 +1340,7 @@ export class FormService extends HttpClientService {
   private setDynamicImportFormCompiledItemsPromise(cacheKey: string, promise: Promise<DynamicScriptResponse>): void {
     this.dynamicImportFormCompiledItemsPromises.set(cacheKey, {
       promise,
-      createdAt: Date.now()
+      createdAt: Date.now(),
     });
 
     if (this.dynamicImportFormCompiledItemsPromises.size <= FormService.MAX_DYNAMIC_IMPORT_CACHE_SIZE) {
@@ -1123,7 +1371,10 @@ export class FormService extends HttpClientService {
         // Compiled expressions still use the same template path after a row moves.
         child.lineagePaths = this.buildLineagePaths({
           ...paths,
-          angularComponents: [...current.angularComponents, ...paths.angularComponents.slice(previous.angularComponents.length)],
+          angularComponents: [
+            ...current.angularComponents,
+            ...paths.angularComponents.slice(previous.angularComponents.length),
+          ],
           dataModel: [...current.dataModel, ...paths.dataModel.slice(previous.dataModel.length)],
           layout: [...current.layout, ...paths.layout.slice(previous.layout.length)],
         });
@@ -1137,23 +1388,28 @@ export class FormService extends HttpClientService {
    * @param item The form field entry to transform.
    * @param isLayout True if the provided item is a layout.
    */
-  public transformIntoJSONataProperty(item: FormFieldCompMapEntry, isLayout?: boolean): JSONataClientQuerySourceProperty {
+  public transformIntoJSONataProperty(
+    item: FormFieldCompMapEntry,
+    isLayout?: boolean
+  ): JSONataClientQuerySourceProperty {
     if (!item) {
       throw new Error(`${this.logName}: Cannot get JSONata property entry for null or undefined item.`);
     }
     const jsonPointer = item.lineagePaths?.angularComponentsJsonPointer;
     let property: JSONataClientQuerySourceProperty = {
-      name: item.compConfigJson?.name,
+      name: item.compConfigJson?.name ?? '',
       lineagePaths: item.lineagePaths,
-      jsonPointer: jsonPointer
+      jsonPointer: jsonPointer,
     };
     if (isLayout) {
       // add layout
       const layoutJsonPointer = item.lineagePaths?.layoutJsonPointer;
       property = {
-        name: item.compConfigJson.layout?.name ? item.compConfigJson.layout?.name : `${item.compConfigJson.name}-layout`,
+        name: item.compConfigJson.layout?.name
+          ? item.compConfigJson.layout?.name
+          : `${item.compConfigJson.name}-layout`,
         lineagePaths: item.lineagePaths,
-        jsonPointer: layoutJsonPointer
+        jsonPointer: layoutJsonPointer,
       };
       // ignore children for layout
       return property;
@@ -1178,7 +1434,12 @@ export class FormService extends HttpClientService {
    * @param jsonataEntry The JSONata entry to be transformed into a JSON Pointer friendly object.
    * @param isLayout True if the provided form field entry is a layout.
    */
-  public transformJSONataEntryToJSONPointerSource(jsonDoc: Record<string, unknown>, formFieldEntry: FormFieldCompMapEntry, jsonataEntry: JSONataQuerySourceProperty, isLayout?: boolean): object {
+  public transformJSONataEntryToJSONPointerSource(
+    jsonDoc: Record<string, unknown>,
+    formFieldEntry: FormFieldCompMapEntry,
+    jsonataEntry: JSONataQuerySourceProperty,
+    isLayout?: boolean
+  ): object {
     const object: JSONataResultDoc = {
       metadata: {
         formFieldEntry: formFieldEntry,
@@ -1186,21 +1447,30 @@ export class FormService extends HttpClientService {
         layout: formFieldEntry.layout,
         model: formFieldEntry.model,
         lineagePaths: formFieldEntry.lineagePaths,
-        jsonPointer: isLayout ? jsonataEntry.lineagePaths?.layoutJsonPointer : jsonataEntry.jsonPointer
-      }
+        jsonPointer: isLayout ? jsonataEntry.lineagePaths?.layoutJsonPointer : jsonataEntry.jsonPointer,
+      },
     };
     // Recursively build the object structure if there are children
     if (jsonataEntry.children && jsonataEntry.children.length > 0) {
       for (let i = 0; i < jsonataEntry.children.length; i++) {
         const childEntry = jsonataEntry.children[i];
-        const childFormFieldEntry = formFieldEntry?.component?.formFieldCompMapEntries?.find(c => c.compConfigJson?.name === childEntry.name);
+        const childFormFieldEntry = formFieldEntry?.component?.formFieldCompMapEntries?.find(
+          c => c.compConfigJson?.name === childEntry.name
+        );
         if (childFormFieldEntry) {
           this.transformJSONataEntryToJSONPointerSource(object, childFormFieldEntry, childEntry, isLayout);
         }
       }
     }
     if (isLayout) {
-      _set(jsonDoc, this.getPropertyNameFromJSONPointerAsNumber(jsonataEntry.lineagePaths?.layoutJsonPointer, `${jsonataEntry.name}-layout`), object);
+      _set(
+        jsonDoc,
+        this.getPropertyNameFromJSONPointerAsNumber(
+          jsonataEntry.lineagePaths?.layoutJsonPointer,
+          `${jsonataEntry.name}-layout`
+        ),
+        object
+      );
     } else {
       _set(jsonDoc, this.getPropertyNameFromJSONPointerAsNumber(jsonataEntry?.jsonPointer, jsonataEntry.name), object);
     }
@@ -1224,7 +1494,10 @@ export class FormService extends HttpClientService {
   /**
    * Reshapes a FormFieldCompMapEntry array into a JSONataQuerySource. Needed to prepare for JSONata queries.
    */
-  public getJSONataQuerySource(origObject: FormFieldCompMapEntry[], runtimeContext?: JSONataQueryRuntimeContext): JSONataQuerySource {
+  public getJSONataQuerySource(
+    origObject: FormFieldCompMapEntry[],
+    runtimeContext?: JSONataQueryRuntimeContext
+  ): JSONataQuerySource {
     let queryDoc: JSONataQuerySourceProperty[] = [];
     let jsonPointerSource: JSONataResultDoc = {};
     // loop through each item in the original object and build the query source, index is important
@@ -1243,8 +1516,8 @@ export class FormService extends HttpClientService {
       queryOrigSource: origObject,
       querySource: queryDoc,
       jsonPointerSource: jsonPointerSource,
-      runtimeContext
-    }
+      runtimeContext,
+    };
     return querySource;
   }
 
@@ -1262,10 +1535,7 @@ export class FormService extends HttpClientService {
     jsonataExpression: string,
     returnPointerOnly: boolean = false
   ): Promise<FormFieldCompMapEntry[] | unknown> {
-    const queryRes = await queryJSONata(
-      jsonataSource,
-      jsonataExpression
-    );
+    const queryRes = await queryJSONata(jsonataSource, jsonataExpression);
     if (returnPointerOnly) {
       return queryRes;
     }
@@ -1288,7 +1558,7 @@ export class FormService extends HttpClientService {
     if (translated === undefined || translated === null || translated === '') {
       return value;
     }
-    return translated?.toString() ?? "";
+    return translated?.toString() ?? '';
   }
 
   /**
@@ -1304,12 +1574,7 @@ export class FormService extends HttpClientService {
     initial?: FormValidationGroupsChangeInitial,
     groups?: FormFieldValidationGroup
   ): string[] {
-    const result = calculateSharedValidationGroups(
-      currentValidationGroups,
-      validationGroups,
-      initial,
-      groups,
-    );
+    const result = calculateSharedValidationGroups(currentValidationGroups, validationGroups, initial, groups);
 
     for (const diagnostic of result.diagnostics) {
       const message = `${this.logName}: ${diagnostic.message} (${diagnostic.code})`;
@@ -1334,7 +1599,7 @@ export class FormService extends HttpClientService {
    */
   public getFormFieldCompMapEntry(
     target: string | LineagePathsOptional,
-    formFieldCompMapEntries: FormFieldCompMapEntry[],
+    formFieldCompMapEntries: FormFieldCompMapEntry[]
   ): FormFieldCompMapEntry | undefined {
     const collection: FormFieldCompMapEntry[] = [...formFieldCompMapEntries];
 
@@ -1345,15 +1610,14 @@ export class FormService extends HttpClientService {
         return undefined;
       }
 
-      if (typeof target === "string") {
+      if (typeof target === 'string') {
         // Find component by name only.
         if (mapEntry.compConfigJson?.name === target) {
           return mapEntry;
         }
 
         // If not found, add the component's children to search.
-        collection.push(...mapEntry.component?.formFieldCompMapEntries ?? []);
-
+        collection.push(...(mapEntry.component?.formFieldCompMapEntries ?? []));
       } else if (!!target && mapEntry.lineagePaths) {
         // Find component by checking name against the mapEntry lineage path.
         const entryLineagePaths = mapEntry.lineagePaths;
@@ -1365,13 +1629,15 @@ export class FormService extends HttpClientService {
 
         if (isPrefixLineagePaths(entryLineagePaths, target)) {
           // If the map entry's lineage paths are a prefix to the target, add the mapEntry's children.
-          collection.push(...mapEntry.component?.formFieldCompMapEntries ?? []);
+          collection.push(...(mapEntry.component?.formFieldCompMapEntries ?? []));
         }
       } else {
-        this.loggerService.warn(`${this.logName}: Skipping due to empty name or map entry lineage paths ${JSON.stringify({
-          name: target,
-          entryLineagePaths: mapEntry.lineagePaths,
-        })}`);
+        this.loggerService.warn(
+          `${this.logName}: Skipping due to empty name or map entry lineage paths ${JSON.stringify({
+            name: target,
+            entryLineagePaths: mapEntry.lineagePaths,
+          })}`
+        );
       }
     }
     return undefined;
@@ -1379,7 +1645,7 @@ export class FormService extends HttpClientService {
 
   private getValidatorInstances(
     enabledValidators: FormValidatorConfig[],
-    onErrorKey?: (key: string, validator: FormValidatorConfig) => void,
+    onErrorKey?: (key: string, validator: FormValidatorConfig) => void
   ): FormValidatorFns {
     if (this.loadedValidatorDefinitions === null || this.loadedValidatorDefinitions === undefined) {
       const validatorDefinitions = redboxClientScript.formValidatorDefinitions;
@@ -1392,34 +1658,39 @@ export class FormService extends HttpClientService {
   public prepareValidatorConfigs(
     validators: FormValidatorConfig[],
     mapEntry?: FormFieldCompMapEntry,
-    rootCompiledItems?: Promise<DynamicScriptResponse> | null,
+    rootCompiledItems?: Promise<DynamicScriptResponse> | null
   ): FormValidatorConfig[] {
     const prepared = validators.map(validator => ({
       ...validator,
       config: validator.config ? { ...validator.config } : undefined,
     }));
-    this.validatorsSupport.assignJsonataEvaluators(prepared, (validator: FormValidatorConfig, index: number): unknown => {
-      const expression = validator?.config?.['expression']?.toString() ?? "";
-      const keys = this.getValidatorCompiledItemKeys(mapEntry, index);
-      return async (value: unknown) => {
-        const compiled = rootCompiledItems === undefined ? this.formCompiledItems : rootCompiledItems;
-        if (compiled && keys.length > 0) {
-          try {
-            const compiledItems = await compiled;
-            for (const key of keys) {
-              const result = await compiledItems.evaluate(key, value, { libraries: { jsonata: jsonataDecodeCompile} });
-              if (result !== undefined) {
-                return result;
+    this.validatorsSupport.assignJsonataEvaluators(
+      prepared,
+      (validator: FormValidatorConfig, index: number): unknown => {
+        const expression = validator?.config?.['expression']?.toString() ?? '';
+        const keys = this.getValidatorCompiledItemKeys(mapEntry, index);
+        return async (value: unknown) => {
+          const compiled = rootCompiledItems === undefined ? this.formCompiledItems : rootCompiledItems;
+          if (compiled && keys.length > 0) {
+            try {
+              const compiledItems = await compiled;
+              for (const key of keys) {
+                const result = await compiledItems.evaluate(key, value, {
+                  libraries: { jsonata: jsonataDecodeCompile },
+                });
+                if (result !== undefined) {
+                  return result;
+                }
               }
+            } catch (error) {
+              this.loggerService.warn(`${this.logName}: Could not evaluate compiled jsonata validator.`, error);
+              if (!rootCompiledItems || !expression) return null;
             }
-          } catch (error) {
-            this.loggerService.warn(`${this.logName}: Could not evaluate compiled jsonata validator.`, error);
-            if (!rootCompiledItems || !expression) return null;
           }
-        }
-        return jsonataEvaluateFunc(expression)(value);
-      };
-    });
+          return jsonataEvaluateFunc(expression)(value);
+        };
+      }
+    );
     return prepared;
   }
 
@@ -1481,7 +1752,7 @@ export class FormComponentsMap {
     meta?: FormRuntimeMeta,
     concurrency: FormLoadConcurrencyState = {},
     // Nested component maps must not replace the root form's compiled validator context.
-    public readonly compiledItems?: Promise<DynamicScriptResponse>,
+    public readonly compiledItems?: Promise<DynamicScriptResponse>
   ) {
     this.components = components;
     this.formConfig = formConfig;

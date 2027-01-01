@@ -5,9 +5,7 @@ import {
   FormComponentEventTypeValue,
 } from './form-component-event.types';
 import { FormComponentEventBaseConsumer } from './form-component-base-event-consumer';
-import {
-  FormExpressionsConfigFrame,
-} from '@researchdatabox/sails-ng-common';
+import { FormExpressionsConfigFrame } from '@researchdatabox/sails-ng-common';
 import { FormComponentEventBindingOptions } from './form-component-base-event-producer-consumer';
 
 /**
@@ -52,5 +50,4 @@ export class FormComponentSyncSourceEventConsumer extends FormComponentEventBase
       await this.setTarget(targetValue, exprTarget, event, expression);
     }
   }
-
 }

@@ -6,33 +6,27 @@
 .circleci
 **/node_modules
 *.log
-*.tsbuildinfo
+**/*.tsbuildinfo
 .DS_Store
 Thumbs.db
 support/development
 **/coverage
 **/dist
+**/dist-test
+**/dist-scripts
 **/.angular
 support/integration-testing
 support/unit-testing
 support/docs
+support/specs/fastify-migration/evidence/FM-044.md
 docs
 test
 coverage
 *.tgz
 
-# Loader shims belong to the image's installed hooks, never a developer's last
-# portal startup. Keep authored migrations and environment configuration.
-api/controllers/**/*.js
-api/models/**/*.js
-api/services/**/*.js
-api/policies/**/*.js
-api/middleware/**/*.js
-api/responses/**/*.js
-api/form-config/**/*.js
-api/shims/**/*.js
-config/*.js
-!config/form.js
+# Legacy root trees can still exist in upgraded developer checkouts.
+api
+config
 .regenerate-shims
 support/debug-config
 

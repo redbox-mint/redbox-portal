@@ -1,6 +1,6 @@
 /**
  * Provider Wiring Test
- * 
+ *
  * Verifies that provideFormFeature() correctly registers NgRx providers.
  * Per Task 1 requirement.
  */
@@ -17,9 +17,9 @@ describe('provideFormFeature()', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({
       providers: [
-        provideStore(),        // Initialize root store
-        provideEffects(),      // Initialize effects
-        provideFormFeature(),  // Register form feature
+        provideStore(), // Initialize root store
+        provideEffects(), // Initialize effects
+        provideFormFeature(), // Register form feature
         // Minimal logger to satisfy FormComponentEventBus dependency chain (FormEffects -> EventBus -> LoggerService)
         {
           provide: LoggerService,
@@ -28,21 +28,21 @@ describe('provideFormFeature()', () => {
             info: () => {},
             warn: () => {},
             error: () => {},
-            log: () => {}
-          }
-        }
-      ]
+            log: () => {},
+          },
+        },
+      ],
     });
   });
 
   it('should register the form feature state with NgRx store', () => {
     const store = TestBed.inject(Store);
     expect(store).toBeDefined();
-    
+
     // Verify the feature state is initialized
     let state: FormFeatureState | undefined;
-    store.select((s: any) => s[FORM_FEATURE_KEY]).subscribe(val => state = val);
-    
+    store.select((s: any) => s[FORM_FEATURE_KEY]).subscribe(val => (state = val));
+
     expect(state).toEqual(formInitialState);
   });
 

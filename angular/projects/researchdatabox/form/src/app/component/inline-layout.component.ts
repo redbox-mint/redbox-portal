@@ -5,7 +5,6 @@ import {
   ViewChild,
   TemplateRef,
   ComponentRef,
-  inject,
   ChangeDetectionStrategy,
 } from '@angular/core';
 import { FormBaseWrapperComponent } from './base-wrapper.component';
@@ -44,27 +43,44 @@ import { FormFieldBaseComponent, FormFieldCompMapEntry } from '@researchdatabox/
       <div class="rb-form-inline-layout">
         @if (getStringProperty('label') && isVisible) {
           <div class="rb-form-inline-layout__row">
-            <label
-              class="form-label mb-0 d-inline-block flex-shrink-0 rb-form-inline-label"
-              [attr.for]="labelableControlId"
-            >
-              <span [innerHtml]="getStringProperty('label') | i18next" [title]="tooltip | i18next"></span>
-              @if (isRequired) {
-                <span class="form-field-required-indicator" [innerHTML]="getStringProperty('labelRequiredStr')"></span>
-              }
+            <div class="form-label mb-0 d-inline-block flex-shrink-0">
+              <label class="rb-form-inline-label" [attr.for]="labelableControlId">
+                <span
+                  [attr.id]="layoutLabelId"
+                  [innerHtml]="getStringProperty('label') | i18next"
+                  [title]="tooltip | i18next"
+                ></span>
+                @if (isRequired) {
+                  <span
+                    class="form-field-required-indicator"
+                    [innerHTML]="getStringProperty('labelRequiredStr')"
+                  ></span>
+                }
+              </label>
               @if (getStringProperty('helpText')) {
                 <button
                   type="button"
                   class="btn btn-default"
                   (click)="toggleHelpTextVisibility()"
                   [attr.aria-label]="'help' | i18next"
+                  [attr.aria-labelledby]="layoutLabelId && helpId ? helpId + '-caption ' + layoutLabelId : null"
+                  [attr.aria-expanded]="helpTextVisible"
+                  [attr.aria-controls]="helpId"
                 >
                   <span class="glyphicon glyphicon-question-sign" aria-hidden="true"></span>
+                  <span class="visually-hidden" [attr.id]="helpId ? helpId + '-caption' : null">{{
+                    'help' | i18next
+                  }}</span>
                 </button>
               }
-            </label>
-            @if (getStringProperty('helpText') && helpTextVisible) {
-              <span class="help-block" [innerHtml]="getStringProperty('helpText') | i18next"></span>
+            </div>
+            @if (getStringProperty('helpText')) {
+              <span
+                class="help-block"
+                [attr.id]="helpId"
+                [hidden]="!helpTextVisible"
+                [innerHtml]="getStringProperty('helpText') | i18next"
+              ></span>
             }
           </div>
         }
@@ -79,6 +95,7 @@ import { FormFieldBaseComponent, FormFieldCompMapEntry } from '@researchdatabox/
           <redbox-field-error-summary
             [errors]="visibleValidationErrors ?? []"
             [fieldName]="componentName"
+            [errorId]="layoutErrorId"
           ></redbox-field-error-summary>
         }
       </ng-template>
@@ -171,6 +188,11 @@ export class InlineLayoutComponent<ValueType> extends FormFieldBaseComponent<Val
 
   override ngAfterViewInit() {
     this.status.set(FormFieldComponentStatus.INIT_VIEW_READY);
+  }
+
+  protected get helpId(): string | null {
+    const path = this.formFieldCompMapEntry?.lineagePaths?.angularComponentsJsonPointer;
+    return path ? 'rb-field-help-' + encodeURIComponent(path) : null;
   }
 
   public toggleHelpTextVisibility() {

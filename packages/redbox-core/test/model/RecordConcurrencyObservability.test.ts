@@ -5,7 +5,7 @@ import {
   emitRecordConcurrencyEvent,
   recordConcurrencyMetricLabels,
   type RecordConcurrencyEvent,
-} from '../../src/RecordConcurrencyObservability';
+} from '../../src/RecordConcurrencyObservability.js';
 
 describe('RecordConcurrencyObservability', () => {
   const event = (overrides: Partial<RecordConcurrencyEvent> = {}): RecordConcurrencyEvent => ({
@@ -84,9 +84,7 @@ describe('RecordConcurrencyObservability', () => {
 
     expect(warn.notCalled).to.equal(true);
     expect(info.calledOnce).to.equal(true);
-    const expectedLog = Object.fromEntries(
-      Object.entries(successful).filter(([, value]) => value !== undefined)
-    );
+    const expectedLog = Object.fromEntries(Object.entries(successful).filter(([, value]) => value !== undefined));
     expect(info.firstCall.args[1]).to.deep.equal({ event: 'record_concurrency_event', ...expectedLog });
   });
 
@@ -139,23 +137,26 @@ describe('RecordConcurrencyObservability', () => {
   it('bounds runtime-extensible structured log dimensions without leaking hook values', () => {
     const warn = sinon.stub();
     const info = sinon.stub();
-    const emitted = emitRecordConcurrencyEvent({
-      ...event(),
-      kind: 'hook-kind',
-      routeFamily: 'hook-route',
-      writeKind: 'hook-write',
-      recordType: '../../private record',
-      phase: 'hook-phase',
-      outcome: 'hook-outcome',
-      mode: 'hook-mode',
-      expectedRevision: Number.POSITIVE_INFINITY,
-      currentRevision: -1,
-      precondition: 'hook-precondition',
-      problemKind: 'hook-problem-kind',
-      problemCode: 'hook-problem-code/private-value',
-      resolution: 'hook-resolution',
-      errorType: 'Error\nprivate-value',
-    } as unknown as RecordConcurrencyEvent, { info, warn });
+    const emitted = emitRecordConcurrencyEvent(
+      {
+        ...event(),
+        kind: 'hook-kind',
+        routeFamily: 'hook-route',
+        writeKind: 'hook-write',
+        recordType: '../../private record',
+        phase: 'hook-phase',
+        outcome: 'hook-outcome',
+        mode: 'hook-mode',
+        expectedRevision: Number.POSITIVE_INFINITY,
+        currentRevision: -1,
+        precondition: 'hook-precondition',
+        problemKind: 'hook-problem-kind',
+        problemCode: 'hook-problem-code/private-value',
+        resolution: 'hook-resolution',
+        errorType: 'Error\nprivate-value',
+      } as unknown as RecordConcurrencyEvent,
+      { info, warn }
+    );
 
     expect(emitted).to.deep.equal({
       kind: 'other',

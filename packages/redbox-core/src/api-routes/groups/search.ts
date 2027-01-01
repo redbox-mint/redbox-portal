@@ -1,4 +1,4 @@
-import { apiRoute } from '../route-factory';
+import { apiRoute } from '../route-factory.js';
 import {
   apiObjectActionResponseSchema,
   searchResultsSchema,
@@ -6,8 +6,8 @@ import {
   recordSearchQuery,
   responseField,
   stringField,
-} from '../schemas/common';
-import { normalizeSearchQuery } from './search-query';
+} from '../schemas/common.js';
+import { normalizeSearchQuery } from './search-query.js';
 
 export const searchRecordsRoute = apiRoute(
   'get',

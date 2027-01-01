@@ -1,14 +1,14 @@
+import { InvalidReadSchemaScopeError } from '../../../src/record-graphql/schema-scope.js';
 import assert from 'node:assert/strict';
-import { of } from 'rxjs';
 import type { SimpleInputFormComponentDefinitionFrame } from '@researchdatabox/sails-ng-common';
-import { Services, type RecordGraphqlDependencies } from '../../../src/services/RecordGraphqlService';
-import { Services as SavedGridServices } from '../../../src/services/SavedGridService';
-import { Controllers } from '../../../src/controllers/SavedGridController';
-import { createCoreRecordContractContributors, RecordContractContributorRegistry } from '../../../src/record-contract';
-import { recordGraphql } from '../../../src/config/recordGraphql.config';
-import type { BuildResponseType } from '../../../src/model';
-import type { ReadContractCandidate } from '../../../src/record-graphql/read-contract';
-import { gridCaller } from '../../fixtures/record-grid.fixtures';
+import { RecordGraphql, type RecordGraphqlDependencies } from '../../../src/services/RecordGraphqlService.js';
+import {
+  createCoreRecordContractContributors,
+  RecordContractContributorRegistry,
+} from '../../../src/record-contract/index.js';
+import { recordGraphql } from '../../../src/config/recordGraphql.config.js';
+import type { ReadContractCandidate } from '../../../src/record-graphql/read-contract.js';
+import { gridCaller } from '../../fixtures/record-grid.fixtures.js';
 
 const title: SimpleInputFormComponentDefinitionFrame = {
   name: 'title',
@@ -41,25 +41,24 @@ function graphqlService(dependencies: Partial<RecordGraphqlDependencies> = {}) {
   const registry = new RecordContractContributorRegistry(
     createCoreRecordContractContributors().map(contributor => ({ contributor, source: 'core' }))
   );
-  return new Services.RecordGraphql({
+  return new RecordGraphql({
     getConfig: () => ({ ...recordGraphql, enabled: true }),
     getContributorRegistry: () => registry,
     getReusableDefinitions: () => ({}),
+    getContributorRegistrationIssues: () => [],
+    getCandidates: async () => [],
+    getGridEnvironment: async () => {
+      throw new Error('Unexpected grid read');
+    },
+    getRecord: async () => {
+      throw new Error('Unexpected record read');
+    },
+    hasViewAccess: () => false,
     ...dependencies,
   });
 }
 
 describe('Scoped explorer editor schema', () => {
-  const originals = new Map<string, unknown>();
-  const setGlobal = (key: string, value: unknown) => {
-    originals.set(key, Reflect.get(globalThis, key));
-    Reflect.set(globalThis, key, value);
-  };
-  afterEach(() => {
-    for (const [key, value] of originals) Reflect.set(globalThis, key, value);
-    originals.clear();
-  });
-
   it('discovers editor SDL while global schema compilation and query execution fail closed', async () => {
     let reads = 0;
     const service = graphqlService({
@@ -82,31 +81,16 @@ describe('Scoped explorer editor schema', () => {
   });
 
   it('loads one scoped variant from a configured catalogue that exceeds maxVariants', async () => {
-    const unrelated = { name: 'other-draft', type: 'other', componentDefinitions: [title] };
-    setGlobal('FormsService', {
-      listForms: () =>
-        of(
-          [publication.configuration, unrelated].map(configuration => ({
-            name: configuration.name,
-            branding: gridCaller.brand.id,
-            configuration,
-          }))
-        ),
+    const service = graphqlService({
+      getCandidates: async () => [
+        publication,
+        ...Array.from({ length: recordGraphql.maxVariants }, (_, index) => ({
+          ...publication,
+          recordType: 'other',
+          workflowStep: 'stage-' + index,
+        })),
+      ],
     });
-    setGlobal('RecordTypesService', { getAll: () => of([{ name: 'publication' }, { name: 'other' }]) });
-    setGlobal('WorkflowStepsService', {
-      getAllForRecordTypeIncludingHidden: ({ name }: { name: string }) =>
-        of(
-          name === 'publication'
-            ? [{ name: 'draft', config: { form: publication.form } }]
-            : Array.from({ length: recordGraphql.maxVariants }, (_, index) => ({
-                name: `stage-${index}`,
-                config: { form: unrelated.name },
-              }))
-        ),
-    });
-
-    const service = graphqlService();
     const sdl = await service.describeReadSchema(gridCaller, { recordType: 'publication' });
     assert.ok(sdl.includes('M_publication_draft'));
     assert.ok(!sdl.includes('M_other'));
@@ -144,59 +128,30 @@ describe('Scoped explorer editor schema', () => {
     );
   });
 
-  for (const { name, query, candidates, status, code } of [
-    {
-      name: 'an unknown record type',
-      query: { recordType: 'unknown' },
-      candidates: [publication],
-      status: 400,
-      code: 'invalid-definition',
-    },
-    {
-      name: 'an unknown stage',
-      query: { recordType: 'publication', workflowStage: 'unknown' },
-      candidates: [publication],
-      status: 400,
-      code: 'invalid-definition',
-    },
-    {
-      name: 'an empty catalogue',
-      query: { recordType: 'publication' },
-      candidates: [],
-      status: 400,
-      code: 'invalid-definition',
-    },
-    {
-      name: 'a valid scope with broken compilation',
-      query: { recordType: 'unrelated', workflowStage: 'draft' },
-      candidates: [broken],
-      status: 503,
-      code: 'schema-unavailable',
-    },
-  ]) {
-    it(`returns HTTP ${status} for ${name}`, async () => {
-      const admin = { id: 'admin' };
-      setGlobal('RecordGraphqlService', graphqlService({ getCandidates: async () => candidates }));
-      setGlobal('SavedGridService', new SavedGridServices.SavedGrids());
-      setGlobal('BrandingService', { getBrand: () => gridCaller.brand });
-      setGlobal('RolesService', { getAdmin: () => admin });
-      class CaptureController extends Controllers.SavedGrid {
-        response?: BuildResponseType;
-        protected override sendResp(_req: Sails.Req, res: Sails.Res, response?: BuildResponseType) {
-          this.response = response;
-          return res;
-        }
-      }
-      const req = {
-        params: { branding: gridCaller.brand.name, portal: gridCaller.portal },
-        user: { ...gridCaller.user, roles: [admin] },
-        isAuthenticated: () => true,
-        query,
-      };
-      const controller = new CaptureController();
-      await controller.schema(req as unknown as Sails.Req, {} as Sails.Res);
-      assert.equal(controller.response?.status, status);
-      assert.equal(controller.response?.displayErrors?.[0].code, code);
-    });
-  }
+  it('rejects missing and unknown scopes without loading a record', async () => {
+    const service = graphqlService({ getCandidates: async () => [publication] });
+    for (const scope of [
+      { recordType: 'unknown' },
+      { recordType: 'publication', workflowStages: ['unknown'] },
+      { recordType: 'publication', workflowStages: ['draft', 'draft'] },
+    ])
+      await assert.rejects(service.describeReadSchema(gridCaller, scope), InvalidReadSchemaScopeError);
+    await assert.rejects(
+      graphqlService().describeReadSchema(gridCaller, { recordType: 'publication' }),
+      InvalidReadSchemaScopeError
+    );
+  });
+
+  it('allows bootstrap schema validation while the authenticated endpoint is disabled', async () => {
+    const service = graphqlService({ getConfig: () => recordGraphql, getCandidates: async () => [publication] });
+    const schema = await service.getBootstrapReadSchema(gridCaller.brand, gridCaller.portal);
+    assert.ok(schema.getQueryType()?.getFields().record);
+    await assert.rejects(service.getReadSchema(gridCaller), /disabled/);
+    await assert.rejects(service.getReadSchema({ ...gridCaller, user: {} }), /authenticated context/);
+    const result = await service.execute(
+      { ...gridCaller, user: { username: '' } },
+      { query: '{ record(oid: "one") { oid } }' }
+    );
+    assert.equal(result.status, 401);
+  });
 });

@@ -17,7 +17,9 @@ export function isCustomDisplaySyncComponent(
   return typeof component?.syncDisplayFromModel === 'function';
 }
 
-export async function syncComponentDisplayFromModel(component: CustomDisplaySyncComponentLike | null | undefined): Promise<void> {
+export async function syncComponentDisplayFromModel(
+  component: CustomDisplaySyncComponentLike | null | undefined
+): Promise<void> {
   if (!component) {
     return;
   }

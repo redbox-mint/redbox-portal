@@ -11,8 +11,12 @@ export class AdminOverflowDirective implements OnInit, OnDestroy {
     if (action && this.element.nativeElement.contains(action) && !action.closest('summary')) this.close();
   };
 
-  ngOnInit(): void { this.element.nativeElement.addEventListener('click', this.activate, true); }
-  ngOnDestroy(): void { this.element.nativeElement.removeEventListener('click', this.activate, true); }
+  ngOnInit(): void {
+    this.element.nativeElement.addEventListener('click', this.activate, true);
+  }
+  ngOnDestroy(): void {
+    this.element.nativeElement.removeEventListener('click', this.activate, true);
+  }
 
   @HostListener('keydown.escape', ['$event'])
   onEscape(event: Event): void {

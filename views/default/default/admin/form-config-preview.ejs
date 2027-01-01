@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="<%= lang %>">
+<head>
+  <% const nonce = typeof contentSecurityPolicyNonce === 'string' ? contentSecurityPolicyNonce : ''; %>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <base href="<%= page.root || '/' %>">
+  <title><%= page.t('form-preview-title') %></title>
+  <link rel="stylesheet" href="<%= page.base %>/styles/style.min.css">
+  <link rel="stylesheet" href="<%= page.base %>/styles/theme.css">
+  <link rel="stylesheet" href="<%= page.root %>/angular/form/browser/styles<%= page.bundleHash('form', 'styles', '-') %>.css">
+</head>
+<body>
+  <main class="container-fluid py-3">
+    <h1 class="visually-hidden"><%= page.t('form-preview-heading') %></h1>
+    <redbox-form preview-mode editMode="<%= page.param('mode') === 'edit' %>"
+      branding="<%= branding %>" portal="<%= portal %>" <% if (nonce) { %>ngCspNonce="<%= nonce %>"<% } %>>
+      <img src="<%= page.root %>/images/loading.svg" alt="<%= page.t('loading-alt-text') %>">
+    </redbox-form>
+  </main>
+  <script src="<%= page.base %>/js/index.bundle.js" data-redbox-root="<%= page.root %>" <% if (nonce) { %>nonce="<%= nonce %>"<% } %>></script>
+  <script type="module" src="<%= page.root %>/angular/form/browser/main<%= page.bundleHash('form', 'main', '-') %>.js" <% if (nonce) { %>nonce="<%= nonce %>"<% } %>></script>
+</body>
+</html>

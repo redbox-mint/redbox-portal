@@ -10,6 +10,8 @@ import {
   SurfaceContract,
 } from './catalogue';
 import { extractCatalogue } from './extract';
+import { checkCatalogue } from './check';
+import { checkDocumentationExamples } from './examples';
 import { catalogueMarkdown, healthMarkdown, renderSite } from './render';
 import { createProgram, repositoryRoot, sourceCommit } from './source';
 
@@ -18,6 +20,46 @@ const siteDirectory = path.join(repositoryRoot, '.tmp/generated-docs-site');
 const healthDirectory = path.join(repositoryRoot, '.tmp/documentation-health');
 const intermediateDirectory = path.join(repositoryRoot, '.tmp/documentation-intermediate');
 const schemaPath = path.join(siteDirectory, 'schemas/form-config.schema.json');
+
+function auditLegacyCoreExports(): DocumentationDiagnostic[] {
+  const manifest: unknown = JSON.parse(
+    fs.readFileSync(path.join(repositoryRoot, 'packages/redbox-core/package.json'), 'utf8')
+  );
+  if (
+    !manifest ||
+    typeof manifest !== 'object' ||
+    !('name' in manifest) ||
+    typeof manifest.name !== 'string' ||
+    !('exports' in manifest) ||
+    !manifest.exports ||
+    typeof manifest.exports !== 'object'
+  ) {
+    throw new Error('Expected a named core package with an export map.');
+  }
+  const migrationGuide = fs.readFileSync(path.join(repositoryRoot, 'support/wiki/Core-Import-Migration.md'), 'utf8');
+  const legacy = new Set(Object.keys(manifest.exports).filter(entry => /^\.\/dist(?:\/|$)/.test(entry)));
+  const findings: DocumentationDiagnostic[] = [];
+  for (const [, previous, replacement, notes] of migrationGuide.matchAll(
+    /^\| `(\/dist(?:\/[^\s`]+)?)` \| `([^\s`]+)` \|([^|\n]*)\|$/gm
+  )) {
+    if (!legacy.delete('.' + previous)) throw new Error(`Unexpected or duplicate core export: ${previous}`);
+    const publicEntry = '.' + replacement.slice(manifest.name.length);
+    if (
+      (replacement !== manifest.name && !replacement.startsWith(manifest.name + '/')) ||
+      /^\.\/dist(?:\/|$)/.test(publicEntry) ||
+      !Object.hasOwn(manifest.exports, publicEntry)
+    ) {
+      throw new Error(`Unknown public replacement for ${previous}: ${replacement}`);
+    }
+    findings.push({
+      code: 'deprecated-package-export',
+      severity: 'advisory',
+      message: `${manifest.name}${previous} is deprecated. Use ${replacement}.${notes.trim() ? ' ' + notes.trim() : ''}`,
+    });
+  }
+  if (legacy.size) throw new Error(`Undocumented deprecated core exports: ${[...legacy].join(', ')}`);
+  return findings;
+}
 
 function run(command: string, args: string[], label: string): void {
   const result = spawnSync(command, args, { cwd: repositoryRoot, encoding: 'utf8', stdio: 'pipe' });
@@ -45,19 +87,7 @@ function generateSchema(): Record<string, unknown> {
   fs.mkdirSync(path.dirname(schemaPath), { recursive: true });
   run(
     process.execPath,
-    [
-      path.join(repositoryRoot, 'node_modules/ts-json-schema-generator/bin/ts-json-schema-generator.js'),
-      '--path',
-      'packages/sails-ng-common/src/**/*.ts',
-      '--type',
-      'FormConfig',
-      '--expose',
-      'none',
-      '--tsconfig',
-      'packages/sails-ng-common/tsconfig.json',
-      '--out',
-      schemaPath,
-    ],
+    [path.join(repositoryRoot, 'support/documentation/form-config-schema.cjs'), schemaPath],
     'FormConfig JSON Schema generation'
   );
   return JSON.parse(fs.readFileSync(schemaPath, 'utf8')) as Record<string, unknown>;
@@ -95,9 +125,7 @@ async function validateExamples(
       })
     | undefined;
   try {
-    ({ ConstructFormConfigVisitor } = require(
-      path.join(repositoryRoot, 'packages/redbox-core/src/visitor/construct.visitor.ts')
-    ));
+    ({ ConstructFormConfigVisitor } = require('@researchdatabox/redbox-core'));
   } catch (error) {
     diagnostics.push({
       code: 'invalid-example',
@@ -169,16 +197,17 @@ async function validateExamples(
     ],
     'Hook example type check'
   );
+  checkDocumentationExamples();
   const hookExample = fs
     .readFileSync(path.join(repositoryRoot, 'support/documentation/examples/hook-override.ts'), 'utf8')
     .trim();
   for (const surface of surfaces.filter(candidate =>
     [
-      'hook-protocol:defineRedboxHook',
+      'hook-protocol:RedboxExtensionV2',
+      'hook-protocol:ExtensionFactory',
+      'hook-protocol:ApplicationModule',
       'base-service:Service',
-      'base-controller:Controller',
       'service:RecordsService',
-      'ajax-controller:RecordController',
     ].includes(candidate.id)
   )) {
     surface.example = hookExample;
@@ -244,11 +273,15 @@ async function main(): Promise<void> {
   const extracted = extractCatalogue(program);
   const schema = generateSchema();
   const exampleDiagnostics = await validateExamples(schema, extracted.surfaces);
-  const diagnostics = [...extracted.diagnostics, ...exampleDiagnostics, ...validateLinks(extracted.surfaces)].sort(
-    (left, right) =>
-      `${left.code}:${left.surfaceId ?? ''}:${left.message}`.localeCompare(
-        `${right.code}:${right.surfaceId ?? ''}:${right.message}`
-      )
+  const diagnostics = [
+    ...extracted.diagnostics,
+    ...exampleDiagnostics,
+    ...validateLinks(extracted.surfaces),
+    ...auditLegacyCoreExports(),
+  ].toSorted((left, right) =>
+    `${left.code}:${left.surfaceId ?? ''}:${left.message}`.localeCompare(
+      `${right.code}:${right.surfaceId ?? ''}:${right.message}`
+    )
   );
   const generatedAt = new Date().toISOString();
   const commit = sourceCommit();
@@ -262,6 +295,7 @@ async function main(): Promise<void> {
     surfaces: publishedSurfaces,
     diagnostics,
   };
+  checkCatalogue(program, catalogue);
   const health: DocumentationHealth = {
     schemaVersion: CATALOGUE_SCHEMA_VERSION,
     generatedAt,

@@ -5,12 +5,26 @@
     "moduleResolution": "nodenext",
     "declaration": true,
     "declarationMap": true,
+    "resolveJsonModule": true,
     "outDir": "./dist",
     "rootDir": "./src",
     "strict": true,
-    "allowUmdGlobalAccess": true,
-    "types": ["node", "lodash"]
+    "noImplicitOverride": true,
+    "useUnknownInCatchVariables": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitReturns": true,
+    "verbatimModuleSyntax": true,
+    "types": ["node", "lodash"],
+    "composite": true
   },
-  "include": ["src/**/*.ts", "src/**/*.d.ts"],
-  "exclude": ["dist/**/*.ts", "dist/**/*.d.ts"]
+  "files": ["src/lucene-escape-query.d.ts", "src/untyped-dependencies.d.ts"],
+  "include": ["src/**/*.ts", "src/**/*.mts", "src/**/*.d.ts", "src/**/*.json"],
+  "exclude": ["dist/**/*.ts", "dist/**/*.d.ts", "src/persistence/prisma/contract.ts"],
+  "references": [
+    { "path": "../redbox-prisma-postgres" },
+    { "path": "../agenda-sqs-backend" },
+    { "path": "../raido" },
+    { "path": "../rva-registry" },
+    { "path": "../sails-ng-common/tsconfig.prod.json" }
+  ]
 }
