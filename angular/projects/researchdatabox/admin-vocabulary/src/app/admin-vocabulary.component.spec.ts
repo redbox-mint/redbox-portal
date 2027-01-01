@@ -191,6 +191,86 @@ describe('AdminVocabularyComponent', () => {
     expect(component.vocabularies).toEqual([]);
   });
 
+  it('resets the page on search and keeps filters while paging', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const list = spyOn(TestBed.inject(VocabularyApiService), 'list').and.callThrough();
+    component.listOffset = 50;
+    await component.onListQueryChanged({ searchTerm: '  Fields ', sourceFilter: 'rva', typeFilter: 'tree' });
+    await component.onListPageChanged(25);
+    const query = { q: 'Fields', source: 'rva', type: 'tree', limit: 25 } as const;
+    expect(list.calls.allArgs()).toEqual([[{ ...query, offset: 0 }], [{ ...query, offset: 25 }]]);
+  });
+
+  it('requires a nonblank name before creating a vocabulary and refreshing the catalogue', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const create = spyOn(TestBed.inject(VocabularyApiService), 'create').and.callThrough();
+    const refresh = spyOn(component, 'refresh').and.callThrough();
+    component.newVocabulary();
+    component.draft.name = ' ';
+    await component.save();
+    expect(create).not.toHaveBeenCalled();
+    expect(component.error).toContain('name is required');
+    expect(component.isEditModalOpen).toBeTrue();
+
+    component.draft.name = 'Fields';
+    await component.save();
+    expect(create).toHaveBeenCalledOnceWith(component.draft);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(component.error).toBe('');
+    expect(component.isEditModalOpen).toBeFalse();
+    expect(component.confirmDiscard).toBeFalse();
+  });
+
+  it('keeps a failed edit open for correction and retries against the original id', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const api = TestBed.inject(VocabularyApiService);
+    const vocabulary = { id: 'v1', name: 'Fields', source: 'local', type: 'flat' } as const;
+    spyOn(api, 'get').and.resolveTo({ vocabulary, entries: [] });
+    const update = spyOn(api, 'update').and.rejectWith({ error: { errors: [{ detail: 'Name already exists' }] } });
+    await component.openVocabulary('v1');
+    component.draft.name = 'Taken';
+    await component.save();
+    expect(component.error).toContain('Name already exists');
+    expect(component.isEditModalOpen).toBeTrue();
+    expect(component.draft.name).toBe('Taken');
+
+    component.draft.name = 'New';
+    update.and.callThrough();
+    await component.save();
+    expect(update).toHaveBeenCalledWith('v1', jasmine.objectContaining({ name: 'New' }));
+    expect(component.isEditModalOpen).toBeFalse();
+    expect(component.message).toBe('Vocabulary updated');
+  });
+
+  it('leaves the import dialog open when the RVA id is blank', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const importRva = spyOn(TestBed.inject(VocabularyApiService), 'importRva');
+    component.showImport();
+    await component.importRva('   ');
+    expect(importRva).not.toHaveBeenCalled();
+    expect(component.isImportModalOpen).toBeTrue();
+    expect(component.importStatusVariant).toBe('danger');
+    expect(component.importStatusMessage).toContain('RVA ID is required');
+  });
+
+  it('opens an RVA sync for confirmation and permits retry after a failed sync', async () => {
+    const component = TestBed.createComponent(AdminVocabularyComponent).componentInstance;
+    const api = TestBed.inject(VocabularyApiService);
+    spyOn(api, 'get').and.resolveTo({
+      vocabulary: { id: 'v1', name: 'Fields', source: 'rva', type: 'tree' },
+      entries: [],
+    });
+    const sync = spyOn(api, 'sync').and.rejectWith({ error: { userMessage: 'Version unavailable' } });
+    await component.openForSync('v1');
+    expect(component.isSyncConfirmationOpen).toBeTrue();
+    expect(sync).not.toHaveBeenCalled();
+    await component.confirmSyncSelected();
+    expect(sync).toHaveBeenCalledWith('v1');
+    expect(component.syncStatusVariant).toBe('danger');
+    expect(component.syncStatusMessage).toContain('Version unavailable');
+    expect(component.canSyncSelected).toBeTrue();
+  });
+
   it('imports vocabulary by rva id', async () => {
     const fixture = TestBed.createComponent(AdminVocabularyComponent);
     const component = fixture.componentInstance;

@@ -6,7 +6,13 @@ import {
 } from '@researchdatabox/portal-ng-common';
 import { ApplicationRef, ChangeDetectorRef, Injector, NgZone, runInInjectionContext } from '@angular/core';
 import { AdminFigshareVocabularyComponent } from './admin-figshare-vocabulary.component';
-import { FigshareVocabularyApiService } from './services/figshare-vocabulary-api.service';
+import {
+  FigshareApplyResult,
+  FigshareCrosswalkSummary,
+  FigsharePagedPreview,
+  FigshareSourceSummary,
+  FigshareVocabularyApiService,
+} from './services/figshare-vocabulary-api.service';
 
 describe('AdminFigshareVocabularyComponent', () => {
   let component: AdminFigshareVocabularyComponent;
@@ -41,6 +47,15 @@ describe('AdminFigshareVocabularyComponent', () => {
       'listLocalVocabularies',
       'discoverTaxonomies',
       'updateSource',
+      'createPreview',
+      'createSourcePreview',
+      'getPreview',
+      'applyPreview',
+      'getCrosswalkUsage',
+      'approveCrosswalk',
+      'deleteCrosswalk',
+      'listMappings',
+      'saveMappings',
     ]);
     component = runInInjectionContext(injector, () => new AdminFigshareVocabularyComponent(logger, translations, api));
   });
@@ -266,6 +281,140 @@ describe('AdminFigshareVocabularyComponent', () => {
       'ReDBox could not connect to Figshare. Go to Admin → Navigation → Figshare publishing configuration, check the settings for this brand, then try again.'
     );
     expect(component.wizardError).not.toContain('502');
+  });
+
+  describe('preview review', () => {
+    const input = { scope: 'public' as const, taxonomyId: 't1', createLocalClone: false, localVocabularyId: 'v1' };
+    const preview = {
+      runId: 'run1',
+      remoteHash: 'reviewed-version',
+      page: {
+        records: [
+          { proposalId: 'exact', preselected: true },
+          { proposalId: 'suggestion', preselected: false },
+        ],
+      },
+    } as FigsharePagedPreview;
+
+    it('keeps reviewer choices when filtering and applies them to the reviewed version', async () => {
+      api.createPreview.and.resolveTo(preview);
+      api.getPreview.and.resolveTo(preview);
+      api.applyPreview.and.resolveTo({
+        categories: { created: 2, updated: 1, historical: 0 },
+        mappings: { created: 1 },
+      } as FigshareApplyResult);
+      api.listSources.and.resolveTo({ records: [], total: 0 });
+      api.listCrosswalks.and.resolveTo({ records: [], total: 0 });
+
+      await component.generatePreview(input);
+      expect(api.createPreview).toHaveBeenCalledWith(input);
+      expect(component.view).toBe('preview');
+      expect(component.approvedProposalIds).toEqual(['exact']);
+      component.onProposalToggled({ proposalId: 'exact', approved: false });
+      component.onProposalToggled({ proposalId: 'suggestion', approved: true });
+      await component.onPreviewFiltersChanged({ ...component.previewFilters, q: 'Law', offset: 50 });
+      expect(api.getPreview).toHaveBeenCalledWith(
+        'run1',
+        jasmine.objectContaining({ q: 'Law', offset: 50, limit: 50 })
+      );
+      expect(component.approvedProposalIds).toEqual(['suggestion']);
+
+      await component.applyPreview();
+      expect(api.applyPreview).toHaveBeenCalledOnceWith('run1', {
+        remoteHash: 'reviewed-version',
+        approvedProposalIds: ['suggestion'],
+      });
+      expect(component.preview).toBeNull();
+      expect(component.view).toBe('sources');
+      expect(api.listSources).toHaveBeenCalled();
+      expect(api.listCrosswalks).toHaveBeenCalled();
+    });
+
+    it('keeps a failed resync open for review until cancelled', async () => {
+      api.createSourcePreview.and.resolveTo(preview);
+      api.getPreview.and.resolveTo(preview);
+      api.applyPreview.and.rejectWith({ status: 401 });
+      await component.resyncSource({ id: 's1' } as FigshareSourceSummary);
+      expect(api.createSourcePreview).toHaveBeenCalledWith('s1', {});
+      expect(component.busySourceId).toBe('');
+
+      await component.applyPreview();
+      expect(component.previewError).toContain('session has expired');
+      expect(component.preview).toBe(preview);
+      expect(component.applying).toBeFalse();
+      expect(api.listSources).not.toHaveBeenCalled();
+      component.cancelPreview();
+      expect(component.view).toBe('sources');
+      expect(component.preview).toBeNull();
+    });
+
+    it('reports preview creation errors in the wizard and page failures in the preview', async () => {
+      component.view = 'import';
+      api.createPreview.and.rejectWith('Figshare unavailable');
+      await component.generatePreview(input);
+      expect(component.wizardError).toContain('could not connect to Figshare');
+      expect(component.generating).toBeFalse();
+      expect(component.view).toBe('import');
+
+      api.createPreview.and.resolveTo(preview);
+      api.getPreview.and.rejectWith({ status: 0 });
+      await component.generatePreview(input);
+      expect(component.wizardError).toBe('');
+      expect(component.previewError).toContain('could not be reached');
+      expect(component.previewLoading).toBeFalse();
+    });
+  });
+
+  it('restricts history to the requested source and clears loading on failure', async () => {
+    api.listSyncRuns.and.rejectWith({ status: 401 });
+    await component.showHistoryFor({ id: 's1' } as FigshareSourceSummary);
+    expect(api.listSyncRuns).toHaveBeenCalledWith('s1');
+    expect(component.view).toBe('history');
+    expect(component.error).toContain('session has expired');
+    expect(component.historyLoading).toBeFalse();
+  });
+
+  it('reloads filtered mappings after removal and approves the new working revision', async () => {
+    const draft = { id: 'x1', workingRevision: 2 } as FigshareCrosswalkSummary;
+    const usage = [{ brandName: 'Brand', configKey: 'subjects', bindingPath: 'metadata.subjects' }];
+    api.getCrosswalkUsage.and.resolveTo(usage);
+    api.listMappings.and.resolveTo({ records: [], total: 0 });
+    api.saveMappings.and.resolveTo({ ...draft, workingRevision: 3 });
+    api.approveCrosswalk.and.resolveTo({ ...draft, workingRevision: 3, approvedRevision: 3 });
+    api.listCrosswalks.and.resolveTo({ records: [], total: 0 });
+    await component.openCrosswalk(draft);
+    expect(component.crosswalkUsage).toEqual(usage);
+    expect(component.view).toBe('crosswalk-editor');
+    const search = { q: 'Physics', status: 'draft', offset: 50 };
+    await component.onMappingSearchChanged(search);
+    const change = { op: 'remove' as const, localEntryId: 'e1', figshareCategoryId: 'cat1' };
+    await component.onMappingRemoved(change);
+    expect(api.saveMappings).toHaveBeenCalledWith('x1', { revision: 2, changes: [change] });
+    expect(api.listMappings.calls.mostRecent().args).toEqual(['x1', { ...search, limit: 50 }]);
+
+    await component.approveCrosswalk(component.activeCrosswalk!.workingRevision);
+    expect(api.approveCrosswalk).toHaveBeenCalledWith('x1', 3);
+    expect(component.activeCrosswalk?.approvedRevision).toBe(3);
+    expect(api.listCrosswalks).toHaveBeenCalled();
+    component.closeCrosswalkEditor();
+    expect(component.view).toBe('crosswalks');
+    expect(component.activeCrosswalk).toBeNull();
+  });
+
+  it('refreshes the crosswalk list only after a successful deletion', async () => {
+    const draft = { id: 'x1' } as FigshareCrosswalkSummary;
+    api.deleteCrosswalk.and.rejectWith({ status: 409 });
+    await component.deleteCrosswalk(draft);
+    expect(component.error).toContain('could not be completed');
+    expect(api.listCrosswalks).not.toHaveBeenCalled();
+
+    api.deleteCrosswalk.and.resolveTo();
+    api.listCrosswalks.and.resolveTo({ records: [], total: 0 });
+    await component.deleteCrosswalk(draft);
+    expect(api.deleteCrosswalk).toHaveBeenCalledWith('x1');
+    expect(component.error).toBe('');
+    expect(component.message).toContain('Both vocabularies were left intact');
+    expect(api.listCrosswalks).toHaveBeenCalledTimes(1);
   });
 
   it('renders stored timestamps in the shared admin display format', () => {
