@@ -48,6 +48,14 @@ function hasControlChar(value: string): boolean {
   return false;
 }
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 1 && value.charCodeAt(end - 1) === 47) {
+    end--;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /**
  * Validate and normalize an incoming request path before rule evaluation.
  * Returns `null` when the path is not a valid absolute URL path so callers
@@ -61,8 +69,7 @@ export function normalizePathRuleRequestPath(path: unknown): string | null {
   if (!withoutQuery || !withoutQuery.startsWith('/') || hasControlChar(withoutQuery)) {
     return null;
   }
-  const trimmed = withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') || '/' : withoutQuery;
-  return trimmed.toLowerCase();
+  return stripTrailingSlashes(withoutQuery).toLowerCase();
 }
 
 /**
@@ -73,7 +80,7 @@ export function normalizePathRuleRequestPath(path: unknown): string | null {
  * branding cannot influence permission decisions.
  */
 export function canonicalizeStoredPathRule(rulePath: string, brandName?: string): string {
-  const normalized = (rulePath.length > 1 ? rulePath.replace(/\/+$/, '') || '/' : rulePath).toLowerCase();
+  const normalized = stripTrailingSlashes(rulePath).toLowerCase();
   const segments = normalized.split('/');
   if (segments.length >= 3) {
     const first = segments[1];
