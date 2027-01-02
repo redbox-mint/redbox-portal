@@ -178,7 +178,7 @@ export namespace Services {
         throw new ExportServiceError(403, 'export-access-denied', 'Export access is unavailable.');
       }
       const rules = PathRulesService.getRulesFromPath(
-        `/${context.brand.name}/${context.portal}/export/record/download/csv`,
+        `/${encodeURIComponent(context.brand.name)}/${encodeURIComponent(context.portal)}/export/record/download/csv`,
         context.brand
       );
       const roles = user.roles.filter(role => roleBrandId(role) === String(context.brand.id));

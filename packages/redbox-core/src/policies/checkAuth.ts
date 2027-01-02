@@ -1,6 +1,7 @@
 import * as BrandingServiceModule from '../services/BrandingService';
 import * as RolesServiceModule from '../services/RolesService';
 import * as PathRulesServiceModule from '../services/PathRulesService';
+import { normalizePathRuleRequestPath } from '../services/PathRulesService';
 import { safeChronicleText } from '../utilities/RequestChronicle';
 import {
   buildRecordSchemaForbiddenProblem,
@@ -18,6 +19,14 @@ declare const PathRulesService: PathRulesServiceModule.Services.PathRules;
  *
  * Checks if the current user has permission to access the requested path
  * based on their roles and the path rules defined for the brand.
+ *
+ * Routing alignment notes:
+ * - Branding scopes rule evaluation; when the matched route provides
+ *   `:branding`, that parameter takes precedence over session branding.
+ * - Portals within a branding share the same path rules (normalised by
+ *   PathRulesService).
+ * - Malformed or unnormalizable request paths are rejected with 403 rather
+ *   than treated as unmatched paths.
  */
 function sendRecordSchemaForbidden(req: Sails.Req, res: Sails.Res): void {
   const instance = req.path ?? req.originalUrl ?? '/api/records/schemas';
@@ -27,6 +36,19 @@ function sendRecordSchemaForbidden(req: Sails.Req, res: Sails.Res): void {
     'Content-Type': RECORD_SCHEMA_PROBLEM_MEDIA_TYPE,
   });
   res.status(403).json(buildRecordSchemaForbiddenProblem(instance));
+}
+
+function sendInvalidPathForbidden(req: Sails.Req, res: Sails.Res, recordSchemaProblemResponse: boolean): void {
+  if (recordSchemaProblemResponse) {
+    sendRecordSchemaForbidden(req, res);
+    return;
+  }
+  const contentTypeHeader = req.headers?.['content-type'] == null ? '' : String(req.headers['content-type']);
+  if (!req.isAuthenticated() && (contentTypeHeader.indexOf('application/json') !== -1 || /(?:^|\/)api(?:\/|$)/.test(String(req.path ?? '')))) {
+    res.status(403).json({ message: 'Access Denied' });
+    return;
+  }
+  res.status(403).send();
 }
 
 function applyCheckAuth(
@@ -41,7 +63,10 @@ function applyCheckAuth(
     return next();
   }
 
-  const brand = BrandingService.getBrand(req.session.branding ?? '');
+  const paramBranding =
+    typeof req.params?.branding === 'string' && req.params.branding.trim() !== '' ? req.params.branding : undefined;
+  const sessionBranding = typeof req.session?.branding === 'string' ? req.session.branding : undefined;
+  const brand = BrandingService.getBrand(paramBranding ?? sessionBranding ?? '');
   if (!brand) {
     sails.log.verbose('In checkAuth, no branding found.');
     // invalid brand
@@ -49,6 +74,14 @@ function applyCheckAuth(
       branding: sails.config.auth.defaultBrand,
       portal: sails.config.auth.defaultPortal,
     });
+    return;
+  }
+
+  // Reject malformed request paths that cannot be normalized before rule lookup.
+  const normalizedPath = normalizePathRuleRequestPath(req.path);
+  if (normalizedPath == null) {
+    sails.log.verbose('In checkAuth, invalid request path rejected.');
+    sendInvalidPathForbidden(req, res, recordSchemaProblemResponse);
     return;
   }
 
@@ -80,7 +113,7 @@ function applyCheckAuth(
         return;
       } else {
         const contentTypeHeader = req.headers['content-type'] == null ? '' : req.headers['content-type'];
-        if (/(?:^|\/)api(?:\/|$)/.test(req.path) || contentTypeHeader.indexOf('application/json') !== -1) {
+        if (/(?:^|\/)api(?:\/|$)/.test(normalizedPath) || contentTypeHeader.indexOf('application/json') !== -1) {
           res.status(403).json({ message: 'Access Denied' });
           return;
         } else {
