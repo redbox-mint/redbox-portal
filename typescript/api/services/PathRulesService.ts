@@ -28,6 +28,65 @@ declare var RolesService, BrandingService;
 declare var _this;
 declare var _;
 
+/**
+ * Sails' router (@sailshq/router / path-to-regexp) matches named route parameters
+ * using `[^/]+` (any non-slash characters). `url-pattern` defaults to
+ * `a-zA-Z0-9-_~ %`, which does not match valid route segments containing `.`,
+ * `+`, `@`, `;`, Unicode, etc., causing path-rule lookups to return `null` for
+ * otherwise valid routes. Align `url-pattern` with Sails' segment semantics.
+ */
+const ROUTING_URL_PATTERN_OPTIONS = {
+  segmentValueCharset: '^/',
+  segmentNameCharset: 'a-zA-Z0-9_'
+};
+
+const PLAIN_STATIC_SEGMENT_PATTERN = /^[^:*()]+$/;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 1 && value.charCodeAt(end - 1) === 47) {
+    end--;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
+function normalizePathRuleRequestPath(path: any): string | null {
+  if (typeof path !== 'string') {
+    return null;
+  }
+  const withoutQuery = path.split('?')[0];
+  if (!withoutQuery || !withoutQuery.startsWith('/') || hasControlChar(withoutQuery)) {
+    return null;
+  }
+  return stripTrailingSlashes(withoutQuery).toLowerCase();
+}
+
+function canonicalizeStoredPathRule(rulePath: string, brandName?: string): string {
+  const normalized = stripTrailingSlashes(rulePath).toLowerCase();
+  const segments = normalized.split('/');
+  if (segments.length >= 3) {
+    const first = segments[1];
+    const second = segments[2];
+    const normalizedBrand = typeof brandName === 'string' && brandName.trim() ? brandName.trim().toLowerCase() : null;
+    const isBrandScoped = first === ':branding' || (normalizedBrand != null && first === normalizedBrand);
+    if (isBrandScoped && second && second !== ':portal' && PLAIN_STATIC_SEGMENT_PATTERN.test(second)) {
+      segments[2] = ':portal';
+      return segments.join('/');
+    }
+  }
+  return normalized;
+}
+
 export module Services {
 
   /**
@@ -41,6 +100,7 @@ export module Services {
     protected _exportedMethods: any = [
       'bootstrap',
       'getRulesFromPath',
+      'normalizeRequestPath',
       'canRead',
       'canWrite'
     ]
@@ -88,20 +148,39 @@ export module Services {
                     this.pathRules = rules;
                     this.rulePatterns = [];
                     _.forEach(rules, (rule) => {
-                      this.rulePatterns.push({pattern: new UrlPattern(rule.path), rule: rule});
+                      const canonicalRulePath = canonicalizeStoredPathRule(rule.path || '', rule.branding && rule.branding.name);
+                      this.rulePatterns.push({
+                        pattern: new UrlPattern(canonicalRulePath, ROUTING_URL_PATTERN_OPTIONS),
+                        rule: rule
+                      });
                     });
                     return Observable.of(this.pathRules);
                   });
+    }
+    /**
+    * Validate and normalize a request path before rule evaluation.
+    */
+    public normalizeRequestPath = (path) => {
+      return normalizePathRuleRequestPath(path);
     }
     /**
     * Check path using cached rules...
     @return PathRule[]
     */
     public getRulesFromPath = (path, brand) => {
-      var matchedRulePatterns =  _.filter(this.rulePatterns, (rulePattern) => {
+      if (!brand || brand.id == null) {
+        return null;
+      }
+      const normalizedPath = normalizePathRuleRequestPath(path);
+      if (normalizedPath == null) {
+        return null;
+      }
+      const brandId = String(brand.id);
+      var matchedRulePatterns = _.filter(this.rulePatterns, (rulePattern) => {
         var pattern = rulePattern.pattern;
+        var ruleBrandId = rulePattern.rule && rulePattern.rule.branding ? rulePattern.rule.branding.id : null;
         // matching by path and brand, meaning only brand-specific rules apply
-        return pattern.match(path) && rulePattern.rule.branding.id  == brand.id;
+        return ruleBrandId != null && String(ruleBrandId) === brandId && pattern.match(normalizedPath) != null;
       });
       if (matchedRulePatterns && matchedRulePatterns.length > 0) {
         return _.map(matchedRulePatterns, 'rule');
