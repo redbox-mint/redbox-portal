@@ -38,13 +38,27 @@ function sendRecordSchemaForbidden(req: Sails.Req, res: Sails.Res): void {
   res.status(403).json(buildRecordSchemaForbiddenProblem(instance));
 }
 
+function isApiRequestPath(req: Sails.Req, normalizedPath: string | null): boolean {
+  const routePath = typeof req.route?.path === 'string' ? req.route.path.toLowerCase() : undefined;
+  if (routePath) {
+    return /(?:^|\/)api(?:\/|$)/.test(routePath);
+  }
+  if (!normalizedPath) {
+    return false;
+  }
+  const segments = normalizedPath.split('/').filter(Boolean);
+  // Match either unprefixed /api/... or brand/portal-prefixed /:branding/:portal/api/...
+  // without misclassifying a portal literally named "api" (segments[1]).
+  return segments[0] === 'api' || (segments.length >= 3 && segments[2] === 'api');
+}
+
 function sendInvalidPathForbidden(req: Sails.Req, res: Sails.Res, recordSchemaProblemResponse: boolean): void {
   if (recordSchemaProblemResponse) {
     sendRecordSchemaForbidden(req, res);
     return;
   }
   const contentTypeHeader = req.headers?.['content-type'] == null ? '' : String(req.headers['content-type']);
-  if (!req.isAuthenticated() && (contentTypeHeader.indexOf('application/json') !== -1 || /(?:^|\/)api(?:\/|$)/.test(String(req.path ?? '')))) {
+  if (!req.isAuthenticated() && (contentTypeHeader.indexOf('application/json') !== -1 || isApiRequestPath(req, null))) {
     res.status(403).json({ message: 'Access Denied' });
     return;
   }
@@ -113,7 +127,7 @@ function applyCheckAuth(
         return;
       } else {
         const contentTypeHeader = req.headers['content-type'] == null ? '' : req.headers['content-type'];
-        if (/(?:^|\/)api(?:\/|$)/.test(normalizedPath) || contentTypeHeader.indexOf('application/json') !== -1) {
+        if (isApiRequestPath(req, normalizedPath) || contentTypeHeader.indexOf('application/json') !== -1) {
           res.status(403).json({ message: 'Access Denied' });
           return;
         } else {
