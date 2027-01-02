@@ -1,5 +1,6 @@
 import UrlPattern from 'url-pattern';
 
+import { ROUTING_URL_PATTERN_OPTIONS } from '../services/PathRulesService';
 import { getMatchedRoutePath, normalizeMethod, routeKey } from './helpers';
 import { getMergedApiRoutes } from './route-registry';
 import { ApiRouteDefinition } from './types';
@@ -22,7 +23,7 @@ function getCachedRouteMap(): Map<string, ApiRouteDefinition> {
 }
 
 function matchRoutePath(routePath: string, requestPath: string): boolean {
-  return new UrlPattern(routePath).match(requestPath) != null;
+  return new UrlPattern(routePath, ROUTING_URL_PATTERN_OPTIONS).match(requestPath) != null;
 }
 
 function getContractAliasPath(routePath: string): string | undefined {

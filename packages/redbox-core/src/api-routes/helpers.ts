@@ -147,7 +147,7 @@ export function getRedboxRoleExtension(path: string): Record<string, unknown> | 
   const routePathVariants = getRoutePathVariants(path);
 
   for (const rule of getAuthRules()) {
-    const pattern = new UrlPattern(rule.path);
+    const pattern = new UrlPattern(rule.path, { segmentValueCharset: '^/', segmentNameCharset: 'a-zA-Z0-9_' });
     if (!routePathVariants.some(routePathVariant => pattern.match(routePathVariant) != null)) {
       continue;
     }

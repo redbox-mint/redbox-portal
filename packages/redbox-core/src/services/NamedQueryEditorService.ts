@@ -285,7 +285,7 @@ export namespace Services {
     public canCreate(brand: BrandingModel, portal: string, user: Record<string, unknown> | undefined): boolean {
       if (!brand?.id || !portal || !user?.username || !Array.isArray(user.roles)) return false;
       const roles = user.roles.filter((role): role is { id: string } => !!role && typeof role === 'object' && typeof role.id === 'string');
-      const path = `${BrandingService.getRootContext()}/${brand.name}/${portal}/api/named-query`;
+      const path = `${BrandingService.getRootContext()}/${brand.name}/${encodeURIComponent(portal)}/api/named-query`;
       const rules = PathRulesService.getRulesFromPath(path, brand);
       return !!rules?.length && PathRulesService.canWrite(rules, roles, brand.name);
     }
