@@ -233,13 +233,15 @@ describe('Path-rule routing authorization', () => {
 
   describe('browser-facing and REST API authorization contracts', () => {
     it('redirects unauthenticated HTML browser requests on protected non-API paths regardless of portal chars', () => {
-      const result = invokeCheckAuth({
-        path: '/default/rdmp.v2/admin/users',
-        authenticated: false,
-        contentType: 'text/html',
-      });
-      assert.equal(result.nextCalled, false);
-      assert.equal(result.redirectedToLogin, true);
+      for (const path of ['/default/rdmp.v2/admin/users', '/default/api/admin/users']) {
+        const result = invokeCheckAuth({
+          path,
+          authenticated: false,
+          contentType: 'text/html',
+        });
+        assert.equal(result.nextCalled, false);
+        assert.equal(result.redirectedToLogin, true);
+      }
     });
 
     it('denies unauthenticated REST API requests with 403 JSON without redirecting regardless of portal chars', () => {

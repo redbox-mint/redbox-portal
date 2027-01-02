@@ -16,9 +16,10 @@ export function vocabularyAdminBrand(req: Sails.Req): string {
   }
   // Reuse the persisted AJAX administration permissions for both transports. This
   // also fails closed on installations with no dedicated REST vocabulary path rule.
-  // Encode the portal parameter so decoded slashes (%2f) remain a single segment.
+  // Encode the portal parameter so decoded slashes (%2f) remain a single segment,
+  // while keeping the validated brand name unencoded to match literal-brand rules.
   const portal = typeof req.params?.portal === 'string' && req.params.portal ? encodeURIComponent(req.params.portal) : 'rdmp';
-  const rules = PathRulesService.getRulesFromPath(`/${encodeURIComponent(brandName)}/${portal}/admin/vocabulary`, brand);
+  const rules = PathRulesService.getRulesFromPath(`/${brand.name}/${portal}/admin/vocabulary`, brand);
   const roles = Array.isArray(req.user?.roles) ? req.user.roles as Parameters<typeof PathRulesService.canRead>[1] : [];
   const permitted = rules && req.isAuthenticated() && (req.method === 'GET'
     ? PathRulesService.canRead(rules, roles, brand.name)

@@ -21,6 +21,20 @@ declare const PathRulesService: PathRulesServiceModule.Services.PathRules;
  * - Malformed or unnormalizable request paths are rejected with 403 rather
  *   than treated as unmatched paths.
  */
+function isApiRequestPath(req: Sails.Req, normalizedPath: string | null): boolean {
+    const routePath = typeof req.route?.path === 'string' ? req.route.path.toLowerCase() : undefined;
+    if (routePath) {
+        return /(?:^|\/)api(?:\/|$)/.test(routePath);
+    }
+    if (!normalizedPath) {
+        return false;
+    }
+    const segments = normalizedPath.split('/').filter(Boolean);
+    // Match either unprefixed /api/... or brand/portal-prefixed /:branding/:portal/api/...
+    // without misclassifying a portal literally named "api" (segments[1]).
+    return segments[0] === 'api' || (segments.length >= 3 && segments[2] === 'api');
+}
+
 export function checkAuth(req: Sails.Req, res: Sails.Res, next: Sails.NextFunction): void {
     const companionAttachmentUploadAuthorized = (req as Sails.Req & { companionAttachmentUploadAuthorized?: boolean }).companionAttachmentUploadAuthorized;
     if (companionAttachmentUploadAuthorized === true) {
@@ -46,7 +60,7 @@ export function checkAuth(req: Sails.Req, res: Sails.Res, next: Sails.NextFuncti
     if (normalizedPath == null) {
         sails.log.verbose("In checkAuth, invalid request path rejected.");
         const contentTypeHeader = req.headers?.["content-type"] == null ? "" : String(req.headers["content-type"]);
-        if (!req.isAuthenticated() && (contentTypeHeader.indexOf("application/json") !== -1 || /(?:^|\/)api(?:\/|$)/.test(String(req.path ?? "")))) {
+        if (!req.isAuthenticated() && (contentTypeHeader.indexOf("application/json") !== -1 || isApiRequestPath(req, null))) {
             res.status(403).json({ message: "Access Denied" });
             return;
         }
@@ -74,7 +88,7 @@ export function checkAuth(req: Sails.Req, res: Sails.Res, next: Sails.NextFuncti
                 return;
             } else {
                 const contentTypeHeader = req.headers["content-type"] == null ? "" : req.headers["content-type"];
-                if (/(?:^|\/)api(?:\/|$)/.test(normalizedPath) || contentTypeHeader.indexOf("application/json") !== -1) {
+                if (isApiRequestPath(req, normalizedPath) || contentTypeHeader.indexOf("application/json") !== -1) {
                     res.status(403).json({ message: "Access Denied" });
                     return;
                 } else {
