@@ -9,13 +9,17 @@ export class VocabularyAdminAccessError extends RBValidationError {
 
 export function vocabularyAdminBrand(req: Sails.Req): string {
   const name = req.params?.branding;
-  const brand = typeof name === 'string' && name.trim() ? BrandingService.getBrand(name) : null;
+  const brandName = typeof name === 'string' && name.trim() ? name : '';
+  const brand = brandName ? BrandingService.getBrand(brandName) : null;
   if (!brand?.id) {
     throw new VocabularyAdminAccessError(404, 'Vocabulary not found');
   }
   // Reuse the persisted AJAX administration permissions for both transports. This
   // also fails closed on installations with no dedicated REST vocabulary path rule.
-  const rules = PathRulesService.getRulesFromPath(`/${name}/${req.params.portal}/admin/vocabulary`, brand);
+  // Encode the portal parameter so decoded slashes (%2f) remain a single segment,
+  // while keeping the validated brand name unencoded to match literal-brand rules.
+  const portal = typeof req.params?.portal === 'string' && req.params.portal ? encodeURIComponent(req.params.portal) : 'rdmp';
+  const rules = PathRulesService.getRulesFromPath(`/${brand.name}/${portal}/admin/vocabulary`, brand);
   const roles = Array.isArray(req.user?.roles) ? req.user.roles as Parameters<typeof PathRulesService.canRead>[1] : [];
   const permitted = rules && req.isAuthenticated() && (req.method === 'GET'
     ? PathRulesService.canRead(rules, roles, brand.name)
