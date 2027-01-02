@@ -8,6 +8,14 @@ function hasControlChar(value) {
   return false;
 }
 
+function stripTrailingSlashes(value) {
+  var end = value.length;
+  while (end > 1 && value.charCodeAt(end - 1) === 47) {
+    end--;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 function normalizeRequestPath(path) {
   if (typeof PathRulesService !== 'undefined' && typeof PathRulesService.normalizeRequestPath === 'function') {
     return PathRulesService.normalizeRequestPath(path);
@@ -19,8 +27,7 @@ function normalizeRequestPath(path) {
   if (!withoutQuery || !withoutQuery.startsWith('/') || hasControlChar(withoutQuery)) {
     return null;
   }
-  var trimmed = withoutQuery.length > 1 ? withoutQuery.replace(/\/+$/, '') || '/' : withoutQuery;
-  return trimmed.toLowerCase();
+  return stripTrailingSlashes(withoutQuery).toLowerCase();
 }
 
 /**
@@ -54,7 +61,7 @@ module.exports = function(req, res, next) {
     sails.log.verbose("In checkAuth, invalid request path rejected.");
     var invalidContentType = req.headers && req.headers["content-type"] != null ? String(req.headers["content-type"]) : "";
     if (!req.isAuthenticated() && (invalidContentType.indexOf("application/json") !== -1 || /(?:^|\/)api(?:\/|$)/.test(String(req.path || "")))) {
-      return res.forbidden({message: "Access Denied"});
+      return res.status(403).json({message: "Access Denied"});
     }
     return res.forbidden();
   }
@@ -83,7 +90,7 @@ module.exports = function(req, res, next) {
       } else {
         var contentTypeHeader = req.headers["content-type"] == null ? "" : req.headers["content-type"];
         if (/(?:^|\/)api(?:\/|$)/.test(normalizedPath) || contentTypeHeader.indexOf("application/json") != -1) {
-          return res.forbidden({message: "Access Denied"});
+          return res.status(403).json({message: "Access Denied"});
         } else {
           return sails.getActions()['user/redirlogin'](req, res);
         }
